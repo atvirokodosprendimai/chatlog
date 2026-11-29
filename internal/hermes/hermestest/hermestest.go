@@ -8,6 +8,8 @@ package hermestest
 import (
 	"database/sql"
 	_ "embed"
+	"os"
+	"path/filepath"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -25,6 +27,9 @@ type DB struct {
 // New creates path with Hermes's schema in journal mode (WAL as Hermes runs it, or DELETE for a lock test).
 func New(t *testing.T, path, journal string) *DB {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode("+journal+")")
 	if err != nil {
 		t.Fatal(err)
