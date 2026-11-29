@@ -105,6 +105,7 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 	_, badS := know.ParseSigs(kvs)
 	_, badC := know.ParseRules(kvs)
 	_, badO := know.ParseOns(kvs)
+	shown := map[string]bool{} // an object two situations name is printed once
 	for _, g := range know.MatchWords(words, in.Prompt) {
 		if printed[g] {
 			continue // already printed whole with its reminder
@@ -112,7 +113,8 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		line, err := d.situation(ctx, in, kvs, g)
 		errs = append(errs, err)
 		parts = append(parts, line)
-		if obj := value(kvs, know.RecallKey(g)); obj != "" {
+		if obj := strings.TrimSpace(value(kvs, know.RecallKey(g))); obj != "" && !shown[obj] {
+			shown[obj] = true
 			t, err := d.linkedNotes(ctx, in, obj)
 			errs = append(errs, err)
 			if t != "" {
