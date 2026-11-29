@@ -157,7 +157,8 @@ does not run is named in `degraded`. `chatlog eval FILE` scores the variants on 
 `${XDG_CONFIG_HOME:-~/.config}/chatlog/config.json` (or `$CHATLOG_CONFIG`), every key optional; unknown keys are refused
 (install, uninstall and doctor still run on defaults, with a warning, so a broken file can be repaired). The side files
 beside it, `wake.json` and `hermes.json`, are read by one reader: an unknown key there is a warning, never a refusal, so a
-newer chatlog may add one and a rollback keeps working:
+newer chatlog may add one and a rollback keeps working (`chatlog doctor` prints its config line WARN, with the file and
+the key, and exits non-zero):
 
 ```json
 {

@@ -71,8 +71,8 @@ searchable, versioned) are the only place a new machine needs.
 `wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
 must keep working on the same files after a rollback) may hold the wake section; absent, nothing below happens and a dump
 is the list alone. A key wake.json's reader does not know is a warning (stderr of every command but `hook`, which stays
-quiet, and `chatlog doctor`), never a refusal, so a newer chatlog may add one; a file that does not parse, or a bad
-command, is refused. Only the first unknown key is named.
+quiet; `chatlog doctor` prints its config line WARN and exits non-zero), never a refusal, so a newer chatlog may add one;
+a file that does not parse, or a bad command, is refused. Only the first unknown key is named.
 
 ```
 {"wake": {"chat_bytes": 50000, "max_bytes": 380000,
