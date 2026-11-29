@@ -43,7 +43,9 @@ type FindOut struct {
 }
 
 // Find reads in each value the keys of the read it names (not itself), chat:<id> and alias@<sha>. A value that starts
-// SUPERSEDED (or superseded) is replaced by what it names: the edge is (o supersedes k); any other is (k see_also o).
+// SUPERSEDED (or superseded) is replaced by the key it names: the edge is (o supersedes k). A pointer named there
+// (chat:, alias@sha) is no key and cannot be the subject of an edge: it stays (k see_also o), else its batch would be
+// refused on every run.
 func Find(in FindIn) FindOut {
 	keys := map[string]bool{}
 	for _, n := range in.Notes {
@@ -65,7 +67,7 @@ func Find(in FindIn) FindOut {
 		slices.Sort(objs)
 		superseded := strings.HasPrefix(n.Value, "SUPERSEDED") || strings.HasPrefix(n.Value, "superseded")
 		for _, o := range slices.Compact(objs) {
-			if superseded {
+			if superseded && keys[o] {
 				out.Links = append(out.Links, store.Link{S: o, P: "supersedes", O: n.Key})
 				out.Supersedes++
 			} else {

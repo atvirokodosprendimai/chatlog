@@ -53,16 +53,17 @@ func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	}
 }
 
-func TestAutolinkWritesTheEdgesAndOneRefusedBatchDoesNotStopTheOthers(t *testing.T) {
+func TestAutolinkWritesTheEdgesInBatches(t *testing.T) {
 	ctx, s := context.Background(), openStore(t)
-	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "SUPERSEDED see chat:5"}, nil); err != nil {
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "SUPERSEDED see chat:5 and rule/a"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var dry bytes.Buffer
 	if out, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Dry: true, Out: &dry}); err != nil || out.Failed != 0 {
 		t.Fatalf("dry: %+v %v", out, err)
 	}
-	if want := "keys 2, edges found 2 (supersedes 1, see_also 1)\nchat:5\tsupersedes\tfact/b\nrule/a\tsee_also\tfact/b\n"; dry.String() != want {
+	// chat:5 is no key: under SUPERSEDED it stays (fact/b see_also chat:5), never a subject a link would refuse
+	if want := "keys 2, edges found 3 (supersedes 1, see_also 2)\nfact/b\tsee_also\tchat:5\nrule/a\tsupersedes\tfact/b\nrule/a\tsee_also\tfact/b\n"; dry.String() != want {
 		t.Fatalf("dry:\n%q\nwant\n%q", dry.String(), want)
 	}
 	if o, _, _ := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{}); len(o["rule/a"]) != 0 {
@@ -70,15 +71,14 @@ func TestAutolinkWritesTheEdgesAndOneRefusedBatchDoesNotStopTheOthers(t *testing
 	}
 	var buf bytes.Buffer
 	out, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &buf, Batch: 1})
-	if err != nil || out.Failed != 1 || out.Found.Keys != 2 {
+	if err != nil || out.Failed != 0 || out.Found.Keys != 2 {
 		t.Fatalf("%+v %v\n%s", out, err, buf.String())
 	}
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[1], "batch 1: ") || strings.HasSuffix(lines[1], ": ok") || lines[2] != "batch 2: ok" {
-		t.Fatalf("one line per batch, the refused one with its error:\n%s", buf.String())
+	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 4 || lines[3] != "batch 3: ok" {
+		t.Fatalf("one line per batch:\n%s", buf.String())
 	}
-	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
-	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "see_also", O: "fact/b"}}) {
-		t.Fatalf("the edge did not land: %v %v", o, err)
+	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "fact/b"}, time.Time{})
+	if err != nil || len(o["rule/a"]) != 2 || !slices.Equal(o["fact/b"], []store.Edge{{P: "see_also", O: "chat:5"}}) {
+		t.Fatalf("the edges did not land: %v %v", o, err)
 	}
 }
