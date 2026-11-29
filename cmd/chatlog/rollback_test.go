@@ -111,7 +111,7 @@ func TestReleaseBinaryAcceptsWhatThisInstallWrote(t *testing.T) {
 	if err := os.WriteFile(h.path(".config/chatlog/wake.json"), []byte(wake), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run("", "wake", "--kind", "start"); err != nil || refused(out) {
+	if out, err := run("", "wake", "--kind", "start"); err != nil || strings.Contains(out, "does not read") || strings.Contains(out, "warning") {
 		t.Fatalf("this chatlog with wake.json and hermes.json: %v\n%s", err, out)
 	}
 
