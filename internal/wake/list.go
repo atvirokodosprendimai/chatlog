@@ -352,8 +352,11 @@ func (r Report) Outline(groups ...string) string {
 }
 
 // Answer is the line to answer with and the key that ends the wake, for each owed situation.
-func (r Report) Answer(groups ...string) string {
-	return "== ANSWER with (the counts you really read, if they differ): " + r.Loaded() + "\n" + Finish(groups...)
+func (r Report) Answer(groups ...string) string { return AnswerWith(r.Loaded(), groups...) }
+
+// AnswerWith is Answer for a LOADED line made elsewhere (a dump's, which counts the parts beside the list).
+func AnswerWith(loaded string, groups ...string) string {
+	return "== ANSWER with (the counts you really read, if they differ): " + loaded + "\n" + Finish(groups...)
 }
 
 // Finish is the line that ends a wake: the key to write with the LOADED line, for each owed situation (a generic one when
