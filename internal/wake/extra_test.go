@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +255,53 @@ func TestDoneFinishesOnlyTheWakesTheDumpWasFor(t *testing.T) {
 	}
 	if set := DoneSet([]string{"b", "a", "b"}, "L"); len(set) != 2 || set["sit/a/done"] != "L" || set["sit/b/done"] != "L" {
 		t.Fatalf("one done key a group: %v", set)
+	}
+}
+
+func TestADigestNoteAddsAPrefixToItsKindOnly(t *testing.T) {
+	ctx, st := context.Background(), openStore(t)
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	if _, err := st.KVWrite(ctx, "webshop", map[string]string{"legend/arrow": "-> means a pointer"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Digest(ctx, st, Clear, "webshop", now, 24000)
+	if err != nil || strings.Contains(before, "legend/arrow") {
+		t.Fatalf("no digest note: legend/ is not read: %v", err)
+	}
+	if _, err := st.KVWrite(ctx, "global", map[string]string{"global/hook/digest/clear/01": "legend/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Digest(ctx, st, Clear, "webshop", now, 24000)
+	if err != nil || !strings.Contains(after, "legend/arrow = -> means a pointer") || !strings.Contains(after, `"legend/"`) {
+		t.Fatalf("the clear digest reads legend/ now: %v\n%s", err, after)
+	}
+	if start, _ := Digest(ctx, st, Start, "webshop", now, 24000); strings.Contains(start, "legend/arrow") {
+		t.Fatal("a clear note does not touch the start digest")
+	}
+}
+
+func TestAClearDigestShowsScoresOnlyWhenTheMarksAreWritten(t *testing.T) {
+	ctx, st := context.Background(), openStore(t)
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	var rows []store.Row
+	for i, w := range []string{"fix the build", "wrong again, I said so", "ok go on"} {
+		at := time.Date(2026, 11, 8, 9, i, 0, 0, time.UTC)
+		rows = append(rows, store.Row{UUID: fmt.Sprintf("u%d", i), Session: "sess-one-0001", Source: "f", Time: at, End: at, Project: "webshop", PKey: "path:/u/webshop", Words: w, Sha: fmt.Sprint(i), Text: w})
+	}
+	if err := st.Apply(ctx, "f", rows, store.Cursor{}); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := Digest(ctx, st, Clear, "webshop", now, 24000); strings.Contains(d, "Session scores") {
+		t.Fatal("no marks note: no scores")
+	}
+	if _, err := st.KVWrite(ctx, "global", map[string]string{"global/hook/score/marks": `\bagain\b|i said`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Digest(ctx, st, Clear, "webshop", now, 24000)
+	if err != nil || !strings.Contains(d, "sess-one prompts=3 corrections=1 rate=0.33") {
+		t.Fatalf("scores by the notes' marks: %v\n%s", err, d)
+	}
+	if c, _ := Digest(ctx, st, Compact, "webshop", now, 24000); strings.Contains(c, "Session scores") {
+		t.Fatal("scores belong to a clear only")
 	}
 }
