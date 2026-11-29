@@ -292,13 +292,7 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 			rate = float64(vec.Count()-startVectors) / float64(secs) * 60
 		}
 		return api.Status{Status: s, Vectors: vec.Count(), EmbedPerMin: rate, UptimeSecond: secs}, err
-	}, Hermes: func() []string {
-		var out []string
-		for _, db := range in.HermesDBs() {
-			out = append(out, db.Path)
-		}
-		return out
-	}})
+	}, Hermes: in.HermesRead})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Store(time.Now().Unix())
 		handler.ServeHTTP(w, r)

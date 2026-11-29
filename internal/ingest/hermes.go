@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"sync"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hermes"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -16,6 +18,38 @@ import (
 
 // hermesBatch is how many Hermes message ids one read takes: short reads, so Hermes's checkpoints never wait on chatlog.
 const hermesBatch = 2000
+
+// hermesRead knows which Hermes files the last pass read whole: what /info tells the Hermes provider, which stops its
+// own turn notes only for a file read. It owns its lock; each method is one short critical section with no I/O.
+type hermesRead struct {
+	mu sync.Mutex
+	ok map[string]bool
+}
+
+func (h *hermesRead) set(path string, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ok == nil {
+		h.ok = map[string]bool{}
+	}
+	h.ok[path] = ok
+}
+
+func (h *hermesRead) list() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for p, ok := range h.ok {
+		if ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HermesRead lists the Hermes files whose last pass read them to the end, absolute; one not read yet or failing is absent.
+func (in *Ingester) HermesRead() []string { return in.hermesRead.list() }
 
 // HermesDBs lists the state.db files of the Hermes homes in Ingester.Hermes.
 func (in *Ingester) HermesDBs() []hermes.DB {
@@ -40,7 +74,9 @@ func (in *Ingester) HermesScan(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := in.HermesDB(ctx, db); err != nil {
+		err := in.HermesDB(ctx, db)
+		in.hermesRead.set(db.Path, err == nil)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("hermes %s: %w (skipped, retried next pass)", db.Path, err))
 		}
 	}

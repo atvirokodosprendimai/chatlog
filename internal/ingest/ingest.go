@@ -51,6 +51,7 @@ type Ingester struct {
 	HermesBusy time.Duration
 	// HermesBatch is the message ids one read takes; zero is the default.
 	HermesBatch int
+	hermesRead  hermesRead // which Hermes files the last pass read
 }
 
 // ErrBehind says a file was left for a later, unbounded read: see Ingester.MaxBehind.
