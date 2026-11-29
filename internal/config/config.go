@@ -122,7 +122,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep} (Hermes: hermes.json)`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -206,7 +206,7 @@ func LoadWakeFrom(p string) (Wake, error) {
 	var f WakeFile
 	found, err := readSide(p, &f)
 	if err != nil {
-		return Wake{}, fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}", p, err)
+		return Wake{}, fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
 	}
 	if !found {
 		return Wake{}, nil
@@ -380,7 +380,7 @@ func readSide(p string, v any) (found bool, err error) {
 		return true, err
 	}
 	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return true, errors.New("more than one JSON value")
+		return true, errors.New("text after the first JSON value")
 	}
 	return true, nil
 }

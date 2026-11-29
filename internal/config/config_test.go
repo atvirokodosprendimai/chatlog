@@ -187,16 +187,29 @@ func TestTheSideFilesAreReadTogetherAndWhole(t *testing.T) {
 	write("wake.json", wake)
 	write("hermes.json", hermes)
 	f, err := Load()
-	if err != nil || f.Wake.ChatBytes != 9 || len(f.Hermes) != 1 {
+	if err != nil || f.Wake.ChatBytes != 9 || len(f.Hermes) != 1 || f.Hermes[0] != "/srv/a/state.db" {
 		t.Fatalf("both side files: %+v %+v %v", f.Wake, f.Hermes, err)
 	}
-	for _, name := range []string{"wake.json", "hermes.json"} {
-		write("wake.json", wake)
-		write("hermes.json", hermes)
-		b, _ := os.ReadFile(filepath.Join(dir, name))
-		write(name, string(b)+` {}`)
-		if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s with a second value: %v", name, err)
+	for _, tail := range []string{` {}`, ` x`} {
+		for _, name := range []string{"wake.json", "hermes.json"} {
+			write("wake.json", wake)
+			write("hermes.json", hermes)
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(name, string(b)+tail)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "after the first JSON value") {
+				t.Errorf("%s with %q after it: %v", name, tail, err)
+			}
 		}
+	}
+	for _, name := range []string{"wake.json", "hermes.json"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, err := Load(); err != nil || len(f.Wake.Commands) != 0 || f.Wake.ChatBytes != 0 || f.Hermes != nil {
+		t.Fatalf("no side files is no wake section and no Hermes: %+v %+v %v", f.Wake, f.Hermes, err)
 	}
 }
