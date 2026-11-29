@@ -66,6 +66,33 @@ searchable, versioned) are the only place a new machine needs.
    refused unless `--clear`; the keys it deletes are deleted on the condition that they still hold what the load read, so a
    key written meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys.
 
+## The parts beside the list, and done
+
+`config.json` may hold a `wake` section; at its zero value (absent) nothing below happens and a dump is the list alone.
+
+```
+{"wake": {"chat_bytes": 50000, "max_bytes": 380000,
+          "commands": [{"name": "adr-state", "argv": ["node", "/path/adr-state.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
+```
+
+- **commands**: each runs at `--dump`, without a shell (`argv[0]` is the program; a pipe is `["sh", "-c", "..."]`), in its
+  `dir`, bounded by its time (60 s by default, at most 300) and its output by 256 KiB (cut at a line end, said `CUT`). Its
+  output is the part `=== RUN <name> (<n> bytes)`; a failure is the part with `FAILED: <why>`, never a failed dump.
+  Commands live only in `config.json`, the user's own file: never in the notes, which an agent can write through MCP.
+- **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
+  pages further back.
+- **max_bytes**: the size the dump aims at: the chat is cut to what the list and the runs leave, but never below 30000
+  bytes, the newest exchange kept (its end, when it alone is larger). The list and the runs are not cut by it.
+- **The manifest** `.wake-dump.json` beside the pages, written under the dump's lock after them (the old one removed first):
+  the time, the project, the wakes owed at the dump, each page's size and sha256, where each part starts, the LOADED line.
+
+`chatlog wake done [--dir DIR] [--sweep DAYS] "LOADED ..."` (DIR by default the one the reminder names) finishes the wake:
+it refuses, writing nothing, a dir that is not this user's own and closed, a missing or unreadable manifest, a dump older
+than 1 h (or dated ahead of the clock), a page missing, changed (its sum) or not a regular file, a part the config asks for
+now that the dump does not hold where the manifest says, a dump of another project, an empty or multi-line LOADED line.
+Else it writes `sit/<g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
+was not in its pages: it says so). `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
+
 ## A new machine
 
 Install chatlog (`chatlog install`), then `chatlog wake load docs/wake-list.txt` (the list and the situation: edit the

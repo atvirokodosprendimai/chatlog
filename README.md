@@ -18,7 +18,7 @@ Licence: AGPL-3.0-only (see `LICENSE` and `NOTICE`). Copyright (C) 2026 Atviro k
 ## Index
 
 - AGENTS.md | session | 2026-11-25 | ttl=4 | ptr=AGENTS.md | how an agent organises and searches memory: chatlog (record + kv notes) vs a project's md tree, header lines, read and write rules
-- docs/index.md | session | 2026-11-25 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake; open first in a new session
+- docs/index.md | session | 2026-11-29 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake, gates; open first in a new session
 
 ## Install
 
@@ -61,6 +61,12 @@ A container image exists for running the MCP server without installing anything:
   is armed by that event and every later prompt, the user's or a cron tick, says `WAKE NOT DONE` until a `kv_write` of
   `sit/<g>/done` (the LOADED line) is newer. `chatlog wake --dump DIR` writes the list into pages of at most 24000 bytes to
   read in one parallel turn. A new machine: install chatlog, then `chatlog wake load docs/wake-list.txt`.
+- **Gates** ([docs/gates.md](docs/gates.md)): notes can turn on gates that refuse a tool call or block the end of a turn
+  once when the session skipped a step it owes (the wake, a recall before acting or answering, a scout instead of
+  searching by hand). Every gate is off until `hook/gate/<name>` = `on`; a write that turns gates off is never refused.
+- **More commands**: `chatlog wake done "LOADED ..."` finishes an owed wake after checking the dump; `chatlog kv autolink`
+  turns references inside values into links, `chatlog kv sweep` soft-deletes stale notes; `chatlog score SESSION` counts
+  a session's corrections; `chatlog day [DATE]` prints one day of every session as a readable log.
 - **Server** (`chatlog server`): keeps the database current from every transcript (a scan every 30 s), makes vectors
   when an embedder is configured, and answers searches on a unix socket (mode 0600). `chatlog mcp` starts it when
   nothing answers and it exits after 2 idle hours, so there is no service to install (`CHATLOG_AUTOSTART=0` turns

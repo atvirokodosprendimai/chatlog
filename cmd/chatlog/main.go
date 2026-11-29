@@ -60,6 +60,9 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link
   chatlog eval FILE                           score the retrieval variants
   chatlog wake [--dump DIR] | load FILE       the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
+  chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
+  chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
+  chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
 Reading a search result:
   score    the reranker's when it ran (0..1), else the fused rank; compare within one result only
@@ -123,6 +126,15 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
   hook/check/rule/<n>      "TOOLRX :: INRX :: message": a turn that made such a call is told message at the next prompt
   hook/check/change/<n>    a regex over Bash commands that counts as a state change (with no kv_write: a miss)
   hook/check/bare, hook/check/skip/<n>   answers that need no recall (comma list), prompt prefixes not audited
+  sit/<g>/recall           an object (a key or a pointer): when sit/<g> fires by the prompt's words, the notes linked to it come
+                           with their values (island/webshop: what kv knows about it, before the first act)
+  hook/gate/<name>         on | off: a gate that refuses a tool call or blocks a stop once (wake, act, look, lookmcp, recall), off
+                           until on; hook/gate/<name>/<param> tunes it (docs/gates.md); a write that turns gates off is never refused
+  hook/digest/<kind>/<n>   a kv prefix the session-start digest of that kind (compact, clear, start) reads besides its own
+  hook/score/marks, hook/score/skip   the patterns of chatlog score (corrections, prompts not counted); with marks written a
+                           clear digest shows the latest sessions' scores
+  config.json wake {max_bytes, chat_bytes, commands}   what chatlog wake --dump adds beside the list: the newest chat, each
+                           command's output (commands live only in config.json, never in the notes)
   patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
   situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6).
 `

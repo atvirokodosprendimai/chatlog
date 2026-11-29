@@ -135,6 +135,9 @@ The session-start hook injects a bounded digest (default 24000 bytes, about 6k t
 | `clear` | after `/clear` | the rule; notes under `now/ waits/ task/open/ rule/ tool/`; no exchanges: a clear was asked for to start small |
 | `start` | a new session or a resume | as `clear`, plus the last 5 exchanges |
 
+A note `hook/digest/<kind>/<n>` = a kv prefix adds that prefix to one kind's digest (`legend/` to `clear`, say); with
+`hook/score/marks` written, a `clear` digest also shows the latest five sessions' scores (`chatlog score`).
+
 After waking: read the digest, follow only the pointers the task needs, say in one line what it changes against the
 summary, then go on. The day before is one `chat_tail` page after another, not a guess.
 
@@ -157,6 +160,9 @@ mistake to avoid; it is anything you want to happen when that action happens.
 | `hook/check/change/<n>` | a regex over Bash commands | a command that matches counts as a state change | `check` |
 | `hook/check/bare` | a comma list: `ok, status` | short answers that need no recall | `check` |
 | `hook/check/skip/<n>` | a prompt prefix | prompts that start so are not audited | `check` |
+| `sit/<g>/recall` | an object: `island/webshop` | when `sit/<g>` fires by a prompt's words, every note linked to the object, with its value | `prompt` |
+| `hook/gate/<name>` | `on` or `off` | a gate refuses a call or blocks a stop once; parameters `hook/gate/<name>/<param>` (docs/gates.md) | `gate` |
+| `hook/digest/<kind>/<n>` | a kv prefix | read into that kind's session-start digest | `recall` |
 
 - **TOOLRX** must match the whole tool name (`Bash`, `Edit|Write`, `mcp__.*__kv_write`). **INRX** is searched,
   case-insensitively and per line (`^` and `$` are a line's start and end), in the command itself for `Bash`, in the tool
@@ -190,7 +196,7 @@ kv_write set: {
 kv_link add: [{s: "rule/hit-is-past", p: "applies_to", o: "sit/ask-first"}]   # its key arrives with the situation
 ```
 
-Turn a piece off with `hooks.off` (`notes`, `prompt`, `karma`, `check`, `context`).
+Turn a piece off with `hooks.off` (`notes`, `prompt`, `karma`, `check`, `context`, `gate`).
 
 ## Privacy, in one paragraph
 
