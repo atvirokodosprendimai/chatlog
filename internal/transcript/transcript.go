@@ -218,8 +218,8 @@ type builder struct {
 	env    map[string]bool // tool_use ids whose input names a dotenv file: their output is not kept
 }
 
-// finish moves the last text to Answer.
-func finish(e Exchange) Exchange {
+// Finish moves the last text to Answer: one rule for every source of exchanges (Claude transcripts, Hermes sessions).
+func Finish(e Exchange) Exchange {
 	for i := len(e.Parts) - 1; i >= 0; i-- {
 		if e.Parts[i].Kind == Text {
 			e.Answer = e.Parts[i].Text
@@ -237,7 +237,7 @@ func (b *builder) open(r row, words string, offset int64) *Exchange {
 	}
 	var closed *Exchange
 	if b.cur != nil {
-		e := finish(*b.cur)
+		e := Finish(*b.cur)
 		e.Closed = true
 		closed = &e
 	}
@@ -412,7 +412,7 @@ func Read(path string, offset int64, emit func(e Exchange, next int64) error) (T
 	}
 	t := Tail{ReadTo: pos, Cursor: pos}
 	if b.cur != nil {
-		e := finish(*b.cur)
+		e := Finish(*b.cur)
 		t.Open = &e
 		t.Cursor = e.Offset
 	}

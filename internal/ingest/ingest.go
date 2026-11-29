@@ -45,6 +45,12 @@ type Ingester struct {
 	// MaxBehind, when above 0, makes File skip a file with more than this many bytes to read from its cursor and return
 	// ErrBehind: a hook reads only what one turn added, and leaves a backlog to the server or `chatlog ingest`.
 	MaxBehind int64
+	// Hermes lists Hermes homes (HERMES_HOME) or state.db files to read beside the transcripts; empty reads none.
+	Hermes []string
+	// HermesBusy is how long a read of a Hermes file waits for Hermes's lock: zero hermes.DefaultBusy, below zero not at all.
+	HermesBusy time.Duration
+	// HermesBatch is the message ids one read takes; zero is the default.
+	HermesBatch int
 }
 
 // ErrBehind says a file was left for a later, unbounded read: see Ingester.MaxBehind.
@@ -91,7 +97,8 @@ func (in *Ingester) Files() ([]string, error) {
 	return out, nil
 }
 
-// Scan reads what every file gained.
+// Scan reads what every file gained, then what every Hermes state.db gained. A Hermes file that cannot be read now
+// does not stop the transcripts: its error comes back after them.
 func (in *Ingester) Scan(ctx context.Context) error {
 	files, err := in.Files()
 	if err != nil {
@@ -105,7 +112,7 @@ func (in *Ingester) Scan(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", f, err)
 		}
 	}
-	return nil
+	return in.HermesScan(ctx)
 }
 
 // ToRow is the pure part: redaction already done by the parser, cut here, outside any transaction.
