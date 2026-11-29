@@ -111,6 +111,9 @@ func ReadPatterns(ctx context.Context, st *store.Store) (Patterns, error) {
 	}
 	for _, n := range notes {
 		re, err := regexp.Compile("(?i)" + n.Value)
+		if err == nil && re.MatchString("") {
+			err = errors.New("it matches every line, the empty one too")
+		}
 		if err != nil {
 			return p, fmt.Errorf("score: the note global/%s: %w", n.Key, err)
 		}

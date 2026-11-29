@@ -45,7 +45,10 @@ func kvAutolinkCmd() *cli.Command {
 			defer st.Close()
 			p := cmd.String("project")
 			if p == "" {
-				cwd, _ := os.Getwd()
+				cwd, err := os.Getwd()
+				if err != nil {
+					return fmt.Errorf("the working directory cannot be read (%v): name the project with --project", err)
+				}
 				p = project.Resolve(cwd, st).Key
 			}
 			out, err := kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"), Out: cmd.Root().Writer})
@@ -81,7 +84,11 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 				return err
 			}
 			defer st.Close()
-			out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: cmd.String("project"), MinAge: time.Duration(cmd.Int("min-age")) * 24 * time.Hour,
+			days := cmd.Int("min-age")
+			if days < 0 || days > 36500 {
+				return fmt.Errorf("--min-age is days, 0 to 36500")
+			}
+			out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: cmd.String("project"), MinAge: time.Duration(days) * 24 * time.Hour,
 				Dry: cmd.Bool("dry"), Now: now()})
 			if err != nil {
 				return err

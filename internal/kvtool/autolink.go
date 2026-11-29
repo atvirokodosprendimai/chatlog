@@ -81,10 +81,10 @@ func Find(in FindIn) FindOut {
 
 // commitRef matches alias@<7 to 40 hex digits> for the aliases given, the longest alias tried first; nil when there are none.
 func commitRef(aliases []string) *regexp.Regexp {
-	if len(aliases) == 0 {
+	al := slices.DeleteFunc(slices.Clone(aliases), func(a string) bool { return a == "" }) // an empty alias would link a bare @sha
+	if len(al) == 0 {
 		return nil
 	}
-	al := slices.Clone(aliases)
 	slices.SortFunc(al, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	for i, a := range al {
 		al[i] = regexp.QuoteMeta(a)
