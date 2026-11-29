@@ -324,3 +324,28 @@ func TestNeedsReadsOnlyForACallAGateLooksAt(t *testing.T) {
 		t.Fatal("a subagent's edit is not the wake's")
 	}
 }
+
+// Turning a gate off is never refused, whatever the gates' notes say: else one note could lock a session out of the write
+// that undoes it.
+func TestTurningAGateOffIsNeverRefused(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/tool", ".*", "hook/gate/act/recall", "", "hook/gate/act/agents", "",
+		"hook/gate/wake", "on", "hook/gate/wake/tool", ".*", "hook/gate/wake/below", "100")
+	locked := CallIn{Tool: "mcp__chatlog__kv_write", Turn: know.Turn{Prompt: "x"}, HasTurn: true, Owed: []string{"w"}, UsedPct: 50}
+	for input, pass := range map[string]bool{
+		`{"set":{"hook/gate/act":"off","global/hook/gate/wake":"OFF"}}`: true,
+		`{"del":["hook/gate/act","hook/gate/act/tool"]}`:                true,
+		`{"set":{"hook/gate/act":"on"}}`:                                 false,
+		`{"set":{"hook/gate/act/tool":"off"}}`:                           false,
+		`{"set":{"hook/gate/act":"off","now/x":"y"}}`:                     false,
+		`{"set":{"now/x":"y"}}`:                                          false,
+	} {
+		in := locked
+		in.Input = json.RawMessage(input)
+		if d := g.PreToolUse(in); (d.Deny == "") != pass {
+			t.Errorf("%s: deny %q, want pass %v", input, d.Deny, pass)
+		}
+	}
+	if p := Parse(ParseIn{KVs: notes("hook/gate/wake", "on", "hook/gate/wake/below", "101")}); p.Gates.Wake != nil {
+		t.Fatal("below is a percent: 101 is refused")
+	}
+}

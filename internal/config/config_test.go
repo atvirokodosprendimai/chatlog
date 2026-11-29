@@ -88,3 +88,28 @@ func TestPathsStayOutOfTheRealHome(t *testing.T) {
 	}
 	testenv.Check(t, append([]string{DataDir(), Dir(), ClaudeDir(), ClaudeJSON(), Path(), sock}, Sources()...)...)
 }
+
+func TestTheWakeSectionIsCheckedWhole(t *testing.T) {
+	ok := Wake{MaxBytes: 1, ChatBytes: 1, Commands: []WakeCommand{{Name: "adr-state", Argv: []string{"node", "x"}, Timeout: MaxCommandTimeout}}}
+	if err := ok.check(); err != nil || (Wake{}).check() != nil {
+		t.Fatalf("a good section and the empty one: %v", err)
+	}
+	if s := (WakeCommand{}).Seconds(); s != DefaultCommandTimeout {
+		t.Fatalf("default time: %d", s)
+	}
+	for name, w := range map[string]Wake{
+		"negative bytes":   {MaxBytes: -1},
+		"negative chat":    {ChatBytes: -1},
+		"a name with /":    {Commands: []WakeCommand{{Name: "a/b", Argv: []string{"x"}}}},
+		"no name":          {Commands: []WakeCommand{{Argv: []string{"x"}}}},
+		"a name twice":     {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}}, {Name: "a", Argv: []string{"y"}}}},
+		"no argv":          {Commands: []WakeCommand{{Name: "a"}}},
+		"an empty program": {Commands: []WakeCommand{{Name: "a", Argv: []string{""}}}},
+		"a long time":      {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}, Timeout: MaxCommandTimeout + 1}}},
+		"a negative time":  {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}, Timeout: -1}}},
+	} {
+		if err := w.check(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -5,15 +5,20 @@ package wake
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
@@ -21,9 +26,9 @@ import (
 )
 
 // The parts a dump adds beside the wake list when config.json's wake section asks for them (all off at their zero value):
-// the output of each wake command and the newest chat. A manifest beside the pages records when the dump was made and
-// which parts it holds, so `chatlog wake done` can refuse a dump that is old or not whole. The pages themselves are what
-// they always were when no part is asked for.
+// the output of each wake command and the newest chat. A manifest beside the pages records when the dump was made, for
+// which owed wakes, each page's sum and where each part starts, so `chatlog wake done` can refuse a dump that is old, not
+// whole, or without a part the config asks for. The pages are what they always were when no part is asked for.
 const (
 	// RunMax is the most of one command's output that goes into a dump; more is cut at a line end and says so.
 	RunMax = 256 << 10
@@ -31,12 +36,14 @@ const (
 	MaxDumpAge = time.Hour
 	// ManifestName is the file beside the pages that says what the dump holds; never a page.
 	ManifestName = ".wake-dump.json"
+	manifestMax  = 1 << 20
 	chatHeader   = "=== CHAT "
 	runHeader    = "=== RUN "
 )
 
 // Runner runs one wake command and returns its output (stdout and stderr). It is the one door to the processes, so a test
-// gives a fake; the real one bounds the run by the command's time and its output by RunMax.
+// gives a fake; the real one (cmd/chatlog runWakeCommand) bounds the run by the command's time and keeps RunMax+1 bytes,
+// so a longer output is seen as cut.
 type Runner func(ctx context.Context, c config.WakeCommand) ([]byte, error)
 
 // Run is one command's part as it went into the dump.
@@ -61,11 +68,12 @@ type Extras struct {
 	Chat     []store.Tailed
 	ChatNext int64
 	ChatOn   bool
+	ChatErr  string // the chat could not be read: the part says so
 }
 
-// ReadExtras runs the commands, in order, and reads the chat. A command that fails is a part that says so, never an
-// error of the dump: the session reads what failed.
-func ReadExtras(ctx context.Context, in ExtrasIn) (Extras, error) {
+// ReadExtras runs the commands, in order, and reads the chat. A command or a chat read that fails is a part that says
+// so, never an error of the dump: the session reads what failed.
+func ReadExtras(ctx context.Context, in ExtrasIn) Extras {
 	var x Extras
 	for _, c := range in.Wake.Commands {
 		out, err := in.Runner(ctx, c)
@@ -82,31 +90,51 @@ func ReadExtras(ctx context.Context, in ExtrasIn) (Extras, error) {
 		x.ChatOn = true
 		items, next, err := in.Store.Tail(ctx, in.Project, store.OriginMain, 0, in.Wake.ChatBytes)
 		if err != nil {
-			return x, err
+			x.ChatErr = err.Error()
 		}
 		x.Chat, x.ChatNext = items, next
 	}
-	return x, nil
+	return x
 }
 
+// cutAtLine is the first max bytes of s (which is longer), ended at the last line end in them, else at a rune's start.
 func cutAtLine(s string, max int) string {
-	s = s[:max]
-	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+	if i := strings.LastIndexByte(s[:max], '\n'); i >= 0 {
 		return s[:i+1]
 	}
-	return s
+	k := max
+	for k > 0 && !utf8.RuneStart(s[k]) {
+		k--
+	}
+	return s[:k]
 }
 
-// DumpIn is a dump's whole content: the list read, the parts beside it, and the cap of the whole.
+// DumpIn is a dump's whole content: the list read, the parts beside it, and the chat's cap.
 type DumpIn struct {
-	Report   Report
-	Extras   Extras
-	MaxBytes int // the cap of the whole dump; 0: none. The chat gets what the rest leaves, at least config.ChatFloor.
+	Report Report
+	Extras Extras
+	// MaxBytes is the size the whole dump aims at: the chat is cut to what the list and the runs leave, but to no less
+	// than config.ChatFloor; the list and the runs are never cut by it. 0: the chat is cut by nothing but chat_bytes.
+	MaxBytes int
 }
 
-// DumpText is the text a dump pages: the list's content as before, then each command's part, then the chat, newest kept
-// when the cap takes some of it.
-func DumpText(in DumpIn) string {
+// PartAt is a part's header and where it starts in the dump's text.
+type PartAt struct {
+	Header string `json:"header"`
+	At     int    `json:"at"`
+}
+
+// Composed is a dump's text, where each part starts, and how many exchanges the chat part shows.
+type Composed struct {
+	Text      string
+	Parts     []PartAt
+	ChatShown int
+}
+
+// Compose makes a dump's text: the list's content as before, then each command's part, then the chat, newest kept when
+// the cap takes some of it. It is the one place that writes the part headers.
+func Compose(in DumpIn) Composed {
+	var c Composed
 	var b strings.Builder
 	b.WriteString(in.Report.Content())
 	for _, r := range in.Extras.Runs {
@@ -117,36 +145,74 @@ func DumpText(in DumpIn) string {
 		case r.Cut:
 			state = fmt.Sprintf(" CUT at %d bytes", RunMax)
 		}
+		c.Parts = append(c.Parts, PartAt{RunPart(r.Name), b.Len()})
 		fmt.Fprintf(&b, "%s%s (%d bytes)%s\n%s", runHeader, r.Name, len(r.Out), state, r.Out)
 		if r.Out != "" && !strings.HasSuffix(r.Out, "\n") {
 			b.WriteString("\n")
 		}
 	}
 	if !in.Extras.ChatOn {
-		return b.String()
+		c.Text = b.String()
+		return c
 	}
-	var chat strings.Builder
-	for _, e := range in.Extras.Chat {
-		fmt.Fprintf(&chat, "=== chat #%d %s\n%s\n", e.ID, e.Time.UTC().Format(time.RFC3339), strings.TrimRight(e.Text, "\n"))
+	items := make([]string, len(in.Extras.Chat))
+	fetched := 0
+	for i, e := range in.Extras.Chat {
+		items[i] = fmt.Sprintf("=== chat #%d %s\n%s\n", e.ID, e.Time.UTC().Format(time.RFC3339), strings.TrimRight(e.Text, "\n"))
+		fetched += len(items[i])
 	}
-	text, fetched := chat.String(), chat.Len()
+	first, total := 0, fetched
+	budget := fetched
 	if in.MaxBytes > 0 {
-		budget := max(in.MaxBytes-b.Len(), config.ChatFloor)
-		if len(text) > budget { // the newest stay: cut from the front, at an exchange's start
-			text = text[len(text)-budget:]
-			if i := strings.Index(text, "=== chat #"); i >= 0 {
-				text = text[i:]
-			} else {
-				text = ""
-			}
-		}
+		budget = max(in.MaxBytes-b.Len(), config.ChatFloor)
 	}
+	for first < len(items)-1 && total > budget { // the newest stay: whole exchanges go from the front
+		total -= len(items[first])
+		first++
+	}
+	kept := items[first:]
+	if len(kept) == 1 && total > budget { // the newest alone is larger: its end stays, from a line start
+		s := kept[0][len(kept[0])-budget:]
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+		kept = []string{fmt.Sprintf("=== chat #%d (its start is cut: chat_get id=%d)\n%s", in.Extras.Chat[first].ID, in.Extras.Chat[first].ID, s)}
+	}
+	text := strings.Join(kept, "")
 	older := "nothing older"
-	if in.Extras.ChatNext > 0 {
+	switch {
+	case first > 0:
+		older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.Chat[first].ID)
+	case in.Extras.ChatNext > 0:
 		older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.ChatNext)
 	}
-	fmt.Fprintf(&b, "%s(newest %d of %d bytes fetched, oldest first; %s)\n%s", chatHeader, len(text), fetched, older, text)
-	return b.String()
+	c.Parts = append(c.Parts, PartAt{chatHeader, b.Len()})
+	if in.Extras.ChatErr != "" {
+		fmt.Fprintf(&b, "%s(FAILED: %s)\n", chatHeader, oneLine(in.Extras.ChatErr, 200))
+	} else {
+		fmt.Fprintf(&b, "%s(newest %d of %d bytes fetched, oldest first; %s)\n%s", chatHeader, len(text), fetched, older, text)
+		c.ChatShown = len(kept)
+	}
+	c.Text = b.String()
+	return c
+}
+
+// DumpText is Compose's text.
+func DumpText(in DumpIn) string { return Compose(in).Text }
+
+// RunPart is the header a command's part starts with; the chat's is chatHeader.
+func RunPart(name string) string { return runHeader + name + " " }
+
+// WantParts lists the parts a dump must hold for a wake section: each command's, and the chat's when it is on.
+func WantParts(w config.Wake) []string {
+	var p []string
+	for _, c := range w.Commands {
+		p = append(p, RunPart(c.Name))
+	}
+	if w.ChatBytes > 0 {
+		p = append(p, chatHeader)
+	}
+	return p
 }
 
 // Loaded is the LOADED line of a dump: the list's counts, then the parts beside it when there are any.
@@ -163,7 +229,7 @@ func (in DumpIn) Loaded() string {
 		extra = append(extra, fmt.Sprintf("runs=%d/%d", ok, len(in.Extras.Runs)))
 	}
 	if in.Extras.ChatOn {
-		extra = append(extra, fmt.Sprintf("chat=%d", len(in.Extras.Chat)))
+		extra = append(extra, fmt.Sprintf("chat=%d", Compose(in).ChatShown))
 	}
 	if len(extra) == 0 {
 		return s
@@ -176,78 +242,94 @@ func (in DumpIn) Loaded() string {
 type Manifest struct {
 	Time    time.Time `json:"time"`
 	Project string    `json:"project"`
+	Groups  []string  `json:"groups"` // the wakes owed when it was made: done finishes these, no other
 	Pages   []Page    `json:"pages"`
-	Parts   []string  `json:"parts"` // the headers the dump must hold: "=== RUN <name>", "=== CHAT "
+	Sums    []string  `json:"sums"` // sha256 of each page
+	Parts   []PartAt  `json:"parts"`
 	Loaded  string    `json:"loaded"`
 }
 
-// PartsOf lists the parts a dump of in must hold.
-func PartsOf(in DumpIn) []string {
-	var p []string
-	for _, r := range in.Extras.Runs {
-		p = append(p, runHeader+r.Name+" ")
-	}
-	if in.Extras.ChatOn {
-		p = append(p, chatHeader)
-	}
-	return p
-}
-
-// WriteManifest writes the manifest into the dump dir (which Dump made and checked), whole, as a page is written.
-func WriteManifest(dir string, m Manifest) error {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(filepath.Join(dir, ManifestName), string(b)+"\n")
-}
-
-// DoneIn is a finish asked for: the dump dir, the line the session answers with, and the clock's now.
+// DoneIn is a finish asked for: the dump dir, the line the session answers with, the parts the config asks for, and the
+// clock's now.
 type DoneIn struct {
 	Dir    string
 	Loaded string
+	Want   []string
 	Now    time.Time
 }
 
-// CheckDump says whether the dump in dir is whole and new enough to finish a wake with: its manifest is there, it is at
-// most MaxDumpAge old by the clock, every page it lists is there with its size, and the pages joined hold every part.
-// The error says what is wrong and what to run.
+// CheckDump says whether the dump in dir is whole and new enough to finish a wake with: the dir is this user's own and
+// closed to others, its manifest is there, the dump is at most MaxDumpAge old by the clock, every page it lists is a
+// regular file in the dir with its size and sum, and every part the config asks for starts where the manifest says. The
+// error says what is wrong and what to run.
 func CheckDump(in DoneIn) (Manifest, error) {
 	var m Manifest
-	b, err := os.ReadFile(filepath.Join(in.Dir, ManifestName))
+	if strings.TrimSpace(in.Loaded) == "" || strings.ContainsAny(in.Loaded, "\r\n") {
+		return m, errors.New("give the LOADED line you answered with, one line")
+	}
+	dir := filepath.Clean(in.Dir)
+	if fi, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return m, fmt.Errorf("NO DUMP in %s: run chatlog wake --dump %s first, read every page, then done", dir, dir)
+	} else if err != nil {
+		return m, err
+	} else if err := private(dir, fi); err != nil {
+		return m, err
+	}
+	b, err := readSmall(filepath.Join(dir, ManifestName), manifestMax)
 	if errors.Is(err, fs.ErrNotExist) {
-		return m, fmt.Errorf("NO DUMP in %s: run chatlog wake --dump %s first, read every page, then done", in.Dir, in.Dir)
+		return m, fmt.Errorf("NO DUMP in %s: run chatlog wake --dump %s first, read every page, then done", dir, dir)
 	}
 	if err != nil {
 		return m, err
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		return m, fmt.Errorf("the dump's manifest %s does not read (%v): dump again", filepath.Join(in.Dir, ManifestName), err)
+	if err := json.Unmarshal(b, &m); err != nil || len(m.Sums) != len(m.Pages) {
+		return m, fmt.Errorf("the dump's manifest %s does not read: dump again", filepath.Join(dir, ManifestName))
 	}
-	if age := in.Now.Sub(m.Time); age > MaxDumpAge || age < -time.Minute {
+	switch age := in.Now.Sub(m.Time); {
+	case age < -time.Minute:
+		return m, fmt.Errorf("the dump is dated %s, ahead of this clock (%s): the clock was set back; dump again", m.Time.UTC().Format(time.RFC3339), in.Now.UTC().Format(time.RFC3339))
+	case age > MaxDumpAge:
 		return m, fmt.Errorf("DUMP OLDER THAN %v (made %s): dump again, read every page, then done", MaxDumpAge, m.Time.UTC().Format(time.RFC3339))
 	}
 	var all strings.Builder
-	for _, p := range m.Pages {
-		if filepath.Dir(p.Path) != filepath.Clean(in.Dir) {
-			return m, fmt.Errorf("the manifest names a page outside %s: dump again", in.Dir)
+	for i, p := range m.Pages {
+		base := filepath.Base(p.Path)
+		if p.Path != filepath.Join(dir, base) || !pageName.MatchString(base) || strings.HasSuffix(base, ".tmp") {
+			return m, fmt.Errorf("the manifest names %s, not a page of %s: dump again", p.Path, dir)
 		}
-		c, err := os.ReadFile(p.Path)
-		if err != nil || len(c) != p.Bytes {
+		c, err := readSmall(p.Path, PageMax)
+		sum := sha256.Sum256(c)
+		if err != nil || len(c) != p.Bytes || hex.EncodeToString(sum[:]) != m.Sums[i] {
 			return m, fmt.Errorf("DUMP NOT WHOLE: page %s is missing or changed: dump again", p.Path)
 		}
 		all.Write(c)
 	}
 	text := all.String()
-	for _, part := range m.Parts {
-		if !strings.HasPrefix(text, part) && !strings.Contains(text, "\n"+part) {
-			return m, fmt.Errorf("DUMP WITHOUT %s: dump again", strings.TrimSpace(strings.TrimPrefix(part, "=== ")))
+	for _, want := range in.Want {
+		if !slices.ContainsFunc(m.Parts, func(p PartAt) bool {
+			return p.Header == want && p.At >= 0 && p.At <= len(text) && strings.HasPrefix(text[p.At:], want)
+		}) {
+			return m, fmt.Errorf("DUMP WITHOUT %s: the config asks for it; dump again", strings.TrimSpace(strings.TrimPrefix(want, "=== ")))
 		}
 	}
-	if strings.TrimSpace(in.Loaded) == "" || strings.ContainsAny(in.Loaded, "\r\n") {
-		return m, errors.New("give the LOADED line you answered with, one line")
-	}
 	return m, nil
+}
+
+// readSmall reads a regular file without following a link and without blocking, at most max bytes (one more is an error).
+func readSmall(p string, max int) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
+	if err == nil && len(b) > max {
+		err = fmt.Errorf("%s is over %d bytes", p, max)
+	}
+	return b, err
 }
 
 // DoneSet is the write that finishes the owed wakes: each group's done key, the LOADED line its value.
@@ -257,4 +339,16 @@ func DoneSet(groups []string, loaded string) map[string]string {
 		set[know.DoneKey(g)] = loaded
 	}
 	return set
+}
+
+// Finishes is the groups a done may finish: owed now and owed when the dump was made. A wake that became owed after the
+// dump was not in its pages.
+func Finishes(owedNow []string, m Manifest) []string {
+	var out []string
+	for _, g := range owedNow {
+		if slices.Contains(m.Groups, g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }

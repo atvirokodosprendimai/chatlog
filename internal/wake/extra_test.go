@@ -5,6 +5,7 @@ package wake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -31,105 +32,225 @@ func (f *fakeRunner) run(_ context.Context, c config.WakeCommand) ([]byte, error
 	return []byte(f.out[c.Name]), nil
 }
 
+func chatStore(t *testing.T, texts ...string) *store.Store {
+	t.Helper()
+	st := openStore(t)
+	var rows []store.Row
+	for i, w := range texts {
+		at := time.Date(2026, 11, 8, 9, i, 0, 0, time.UTC)
+		rows = append(rows, store.Row{UUID: "u" + w[:min(8, len(w))], Session: "s", Source: "f", Time: at, End: at, Project: "webshop", PKey: "path:/u/webshop", Words: w[:min(8, len(w))], Sha: w[:min(8, len(w))], Text: w})
+	}
+	if err := st.Apply(context.Background(), "f", rows, store.Cursor{}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func TestADumpWithNoWakeSectionIsTheListAlone(t *testing.T) {
 	st := openStore(t)
 	rep := Report{Steps: []string{"call the skill"}}
-	x, err := ReadExtras(context.Background(), ExtrasIn{Store: st, Project: "p", Runner: (&fakeRunner{}).run})
-	if err != nil {
-		t.Fatal(err)
-	}
+	x := ReadExtras(context.Background(), ExtrasIn{Store: st, Project: "p", Runner: (&fakeRunner{}).run})
 	in := DumpIn{Report: rep, Extras: x}
 	if got := DumpText(in); got != rep.Content() {
 		t.Fatalf("no wake section: the dump is the list's content as before:\n%q\nwant\n%q", got, rep.Content())
 	}
-	if in.Loaded() != rep.Loaded() || len(PartsOf(in)) != 0 {
-		t.Fatalf("LOADED line and parts as before: %q %v", in.Loaded(), PartsOf(in))
+	if c := Compose(in); in.Loaded() != rep.Loaded() || len(c.Parts) != 0 || len(WantParts(config.Wake{})) != 0 {
+		t.Fatalf("LOADED line and parts as before: %q %v", in.Loaded(), c.Parts)
 	}
 }
 
 func TestADumpCarriesEachCommandAndTheNewestChat(t *testing.T) {
-	st := openStore(t)
-	ctx := context.Background()
-	var rows []store.Row
-	for i, w := range []string{"first", "second", "third"} {
-		at := time.Date(2026, 11, 8, 9, i, 0, 0, time.UTC)
-		rows = append(rows, store.Row{UUID: "u" + w, Session: "s", Source: "f", Time: at, End: at, Project: "webshop", PKey: "path:/u/webshop", Words: w, Sha: w, Text: "the user said " + w + strings.Repeat(" pad", 4000)})
-	}
-	if err := st.Apply(ctx, "f", rows, store.Cursor{}); err != nil {
-		t.Fatal(err)
-	}
+	st := chatStore(t, "said first by the user", "said second by the user", "said third by the user")
 	f := &fakeRunner{out: map[string]string{"adr": "governs: x\n", "big": strings.Repeat("line\n", RunMax/5+100), "bad": "half"}, fail: map[string]bool{"bad": true}}
 	wc := config.Wake{ChatBytes: 1 << 20, Commands: []config.WakeCommand{{Name: "adr", Argv: []string{"x"}}, {Name: "big", Argv: []string{"x"}}, {Name: "bad", Argv: []string{"x"}}}}
-	x, err := ReadExtras(ctx, ExtrasIn{Store: st, Project: "webshop", Wake: wc, Runner: f.run})
-	if err != nil {
-		t.Fatal(err)
-	}
+	x := ReadExtras(context.Background(), ExtrasIn{Store: st, Project: "webshop", Wake: wc, Runner: f.run})
 	if strings.Join(f.asked, " ") != "adr big bad" {
 		t.Fatalf("each command once, in order: %v", f.asked)
 	}
 	in := DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x}
-	got := DumpText(in)
-	for _, w := range []string{"=== RUN adr (11 bytes)\ngoverns: x\n", "=== RUN big (", " CUT at 262144 bytes", "=== RUN bad (4 bytes) FAILED: exit status 2\nhalf\n", "=== CHAT (newest", "first", "third"} {
+	c := Compose(in)
+	got := c.Text
+	for _, w := range []string{"=== RUN adr (11 bytes)\ngoverns: x\n", "=== RUN big (", " CUT at 262144 bytes", "=== RUN bad (4 bytes) FAILED: exit status 2\nhalf\n", "=== CHAT (newest", "nothing older)", "said first", "said third"} {
 		if !strings.Contains(got, w) {
 			t.Fatalf("%q missing from the dump", w)
 		}
 	}
-	if i, j := strings.Index(got, "=== RUN adr"), strings.Index(got, "=== CHAT"); i < 0 || j < i || strings.Index(got, "first") > strings.Index(got, "third") {
+	if i, j := strings.Index(got, "=== RUN adr"), strings.Index(got, "=== CHAT"); i < 0 || j < i || strings.Index(got, "said first") > strings.Index(got, "said third") {
 		t.Fatal("runs after the list, the chat last, oldest first")
 	}
 	if l := in.Loaded(); !strings.Contains(l, " runs=2/3 chat=3; skipped: ") {
 		t.Fatalf("LOADED counts the parts: %q", l)
 	}
-	if p := strings.Join(PartsOf(in), "|"); p != "=== RUN adr |=== RUN big |=== RUN bad |=== CHAT " {
-		t.Fatalf("parts: %q", p)
+	want := WantParts(wc)
+	if len(c.Parts) != len(want) {
+		t.Fatalf("parts %v, want %v", c.Parts, want)
 	}
-	// the chat is 3 x 16 kB; a cap of 1 byte leaves it the floor (30000): the newest one or two stay, the oldest goes
-	capped := DumpText(DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x, MaxBytes: 1})
-	if !strings.Contains(capped, "said third") || strings.Contains(capped, "said first") || !strings.Contains(capped, "=== chat #") {
-		t.Fatalf("the cap keeps the newest chat, cut at an exchange, and drops the oldest:\n%.300s", capped[strings.Index(capped, "=== CHAT"):])
+	for i, p := range c.Parts {
+		if p.Header != want[i] || !strings.HasPrefix(got[p.At:], p.Header) {
+			t.Fatalf("part %d: %+v does not start where it says (want %q)", i, p, want[i])
+		}
 	}
 }
 
-func TestDoneTakesAWholeNewDumpAndRefusesTheRest(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "w")
-	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
-	text := "=== FILE a (1 lines)\nx\n=== RUN adr (2 bytes)\nok\n=== CHAT (newest 0 of 0 bytes fetched, oldest first; nothing older)\n"
-	pages, err := Dump(dir, text)
+func TestTheCapKeepsTheNewestChat(t *testing.T) {
+	pad := strings.Repeat(" pad", 4000) // 16 kB an exchange
+	st := chatStore(t, "said first"+pad, "said second"+pad, "said third"+pad)
+	x := ReadExtras(context.Background(), ExtrasIn{Store: st, Project: "webshop", Wake: config.Wake{ChatBytes: 1 << 20}})
+	full := Compose(DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x})
+	if full.ChatShown != 3 {
+		t.Fatalf("uncapped: all 3: %d", full.ChatShown)
+	}
+	// a cap of 1 byte leaves the chat its floor of 30000 bytes: the newest exchange whole, the second's 16 kB do not fit
+	in := DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x, MaxBytes: 1}
+	c := Compose(in)
+	chat := c.Text[strings.Index(c.Text, "=== CHAT"):]
+	if !strings.Contains(chat, "said third") || strings.Contains(chat, "said second") || c.ChatShown != 1 || !strings.Contains(in.Loaded(), "chat=1;") {
+		t.Fatalf("the newest stays whole, the older go, the LOADED line counts what is shown:\n%.200s\n%s", chat, in.Loaded())
+	}
+	if !strings.Contains(chat, "older: chat_tail before=") || len(chat) > config.ChatFloor+200 {
+		t.Fatalf("the cut says where the older ones are, and holds the floor: %d bytes\n%.200s", len(chat), chat)
+	}
+	big := chatStore(t, "said huge"+strings.Repeat("\nline of the newest", 3000)) // 57 kB alone, over the floor
+	xb := ReadExtras(context.Background(), ExtrasIn{Store: big, Project: "webshop", Wake: config.Wake{ChatBytes: 1 << 20}})
+	cb := Compose(DumpIn{Report: Report{}, Extras: xb, MaxBytes: 1})
+	if cb.ChatShown != 1 || !strings.Contains(cb.Text, "(its start is cut: chat_get id=") || !strings.HasSuffix(cb.Text, "line of the newest\n") {
+		t.Fatalf("the newest alone over the floor keeps its end:\n%.300s", cb.Text)
+	}
+}
+
+func TestACommandsOutputIsCutOnARune(t *testing.T) {
+	s := strings.Repeat("é", RunMax) // 2 bytes each, no line end
+	got := cutAtLine(s, RunMax+1)
+	if len(got) > RunMax+1 || !strings.HasSuffix(got, "é") || len(got)%2 != 0 {
+		t.Fatalf("cut inside a rune: %d bytes", len(got))
+	}
+}
+
+// dumped writes a real dump of text with the manifest for the wanted parts, as the CLI does.
+func dumped(t *testing.T, dir, text string, now time.Time, parts []PartAt) Manifest {
+	t.Helper()
+	pages, err := DumpWithManifest(dir, text, Manifest{Time: now, Project: "p", Groups: []string{"w"}, Parts: parts})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := Manifest{Time: now, Project: "p", Pages: pages, Parts: []string{"=== RUN adr ", "=== CHAT "}}
-	if err := WriteManifest(dir, m); err != nil {
+	b, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	if err != nil {
 		t.Fatal(err)
 	}
-	ok := DoneIn{Dir: dir, Loaded: "LOADED files=1/1", Now: now.Add(59 * time.Minute)}
-	if _, err := CheckDump(ok); err != nil {
-		t.Fatalf("a whole dump of 59 minutes: %v", err)
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil || len(m.Sums) != len(pages) {
+		t.Fatalf("manifest: %v %+v", err, m)
 	}
-	for _, c := range []struct {
+	return m
+}
+
+func TestDoneTakesAWholeNewDumpAndRefusesTheRest(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	wc := config.Wake{ChatBytes: 100, Commands: []config.WakeCommand{{Name: "adr", Argv: []string{"x"}}}}
+	f := &fakeRunner{out: map[string]string{"adr": "=== CHAT pretending\nok\n"}}
+	x := ReadExtras(context.Background(), ExtrasIn{Store: openStore(t), Project: "p", Wake: wc, Runner: f.run})
+	c := Compose(DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x})
+	want := WantParts(wc)
+	fresh := func() string {
+		dir := filepath.Join(t.TempDir(), "w")
+		dumped(t, dir, c.Text, now, c.Parts)
+		return dir
+	}
+	dir := fresh()
+	for _, at := range []time.Duration{0, 59 * time.Minute, time.Hour, -50 * time.Second} {
+		if _, err := CheckDump(DoneIn{Dir: dir, Loaded: "LOADED files=1/1", Want: want, Now: now.Add(at)}); err != nil {
+			t.Fatalf("a whole dump %v old: %v", at, err)
+		}
+	}
+	type refusal struct {
 		name string
-		in   DoneIn
+		dir  string
+		in   func(d string) DoneIn
 		want string
-		prep func()
-	}{
-		{"older than an hour", DoneIn{Dir: dir, Loaded: "L", Now: now.Add(61 * time.Minute)}, "DUMP OLDER THAN", nil},
-		{"no LOADED line", DoneIn{Dir: dir, Loaded: " ", Now: now}, "LOADED line", nil},
-		{"two lines", DoneIn{Dir: dir, Loaded: "L\nM", Now: now}, "LOADED line", nil},
-		{"no dump", DoneIn{Dir: filepath.Join(t.TempDir(), "none"), Loaded: "L", Now: now}, "NO DUMP", nil},
-		{"a part missing", DoneIn{Dir: dir, Loaded: "L", Now: now}, "DUMP WITHOUT RUN gate", func() {
-			WriteManifest(dir, Manifest{Time: now, Project: "p", Pages: pages, Parts: []string{"=== RUN gate "}})
-		}},
-		{"a page changed", DoneIn{Dir: dir, Loaded: "L", Now: now}, "DUMP NOT WHOLE", func() {
-			WriteManifest(dir, m)
-			os.WriteFile(pages[0].Path, []byte("short"), 0o600)
-		}},
-	} {
-		if c.prep != nil {
-			c.prep()
+	}
+	at := func(d time.Duration, w []string) func(string) DoneIn {
+		return func(dir string) DoneIn { return DoneIn{Dir: dir, Loaded: "L", Want: w, Now: now.Add(d)} }
+	}
+	cases := []refusal{
+		{"an hour and a second", fresh(), at(time.Hour+time.Second, want), "DUMP OLDER THAN"},
+		{"ahead of the clock", fresh(), at(-2*time.Minute, want), "ahead of this clock"},
+		{"no LOADED line", fresh(), func(d string) DoneIn { return DoneIn{Dir: d, Loaded: " ", Now: now} }, "LOADED line"},
+		{"two lines", fresh(), func(d string) DoneIn { return DoneIn{Dir: d, Loaded: "L\nM", Now: now} }, "LOADED line"},
+		{"no dump dir", filepath.Join(t.TempDir(), "none"), at(0, want), "NO DUMP"},
+		{"a part the config now asks for", fresh(), at(0, append(want, RunPart("gate"))), "DUMP WITHOUT RUN gate"},
+	}
+	// a chat header inside a command's output is no part: the part is where the dump wrote it, and the sums pin the text
+	if n := 0; true {
+		for _, p := range c.Parts {
+			if p.Header == chatHeader {
+				n++
+				if p.At != strings.Index(c.Text, "=== CHAT (") {
+					t.Fatalf("the chat part points at %d, not at the dump's own header", p.At)
+				}
+			}
 		}
-		if _, err := CheckDump(c.in); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		if n != 1 {
+			t.Fatalf("one chat part: %v", c.Parts)
 		}
+	}
+	changed := fresh()
+	pages, _ := filepath.Glob(filepath.Join(changed, "page-*.txt"))
+	b, _ := os.ReadFile(pages[0])
+	b[0] ^= 1 // same size, other bytes
+	if err := os.WriteFile(pages[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases = append(cases, refusal{"a page changed in place", changed, at(0, want), "DUMP NOT WHOLE"})
+	gone := fresh()
+	os.Remove(filepath.Join(gone, "page-01.txt"))
+	cases = append(cases, refusal{"a page missing", gone, at(0, want), "DUMP NOT WHOLE"})
+	corrupt := fresh()
+	if err := os.WriteFile(filepath.Join(corrupt, ManifestName), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases = append(cases, refusal{"a manifest that does not read", corrupt, at(0, want), "does not read"})
+	outside := fresh()
+	mo := dumped(t, outside, c.Text, now, c.Parts)
+	mo.Pages[0].Path = filepath.Join(outside, "..", "page-01.txt")
+	bo, _ := json.Marshal(mo)
+	os.WriteFile(filepath.Join(outside, ManifestName), bo, 0o600)
+	cases = append(cases, refusal{"a page outside the dir", outside, at(0, want), "not a page of"})
+	link := fresh()
+	lp, _ := filepath.Glob(filepath.Join(link, "page-*.txt"))
+	os.Remove(lp[0])
+	os.Symlink("/dev/zero", lp[0])
+	cases = append(cases, refusal{"a page that is a link", link, at(0, want), "DUMP NOT WHOLE"})
+	open := fresh()
+	os.Chmod(open, 0o755)
+	cases = append(cases, refusal{"a dir open to others", open, at(0, want), "open to other users"})
+	for _, rc := range cases {
+		_, err := CheckDump(rc.in(rc.dir))
+		if err == nil || !strings.Contains(err.Error(), rc.want) {
+			t.Errorf("%s: %v, want %q", rc.name, err, rc.want)
+		}
+	}
+}
+
+func TestDumpWithManifestReplacesTheOldManifestFirst(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "w")
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	dumped(t, dir, "=== STEP one\n", now, nil)
+	if _, err := Dump(dir, "=== STEP two\n"); err != nil { // a plain dump (an older chatlog) leaves the manifest of the other
+		t.Fatal(err)
+	}
+	if _, err := CheckDump(DoneIn{Dir: dir, Loaded: "L", Now: now}); err == nil || !strings.Contains(err.Error(), "DUMP NOT WHOLE") {
+		t.Fatalf("a manifest of another dump's pages is refused by their sums: %v", err)
+	}
+	dumped(t, dir, "=== STEP three\n", now, nil)
+	if _, err := CheckDump(DoneIn{Dir: dir, Loaded: "L", Now: now}); err != nil {
+		t.Fatalf("the new manifest names the new pages: %v", err)
+	}
+}
+
+func TestDoneFinishesOnlyTheWakesTheDumpWasFor(t *testing.T) {
+	m := Manifest{Groups: []string{"a"}}
+	if got := Finishes([]string{"a", "b"}, m); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("b was armed after the dump: %v", got)
 	}
 	if set := DoneSet([]string{"b", "a", "b"}, "L"); len(set) != 2 || set["sit/a/done"] != "L" || set["sit/b/done"] != "L" {
 		t.Fatalf("one done key a group: %v", set)
