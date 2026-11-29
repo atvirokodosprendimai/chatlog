@@ -40,7 +40,8 @@ pipe: state.db (READ, ro) -> hermes.Reader (rows) -> hermes.Build (pure: rows ->
    later); a ToolOutput part is added, its text the content, or "[a dotenv file: content not recorded]" for a remembered id.
 6. Any other role (system) is passed over. A part that comes before the first user message is dropped (no exchange is open).
 7. Every part text is redacted; the exchange's end becomes the part's time; parts of an exchange keep their order.
-8. At the end: when the session has ended, the open exchange is closed too and goes to Closed; otherwise it is Open.
+8. At the end: the last exchange is Open, marked closed when the session has ended; it stays where the next read starts,
+   so a row Hermes writes into it later rebuilds it whole.
 9. Next is the opening id of Open when there is one, else the last message id + 1, else (no messages) From.
 
 ### Reader (db.go)
