@@ -4,6 +4,16 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 new config went into config.json, which an older chatlog refuses
+- Who felt it: nobody installed it; the owner's review of the branch: a rollback to the release binary would have stopped
+  every CLI command on a config.json holding the new `wake` key or `"gate"` in `hooks.off`.
+- Cause: config.json is read with unknown keys refused (rightly, for typos), so any new key or piece is a break for the
+  binary before it; "off by default" was checked, "an older binary on the same files" was not.
+- Rule: a new setting goes where an older chatlog never reads (wake.json beside config.json, notes in kv); `hooks.off`
+  keeps only the pieces the last release knows; a new mechanism is turned off by its own note.
+- Where it lives: scripts/compat-old.sh REV (runs every command and hook of the REV binary on what this one wrote, with a
+  selftest that a refusal is seen); TestTheWakeSectionIsReadFromWakeJSON (no "gate" piece).
+
 ## 2026-11-29 a behaviour change was tested in its package only, and a test of the command went red
 - Who felt it: nobody outside the branch; the final run of the touched packages caught it.
 - Cause: kv autolink stopped making a pointer the subject of a supersedes edge; only internal/kvtool's tests were run
