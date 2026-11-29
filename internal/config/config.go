@@ -29,7 +29,9 @@ type File struct {
 	Reranker string   `json:"reranker,omitempty"` // TEI reranker URL; empty: no rerank
 	Timezone string   `json:"timezone,omitempty"` // IANA zone of the local time hooks inject; empty: the system's
 	Hooks    Hooks    `json:"hooks"`
-	Wake     Wake     `json:"wake"`
+	// Wake is read from wake.json beside config.json, never from config.json: an older chatlog refuses a key it does not
+	// know in config.json, and must keep working on the same files after a rollback.
+	Wake Wake `json:"-"`
 }
 
 // Hooks tunes `chatlog hook`.
@@ -110,14 +112,15 @@ const (
 	PieceContext = "context" // the context meter at each prompt
 	PiecePrompt  = "prompt"  // notes found by the prompt's words, and the situations they name
 	PieceKarma   = "karma"   // a tool call that fits a situation's signature brings the situation, before the call
-	PieceGate    = "gate"    // the gates the notes turn on (hook/gate/<name> = on): a refused call or a blocked stop; none is on by default
 )
 
 // Pieces lists them, for validation and messages.
-var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceGate}
+// Pieces lists them, for validation and messages. A new piece would make an older chatlog refuse a config.json that names
+// it, so a new mechanism is turned off by its own notes instead (the gates: hook/gate/<name> = off).
+var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}, wake {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -184,13 +187,52 @@ func Path() string {
 	return filepath.Join(Dir(), "config.json")
 }
 
+// WakePath is wake.json beside the config file: the wake section of the dump (WakeFile), read by this chatlog only.
+func WakePath() string { return filepath.Join(filepath.Dir(Path()), "wake.json") }
+
+// WakeFile is wake.json.
+type WakeFile struct {
+	Wake Wake `json:"wake"`
+}
+
+// LoadWake reads wake.json. A missing file is no wake section; one that does not parse, an unknown key or a bad command
+// is an error, as in config.json.
+func LoadWake() (Wake, error) { return LoadWakeFrom(WakePath()) }
+
+// LoadWakeFrom reads a wake file at p.
+func LoadWakeFrom(p string) (Wake, error) {
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Wake{}, nil
+	}
+	if err != nil {
+		return Wake{}, err
+	}
+	var f WakeFile
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		return Wake{}, fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}", p, err)
+	}
+	if err := f.Wake.check(); err != nil {
+		return Wake{}, fmt.Errorf("%s: %v", p, err)
+	}
+	for i, c := range f.Wake.Commands {
+		if c.Dir == "~" || strings.HasPrefix(c.Dir, "~/") {
+			f.Wake.Commands[i].Dir = filepath.Join(home(), c.Dir[1:])
+		}
+	}
+	return f.Wake, nil
+}
+
 // Load reads the config file. A missing file is the defaults; a file that does not parse, an unknown key or an unknown
 // piece is an error, so a typo is not silently ignored.
 func Load() (File, error) {
 	var f File
 	b, err := os.ReadFile(Path())
 	if errors.Is(err, fs.ErrNotExist) {
-		return f, nil
+		f.Wake, err = LoadWake() // wake.json stands on its own: no config.json is the defaults, not no wake section
+		return f, err
 	}
 	if err != nil {
 		return f, err
@@ -208,14 +250,11 @@ func Load() (File, error) {
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
 	}
-	if err := f.Wake.check(); err != nil {
-		return File{}, fmt.Errorf("%s: %v", Path(), err)
+	w, err := LoadWake()
+	if err != nil {
+		return File{}, err
 	}
-	for i, c := range f.Wake.Commands {
-		if c.Dir == "~" || strings.HasPrefix(c.Dir, "~/") {
-			f.Wake.Commands[i].Dir = filepath.Join(home(), c.Dir[1:])
-		}
-	}
+	f.Wake = w
 	for i, s := range f.Sources { // a shell would expand ~; JSON does not
 		if s == "~" || strings.HasPrefix(s, "~/") {
 			f.Sources[i] = filepath.Join(home(), s[1:])

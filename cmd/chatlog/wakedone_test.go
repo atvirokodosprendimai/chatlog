@@ -23,7 +23,7 @@ import (
 // that is not whole and finishes one that is.
 func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	h, d := wakeHome(t)
-	h.write(".config/chatlog/config.json", `{"wake":{"chat_bytes":50000,"commands":[{"name":"adr-state","argv":["sh","-c","echo governs-what"]}]}}`)
+	h.write(".config/chatlog/wake.json", `{"wake":{"chat_bytes":50000,"commands":[{"name":"adr-state","argv":["sh","-c","echo governs-what"]}]}}`)
 	if out, err := h.chatlog(d, "", "wake", "load", h.path("list.txt")); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

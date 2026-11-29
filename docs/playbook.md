@@ -196,7 +196,7 @@ kv_write set: {
 kv_link add: [{s: "rule/hit-is-past", p: "applies_to", o: "sit/ask-first"}]   # its key arrives with the situation
 ```
 
-Turn a piece off with `hooks.off` (`notes`, `prompt`, `karma`, `check`, `context`, `gate`).
+Turn a piece off with `hooks.off` (`notes`, `prompt`, `karma`, `check`, `context`); a gate is turned off by its own note.
 
 ## Privacy, in one paragraph
 

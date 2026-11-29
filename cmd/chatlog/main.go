@@ -133,7 +133,7 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
   hook/digest/<kind>/<n>   a kv prefix the session-start digest of that kind (compact, clear, start) reads besides its own
   hook/score/marks, hook/score/skip   the patterns of chatlog score (corrections, prompts not counted); with marks written a
                            clear digest shows the latest sessions' scores
-  config.json wake {max_bytes, chat_bytes, commands}   what chatlog wake --dump adds beside the list: the newest chat, each
+  wake.json {"wake": {max_bytes, chat_bytes, commands}}   beside config.json: what chatlog wake --dump adds beside the list: the newest chat, each
                            command's output (commands live only in config.json, never in the notes)
   patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
   situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6).

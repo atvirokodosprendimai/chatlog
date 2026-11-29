@@ -6,6 +6,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,5 +112,28 @@ func TestTheWakeSectionIsCheckedWhole(t *testing.T) {
 		if err := w.check(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// The wake section lives in wake.json, read by this chatlog only; config.json stays what an older chatlog reads.
+func TestTheWakeSectionIsReadFromWakeJSON(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wake.json")
+	if w, err := LoadWakeFrom(p); err != nil || len(w.Commands) != 0 {
+		t.Fatalf("no file, no section: %v %+v", err, w)
+	}
+	os.WriteFile(p, []byte(`{"wake":{"chat_bytes":9,"commands":[{"name":"a","argv":["x"],"dir":"~/r"}]}}`), 0o600)
+	w, err := LoadWakeFrom(p)
+	if err != nil || w.ChatBytes != 9 || len(w.Commands) != 1 || strings.HasPrefix(w.Commands[0].Dir, "~") {
+		t.Fatalf("read, ~ expanded: %v %+v", err, w)
+	}
+	for _, bad := range []string{`{"wake":{"chat":1}}`, `{"wake":{"commands":[{"name":"a"}]}}`, `{"wake":`} {
+		os.WriteFile(p, []byte(bad), 0o600)
+		if _, err := LoadWakeFrom(p); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if slices.Contains(Pieces, "gate") {
+		t.Fatal("hooks.off holds only the pieces an older chatlog knows")
 	}
 }

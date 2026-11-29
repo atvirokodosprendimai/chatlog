@@ -45,7 +45,7 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	return fmt.Sprintf("none on (%s<name> = on turns one on: %s)", gate.Prefix, strings.Join(gate.Names, " ")), nil
 }
 
-// wakeSection says what config.json's wake section asks of a dump, and whether each command can run.
+// wakeSection says what wake.json asks of a dump, and whether each command can run.
 func wakeSection(w config.Wake) (string, error) {
 	if len(w.Commands) == 0 && w.ChatBytes == 0 && w.MaxBytes == 0 {
 		return "none: a dump is the wake list alone", nil

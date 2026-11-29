@@ -82,7 +82,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 }
 
 // printWakeList prints the wake list read: the outline to read from, or with --dump the pages written and where. A dump
-// also carries the parts config.json's wake section asks for (the commands' output, the newest chat) and leaves a
+// also carries the parts wake.json asks for (the commands' output, the newest chat) and leaves a
 // manifest beside the pages, which `chatlog wake done` checks.
 func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.List, wc config.Wake) error {
 	home, _ := os.UserHomeDir()

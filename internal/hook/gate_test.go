@@ -35,9 +35,9 @@ func TestNoGateOnLeavesEveryAnswerAsItWas(t *testing.T) {
 		t.Fatalf("Stop says nothing: %q", got)
 	}
 	r.kv("hook/gate/act", "on")
-	r.off("gate")
+	r.kv("hook/gate/act", "off")
 	if got := r.raw("PreToolUse", pre); got != "" {
-		t.Fatalf("hooks.off gate turns every gate off: %q", got)
+		t.Fatalf("the off note turns the gate off again: %q", got)
 	}
 }
 

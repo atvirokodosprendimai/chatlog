@@ -15,7 +15,8 @@ kv_write set: {"hook/gate/look/n": "4"}          # a parameter; without it the d
 kv_write set: {"hook/gate/act": "off"}           # off again (a write like this is never refused, by any gate)
 ```
 
-`hooks.off: ["gate"]` in `config.json` turns every gate off. A value that is neither `on` nor `off`, a parameter a gate
+There is no `hooks.off` piece for the gates (an older chatlog would refuse a `config.json` that names one): each gate is
+turned off by its own note, `hook/gate/<name> = off`. A value that is neither `on` nor `off`, a parameter a gate
 does not have, a pattern that does not compile or a number out of range keeps that gate **off** and is named at the next
 prompt in `kv rules NOT read`; `chatlog doctor` lists the gates in force and the notes that do not read.
 
@@ -65,5 +66,5 @@ Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are se
 ## Not promised
 
 - The gates judge from the transcript's tail (the last 4 MB) and the notes; they cannot see what a tool will do.
-- An older binary does not read `hook/gate/` notes and gates nothing; `"gate"` in `hooks.off` is refused by a binary
-  older than this one (it does not know the piece).
+- An older binary does not read `hook/gate/` notes and gates nothing, and nothing of the gates is in a file it reads
+  differently: a rollback keeps working on the same data dir and config.

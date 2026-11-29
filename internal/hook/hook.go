@@ -214,19 +214,17 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			ev.Tool, ev.ToolUseID, ev.Input = in.ToolName, in.ToolUseID, inputField(in.ToolInput, h.Max())
 			errs = append(errs, d.record(ctx, ev))
 		}
-		var kvs []store.KV // one read serves both: karma's situations, the gates' notes and the owed wakes
-		if h.On(config.PieceKarma) || h.On(config.PieceGate) {
-			var err error
-			kvs, err = d.kv(ctx, in, know.SitPrefix, gate.Prefix)
-			errs = append(errs, err)
-		}
+		// one read serves both: karma's situations, the gates' notes and the owed wakes. The gates have no piece of their
+		// own (an older chatlog would refuse its name in hooks.off): with no hook/gate/ note on, they answer nothing.
+		kvs, err := d.kv(ctx, in, know.SitPrefix, gate.Prefix)
+		errs = append(errs, err)
 		if h.On(config.PieceKarma) {
 			var err error
 			text, err = d.karma(ctx, in, kvs)
 			errs = append(errs, err)
 		}
 		var o Out
-		if h.On(config.PieceGate) {
+		{
 			dec, err := d.preGates(ctx, in, kvs)
 			errs = append(errs, err)
 			o.Deny = dec.Deny
@@ -271,7 +269,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if h.On(config.PieceCheck) {
 			errs = append(errs, d.check(ctx, in))
 		}
-		if h.On(config.PieceGate) {
+		{
 			b, err := d.stopGates(ctx, in)
 			errs = append(errs, err)
 			block = b

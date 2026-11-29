@@ -68,7 +68,9 @@ searchable, versioned) are the only place a new machine needs.
 
 ## The parts beside the list, and done
 
-`config.json` may hold a `wake` section; at its zero value (absent) nothing below happens and a dump is the list alone.
+`wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
+must keep working on the same files after a rollback) may hold the wake section; absent, nothing below happens and a dump
+is the list alone.
 
 ```
 {"wake": {"chat_bytes": 50000, "max_bytes": 380000,
