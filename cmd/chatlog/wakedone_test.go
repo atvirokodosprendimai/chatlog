@@ -4,7 +4,15 @@
 package main
 
 import (
+	"context"
+	"strconv"
+	"time"
+
 	"fmt"
+	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +62,15 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	if out, err := h.chatlog(d, "", "wake", "--dump", dir); err != nil {
 		t.Fatalf("dump again: %v\n%s", err, out)
 	}
+	if out := hook("UserPromptSubmit", in(`,"prompt":"before done"`)); !strings.Contains(out, "WAKE NOT DONE") {
+		t.Fatalf("owed before done: %s", out)
+	}
+	if out, err := h.chatlog(d, "", "wake", "--project", "elsewhere", "--dump", h.path("other")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := h.chatlog(d, "", "wake", "done", "--dir", h.path("other"), "LOADED x"); err == nil || !strings.Contains(out, "is of project") {
+		t.Fatalf("a dump of another project is refused: %v\n%s", err, out)
+	}
 	if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, "LOADED files=1/2"); err != nil || !strings.Contains(out, "wake cleared (kv sit/醒/done): LOADED files=1/2") {
 		t.Fatalf("done: %v\n%s", err, out)
 	}
@@ -63,20 +80,69 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, "LOADED again"); err != nil || !strings.Contains(out, "no wake is owed") {
 		t.Fatalf("nothing owed: nothing written: %v\n%s", err, out)
 	}
+	st, err := store.Open(h.path("d/chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	kvs, err := st.KVRead(context.Background(), project.Resolve(h.dir, st).Key, []string{"sit/醒/done"}, nil, time.Time{})
+	if err != nil || len(kvs) != 1 || kvs[0].Value != "LOADED files=1/2" {
+		t.Fatalf("the second done wrote nothing: %v %+v", err, kvs)
+	}
 }
 
 // With no wake section the dump is what it was: no command runs, no chat, the same LOADED line.
 func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 	h, d := wakeHome(t)
-	h.chatlog(d, "", "wake", "load", h.path("list.txt"))
+	if out, err := h.chatlog(d, "", "wake", "load", h.path("list.txt")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	out, err := h.chatlog(d, "", "wake", "--dump", h.path("dump"))
 	if err != nil || strings.Contains(out, "runs=") || strings.Contains(out, "chat=") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	pages, _ := filepath.Glob(filepath.Join(h.path("dump"), "page-*.txt"))
+	var all strings.Builder
 	for _, p := range pages {
-		if b, _ := os.ReadFile(p); strings.Contains(string(b), "=== RUN ") || strings.Contains(string(b), "=== CHAT ") {
-			t.Fatalf("%s holds a part nobody asked for", p)
-		}
+		b, _ := os.ReadFile(p)
+		all.Write(b)
+	}
+	// the pages are the list's content, byte for byte, as a dump wrote it before the wake section existed
+	st, err := store.Open(h.path("d/chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	l, err := wake.ReadList(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := wake.Build(ctx, st, project.Resolve(h.dir, st).Key, l, h.dir, h.dir)
+	if err != nil || all.String() != rep.Content() {
+		t.Fatalf("%v: the pages are not the list's content:\n%q\nwant\n%q", err, all.String(), rep.Content())
+	}
+}
+
+// The real runner: no shell, its own directory, its time bound, its output kept to one byte past the cap. A real process
+// and a real 1 s bound: what is tested is exactly the process and the clock the dump meets.
+func TestRunWakeCommandRunsTheProgramBounded(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	out, err := runWakeCommand(ctx, config.WakeCommand{Name: "a", Argv: []string{"sh", "-c", "pwd; echo '$HOME'"}, Dir: dir})
+	if real, _ := filepath.EvalSymlinks(dir); err != nil || string(out) != real+"\n$HOME\n" && string(out) != dir+"\n$HOME\n" {
+		t.Fatalf("dir and output: %v %q", err, out)
+	}
+	if out, err := runWakeCommand(ctx, config.WakeCommand{Name: "a", Argv: []string{"echo", "$HOME", "a b"}}); err != nil || string(out) != "$HOME a b\n" {
+		t.Fatalf("no shell between: %v %q", err, out)
+	}
+	if out, _ := runWakeCommand(ctx, config.WakeCommand{Name: "a", Argv: []string{"head", "-c", strconv.Itoa(wake.RunMax + 10), "/dev/zero"}}); len(out) != wake.RunMax+1 {
+		t.Fatalf("kept %d bytes, want the cap and one", len(out))
+	}
+	if _, err := runWakeCommand(ctx, config.WakeCommand{Name: "a", Argv: []string{"sleep", "30"}, Timeout: 1}); err == nil || !strings.Contains(err.Error(), "timed out after 1 s") {
+		t.Fatalf("bounded: %v", err)
+	}
+	if _, err := runWakeCommand(ctx, config.WakeCommand{Name: "a", Argv: []string{"false"}}); err == nil || strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("a failure is not a time-out: %v", err)
 	}
 }
