@@ -155,11 +155,18 @@ func doctorCmd(cfg config.File) *cli.Command {
 					return p, nil
 				}},
 				{name: "config", run: func(context.Context) (string, error) {
-					_, err := config.Load()
-					if _, serr := os.Stat(config.Path()); os.IsNotExist(serr) {
-						return config.Path() + " absent: defaults in force", nil
+					cfg, err := config.Load()
+					if err != nil { // also with no config.json: wake.json and hermes.json are read on their own
+						return config.Path(), err
 					}
-					return config.Path(), err
+					where := config.Path()
+					if _, serr := os.Stat(config.Path()); os.IsNotExist(serr) {
+						where += " absent: defaults in force"
+					}
+					if len(cfg.Warnings) > 0 {
+						where += "; warning: " + strings.Join(cfg.Warnings, "; ")
+					}
+					return where, nil
 				}},
 				{name: "database", run: func(ctx context.Context) (string, error) {
 					st, err := openStore(cmd, 5*time.Second)

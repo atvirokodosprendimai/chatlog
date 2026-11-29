@@ -180,6 +180,11 @@ func main() {
 			log.Printf("chatlog: warning, defaults used: %v", cfgErr)
 		}
 	}
+	if !slices.Contains(os.Args[1:], "hook") { // hook stays quiet; doctor names them too
+		for _, w := range cfg.Warnings {
+			log.Printf("chatlog: warning: %s", w)
+		}
+	}
 	root := &cli.Command{
 		Name:    "chatlog",
 		Version: version,

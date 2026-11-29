@@ -4,6 +4,27 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 the side files refused an unknown key, so the next release would break a rollback to this one (task/chatjoin)
+- Who felt it: nobody (found by rv-compat on the joined branch before any install).
+- Cause: wake.json and hermes.json were made so that an older chatlog never reads a key it does not know, yet each was
+  read with unknown keys refused: the same break, one release later. A strict reader was copied from config.json twice.
+- Rule: a file a newer chatlog may extend is read leniently: an unknown key is a warning, never a refusal; only a file
+  from before that every release reads (config.json) stays strict. One reader for every side file.
+- Where it lives: internal/config readSide; TestAnUnknownKeyOfASideFileIsAWarning. Decided by prediction (B), waits on
+  the owner.
+
+## 2026-11-29 doctor said "config.json absent: defaults in force" over a broken side file (task/hermesingest, found in the join)
+- Who felt it: nobody installed it; a broken hermes.json with no config.json passed doctor's config check.
+- Cause: the check asked whether config.json exists before it looked at Load's error, written when Load read only it.
+- Rule: a check returns the loader's error first, then describes the files.
+- Where it lives: cmd/chatlog/install.go doctor "config" check; note only (no test of the doctor line).
+
+## 2026-11-29 a test line used a helper declared below it (task/chatjoin)
+- Who felt it: nobody; go vet failed the package build once.
+- Cause: a check was added inside a test before the closure it called was declared, read from another part of the test.
+- Rule: build and vet the package after a test edit, before its run.
+- Where it lives: note only (go vet refuses it).
+
 ## 2026-11-29 new config went into config.json, which an older chatlog refuses
 - Who felt it: nobody installed it; the owner's review of the branch: a rollback to the release binary would have stopped
   every CLI command on a config.json holding the new `wake` key or `"gate"` in `hooks.off`.

@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,6 +37,8 @@ type File struct {
 	// Hermes is the Hermes homes (HERMES_HOME) or state.db files read beside the transcripts, from hermes.json (HermesPath),
 	// never from config.json, for the same reason.
 	Hermes []string `json:"-"`
+	// Warnings are what Load read past without refusing: an unknown key of a side file (wake.json, hermes.json).
+	Warnings []string `json:"-"`
 }
 
 // Hooks tunes `chatlog hook`.
@@ -197,33 +200,34 @@ type WakeFile struct {
 	Wake Wake `json:"wake"`
 }
 
-// LoadWake reads wake.json. A missing file is no wake section; one that does not parse, an unknown key or a bad command
-// is an error, as in config.json.
-func LoadWake() (Wake, error) { return LoadWakeFrom(WakePath()) }
+// LoadWake reads wake.json. A missing file is no wake section; one that does not parse or a bad command is an error, an
+// unknown key a warning (readSide).
+func LoadWake() (Wake, string, error) { return LoadWakeFrom(WakePath()) }
 
-// LoadWakeFrom reads a wake file at p.
-func LoadWakeFrom(p string) (Wake, error) {
+// LoadWakeFrom reads a wake file at p: the section, a warning (empty: none), an error.
+func LoadWakeFrom(p string) (Wake, string, error) {
 	var f WakeFile
-	found, err := readSide(p, &f)
+	found, warning, err := readSide(p, &f)
 	if err != nil {
-		return Wake{}, fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
+		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
 	}
 	if !found {
-		return Wake{}, nil
+		return Wake{}, "", nil
 	}
 	if err := f.Wake.check(); err != nil {
-		return Wake{}, fmt.Errorf("%s: %v", p, err)
+		return Wake{}, "", fmt.Errorf("%s: %v", p, err)
 	}
 	for i, c := range f.Wake.Commands {
 		if c.Dir == "~" || strings.HasPrefix(c.Dir, "~/") {
 			f.Wake.Commands[i].Dir = filepath.Join(home(), c.Dir[1:])
 		}
 	}
-	return f.Wake, nil
+	return f.Wake, warning, nil
 }
 
 // Load reads the config file, wake.json and hermes.json. A missing file is the defaults; a file that does not parse, an
-// unknown key or an unknown piece is an error, so a typo is not silently ignored.
+// unknown key of config.json or an unknown piece is an error, so a typo is not silently ignored; an unknown key of a side
+// file is in Warnings.
 func Load() (File, error) {
 	var f File
 	b, err := os.ReadFile(Path())
@@ -246,13 +250,19 @@ func Load() (File, error) {
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
 	}
-	w, err := LoadWake()
+	w, warning, err := LoadWake()
 	if err != nil {
 		return File{}, err
 	}
 	f.Wake = w
-	if f.Hermes, err = loadHermes(); err != nil {
+	var hwarning string
+	if f.Hermes, hwarning, err = loadHermes(); err != nil {
 		return File{}, err
+	}
+	for _, s := range []string{warning, hwarning} {
+		if s != "" {
+			f.Warnings = append(f.Warnings, s)
+		}
 	}
 	for _, list := range [][]string{f.Sources, f.Hermes} { // a shell would expand ~; JSON does not
 		for i, s := range list {
@@ -355,32 +365,53 @@ type HermesFile struct {
 // HermesPath is hermes.json, beside the config file.
 func HermesPath() string { return filepath.Join(filepath.Dir(Path()), "hermes.json") }
 
-// loadHermes reads hermes.json: missing is none; a file that does not parse, or another key, is an error, as for config.json.
-func loadHermes() ([]string, error) {
+// loadHermes reads hermes.json: missing is none; a file that does not parse is an error, another key a warning (readSide).
+func loadHermes() ([]string, string, error) {
 	var h HermesFile
-	if _, err := readSide(HermesPath(), &h); err != nil {
-		return nil, fmt.Errorf("%s does not read as chatlog's Hermes file (%v); it holds {\"homes\": [paths]}; fix or move the file", HermesPath(), err)
+	_, warning, err := readSide(HermesPath(), &h)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s does not read as chatlog's Hermes file (%v); it holds {\"homes\": [paths]}; fix or move the file", HermesPath(), err)
 	}
-	return h.Homes, nil
+	return h.Homes, warning, nil
 }
 
-// readSide reads a side file beside config.json (wake.json, hermes.json) into v: a missing file is found=false and no
-// error; a file that does not read, a key v does not have, or a second JSON value after the first is an error.
-func readSide(p string, v any) (found bool, err error) {
+// readSide reads a side file beside config.json (wake.json, hermes.json) into v, a pointer to a struct. A missing file
+// is found=false. A file that does not read, or holds text after its first JSON value, is an error. A key v does not
+// have is a warning, not an error: a newer chatlog may have added it, and a rollback to this one must keep working on
+// the file (config.json, read by a release from before the side files too, keeps refusing one).
+func readSide(p string, v any) (found bool, warning string, err error) {
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return false, "", nil
 	}
 	if err != nil {
-		return true, err
+		return true, "", err
 	}
+	strict := decodeOne(b, v, true)
+	if strict == nil {
+		return true, "", nil
+	}
+	if !strings.HasPrefix(strict.Error(), "json: unknown field ") {
+		return true, "", strict
+	}
+	reflect.ValueOf(v).Elem().SetZero() // the strict pass stopped half way; read again from nothing
+	if err := decodeOne(b, v, false); err != nil {
+		return true, "", err
+	}
+	return true, fmt.Sprintf("%s: %s, ignored (a newer chatlog may have written it)", p, strings.TrimPrefix(strict.Error(), "json: ")), nil
+}
+
+// decodeOne decodes the one JSON value b holds into v; strict refuses a key v does not have.
+func decodeOne(b []byte, v any, strict bool) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(v); err != nil {
-		return true, err
+		return err
 	}
 	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return true, errors.New("text after the first JSON value")
+		return errors.New("text after the first JSON value")
 	}
-	return true, nil
+	return nil
 }
