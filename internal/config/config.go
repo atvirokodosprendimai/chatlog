@@ -27,7 +27,9 @@ type File struct {
 	TEI      string   `json:"tei,omitempty"`      // TEI embedder URL; empty: no vectors, full-text search only
 	Reranker string   `json:"reranker,omitempty"` // TEI reranker URL; empty: no rerank
 	Timezone string   `json:"timezone,omitempty"` // IANA zone of the local time hooks inject; empty: the system's
-	Hermes   []string `json:"hermes,omitempty"`   // Hermes homes (HERMES_HOME) or state.db files read beside the transcripts; empty: none
+	// Hermes is the Hermes homes (HERMES_HOME) or state.db files read beside the transcripts, from hermes.json (HermesPath),
+	// never from config.json: a chatlog from before refuses a key it does not know, and must keep reading this config.
+	Hermes []string `json:"-"`
 	Hooks    Hooks    `json:"hooks"`
 }
 
@@ -57,7 +59,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hermes, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep} (Hermes: hermes.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -124,13 +126,13 @@ func Path() string {
 	return filepath.Join(Dir(), "config.json")
 }
 
-// Load reads the config file. A missing file is the defaults; a file that does not parse, an unknown key or an unknown
-// piece is an error, so a typo is not silently ignored.
+// Load reads the config file and hermes.json. A missing file is the defaults; a file that does not parse, an unknown key
+// or an unknown piece is an error, so a typo is not silently ignored.
 func Load() (File, error) {
 	var f File
 	b, err := os.ReadFile(Path())
 	if errors.Is(err, fs.ErrNotExist) {
-		return f, nil
+		b, err = []byte("{}"), nil // the defaults, and hermes.json still read
 	}
 	if err != nil {
 		return f, err
@@ -147,6 +149,9 @@ func Load() (File, error) {
 	}
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
+	}
+	if f.Hermes, err = loadHermes(); err != nil {
+		return File{}, err
 	}
 	for _, list := range [][]string{f.Sources, f.Hermes} { // a shell would expand ~; JSON does not
 		for i, s := range list {
@@ -239,4 +244,30 @@ func HermesHome() string {
 		return d
 	}
 	return filepath.Join(home(), ".hermes")
+}
+
+// HermesFile is hermes.json: which Hermes homes chatlog reads. `chatlog install --hermes` writes it.
+type HermesFile struct {
+	Homes []string `json:"homes"`
+}
+
+// HermesPath is hermes.json, beside the config file.
+func HermesPath() string { return filepath.Join(filepath.Dir(Path()), "hermes.json") }
+
+// loadHermes reads hermes.json: missing is none; a file that does not parse, or another key, is an error, as for config.json.
+func loadHermes() ([]string, error) {
+	b, err := os.ReadFile(HermesPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var h HermesFile
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&h); err != nil {
+		return nil, fmt.Errorf("%s does not read as chatlog's Hermes file (%v); it holds {\"homes\": [paths]}; fix or move the file", HermesPath(), err)
+	}
+	return h.Homes, nil
 }
