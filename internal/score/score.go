@@ -94,6 +94,36 @@ func (o SessionOut) KVLine() string {
 	return fmt.Sprintf("score/%s/%s = %s M prompts %d, corrections %d (rate %s) by chatlog score; marks: %s", o.Date, sid, o.Date, o.Prompts, o.Corrections, o.Rate(), o.MarksSaid)
 }
 
+// Patterns is the marks and the skip in force: the global notes MarksKey and SkipKey where written, else the defaults.
+// Written says the marks note exists: the wake digest shows scores only then, so nobody sees them unasked.
+type Patterns struct {
+	CountIn
+	Said    string
+	Written bool
+}
+
+// ReadPatterns reads the patterns from the global notes; a note that does not compile is an error that names it.
+func ReadPatterns(ctx context.Context, st *store.Store) (Patterns, error) {
+	p := Patterns{CountIn: CountIn{Marks: DefaultMarks, Skip: DefaultSkip}, Said: defaultMarksSaid}
+	notes, err := st.KVRead(ctx, store.GlobalProject, []string{store.GlobalPrefix + MarksKey, store.GlobalPrefix + SkipKey}, nil, time.Time{})
+	if err != nil {
+		return p, err
+	}
+	for _, n := range notes {
+		re, err := regexp.Compile("(?i)" + n.Value)
+		if err != nil {
+			return p, fmt.Errorf("score: the note global/%s: %w", n.Key, err)
+		}
+		switch n.Key {
+		case MarksKey:
+			p.Marks, p.Said, p.Written = re, store.GlobalPrefix+MarksKey, true
+		case SkipKey:
+			p.Skip = re
+		}
+	}
+	return p, nil
+}
+
 // Session scores a session: each exchange's words, newlines made spaces, is a line to Count, with the patterns of the
 // global notes MarksKey and SkipKey where they are written.
 func Session(ctx context.Context, in SessionIn) (SessionOut, error) {
@@ -101,23 +131,12 @@ func Session(ctx context.Context, in SessionIn) (SessionOut, error) {
 	if in.Session == "" {
 		return out, errors.New("score: name a session")
 	}
-	notes, err := in.Store.KVRead(ctx, store.GlobalProject, []string{MarksKey, SkipKey}, nil, time.Time{})
+	p, err := ReadPatterns(ctx, in.Store)
 	if err != nil {
 		return out, err
 	}
-	ci := CountIn{Marks: DefaultMarks, Skip: DefaultSkip}
-	for _, n := range notes {
-		re, err := regexp.Compile("(?i)" + n.Value)
-		if err != nil {
-			return out, fmt.Errorf("score: the note global/%s: %w", n.Key, err)
-		}
-		switch n.Key {
-		case MarksKey:
-			ci.Marks, out.MarksSaid = re, store.GlobalPrefix+MarksKey
-		case SkipKey:
-			ci.Skip = re
-		}
-	}
+	ci := p.CountIn
+	out.MarksSaid = p.Said
 	err = in.Store.Export(ctx, in.Session, func(r store.Row) error {
 		ci.Lines = append(ci.Lines, strings.ReplaceAll(r.Words, "\n", " "))
 		return nil
