@@ -45,6 +45,27 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Where it lives: internal/wake DumpWithManifest; TestDumpWithManifestReplacesTheOldManifestFirst, the sum case of
   TestDoneTakesAWholeNewDumpAndRefusesTheRest.
 
+## 2026-11-29 mrw ranges that ended on a closing brace dropped or doubled it (branch task/hermesingest)
+- Who felt it: nobody outside; two builds failed (internal/store/kvfind.go lost the `}` of KVFind, internal/hermes/build.go
+  had one twice) and a test run was spent on a refused plan.
+- Cause: a delete or replace range written from memory of the line numbers, not from a read of the range's last line.
+- Rule: read the range's last line before a range write, and run `go build ./...` after every multi-hunk plan; mrw's
+  "closer line repeats" hint is a stop, not noise.
+- Where it lives: note only (mrw prints the hint; nothing refuses the step).
+
+## 2026-11-29 code written before its red test (branch task/hermesingest)
+- Who felt it: nobody; the Hermes reader, the ingest pass and kv_fts were written first and their tests went green at the
+  first run, so no test was seen red before its code.
+- Cause: the shape was planned whole and written whole before the tests.
+- Rule: red test first, per step; a test seen only green is checked by its mutant at the end (done: one per member).
+- Where it lives: ~/fix/common-process.md (red test first); note only here.
+
+## 2026-11-29 a compiled .pyc was committed with the Hermes plugin
+- Who felt it: nobody yet; the branch task/hermes-memory carried packaging/hermes-plugin/chatlog/__pycache__/ in one commit.
+- Cause: the live test imports the plugin, Python writes __pycache__ beside it, and `git add -A` took it.
+- Rule: generated files are ignored, never staged by hand.
+- Where it lives: .gitignore (`__pycache__/`).
+
 ## 2026-11-25 FTS search took seconds: the filter join read the row of every match
 - Who felt it: every session's recall; /search mode=fts answered in 1.4-10 s on a 58k-exchange file, past a 2 s
   first-turn budget, so recall did not land.

@@ -74,6 +74,7 @@ func ingestCmd(cfg config.File) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "all", Usage: "every transcript of the sources"},
 			sourceFlag(cfg),
+			hermesFlag(cfg),
 			&cli.StringFlag{Name: "since", Value: cfg.Since, Usage: "exchanges older than this are not indexed (YYYY-MM-DD); empty: all"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -91,7 +92,8 @@ func ingestCmd(cfg config.File) *cli.Command {
 			}
 			defer st.Close()
 			in := &ingest.Ingester{Store: st, Sources: cmd.StringSlice("source"), Since: since, Limit: chunk.DefaultLimit}
-			if cmd.Bool("all") {
+			if cmd.Bool("all") { // Hermes's state.db has no file of its own to name: --all reads it
+				in.Hermes = cmd.StringSlice("hermes")
 				if files, err = in.Files(); err != nil {
 					return err
 				}
@@ -106,13 +108,18 @@ func ingestCmd(cfg config.File) *cli.Command {
 					return fmt.Errorf("%s: %w", f, err)
 				}
 			}
+			herr := in.HermesScan(ctx) // a Hermes file locked now is said, after the transcripts are in
 			s, err := st.Stats(ctx)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("%d files read in %v: %d new exchanges; the history holds %d exchanges of %d sessions\n",
-				len(files), time.Since(start).Round(time.Millisecond), s.Chunks-before.Chunks, s.Chunks, s.Sessions)
-			return nil
+			hermesNote := "" // the line as it was for whoever reads no Hermes
+			if n := len(in.HermesDBs()); n > 0 {
+				hermesNote = fmt.Sprintf(" and %d Hermes files", n)
+			}
+			fmt.Printf("%d files%s read in %v: %d new exchanges; the history holds %d exchanges of %d sessions\n",
+				len(files), hermesNote, time.Since(start).Round(time.Millisecond), s.Chunks-before.Chunks, s.Chunks, s.Sessions)
+			return herr
 		},
 	}
 }

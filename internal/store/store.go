@@ -85,6 +85,10 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		w.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := kvFTS(w); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("kv_fts: %w", err)
+	}
 	r, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
 	if err != nil {
 		w.Close()
@@ -595,7 +599,8 @@ func (s *Store) Stats(ctx context.Context) (Status, error) {
 	if err != nil {
 		return st, err
 	}
-	if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM cursors`).Scan(&st.Files); err != nil {
+	// files: a Hermes session's cursor (hermes:<file>#<session>) is part of its file, counted once by the file's own
+	if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM cursors WHERE NOT (path LIKE 'hermes:%' AND instr(path, '#') > 0)`).Scan(&st.Files); err != nil {
 		return st, err
 	}
 	if err := s.r.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM meta WHERE key='last_ingest'),'')`).Scan(&st.LastIngest); err != nil {

@@ -19,6 +19,7 @@ Licence: AGPL-3.0-only (see `LICENSE` and `NOTICE`). Copyright (C) 2026 Atviro k
 
 - AGENTS.md | session | 2026-11-25 | ttl=4 | ptr=AGENTS.md | how an agent organises and searches memory: chatlog (record + kv notes) vs a project's md tree, header lines, read and write rules
 - docs/index.md | session | 2026-11-29 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake, gates; open first in a new session
+- packaging/hermes-plugin/chatlog/README.md | session | 2026-11-29 | ttl=4 | ptr=packaging/hermes-plugin/install.sh | chatlog as the memory of a Hermes profile, beside Claude Code on the same server and store: recall each turn, Hermes's own state.db read as exchanges (`chatlog install --hermes`), turn notes only without that
 
 ## Install
 
@@ -30,6 +31,9 @@ Pick one; then restart Claude Code.
 
     # the release binary, no Go needed (macOS arm64/Intel, Linux amd64/arm64)
     curl -fsSL https://raw.githubusercontent.com/atvirokodosprendimai/chatlog/main/install.sh | sh
+
+    # Hermes Agent too (optional, beside Claude Code, the same server and store)
+    packaging/hermes-plugin/install.sh
 
     # from a checkout, built with Go
     git clone https://github.com/atvirokodosprendimai/chatlog && cd chatlog && ./install.sh
@@ -91,6 +95,7 @@ Notes, beyond the above (`kv_read`, `kv_write`, `kv_search`, `chat_search`); the
 - Every key read has `age` (`40s`, `25m`, `14h`, `3d`); a key past its optional `expires_at` (`kv_write expires`, any key; a span `12h`/`7d` or RFC3339), or without one a key under `now/`, `waits/`, `task/`, `todo/` or `promise/` (not `task/done/`) older than 12 h; the knowledge base (`fact/`, `known/`, `rule/`, `tool/`, `lib/`) is never stale unless it has an expiry, has `stale: true` (`store.KVStaleAfter`, `kvLivePrefixes`). With `at`, age is counted to `at`. `kv_read stale=1` lists only the stale keys. A delete is soft (a tombstone row): `with_deleted=1` on `kv_read` or `kv_search` returns it at its last value with `deleted_at`.
 - **Conditions** (`kv_write if_absent: [keys]`, `if_value: {key: expected}`): checked in the write's own transaction; a refusal writes nothing and names each key with its value, time and the project it lives in. Claim a shared number: `if_absent: ["task/adr/7"]`.
 - **Long notes** (`kv_write body: {key: text}`, at most 8 KiB; the `set` value stays the head and is required): `kv_read` shows `has_body`, the text with `full: 1`; `kv_search` indexes the head only.
+- **By words** (`kv_search mode: fts`): the notes' keys and heads are also in a full-text index, so a lookup by words answers in milliseconds with no embedder, and a note is found as soon as it is written; the default, by meaning, is unchanged.
 - **Looking** (`kv_read keys_only: 1`, `changed_since: 1h|RFC3339`): key, age, bytes, stale without values; only the keys written or deleted since. Both combine with prefixes and `stale`.
 - `chat_search until` (exclusive, pairs with `since`) and `role: user|assistant|any` (a role matches by words in that role's text). The words, the invariants, the compat and the limits: [docs/kv-cas.md](docs/kv-cas.md).
 
@@ -104,6 +109,24 @@ Notes, beyond the above (`kv_read`, `kv_write`, `kv_search`, `chat_search`); the
     chatlog status
 
 A hit is what was said then, not the state now: check it against the code.
+
+## Hermes Agent
+
+    chatlog install --hermes     # or {"homes": ["~/.hermes"]} in hermes.json beside config.json; then restart chatlog server
+
+chatlog also reads Hermes Agent's own conversations: `$HERMES_HOME/state.db` (else `~/.hermes/state.db`) and each
+profile's `profiles/<name>/state.db`, opened read-only (SQLite `mode=ro`, a reader of its WAL that waits at most 200 ms
+for a lock Hermes holds, then leaves the file to the next pass), batch by batch from where it was left. Each Hermes
+exchange (a user message up to the next one) is a normal exchange: `chat_search`, `chat_tail` and the wake digest find
+it, Claude Code's sessions too; its uuid and source start with `hermes:`, its project is the repository of the session's
+directory, or, without one, the profile's notes project (`chatlog.json` "project", else `<profile>-fleet`). Redaction is
+the transcripts'. Off until opted in; `chatlog install --uninstall --hermes` takes it out. The homes live in their own
+file, `hermes.json` beside `config.json`, never in `config.json`: a chatlog from before refuses a key it does not know,
+and the same config and data dir must keep working with it (rollback). A tool's output is read up to 32768 characters,
+the cut said in the text. Run chatlog as the user Hermes runs as: a reader of a WAL file may create its `-wal` and `-shm`
+beside it, as Hermes itself does, and they take the file's owner. Open question: Hermes's `parent_session_id` (a
+delegated subagent, or a session continued after a compression?) is not read yet; every Hermes session is origin
+`main`, so `chat_search` finds all of them by default.
 
 ## Importing another memory
 
@@ -145,6 +168,7 @@ does not run is named in `degraded`. `chatlog eval FILE` scores the variants on 
 }
 ```
 
+The Hermes homes to read are not a key of this file: they are `hermes.json` (see "Hermes Agent" above).
 `since` empty (the default) reads the whole existing history on the first `ingest --all`. `hooks.off` turns pieces off:
 `time` (the injected clock), `tools` (tool call records), `ingest` (the transcript pushed at turn end), `recall` (the
 session-start digest), and the knowledge pieces `notes`, `prompt`, `karma`, `check`, `context` (below). `hooks.context_window`
@@ -188,7 +212,7 @@ cause and its consequence, not a list of faults: it is whatever you want to happ
 
 ## Commands
 
-    chatlog install [--dry-run] [--uninstall]   wire into Claude Code / take out
+    chatlog install [--dry-run] [--uninstall] [--hermes]   wire into Claude Code / take out; --hermes: read Hermes Agent too
     chatlog doctor                              check the install
     chatlog hook EVENT                          what the hooks run (stdin: the event's JSON)
     chatlog wake --kind compact|clear|start     the session-start digest

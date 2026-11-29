@@ -13,6 +13,40 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
+// The Hermes homes live in hermes.json, beside config.json: a chatlog from before refuses an unknown key of
+// config.json, and never reads this file. With or without a config.json, ~ is expanded; another key is refused.
+func TestLoadReadsHermesFromItsOwnFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATLOG_CONFIG", filepath.Join(dir, "config.json"))
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("hermes.json", `{"homes":["~/.hermes","/srv/agent/state.db"]}`)
+	h, herr := os.UserHomeDir()
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	for _, cfg := range []string{"", `{"tei":"http://e:1"}`} {
+		if cfg != "" {
+			write("config.json", cfg)
+		}
+		f, err := Load()
+		if err != nil || len(f.Hermes) != 2 || f.Hermes[0] != filepath.Join(h, ".hermes") || f.Hermes[1] != "/srv/agent/state.db" {
+			t.Fatalf("config %q: %+v %v", cfg, f.Hermes, err)
+		}
+	}
+	write("config.json", `{"hermes":["~/.hermes"]}`)
+	if _, err := Load(); err == nil {
+		t.Fatal("config.json with hermes: an older chatlog refuses it, so this one does too")
+	}
+	write("config.json", `{}`)
+	write("hermes.json", `{"home":"x"}`)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), `{"homes": [paths]}`) {
+		t.Fatalf("an unknown key of hermes.json: %v", err)
+	}
+}
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")

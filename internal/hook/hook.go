@@ -373,7 +373,7 @@ func inputField(input json.RawMessage, max int) string {
 // outputField is a tool's output as stored; nothing of it when the input touches a dotenv file.
 func outputField(output, input json.RawMessage, max int) string {
 	if touchesEnv(input) {
-		return "[a dotenv file: content not recorded]"
+		return redact.DotenvOutput
 	}
 	return Field(text(output), max)
 }
@@ -397,7 +397,7 @@ func envNames(input json.RawMessage) string {
 			keep = append(keep, m)
 		}
 	})
-	return "[touches " + strings.Join(keep, " ") + ": content not recorded]"
+	return redact.DotenvCall(keep)
 }
 
 func walkStrings(raw json.RawMessage, f func(string)) {
