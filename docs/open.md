@@ -35,6 +35,8 @@ MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 - chatlog reads Hermes Agent's state.db read-only as exchanges (internal/hermes, internal/ingest/hermes.go), opt-in by
   hermes.json (beside config.json, so an older chatlog keeps working) or `chatlog install --hermes`; kv notes by words (kv_fts, `kv_search mode fts`), GET /info;
   the Hermes provider writes turn notes only while the server does not read its state.db (turn_notes auto|on|off).
+- Rollback (main 2026-11-29): the Hermes homes are in hermes.json, never config.json; cmd/chatlog/rollback_test.go builds
+  the release 5c70a56 and runs every command and the server on what this install wrote.
 - Not checked here: a live Hermes and its real state.db (the schema was given, no data), the real Hermes provider load,
   what parent_session_id means in Hermes (every session is read as main), a session that ends with no later message
   (its last exchange keeps closed=0 until a row comes).
