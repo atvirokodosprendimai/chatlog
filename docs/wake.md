@@ -21,6 +21,12 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
 - **wake list**: in the global notes, `global/wake/file/<n>` a path (`~`, `$HOME`, `$PWD` expand; a file that is not there
   is printed MISSING), `global/wake/prefix/<n>` a kv prefix to read with full 1, `global/wake/step/<n>` a free line
   (a skill to call, chat_tail). Global, so every project and every machine that shares the notes has it.
+- **prefix filter**: a prefix entry may carry `fresh=<age>` (`72h`, `90m`, `3d`) and `linked=<prefix>,<prefix>`, as
+  `known/ fresh=72h linked=now/,waits/`: then only a key written within the age, or linked either way (kv_link) to a key
+  under one of those prefixes, is loaded; the dump and the outline say `N older keys not loaded (kv_search or a scout for
+  them)`. A plain prefix is read whole, as before. Another option, or an age that is not one, is refused by `chatlog wake
+  load` with its line, and by the wake itself. A chatlog from before the filter reads such an entry as a prefix that
+  matches nothing (`known/ fresh=72h linked=now/,waits/=0` in its LOADED line): it loads none of it, and fails nothing.
 - **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies, into
   `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
   reads every page in one turn, in parallel: that is the speed.
@@ -61,7 +67,8 @@ searchable, versioned) are the only place a new machine needs.
    file is cut at a line end and says CUT, the file after the budget says OVER BUDGET); a read that fails is a READ ERROR,
    not a short file. A file listed twice, by whatever name, is read once. A path expands only `~`, `$HOME`, `$PWD` (whole
    names; `$HOMEDIR` is not `$HOME`); another `$NAME` is not expanded and so the file is MISSING. The LOADED line counts
-   files read, lines, notes per prefix, files cut, and names the skipped ones.
+   files read, lines, notes per prefix (a filtered one as loaded/total, `known=193/1283`), files cut, and names the
+   skipped ones.
 9. `chatlog wake load FILE` replaces the list in one transaction; a file with no `file`, `prefix` or `step` line is
    refused unless `--clear`; the keys it deletes are deleted on the condition that they still hold what the load read, so a
    key written meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys.
@@ -114,8 +121,9 @@ paths first). Nothing else lives outside the notes.
 - The text of a listed file or note is printed as it is: it is the user's own and the session is told to read it, so it
   may be read as instructions. The path rule above keeps a hostile repository's link out of the home; it does not make
   a file in the project trustworthy. A listed `$PWD/CLAUDE.md` is the same file Claude Code reads on its own.
-- The prefixes are read whole with their bodies and the number of list entries is not capped; the budget bounds the files
-  only. A page set in the temp dir stays there until the next dump (mode 0600 in a 0700 dir of the user).
+- A plain prefix is read whole with its bodies and the number of list entries is not capped; the budget bounds the files
+  only (a filter, above, is how a large prefix is kept under max_bytes). A page set in the temp dir stays there until the
+  next dump (mode 0600 in a 0700 dir of the user).
 - A directory is now keyed, and its repository found, by its path **with links resolved** (`internal/project`). Before, a hook
   given a cwd that goes through a link and the CLI that reads its own working directory named two projects, so a wake armed
   by the hook was not seen by `chatlog wake` (macOS CI: `/var/folders` is `/private/var/folders`). The price is stated, not

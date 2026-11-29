@@ -24,7 +24,7 @@ mkdir -p .config/chatlog .claude .hermes
 new install --hermes --bin "$w/bin/new" >/dev/null
 test -s .config/chatlog/hermes.json || { echo "FAIL new install --hermes wrote no hermes.json"; exit 1; }
 new seed >/dev/null
-printf '%s\n' 'file ~/notes.md' 'prefix rule/' 'step chat: chat_tail' 'note sit/wake wake | load the list' 'note sit/wake/on/1 startup|compact|clear' > list.txt
+printf '%s\n' 'file ~/notes.md' 'prefix rule/' 'prefix known/ fresh=72h linked=now/,waits/' 'step chat: chat_tail' 'note sit/wake wake | load the list' 'note sit/wake/on/1 startup|compact|clear' > list.txt
 printf 'one\ntwo\n' > notes.md
 new wake load list.txt >/dev/null
 printf '%s\n' '{"wake":{"chat_bytes":20000,"max_bytes":380000,"commands":[{"name":"echo","argv":["echo","state"]}]}}' > .config/chatlog/wake.json
