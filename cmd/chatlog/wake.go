@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -37,7 +39,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			&cli.BoolFlag{Name: "digest", Usage: "print the digest even when a wake list exists"},
 			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the LOADED counts", wake.PageMax)},
 		},
-		Commands: []*cli.Command{wakeLoadCmd()},
+		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd()},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if !slices.Contains(wake.Kinds, cmd.String("kind")) {
 				return fmt.Errorf("--kind: one of %s", strings.Join(wake.Kinds, ", "))
@@ -62,7 +64,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 					return err
 				}
 				if !l.Empty() {
-					return printWakeList(ctx, cmd, st, p, cwd, l)
+					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake)
 				}
 				if cmd.IsSet("dump") {
 					return fmt.Errorf("--dump: there is no wake list; `chatlog wake load FILE` writes one (docs/wake.md)")
@@ -78,8 +80,10 @@ func wakeCmd(cfg config.File) *cli.Command {
 	}
 }
 
-// printWakeList prints the wake list read: the outline to read from, or with --dump the pages written and where.
-func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.List) error {
+// printWakeList prints the wake list read: the outline to read from, or with --dump the pages written and where. A dump
+// also carries the parts config.json's wake section asks for (the commands' output, the newest chat) and leaves a
+// manifest beside the pages, which `chatlog wake done` checks.
+func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.List, wc config.Wake) error {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
@@ -110,16 +114,128 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		fmt.Print(rep.Outline(groups...))
 		return nil
 	}
-	pages, err := wake.Dump(dir, rep.Content())
+	x, err := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
 	if err != nil {
+		return err
+	}
+	din := wake.DumpIn{Report: rep, Extras: x, MaxBytes: wc.MaxBytes}
+	pages, err := wake.Dump(dir, wake.DumpText(din))
+	if err != nil {
+		return err
+	}
+	if err := wake.WriteManifest(dir, wake.Manifest{Time: time.Now(), Project: p, Pages: pages, Parts: wake.PartsOf(din), Loaded: din.Loaded()}); err != nil {
 		return err
 	}
 	fmt.Printf("== PAGES (at most %d bytes each; the pages listed here, no others): read ALL of them in ONE turn, in parallel\n", wake.PageMax)
 	for _, pg := range pages {
 		fmt.Printf("  %s  %d bytes\n", pg.Path, pg.Bytes)
 	}
-	fmt.Print(rep.Answer(groups...))
+	fmt.Print(wake.AnswerWith(din.Loaded(), groups...))
 	return nil
+}
+
+// runWakeCommand is the real Runner: the program run directly (no shell), in its directory, bounded by its time, its
+// output (stdout and stderr together) kept up to one byte past wake.RunMax, so the cut is seen.
+func runWakeCommand(ctx context.Context, c config.WakeCommand) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Seconds())*time.Second)
+	defer cancel()
+	x := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
+	x.Dir = c.Dir
+	x.Stdin = nil
+	var out capped
+	out.max = wake.RunMax + 1
+	x.Stdout, x.Stderr = &out, &out
+	x.WaitDelay = 2 * time.Second // a child that keeps the pipe open past the end does not hold the dump
+	err := x.Run()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("timed out after %d s: %w", c.Seconds(), err)
+	}
+	return out.b, err
+}
+
+// capped keeps the first max bytes written to it and drops the rest, never failing a write.
+type capped struct {
+	b   []byte
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func wakeDoneCmd() *cli.Command {
+	return &cli.Command{
+		Name:      "done",
+		ArgsUsage: `"LOADED ..."`,
+		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes sit/<g>/done = the LOADED line for each owed situation",
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "dir", Usage: "the dump dir; default the one the reminder names for this project"},
+			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
+			&cli.IntFlag{Name: "sweep", Usage: "then soft-delete stale notes older than this many days, as chatlog kv sweep does (0: no sweep)"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			loaded := strings.Join(cmd.Args().Slice(), " ")
+			st, err := openStore(cmd, 10*time.Second)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			p := cmd.String("project")
+			if p == "" {
+				cwd, _ := os.Getwd()
+				p = project.Resolve(cwd, st).Key
+			}
+			dir := cmd.String("dir")
+			if dir == "" {
+				dir = wake.DumpDir(p)
+			}
+			now := time.Now()
+			m, err := wake.CheckDump(wake.DoneIn{Dir: dir, Loaded: loaded, Now: now})
+			if err != nil {
+				return fmt.Errorf("WAKE NOT CLEARED: %w", err)
+			}
+			if m.Project != p {
+				return fmt.Errorf("WAKE NOT CLEARED: the dump in %s is of project %s, not %s: dump this project's", dir, m.Project, p)
+			}
+			sit, err := st.KVRead(ctx, p, nil, []string{know.SitPrefix}, time.Time{})
+			if err != nil {
+				return err
+			}
+			owed, err := wake.OwedWith(ctx, st, sit)
+			if err != nil {
+				return err
+			}
+			var groups []string
+			for _, a := range owed {
+				groups = append(groups, a.Group)
+			}
+			if len(groups) == 0 {
+				fmt.Println("no wake is owed for this project: nothing written")
+			} else {
+				warns, err := st.KVWrite(ctx, p, wake.DoneSet(groups, loaded), nil)
+				for _, w := range warns {
+					fmt.Fprintln(os.Stderr, "warning:", w)
+				}
+				if err != nil {
+					return fmt.Errorf("WAKE NOT CLEARED: %w", err)
+				}
+				for _, g := range groups {
+					fmt.Printf("wake cleared (kv %s): %s\n", know.DoneKey(g), loaded)
+				}
+			}
+			if days := cmd.Int("sweep"); days > 0 {
+				out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: store.AllProjects, MinAge: time.Duration(days) * 24 * time.Hour, Now: now})
+				if err != nil {
+					return fmt.Errorf("sweep: %w", err)
+				}
+				fmt.Println("kv sweep:", out.String())
+			}
+			return nil
+		},
+	}
 }
 
 // ignoredWake lists the wake/ keys the project's own notes hold: a list is global, so they are not read, and the run says so.
