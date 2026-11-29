@@ -21,12 +21,14 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
 - **wake list**: in the global notes, `global/wake/file/<n>` a path (`~`, `$HOME`, `$PWD` expand; a file that is not there
   is printed MISSING), `global/wake/prefix/<n>` a kv prefix to read with full 1, `global/wake/step/<n>` a free line
   (a skill to call, chat_tail). Global, so every project and every machine that shares the notes has it.
-- **prefix filter**: a prefix entry may carry `fresh=<age>` (`72h`, `90m`, `3d`) and `linked=<prefix>,<prefix>`, as
+- **prefix filter**: a prefix entry may carry `fresh=<age>` (a Go duration: `72h`, `90m`) and `linked=<prefix>,<prefix>`, as
   `known/ fresh=72h linked=now/,waits/`: then only a key written within the age, or linked either way (kv_link) to a key
   under one of those prefixes, is loaded; the dump and the outline say `N older keys not loaded (kv_search or a scout for
   them)`. A plain prefix is read whole, as before. Another option, or an age that is not one, is refused by `chatlog wake
-  load` with its line, and by the wake itself. A chatlog from before the filter reads such an entry as a prefix that
-  matches nothing (`known/ fresh=72h linked=now/,waits/=0` in its LOADED line): it loads none of it, and fails nothing.
+  load` with its line; written into the notes by hand, it is a `REFUSED` line of the wake (named among the skipped in
+  LOADED) and the rest loads. A chatlog from before the filter reads such an entry as a prefix that matches nothing
+  (`known/ fresh=72h linked=now/,waits/=0` in its LOADED line): it loads none of it, and fails nothing. The LOADED count
+  of a filtered prefix is `name=loaded/total`, not `name=n`; nothing in chatlog parses the count.
 - **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies, into
   `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
   reads every page in one turn, in parallel: that is the speed.
