@@ -132,6 +132,9 @@ type doctorCheck struct {
 	info bool // a failure is reported, not counted
 }
 
+// doctorWarn is a check's result that is neither ok nor a failure: printed WARN, counted, and doctor exits non-zero.
+type doctorWarn struct{ error }
+
 func doctorCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "doctor",
@@ -163,8 +166,8 @@ func doctorCmd(cfg config.File) *cli.Command {
 					if _, serr := os.Stat(config.Path()); os.IsNotExist(serr) {
 						where += " absent: defaults in force"
 					}
-					if len(cfg.Warnings) > 0 {
-						where += "; warning: " + strings.Join(cfg.Warnings, "; ")
+					if len(cfg.Warnings) > 0 { // read past, not refused, but not green: a file to look at
+						return "", doctorWarn{fmt.Errorf("%s; %s", where, strings.Join(cfg.Warnings, "; "))}
 					}
 					return where, nil
 				}},
@@ -253,12 +256,16 @@ func doctorCmd(cfg config.File) *cli.Command {
 					return "answers on " + socketPath(cmd), nil
 				}},
 			}
-			failed := 0
+			failed, warned := 0, 0
 			for _, c := range checks {
 				detail, err := c.run(ctx)
+				var warn doctorWarn
 				switch {
 				case err == nil:
 					fmt.Printf("ok    %s: %s\n", c.name, detail)
+				case errors.As(err, &warn):
+					warned++
+					fmt.Printf("WARN  %s: %v\n", c.name, err)
 				case c.info:
 					fmt.Printf("note  %s: %v\n", c.name, err)
 				default:
@@ -266,8 +273,8 @@ func doctorCmd(cfg config.File) *cli.Command {
 					fmt.Printf("FAIL  %s: %v\n", c.name, err)
 				}
 			}
-			if failed > 0 {
-				return fmt.Errorf("%d check(s) failed", failed)
+			if failed > 0 || warned > 0 {
+				return fmt.Errorf("%d check(s) failed, %d warned", failed, warned)
 			}
 			return nil
 		},
