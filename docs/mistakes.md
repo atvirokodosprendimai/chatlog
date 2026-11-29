@@ -4,6 +4,12 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 a compiled .pyc was committed with the Hermes plugin
+- Who felt it: nobody yet; the branch task/hermes-memory carried packaging/hermes-plugin/chatlog/__pycache__/ in one commit.
+- Cause: the live test imports the plugin, Python writes __pycache__ beside it, and `git add -A` took it.
+- Rule: generated files are ignored, never staged by hand.
+- Where it lives: .gitignore (`__pycache__/`).
+
 ## 2026-11-25 FTS search took seconds: the filter join read the row of every match
 - Who felt it: every session's recall; /search mode=fts answered in 1.4-10 s on a 58k-exchange file, past a 2 s
   first-turn budget, so recall did not land.
