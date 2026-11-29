@@ -171,3 +171,32 @@ func TestTheWakeSectionIsReadFromWakeJSON(t *testing.T) {
 		t.Fatal("hooks.off holds only the pieces an older chatlog knows")
 	}
 }
+
+// wake.json and hermes.json are side files of one shape, read by one reader: both are read by Load beside one config.json,
+// and either is refused whole when it holds more than one JSON value, as a cut or doubled write would leave it.
+func TestTheSideFilesAreReadTogetherAndWhole(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATLOG_CONFIG", filepath.Join(dir, "config.json"))
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake, hermes := `{"wake":{"chat_bytes":9}}`, `{"homes":["/srv/a/state.db"]}`
+	write("config.json", `{}`)
+	write("wake.json", wake)
+	write("hermes.json", hermes)
+	f, err := Load()
+	if err != nil || f.Wake.ChatBytes != 9 || len(f.Hermes) != 1 {
+		t.Fatalf("both side files: %+v %+v %v", f.Wake, f.Hermes, err)
+	}
+	for _, name := range []string{"wake.json", "hermes.json"} {
+		write("wake.json", wake)
+		write("hermes.json", hermes)
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		write(name, string(b)+` {}`)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s with a second value: %v", name, err)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -202,18 +203,13 @@ func LoadWake() (Wake, error) { return LoadWakeFrom(WakePath()) }
 
 // LoadWakeFrom reads a wake file at p.
 func LoadWakeFrom(p string) (Wake, error) {
-	b, err := os.ReadFile(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Wake{}, nil
-	}
-	if err != nil {
-		return Wake{}, err
-	}
 	var f WakeFile
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	found, err := readSide(p, &f)
+	if err != nil {
 		return Wake{}, fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}", p, err)
+	}
+	if !found {
+		return Wake{}, nil
 	}
 	if err := f.Wake.check(); err != nil {
 		return Wake{}, fmt.Errorf("%s: %v", p, err)
@@ -361,18 +357,30 @@ func HermesPath() string { return filepath.Join(filepath.Dir(Path()), "hermes.js
 
 // loadHermes reads hermes.json: missing is none; a file that does not parse, or another key, is an error, as for config.json.
 func loadHermes() ([]string, error) {
-	b, err := os.ReadFile(HermesPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var h HermesFile
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&h); err != nil {
+	if _, err := readSide(HermesPath(), &h); err != nil {
 		return nil, fmt.Errorf("%s does not read as chatlog's Hermes file (%v); it holds {\"homes\": [paths]}; fix or move the file", HermesPath(), err)
 	}
 	return h.Homes, nil
+}
+
+// readSide reads a side file beside config.json (wake.json, hermes.json) into v: a missing file is found=false and no
+// error; a file that does not read, a key v does not have, or a second JSON value after the first is an error.
+func readSide(p string, v any) (found bool, err error) {
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return true, err
+	}
+	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return true, errors.New("more than one JSON value")
+	}
+	return true, nil
 }
