@@ -44,11 +44,12 @@ func TestBuildCutsAtEachUserMessageAndLeavesTheLastOpen(t *testing.T) {
 	}
 }
 
-func TestBuildClosesTheLastExchangeOfAnEndedSession(t *testing.T) {
+func TestBuildClosesTheLastExchangeOfAnEndedSessionAndKeepsTheCursorAtIt(t *testing.T) {
 	out := Build(BuildIn{Session: Session{ID: "s", Ended: true}, From: 10, Messages: []Message{
 		{ID: 10, Role: "user", Content: "q", Time: at(1)}, {ID: 11, Role: "assistant", Content: "a", Time: at(2)},
 	}})
-	if out.Open != nil || len(out.Closed) != 1 || !out.Closed[0].Closed || out.Next != 12 {
+	// closed, and still where the next read starts: a row Hermes writes into it after ended_at rebuilds it whole
+	if out.Open == nil || !out.Open.Closed || len(out.Closed) != 0 || out.Next != 10 {
 		t.Fatalf("%+v", out)
 	}
 	if none := Build(BuildIn{From: 42}); none.Next != 42 || none.Open != nil {
@@ -62,20 +63,35 @@ func TestBuildRedactsAndKeepsOnlyTheNameOfADotenvFile(t *testing.T) {
 		{ID: 2, Role: "assistant", ToolCalls: `[{"id":"c","name":"read_file","arguments":{"path":"app/.env"}}]`, Time: at(2)},
 		{ID: 3, Role: "tool", ToolCallID: "c", Content: "DB_URL=postgres://x", Time: at(3)},
 		{ID: 4, Role: "user", Content: "[summary of earlier turns]", Summary: true, Time: at(4)},
+		{ID: 5, Role: "assistant", Content: "set api_key=sk-livesecret0 in the vault", Time: at(5)},
 	}})
 	e := out.Open
 	if strings.Contains(e.Words, "hunter2secret") {
-		t.Fatalf("not redacted: %q", e.Words)
+		t.Fatalf("words not redacted: %q", e.Words)
 	}
-	if len(e.Parts) != 3 || !strings.Contains(e.Parts[0].Text, ".env: content not recorded") || strings.Contains(e.Parts[1].Text, "postgres") ||
+	if e.Answer == "" || strings.Contains(e.Answer, "sk-livesecret0") {
+		t.Fatalf("answer not redacted: %q", e.Answer)
+	}
+	if len(e.Parts) != 3 || e.Parts[0].Text != "[touches .env: content not recorded]" || e.Parts[1].Text != "[a dotenv file: content not recorded]" ||
 		e.Parts[2].Kind != transcript.Machine {
 		t.Fatalf("parts %+v", e.Parts)
 	}
 }
 
+func TestBuildACallWithoutAnIDDropsNoOtherOutput(t *testing.T) {
+	out := Build(BuildIn{Session: Session{ID: "s"}, Messages: []Message{
+		{ID: 1, Role: "user", Content: "q", Time: at(1)},
+		{ID: 2, Role: "assistant", ToolCalls: `[{"name":"read_file","arguments":{"path":".env"}}]`, Time: at(2)},
+		{ID: 3, Role: "tool", Content: "the build log", Time: at(3)},
+	}})
+	if p := out.Open.Parts; len(p) != 2 || p[1].Text != "the build log" {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestBuildReadsContentGivenAsAListOfParts(t *testing.T) {
 	out := Build(BuildIn{Session: Session{ID: "s"}, Messages: []Message{
-		{ID: 1, Role: "user", Content: `[{"type":"text","text":"what is "},{"type":"image_url"},{"type":"text","text":"this"}]`, Time: at(1)},
+		{ID: 1, Role: "user", Content: `[{"type":"text","text":"what is "},{"type":"image_url"},{"type":"input_text","text":"this"}]`, Time: at(1)},
 	}})
 	if out.Open.Words != "what is [image]this" {
 		t.Fatalf("%q", out.Open.Words)
@@ -83,22 +99,30 @@ func TestBuildReadsContentGivenAsAListOfParts(t *testing.T) {
 }
 
 func TestFindListsTheHomeAndEachProfile(t *testing.T) {
-	fsys := fstest.MapFS{
-		"state.db":                   {},
-		"profiles/work/state.db":     {},
-		"profiles/work/chatlog.json": {Data: []byte(`{"project":"ops"}`)},
-		"profiles/empty/config.yaml": {},
+	fsys := fstest.MapFS{ // rooted at /
+		"h/.hermes/state.db":                   {},
+		"h/.hermes/profiles/work/state.db":     {},
+		"h/.hermes/profiles/work/chatlog.json": {Data: []byte(`{"project":"ops"}`)},
+		"h/.hermes/profiles/empty/config.yaml": {},
+		"h/agent/state.db":                     {},
+		"h/agent/chatlog.json":                 {Data: []byte(`{"other":1}`)},
+		"srv/x/hermes.sqlite":                  {},
 	}
 	got := Find(FindIn{Home: "/h/.hermes", FS: fsys})
 	if len(got) != 2 || got[0].Path != "/h/.hermes/state.db" || got[0].Project != "hermes-fleet" ||
-		got[1].Path != "/h/.hermes/profiles/work/state.db" || got[1].Project != "ops" {
+		got[1].Path != "/h/.hermes/profiles/work/state.db" || got[1].Home != "/h/.hermes/profiles/work" || got[1].Project != "ops" {
 		t.Fatalf("%+v", got)
 	}
-	if got := Find(FindIn{Home: "/h/agent", FS: fstest.MapFS{"state.db": {}}}); len(got) != 1 || got[0].Project != "agent-fleet" {
-		t.Fatalf("%+v", got)
+	if got := Find(FindIn{Home: "/h/agent", FS: fsys}); len(got) != 1 || got[0].Project != "agent-fleet" {
+		t.Fatalf("a chatlog.json without a project: %+v", got)
 	}
-	if got := Find(FindIn{Home: "/h/none", FS: fstest.MapFS{}}); len(got) != 0 {
-		t.Fatalf("%+v", got)
+	if got := Find(FindIn{Home: "/srv/x/hermes.sqlite", FS: fsys}); len(got) != 1 || got[0].Path != "/srv/x/hermes.sqlite" || got[0].Home != "/srv/x" || got[0].Project != "x-fleet" {
+		t.Fatalf("a file named directly: %+v", got)
+	}
+	for _, home := range []string{"/h/none", ""} { // "" is never the current directory
+		if got := Find(FindIn{Home: home, FS: fsys}); len(got) != 0 {
+			t.Fatalf("%q: %+v", home, got)
+		}
 	}
 }
 
@@ -123,6 +147,13 @@ func TestReaderReadsInBatchesSkipsRewoundRowsAndNeverWrites(t *testing.T) {
 		t.Fatalf("%+v %v", msgs, err)
 	}
 	if s, err := r.Session(t.Context(), "s2"); err != nil || s.ID != "s2" || s.Ended { // no sessions row: not ended
+		t.Fatalf("%+v %v", s, err)
+	}
+	h.End("s1", 9)
+	if _, err := h.Exec(`UPDATE sessions SET git_repo_root = '/repo' WHERE id = 's1'`); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := r.Session(t.Context(), "s1"); err != nil || !s.Ended || s.Cwd != "/repo" { // no cwd: the repository root
 		t.Fatalf("%+v %v", s, err)
 	}
 	if _, err := r.db.Exec(`DELETE FROM messages`); err == nil {

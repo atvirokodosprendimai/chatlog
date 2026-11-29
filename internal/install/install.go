@@ -100,6 +100,10 @@ func Run(o Options) error {
 	if !filepath.IsAbs(o.Bin) {
 		return fmt.Errorf("the binary path must be absolute: %q", o.Bin)
 	}
+	// config.json first: a file that does not parse stops the install before Claude Code's files are touched
+	if err := hermes(o); err != nil {
+		return err
+	}
 	var err error
 	for range 3 {
 		if err = runOnce(o); !errors.Is(err, errRace) {
@@ -107,9 +111,6 @@ func Run(o Options) error {
 		}
 	}
 	if err != nil {
-		return err
-	}
-	if err := hermes(o); err != nil {
 		return err
 	}
 	return skill(o)
@@ -130,13 +131,25 @@ func hermes(o Options) error {
 			return fmt.Errorf("%s: \"hermes\" is not a list of paths, nothing was changed: %w", o.Config, err)
 		}
 	}
-	has := slices.Contains(homes, o.Hermes)
+	// an entry written by hand as ~/... names the same home: config.Load expands it
+	same := func(h string) bool {
+		if rest, ok := strings.CutPrefix(h, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				h = filepath.Join(home, rest)
+			}
+		}
+		return filepath.Clean(h) == filepath.Clean(o.Hermes)
+	}
+	has := slices.ContainsFunc(homes, same)
 	note := "hermes: reads " + o.Hermes
+	if _, err := os.Stat(filepath.Join(o.Hermes, "state.db")); err != nil && !o.Uninstall {
+		note += " (no state.db there yet: it is read once Hermes writes one)"
+	}
 	switch {
 	case !o.Uninstall && !has:
 		homes = append(homes, o.Hermes)
 	case o.Uninstall && has:
-		homes = slices.DeleteFunc(homes, func(h string) bool { return h == o.Hermes })
+		homes = slices.DeleteFunc(homes, same)
 		note = "hermes: no longer reads " + o.Hermes
 	}
 	if len(homes) == 0 {

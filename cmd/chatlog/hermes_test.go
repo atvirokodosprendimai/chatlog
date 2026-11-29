@@ -20,7 +20,7 @@ func TestInstallHermesOptsInAndIngestReadsIt(t *testing.T) {
 	db.Add(hermestest.Msg{Session: "s1", Role: "user", Content: "what does quokkafile hold", Time: 1})
 	db.Add(hermestest.Msg{Session: "s1", Role: "assistant", Content: "the deploy keys list", Time: 2})
 
-	if out, err := h.run("", "ingest", "--all"); err != nil || !strings.Contains(out, "0 Hermes files") {
+	if out, err := h.run("", "ingest", "--all"); err != nil || strings.Contains(out, "Hermes") || !strings.Contains(out, "0 files read in") {
 		t.Fatalf("off by default: %v\n%s", err, out)
 	}
 	if out, err := h.run("", "install", "--hermes"); err != nil || !strings.Contains(out, "hermes: reads "+h.path(".hermes")) {
@@ -35,7 +35,7 @@ func TestInstallHermesOptsInAndIngestReadsIt(t *testing.T) {
 			t.Fatalf("pass %d: %v\n%s", i, err, out)
 		}
 	}
-	if out, err := h.run("", "export"); err != nil || !strings.Contains(out, "deploy keys list") || !strings.Contains(out, "quokkafile") {
+	if out, err := h.run("", "export"); err != nil || strings.Count(out, `"uuid":"hermes:`) != 1 || !strings.Contains(out, "quokkafile") {
 		t.Fatalf("export: %v\n%s", err, out)
 	}
 	if out, err := h.run("", "install", "--uninstall", "--hermes"); err != nil || !strings.Contains(out, "no longer reads") {

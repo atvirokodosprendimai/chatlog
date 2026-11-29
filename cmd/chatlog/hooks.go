@@ -113,8 +113,12 @@ func ingestCmd(cfg config.File) *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("%d files and %d Hermes files read in %v: %d new exchanges; the history holds %d exchanges of %d sessions\n",
-				len(files), len(in.HermesDBs()), time.Since(start).Round(time.Millisecond), s.Chunks-before.Chunks, s.Chunks, s.Sessions)
+			hermesNote := "" // the line as it was for whoever reads no Hermes
+			if n := len(in.HermesDBs()); n > 0 {
+				hermesNote = fmt.Sprintf(" and %d Hermes files", n)
+			}
+			fmt.Printf("%d files%s read in %v: %d new exchanges; the history holds %d exchanges of %d sessions\n",
+				len(files), hermesNote, time.Since(start).Round(time.Millisecond), s.Chunks-before.Chunks, s.Chunks, s.Sessions)
 			return herr
 		},
 	}

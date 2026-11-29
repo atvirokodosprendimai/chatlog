@@ -15,9 +15,14 @@ import (
 func TestLoadHermesExpandsTheHome(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("CHATLOG_CONFIG", p)
-	os.WriteFile(p, []byte(`{"hermes":["~/.hermes","/srv/agent/state.db"]}`), 0o600)
+	if err := os.WriteFile(p, []byte(`{"hermes":["~/.hermes","/srv/agent/state.db"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f, err := Load()
-	h, _ := os.UserHomeDir()
+	h, herr := os.UserHomeDir()
+	if herr != nil {
+		t.Fatal(herr)
+	}
 	if err != nil || len(f.Hermes) != 2 || f.Hermes[0] != filepath.Join(h, ".hermes") || f.Hermes[1] != "/srv/agent/state.db" {
 		t.Fatalf("%+v %v", f.Hermes, err)
 	}
