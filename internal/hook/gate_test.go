@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // raw runs one event and returns the bytes Claude Code would read; an error is the log's, as in the command.
@@ -139,5 +141,30 @@ func TestABadGateNoteIsNamedAtThePrompt(t *testing.T) {
 	}
 	if !strings.Contains(got, "kv rules NOT read") || !strings.Contains(got, "hook/gate/look/n") {
 		t.Fatalf("bad gate note named: %q", got)
+	}
+}
+
+// What the island hook did, as notes: a situation fired by the prompt's words prints the notes linked to the object its
+// recall note names, values and all; without that note it prints what it always did.
+func TestASituationsRecallNotePrintsTheLinkedNotesValues(t *testing.T) {
+	r := newRig(t)
+	r.kv("sit/webshop", "the webshop island | read what kv knows before acting", "sit/webshop/words/1", `webshop|\bws\b`,
+		"fact/webshop/db", "prod db is pg15 on host b -> chat:12", "known/webshop/cache", "the cache lies after a deploy")
+	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{{S: "fact/webshop/db", P: "applies_to", O: "island/webshop"}, {S: "known/webshop/cache", P: "applies_to", O: "island/webshop"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.prompt("s1", "what broke on the webshop today", "")
+	if err != nil || !strings.Contains(before, "situation sit/webshop") || strings.Contains(before, "pg15") {
+		t.Fatalf("no recall note: the situation as before, no values: %v %q", err, before)
+	}
+	r.kv("sit/webshop/recall", "island/webshop")
+	got, err := r.prompt("s1", "what broke on the webshop today", "")
+	for _, w := range []string{"What kv knows about island/webshop", "fact/webshop/db: prod db is pg15 on host b -> chat:12", "known/webshop/cache: the cache lies after a deploy"} {
+		if err != nil || !strings.Contains(got, w) {
+			t.Fatalf("%q missing (%v):\n%s", w, err, got)
+		}
+	}
+	if other, _ := r.prompt("s1", "deploy the blog please now", ""); strings.Contains(other, "What kv knows") {
+		t.Fatalf("a prompt that does not name it: nothing: %q", other)
 	}
 }

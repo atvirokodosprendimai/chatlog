@@ -30,6 +30,24 @@ const (
 	LibPrefix    = "lib/"
 )
 
+// RecallKey is the note that names an object whose linked notes come, values and all, when sit/<g> fires by a prompt's
+// words: sit/<g>/recall = island/webshop prints every note linked to island/webshop. Without it a situation prints the keys
+// of its own links only, as before.
+func RecallKey(group string) string { return SitPrefix + group + "/recall" }
+
+// Linked is the notes linked to obj as a prompt prints them: one line each, a stale one marked.
+func Linked(obj string, rows []store.KV) string {
+	lines := []string{"What kv knows about " + obj + " (linked to it; read before the first act, a note is a pointer, check it):"}
+	for _, r := range rows {
+		mark := ""
+		if r.Stale {
+			mark = " (STALE " + r.Age + ")"
+		}
+		lines = append(lines, r.Key+mark+": "+r.Value)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Recall: what a prompt's own words fetch from the notes. Measured on real notes: the right note for a five-word question
 // scored 0.45 and noise for a two-word reply 0.48, so the cut ranks and short replies are skipped.
 const (

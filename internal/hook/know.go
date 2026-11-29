@@ -112,6 +112,13 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		line, err := d.situation(ctx, in, kvs, g)
 		errs = append(errs, err)
 		parts = append(parts, line)
+		if obj := value(kvs, know.RecallKey(g)); obj != "" {
+			t, err := d.linkedNotes(ctx, in, obj)
+			errs = append(errs, err)
+			if t != "" {
+				parts = append(parts, t)
+			}
+		}
 	}
 	badG := gate.Parse(gate.ParseIn{KVs: kvs}).Bad
 	if bad := append(append(append(append(badW, badS...), badC...), badO...), badG...); len(bad) > 0 {
@@ -124,6 +131,28 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 func (d Deps) situation(ctx context.Context, in Input, kvs []store.KV, g string) (string, error) {
 	linked, err := d.Store.KVLinkedTo(ctx, d.project(in), know.SitPrefix+g, time.Time{})
 	return "situation " + know.Situation(g, value(kvs, know.SitPrefix+g), linked), err
+}
+
+// linkedMax is the most linked notes a fired situation prints with their values.
+const linkedMax = 10
+
+// linkedNotes is what the notes linked to obj say, values and all, for a situation that names obj in sit/<g>/recall: what
+// is known about the thing the prompt named arrives before the first act. "" when nothing is linked to it.
+func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, error) {
+	keys, err := d.Store.KVLinkedTo(ctx, d.project(in), obj, time.Time{})
+	if err != nil || len(keys) == 0 {
+		return "", err
+	}
+	more := ""
+	if len(keys) > linkedMax {
+		more = fmt.Sprintf("\n(+%d more: kv_read linked_to %s)", len(keys)-linkedMax, obj)
+		keys = keys[:linkedMax]
+	}
+	rows, err := d.Store.KVRead(ctx, d.project(in), keys, nil, time.Time{})
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	return know.Linked(obj, rows) + more, nil
 }
 
 // arm owes every event situation whose pattern fits the SessionStart source: it writes sit/<g>/armed for the project,
