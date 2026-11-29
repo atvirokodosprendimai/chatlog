@@ -19,9 +19,10 @@ fail=0
 new() { timeout 60 "$w/bin/new" "$@"; }
 old() { timeout 60 "$w/bin/old" "$@"; }
 
-# what a new install leaves: settings, MCP entry, skill, starter notes, the wake list, wake.json, gate notes, hook rows
-mkdir -p .config/chatlog .claude
-new install --bin "$w/bin/new" >/dev/null
+# what a new install leaves: settings, MCP entry, skill, hermes.json, starter notes, the wake list, wake.json, gate notes, hook rows
+mkdir -p .config/chatlog .claude .hermes
+new install --hermes --bin "$w/bin/new" >/dev/null
+test -s .config/chatlog/hermes.json || { echo "FAIL new install --hermes wrote no hermes.json"; exit 1; }
 new seed >/dev/null
 printf '%s\n' 'file ~/notes.md' 'prefix rule/' 'step chat: chat_tail' 'note sit/wake wake | load the list' 'note sit/wake/on/1 startup|compact|clear' > list.txt
 printf 'one\ntwo\n' > notes.md

@@ -106,6 +106,14 @@ func TestReleaseBinaryAcceptsWhatThisInstallWrote(t *testing.T) {
 	if _, err := os.Stat(h.path(".config/chatlog/hermes.json")); err != nil {
 		t.Fatalf("install --hermes wrote no hermes.json: %v", err)
 	}
+	// wake.json, the other side file this chatlog reads, stands beside hermes.json when the release takes over
+	wake := `{"wake":{"chat_bytes":20000,"commands":[{"name":"echo","argv":["echo","state"]}]}}`
+	if err := os.WriteFile(h.path(".config/chatlog/wake.json"), []byte(wake), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("", "wake", "--kind", "start"); err != nil || refused(out) {
+		t.Fatalf("this chatlog with wake.json and hermes.json: %v\n%s", err, out)
+	}
 
 	cp(t, release, bin) // the rollback
 	refused := func(out string) bool {
