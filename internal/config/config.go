@@ -30,7 +30,7 @@ type File struct {
 	// Hermes is the Hermes homes (HERMES_HOME) or state.db files read beside the transcripts, from hermes.json (HermesPath),
 	// never from config.json: a chatlog from before refuses a key it does not know, and must keep reading this config.
 	Hermes []string `json:"-"`
-	Hooks    Hooks    `json:"hooks"`
+	Hooks  Hooks    `json:"hooks"`
 }
 
 // Hooks tunes `chatlog hook`.
