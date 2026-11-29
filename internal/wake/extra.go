@@ -109,12 +109,13 @@ func cutAtLine(s string, max int) string {
 	return s[:k]
 }
 
-// DumpIn is a dump's whole content: the list read, the parts beside it, and the chat's cap.
+// DumpIn is a dump's whole content: the list read, the parts beside it, and the cap of the whole.
 type DumpIn struct {
 	Report Report
 	Extras Extras
-	// MaxBytes is the size the whole dump aims at: the chat is cut to what the list and the runs leave, but to no less
-	// than config.ChatFloor; the list and the runs are never cut by it. 0: the chat is cut by nothing but chat_bytes.
+	// MaxBytes is the cap of the whole dump: the list, the runs and the chat together. Past it, in this order, go the
+	// oldest exchanges, the start of the newest, the commands' output (the last command's first), the list's end; a
+	// last line says what went. 0: no cap.
 	MaxBytes int
 }
 
@@ -129,15 +130,96 @@ type Composed struct {
 	Text      string
 	Parts     []PartAt
 	ChatShown int
+	Cut       string // what the cap took, "" when nothing
 }
 
-// Compose makes a dump's text: the list's content as before, then each command's part, then the chat, newest kept when
-// the cap takes some of it. It is the one place that writes the part headers.
+// capRoom is held back from the cap for the lines Compose writes around the parts: the chat's header and the cut line (its
+// list and chat entries); runRoom for each command's header and its entry in the cut line.
+const (
+	capRoom = 600
+	runRoom = 300
+)
+
+// Compose makes a dump's text: the list's content as before, then each command's part, then the chat, cut to MaxBytes in
+// all. It is the one place that writes the part headers.
 func Compose(in DumpIn) Composed {
+	list := in.Report.Content()
+	outs := make([]string, len(in.Extras.Runs))
+	for i, r := range in.Extras.Runs {
+		outs[i] = r.Out
+	}
+	var items []string
+	fetched := 0
+	if in.Extras.ChatOn && in.Extras.ChatErr == "" {
+		for _, e := range in.Extras.Chat {
+			items = append(items, fmt.Sprintf("=== chat #%d %s\n%s\n", e.ID, e.Time.UTC().Format(time.RFC3339), strings.TrimRight(e.Text, "\n")))
+			fetched += len(items[len(items)-1])
+		}
+	}
+	first := 0 // the oldest exchange kept
+	var cuts []string
+	runsCut := map[int]bool{}
+	listCut := false
+	if in.MaxBytes > 0 {
+		size := len(list) + fetched + len(outs)*runRoom
+		if in.Extras.ChatOn {
+			size += capRoom
+		} else {
+			size += capRoom / 3
+		}
+		for _, o := range outs {
+			size += len(o)
+		}
+		over := func() int { return size - in.MaxBytes }
+		for first < len(items)-1 && over() > 0 { // the oldest exchanges first, whole
+			size -= len(items[first])
+			first++
+		}
+		if n := len(items); n > 0 && over() > 0 { // then the newest one's start: its end stays, from a line start
+			last := items[n-1]
+			keep := len(last) - over()
+			s := ""
+			if keep > 0 {
+				s = last[len(last)-keep:]
+				if i := strings.IndexByte(s, '\n'); i >= 0 {
+					s = s[i+1:]
+				} else {
+					s = ""
+				}
+			}
+			id := in.Extras.Chat[n-1].ID
+			items[n-1] = fmt.Sprintf("=== chat #%d (its start is cut: chat_get id=%d)\n%s", id, id, s)
+			size += len(items[n-1]) - len(last)
+			cuts = append(cuts, "the start of the newest exchange (chat_get has it whole)")
+		}
+		if first > 0 {
+			cuts = append(cuts, fmt.Sprintf("the %d oldest of %d exchanges", first, len(items)))
+		}
+		for i := len(outs) - 1; i >= 0 && over() > 0; i-- { // then the commands' output, the last command's first
+			if outs[i] == "" {
+				continue
+			}
+			old := len(outs[i])
+			outs[i] = cutAtLine(outs[i], max(old-over(), 0))
+			size -= old - len(outs[i])
+			runsCut[i] = true
+			cuts = append(cuts, fmt.Sprintf("the end of %s's output (%d of %d bytes kept)", in.Extras.Runs[i].Name, len(outs[i]), old))
+		}
+		if over() > 0 && list != "" { // last, the list's end
+			old := len(list)
+			list = cutAtLine(list, max(old-over(), 0))
+			size -= old - len(list)
+			listCut = true
+			cuts = append(cuts, fmt.Sprintf("the end of the list (%d of %d bytes kept: read the rest from the files and notes)", len(list), old))
+		}
+	}
 	var c Composed
 	var b strings.Builder
-	b.WriteString(in.Report.Content())
-	for _, r := range in.Extras.Runs {
+	b.WriteString(list)
+	if listCut && !strings.HasSuffix(list, "\n") && list != "" {
+		b.WriteString("\n")
+	}
+	for i, r := range in.Extras.Runs {
 		state := ""
 		switch {
 		case r.Err != "":
@@ -145,53 +227,36 @@ func Compose(in DumpIn) Composed {
 		case r.Cut:
 			state = fmt.Sprintf(" CUT at %d bytes", RunMax)
 		}
+		if runsCut[i] {
+			state += " CUT by max_bytes"
+		}
 		c.Parts = append(c.Parts, PartAt{RunPart(r.Name), b.Len()})
-		fmt.Fprintf(&b, "%s%s (%d bytes)%s\n%s", runHeader, r.Name, len(r.Out), state, r.Out)
-		if r.Out != "" && !strings.HasSuffix(r.Out, "\n") {
+		fmt.Fprintf(&b, "%s%s (%d bytes)%s\n%s", runHeader, r.Name, len(outs[i]), state, outs[i])
+		if outs[i] != "" && !strings.HasSuffix(outs[i], "\n") {
 			b.WriteString("\n")
 		}
 	}
-	if !in.Extras.ChatOn {
-		c.Text = b.String()
-		return c
-	}
-	items := make([]string, len(in.Extras.Chat))
-	fetched := 0
-	for i, e := range in.Extras.Chat {
-		items[i] = fmt.Sprintf("=== chat #%d %s\n%s\n", e.ID, e.Time.UTC().Format(time.RFC3339), strings.TrimRight(e.Text, "\n"))
-		fetched += len(items[i])
-	}
-	first, total := 0, fetched
-	budget := fetched
-	if in.MaxBytes > 0 {
-		budget = max(in.MaxBytes-b.Len(), config.ChatFloor)
-	}
-	for first < len(items)-1 && total > budget { // the newest stay: whole exchanges go from the front
-		total -= len(items[first])
-		first++
-	}
-	kept := items[first:]
-	if len(kept) == 1 && total > budget { // the newest alone is larger: its end stays, from a line start
-		s := kept[0][len(kept[0])-budget:]
-		if i := strings.IndexByte(s, '\n'); i >= 0 {
-			s = s[i+1:]
+	if in.Extras.ChatOn {
+		kept := items[first:]
+		text := strings.Join(kept, "")
+		older := "nothing older"
+		switch {
+		case first > 0:
+			older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.Chat[first].ID)
+		case in.Extras.ChatNext > 0:
+			older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.ChatNext)
 		}
-		kept = []string{fmt.Sprintf("=== chat #%d (its start is cut: chat_get id=%d)\n%s", in.Extras.Chat[first].ID, in.Extras.Chat[first].ID, s)}
+		c.Parts = append(c.Parts, PartAt{chatHeader, b.Len()})
+		if in.Extras.ChatErr != "" {
+			fmt.Fprintf(&b, "%s(FAILED: %s)\n", chatHeader, oneLine(in.Extras.ChatErr, 200))
+		} else {
+			fmt.Fprintf(&b, "%s(newest %d of %d bytes fetched, oldest first; %s)\n%s", chatHeader, len(text), fetched, older, text)
+			c.ChatShown = len(kept)
+		}
 	}
-	text := strings.Join(kept, "")
-	older := "nothing older"
-	switch {
-	case first > 0:
-		older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.Chat[first].ID)
-	case in.Extras.ChatNext > 0:
-		older = fmt.Sprintf("older: chat_tail before=%d", in.Extras.ChatNext)
-	}
-	c.Parts = append(c.Parts, PartAt{chatHeader, b.Len()})
-	if in.Extras.ChatErr != "" {
-		fmt.Fprintf(&b, "%s(FAILED: %s)\n", chatHeader, oneLine(in.Extras.ChatErr, 200))
-	} else {
-		fmt.Fprintf(&b, "%s(newest %d of %d bytes fetched, oldest first; %s)\n%s", chatHeader, len(text), fetched, older, text)
-		c.ChatShown = len(kept)
+	if len(cuts) > 0 {
+		c.Cut = strings.Join(cuts, "; ")
+		fmt.Fprintf(&b, "=== CUT by max_bytes %d: %s\n", in.MaxBytes, c.Cut)
 	}
 	c.Text = b.String()
 	return c
