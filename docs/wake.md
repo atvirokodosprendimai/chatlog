@@ -70,8 +70,9 @@ searchable, versioned) are the only place a new machine needs.
 
 `wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
 must keep working on the same files after a rollback) may hold the wake section; absent, nothing below happens and a dump
-is the list alone. A key wake.json's reader does not know is a warning (stderr of a command, `chatlog doctor`), never a
-refusal, so a newer chatlog may add one; a file that does not parse, or a bad command, is refused.
+is the list alone. A key wake.json's reader does not know is a warning (stderr of every command but `hook`, which stays
+quiet, and `chatlog doctor`), never a refusal, so a newer chatlog may add one; a file that does not parse, or a bad
+command, is refused. Only the first unknown key is named.
 
 ```
 {"wake": {"chat_bytes": 50000, "max_bytes": 380000,
@@ -81,7 +82,7 @@ refusal, so a newer chatlog may add one; a file that does not parse, or a bad co
 - **commands**: each runs at `--dump`, without a shell (`argv[0]` is the program; a pipe is `["sh", "-c", "..."]`), in its
   `dir`, bounded by its time (60 s by default, at most 300) and its output by 256 KiB (cut at a line end, said `CUT`). Its
   output is the part `=== RUN <name> (<n> bytes)`; a failure is the part with `FAILED: <why>`, never a failed dump.
-  Commands live only in `config.json`, the user's own file: never in the notes, which an agent can write through MCP.
+  Commands live only in `wake.json`, the user's own file: never in the notes, which an agent can write through MCP.
 - **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
   pages further back.
 - **max_bytes**: the cap of the whole dump, the list, the runs and the chat together; the pages never pass it. What it

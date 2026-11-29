@@ -134,7 +134,7 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
   hook/score/marks, hook/score/skip   the patterns of chatlog score (corrections, prompts not counted); with marks written a
                            clear digest shows the latest sessions' scores
   wake.json {"wake": {max_bytes, chat_bytes, commands}}   beside config.json: what chatlog wake --dump adds beside the list: the newest chat, each
-                           command's output (commands live only in config.json, never in the notes)
+                           command's output (commands live only in wake.json, never in the notes)
   patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
   situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6).
 `
