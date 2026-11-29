@@ -165,6 +165,7 @@ type ParseOut struct {
 func Parse(in ParseIn) ParseOut {
 	on := map[string]bool{}
 	params := map[string]map[string]string{}
+	unknown := map[string]bool{}
 	var out ParseOut
 	for _, e := range in.KVs {
 		rest, ok := strings.CutPrefix(e.Key, Prefix)
@@ -182,6 +183,7 @@ func Parse(in ParseIn) ParseOut {
 		}
 		if _, known := defaults[name][param]; !known {
 			out.Bad = append(out.Bad, e.Key)
+			unknown[name] = true // a typo of a known parameter: the gate stays off rather than run half-tuned
 			continue
 		}
 		if params[name] == nil {
@@ -212,13 +214,13 @@ func Parse(in ParseIn) ParseOut {
 		switch name {
 		case Wake:
 			g := &WakeGate{Below: num("below"), Tool: tool("tool"), Bash: input("bash"), Pass: input("pass")}
-			if len(bad) == 0 {
+			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Wake = g
 			}
 		case Act:
 			g := &ActGate{Tool: tool("tool"), Bash: input("bash"), Recall: tool("recall"), Skip: input("skip"),
 				Scouts: list(p("scout")), Agents: list(p("agents"))}
-			if len(bad) == 0 {
+			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Act = g
 			}
 		case Look, LookMCP:
@@ -227,12 +229,12 @@ func Parse(in ParseIn) ParseOut {
 			if g.N < 1 || g.NHigh < 1 {
 				bad = append(bad, Prefix+name+"/n")
 			}
-			if len(bad) == 0 {
+			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Look = append(out.Gates.Look, g)
 			}
 		case Recall:
 			g := &RecallGate{Recall: tool("recall"), Ask: input("ask"), Scouts: list(p("scout"))}
-			if len(bad) == 0 {
+			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Recall = g
 			}
 		}
