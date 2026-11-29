@@ -55,4 +55,7 @@ if [ -z "$(timeout 30 hermes config get mcp_servers.chatlog.command 2>/dev/null 
 fi
 
 echo "backups: $home/backups/*-$stamp ($home/backups/config.yaml.$stamp)"
+if timeout 30 hermes gateway status 2>/dev/null | grep -q 'is running'; then
+	echo "a running Hermes gateway keeps the plugin it loaded: restart it to load this one (hermes gateway stop; the next chat starts it)"
+fi
 [ "$dry" = 1 ] || timeout 60 hermes memory status
