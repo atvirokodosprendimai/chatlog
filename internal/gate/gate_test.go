@@ -5,6 +5,7 @@ package gate
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,7 +133,7 @@ func TestActGate(t *testing.T) {
 }
 
 func TestLookGate(t *testing.T) {
-	g := gates(t, "hook/gate/look", "on", "hook/gate/look/pass", `^ssh prod`)
+	g := gates(t, "hook/gate/look", "on", "hook/gate/look/pass", `^rg --files`)
 	grep := use("Bash", string(bash("grep -rn x .")))
 	turn := func(n int, extra ...know.Use) know.Turn {
 		var u []know.Use
@@ -156,7 +157,7 @@ func TestLookGate(t *testing.T) {
 	if d := call(turn(3, use("Agent", `{"subagent_type":"scout"}`)), "rg y", 10, false); d.Deny != "" {
 		t.Fatalf("a scout ran: passes: %+v", d)
 	}
-	if d := call(turn(3), "ssh prod grep x", 10, false); d.Deny != "" {
+	if d := call(turn(3), "rg --files", 10, false); d.Deny != "" {
 		t.Fatalf("the pass pattern passes: %+v", d)
 	}
 	if d := call(turn(5), "grep -rn y .", 10, true); d.Deny != "" || d.Context != "" {
@@ -203,5 +204,123 @@ func TestRecallGate(t *testing.T) {
 		if got := g.Stop(c.in); (got != "") != c.blocks {
 			t.Errorf("%s: block=%q, want %v", c.name, got, c.blocks)
 		}
+	}
+}
+
+func TestEachGateSetOffAnswersNothing(t *testing.T) {
+	ask := know.Turn{Prompt: "why?", Uses: []know.Use{use("Bash", string(bash("grep a"))), use("Bash", string(bash("grep b"))), use("Bash", string(bash("grep c"))),
+		use("mcp__chatlog__chat_get", `{}`), use("mcp__chatlog__chat_get", `{}`), use("mcp__chatlog__chat_get", `{}`)}}
+	for _, name := range Names {
+		for _, v := range []string{"on", "off"} {
+			g := gates(t, Prefix+name, v)
+			pre := []Decision{
+				g.PreToolUse(CallIn{Tool: "Edit", Owed: []string{"w"}, UsedPct: 1, Turn: know.Turn{Prompt: "why?"}, HasTurn: true}),
+				g.PreToolUse(CallIn{Tool: "Bash", Input: bash("grep d"), Turn: ask, HasTurn: true, UsedPct: 1}),
+				g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_get", Turn: ask, HasTurn: true, UsedPct: 1}),
+			}
+			stop := g.Stop(StopIn{Turn: ask, HasTurn: true})
+			answered := stop != ""
+			for _, d := range pre {
+				answered = answered || d.Deny != "" || d.Context != ""
+			}
+			if answered != (v == "on") {
+				t.Errorf("%s = %s: answered %v (%+v, stop %q)", name, v, answered, pre, stop)
+			}
+		}
+	}
+}
+
+func TestParseNamesEveryValueThatDoesNotRead(t *testing.T) {
+	for _, c := range []struct{ key, val string }{
+		{"hook/gate/wake", "yes"}, {"hook/gate/wake/below", "-1"}, {"hook/gate/look/n", "0"}, {"hook/gate/look/nhigh", "0"},
+		{"hook/gate/lookmcp/high", "x"}, {"hook/gate/act/tool", "a)|(b"},
+	} {
+		on, _, _ := strings.Cut(strings.TrimPrefix(c.key, Prefix), "/")
+		p := Parse(ParseIn{KVs: notes(Prefix+on, "on", c.key, c.val)})
+		if !slices.Contains(p.Bad, c.key) || p.Gates.Any() && c.key != Prefix+on {
+			t.Errorf("%s = %q: bad %v, on %v", c.key, c.val, p.Bad, p.Gates.On())
+		}
+	}
+	if p := Parse(ParseIn{KVs: notes("hook/gate/look", "on", "hook/gate/look/high", "0")}); len(p.Bad) > 0 || len(p.Gates.Look) != 1 {
+		t.Fatalf("high = 0 is no high mark, not an error: %+v", p)
+	}
+}
+
+func TestNamesAndDefaultsAgree(t *testing.T) {
+	if len(Names) != len(defaults) {
+		t.Fatalf("%d names, %d defaults", len(Names), len(defaults))
+	}
+	for _, n := range Names {
+		if g := gates(t, Prefix+n, "on"); len(g.On()) != 1 || g.On()[0] != n {
+			t.Errorf("%s on with its defaults: %v", n, g.On())
+		}
+	}
+}
+
+func TestWakeGateEdges(t *testing.T) {
+	g := gates(t, "hook/gate/wake", "on")
+	owed := []string{"wake"}
+	for _, c := range []struct {
+		name  string
+		tool  string
+		input json.RawMessage
+		sub   bool
+		deny  bool
+	}{
+		{"a change chained after the wake's step", "Bash", bash("chatlog wake --dump /tmp/x && git commit -m y"), false, true},
+		{"a read that drops its errors", "Bash", bash("grep x f 2>/dev/null"), false, false},
+		{"a read whose pattern says write", "Bash", bash("mrw read --grep write f"), false, false},
+		{"an mrw write", "Bash", bash("mrw -C repo write plan"), false, true},
+		{"a redirect into a file", "Bash", bash("echo x > ~/f"), false, true},
+		{"an empty set", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{}}`), false, true},
+		{"a global situation key", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"global/sit/wake/done":"L"}}`), false, false},
+		{"a subagent's edit", "Edit", json.RawMessage(`{}`), true, false},
+	} {
+		if d := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Owed: owed, UsedPct: 5, Subagent: c.sub}); (d.Deny != "") != c.deny {
+			t.Errorf("%s: deny=%q, want %v", c.name, d.Deny, c.deny)
+		}
+	}
+}
+
+func TestActGateEdges(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on")
+	plain := know.Turn{Prompt: "go"}
+	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"general-purpose"}`), Turn: plain, HasTurn: true}); d.Deny == "" {
+		t.Fatal("a Task agent that is not a scout is a changing call")
+	}
+	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"scout"}`), Turn: plain, HasTurn: true}); d.Deny != "" {
+		t.Fatal("a Task scout passes")
+	}
+	scouted := know.Turn{Prompt: "go", Uses: []know.Use{use("Task", `{"subagent_type":"scout"}`)}}
+	if d := g.PreToolUse(CallIn{Tool: "Edit", Turn: scouted, HasTurn: true}); d.Deny != "" {
+		t.Fatal("a Task scout counts as the recall")
+	}
+}
+
+func TestLookCountsTheCallOnceWhenTheTranscriptHasItAlready(t *testing.T) {
+	g := gates(t, "hook/gate/look", "on")
+	g1 := know.Use{Name: "Bash", Input: bash("grep a"), ID: "t1"}
+	g2 := know.Use{Name: "Bash", Input: bash("grep b"), ID: "t2"}
+	cur := know.Use{Name: "Bash", Input: bash("grep c"), ID: "t3"}
+	with := g.PreToolUse(CallIn{Tool: "Bash", Input: cur.Input, ToolUseID: "t3", Turn: know.Turn{Uses: []know.Use{g1, g2, cur}}, HasTurn: true, UsedPct: 1})
+	without := g.PreToolUse(CallIn{Tool: "Bash", Input: cur.Input, ToolUseID: "t3", Turn: know.Turn{Uses: []know.Use{g1, g2}}, HasTurn: true, UsedPct: 1})
+	if with != without || !strings.Contains(with.Context, "lookup #3") {
+		t.Fatalf("with %+v, without %+v", with, without)
+	}
+}
+
+func TestNeedsReadsOnlyForACallAGateLooksAt(t *testing.T) {
+	g := gates(t, "hook/gate/wake", "on", "hook/gate/act", "on", "hook/gate/look", "on")
+	if turn, pct, owed := g.Needs("Read", json.RawMessage(`{}`), false); turn || pct || owed {
+		t.Fatalf("a read needs nothing: %v %v %v", turn, pct, owed)
+	}
+	if turn, pct, owed := g.Needs("Edit", json.RawMessage(`{}`), false); !turn || !pct || !owed {
+		t.Fatalf("an edit: the act gate's turn, the wake gate's context and owed: %v %v %v", turn, pct, owed)
+	}
+	if turn, pct, owed := g.Needs("Bash", bash("grep x ."), false); !turn || !pct || owed {
+		t.Fatalf("a lookup: the turn and the context: %v %v %v", turn, pct, owed)
+	}
+	if _, pct, owed := g.Needs("Edit", json.RawMessage(`{}`), true); pct || owed {
+		t.Fatal("a subagent's edit is not the wake's")
 	}
 }

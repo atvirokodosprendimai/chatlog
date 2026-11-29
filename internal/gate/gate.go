@@ -41,12 +41,12 @@ var defaults = map[string]map[string]string{
 	Wake: {
 		"below": "15",
 		"tool":  `Write|Edit|MultiEdit|NotebookEdit|mcp__.*__mrw_write|mcp__.*__kv_write`,
-		"bash":  `\bmrw\b.*\bwrite\b|\bgit\b.*\b(push|commit|merge|rebase|reset|checkout -b)\b|\bscp\b|\brm +-r|>\s*[~/]`,
-		"pass":  `\bchatlog\s+wake\b`,
+		"bash":  `\bmrw\s+(-C\s+\S+\s+)?write\b|\bgit\b.*\b(push|commit|merge|rebase|reset|checkout -b)\b|\bscp\b|\brm +-r|(^|[^0-9&>])>>?\s*(~|/[^d\s])`,
+		"pass":  `\bchatlog\s+wake\b[^;&|\n]*`,
 	},
 	Act: {
-		"tool":   `Write|Edit|MultiEdit|NotebookEdit|Agent|mcp__.*__mrw_write`,
-		"bash":   `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b|\bmrw\b[^|;&]*\bwrite\b`,
+		"tool":   `Write|Edit|MultiEdit|NotebookEdit|Agent|Task|mcp__.*__mrw_write`,
+		"bash":   `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b|\bmrw\s+(-C\s+\S+\s+)?write\b`,
 		"recall": `mcp__chatlog__(kv_search|chat_search|kv_read|chat_get|chat_tail)`,
 		"scout":  "scout",
 		"agents": "scout,human",
@@ -178,7 +178,12 @@ func Parse(in ParseIn) ParseOut {
 			continue
 		}
 		if !hasParam {
-			on[name] = strings.EqualFold(strings.TrimSpace(e.Value), "on")
+			switch v := strings.ToLower(strings.TrimSpace(e.Value)); v {
+			case "on", "off":
+				on[name] = v == "on"
+			default:
+				out.Bad = append(out.Bad, e.Key) // neither on nor off: said, not guessed
+			}
 			continue
 		}
 		if _, known := defaults[name][param]; !known {
@@ -226,8 +231,10 @@ func Parse(in ParseIn) ParseOut {
 		case Look, LookMCP:
 			g := &LookGate{Name: name, Tool: tool("tool"), Bash: input("bash"), Pass: input("pass"),
 				N: num("n"), High: num("high"), NHigh: num("nhigh"), Scouts: list(p("scout"))}
-			if g.N < 1 || g.NHigh < 1 {
-				bad = append(bad, Prefix+name+"/n")
+			for k, v := range map[string]int{"n": g.N, "nhigh": g.NHigh} {
+				if v < 1 && !slices.Contains(bad, Prefix+name+"/"+k) {
+					bad = append(bad, Prefix+name+"/"+k) // 0 would refuse every lookup
+				}
 			}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Look = append(out.Gates.Look, g)
@@ -256,15 +263,16 @@ func compile(param, v string, rx func(string) (*regexp.Regexp, error), bad *[]st
 	return r
 }
 
-// toolRX and inRX are know's two pattern forms: a whole tool name, and an input read line by line, case-insensitive.
+// toolRX and inRX are know's two pattern forms: a whole tool name, and an input read line by line, case-insensitive. A
+// tool pattern is compiled alone first: a value that closes its own group would escape the whole-name wrapper.
 func toolRX(s string) (*regexp.Regexp, error) {
-	if _, err := regexp.Compile(s); err != nil { // alone first: a value that closes its own group would escape the wrapper
+	if _, err := regexp.Compile(s); err != nil {
 		return nil, err
 	}
-	return regexp.Compile(`^(?:` + s + `)$`)
+	return know.ToolPattern(s)
 }
 
-func inRX(s string) (*regexp.Regexp, error) { return regexp.Compile(`(?im)` + s) }
+func inRX(s string) (*regexp.Regexp, error) { return know.InputPattern(s) }
 
 func list(s string) []string {
 	var out []string
@@ -280,19 +288,37 @@ func match(rx *regexp.Regexp, s string) bool { return rx != nil && rx.MatchStrin
 
 // CallIn is one tool call, before it runs, and what the hook knows around it.
 type CallIn struct {
-	Tool     string
-	Input    json.RawMessage
-	Turn     know.Turn // the actor's turn so far: the prompt and the calls before this one
-	HasTurn  bool      // the transcript held the turn; a gate that needs it passes without
-	Owed     []string  // the owed wake groups (sit/<g>/armed with no later done)
-	UsedPct  int       // percent of the context used; -1 unknown
-	Subagent bool      // the call is a subagent's: its lookups never reach the main context
+	Tool      string
+	Input     json.RawMessage
+	Turn      know.Turn // the actor's turn so far: the prompt and the calls before this one
+	HasTurn   bool      // the transcript held the turn; a gate that needs it passes without
+	Owed      []string  // the owed wake groups (sit/<g>/armed with no later done)
+	UsedPct   int       // percent of the context used; -1 unknown
+	Subagent  bool      // the call is a subagent's: its lookups never reach the main context
+	ToolUseID string    // the call's id: the transcript may hold the call already, and it is not counted twice
 }
 
 // Decision is what PreToolUse answers: Deny refuses the call with that reason; Context is a reminder beside it.
 type Decision struct {
 	Deny    string
 	Context string
+}
+
+// Needs says what a call's PreToolUse gates must read: the turn, the context used, the owed wakes. A call that no gate
+// looks at needs none of them, so its hook reads the notes and nothing more.
+func (g Gates) Needs(tool string, input json.RawMessage, subagent bool) (turn, pct, owed bool) {
+	if g.Wake != nil && !subagent && g.Wake.changing(tool, input) {
+		pct, owed = true, true
+	}
+	if g.Act != nil && g.Act.acting(tool, input) {
+		turn = true
+	}
+	for _, l := range g.Look {
+		if !subagent && l.lookup(tool, input) {
+			turn, pct = true, true
+		}
+	}
+	return turn, pct, owed
 }
 
 // PreToolUse runs the PreToolUse gates in order (wake, act, look, lookmcp); the first refusal wins, reminders add up.
@@ -363,15 +389,17 @@ func subagentType(tool string, input json.RawMessage) string {
 // recalled says whether the turn made a recall call, or started a scout agent.
 func recalled(t know.Turn, rx *regexp.Regexp, scouts []string) bool {
 	for _, u := range t.Uses {
-		if t := subagentType(u.Name, u.Input); match(rx, u.Name) || t != "" && slices.Contains(scouts, t) {
+		if st := subagentType(u.Name, u.Input); match(rx, u.Name) || st != "" && slices.Contains(scouts, st) {
 			return true
 		}
 	}
 	return false
 }
 
+// check refuses a changing call while a wake is owed and the context is small. A subagent's call is not the wake's: the
+// wake is the main session's load, and a subagent has its own context.
 func (w *WakeGate) check(in CallIn) string {
-	if len(in.Owed) == 0 || in.UsedPct < 0 || in.UsedPct >= w.Below {
+	if in.Subagent || len(in.Owed) == 0 || in.UsedPct < 0 || in.UsedPct >= w.Below {
 		return ""
 	}
 	if !w.changing(in.Tool, in.Input) {
@@ -381,11 +409,15 @@ func (w *WakeGate) check(in CallIn) string {
 		strings.Join(in.Owed, " "), in.UsedPct, w.Below, know.DoneKey(in.Owed[0]), in.Tool)
 }
 
-// changing says whether a call changes state, as the wake gate counts it; the wake's own steps never do.
+// changing says whether a call changes state, as the wake gate counts it. The wake's own steps never do: what the pass
+// pattern matches is taken out of the command first, so a change chained after a wake step is still a change.
 func (w *WakeGate) changing(tool string, input json.RawMessage) bool {
 	if tool == "Bash" {
 		c := bashText(tool, input)
-		return !match(w.Pass, c) && match(w.Bash, c)
+		if w.Pass != nil {
+			c = w.Pass.ReplaceAllString(c, "")
+		}
+		return match(w.Bash, c)
 	}
 	if !match(w.Tool, tool) {
 		return false
@@ -413,14 +445,16 @@ func sitOnly(input json.RawMessage) bool {
 	return true
 }
 
+// acting says whether a call is one the act gate judges: a changing tool or command, and not an agent of a passing type.
+func (a *ActGate) acting(tool string, input json.RawMessage) bool {
+	if t := subagentType(tool, input); t != "" && slices.Contains(a.Agents, t) {
+		return false
+	}
+	return match(a.Tool, tool) || tool == "Bash" && match(a.Bash, bashText(tool, input))
+}
+
 func (a *ActGate) check(in CallIn) string {
-	if !in.HasTurn || match(a.Skip, in.Turn.Prompt) {
-		return ""
-	}
-	if t := subagentType(in.Tool, in.Input); t != "" && slices.Contains(a.Agents, t) {
-		return ""
-	}
-	if !match(a.Tool, in.Tool) && !(in.Tool == "Bash" && match(a.Bash, bashText(in.Tool, in.Input))) {
+	if !in.HasTurn || match(a.Skip, in.Turn.Prompt) || !a.acting(in.Tool, in.Input) {
 		return ""
 	}
 	if recalled(in.Turn, a.Recall, a.Scouts) {
@@ -444,7 +478,7 @@ func (l *LookGate) check(in CallIn) (deny, note string) {
 	}
 	k := 1 // this call's number among the turn's lookups
 	for _, u := range in.Turn.Uses {
-		if l.lookup(u.Name, u.Input) {
+		if (u.ID == "" || u.ID != in.ToolUseID) && l.lookup(u.Name, u.Input) { // this call itself, when the transcript has it already
 			k++
 		}
 	}
@@ -456,11 +490,11 @@ func (l *LookGate) check(in CallIn) (deny, note string) {
 	case k < n:
 		return "", ""
 	case k == n:
-		return "", fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: the place is unknown, start a scout agent in the background with the question and the intent; the next one is refused", l.Name, k)
+		return "", fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: the place is unknown, start a scout agent in the background with the question and the intent; the next one is refused (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name)
 	}
 	first, _, _ := strings.Cut(bashText(in.Tool, in.Input), "\n")
 	if match(l.Pass, first) || recalled(in.Turn, nil, l.Scouts) {
 		return "", ""
 	}
-	return fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: start a scout agent (the question and the intent) in the background first (hook/gate/%s = off turns this gate off)", l.Name, k, l.Name), ""
+	return fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: start a scout agent (the question and the intent) in the background first (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name), ""
 }

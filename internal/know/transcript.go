@@ -22,6 +22,7 @@ const (
 type Use struct {
 	Name  string
 	Input json.RawMessage
+	ID    string // the tool_use id
 }
 
 // Turn is the last turn of a transcript: the prompt the user typed and the tool calls the assistant made after it, in order.
@@ -149,6 +150,7 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 		case "assistant":
 			var blocks []struct {
 				Type  string          `json:"type"`
+				ID    string          `json:"id"`
 				Name  string          `json:"name"`
 				Input json.RawMessage `json:"input"`
 			}
@@ -157,7 +159,7 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 			}
 			for j := len(blocks) - 1; j >= 0; j-- { // the walk is backwards: the whole list is reversed at the end
 				if blocks[j].Type == "tool_use" {
-					uses = append(uses, Use{blocks[j].Name, blocks[j].Input})
+					uses = append(uses, Use{Name: blocks[j].Name, Input: blocks[j].Input, ID: blocks[j].ID})
 				}
 			}
 		}

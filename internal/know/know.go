@@ -62,6 +62,10 @@ func toolRX(s string) (*regexp.Regexp, error) { return regexp.Compile(`^(?:` + s
 // inRX compiles an input pattern: case-insensitive, ^ and $ at each line.
 func inRX(s string) (*regexp.Regexp, error) { return regexp.Compile(`(?im)` + s) }
 
+// ToolPattern and InputPattern are the two pattern forms of the notes, for the other readers of rules (the gates).
+func ToolPattern(s string) (*regexp.Regexp, error)  { return toolRX(s) }
+func InputPattern(s string) (*regexp.Regexp, error) { return inRX(s) }
+
 // ParseSigs reads the signatures out of notes (any keys; others are ignored), in key order. bad names the keys whose
 // value does not read as "TOOLRX :: INRX" with two patterns Go's RE2 accepts (no lookahead or backreference).
 func ParseSigs(kvs []store.KV) (sigs []Sig, bad []string) {
