@@ -12,6 +12,17 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
+func TestLoadHermesExpandsTheHome(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CHATLOG_CONFIG", p)
+	os.WriteFile(p, []byte(`{"hermes":["~/.hermes","/srv/agent/state.db"]}`), 0o600)
+	f, err := Load()
+	h, _ := os.UserHomeDir()
+	if err != nil || len(f.Hermes) != 2 || f.Hermes[0] != filepath.Join(h, ".hermes") || f.Hermes[1] != "/srv/agent/state.db" {
+		t.Fatalf("%+v %v", f.Hermes, err)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")

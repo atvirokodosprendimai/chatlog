@@ -27,6 +27,7 @@ type File struct {
 	TEI      string   `json:"tei,omitempty"`      // TEI embedder URL; empty: no vectors, full-text search only
 	Reranker string   `json:"reranker,omitempty"` // TEI reranker URL; empty: no rerank
 	Timezone string   `json:"timezone,omitempty"` // IANA zone of the local time hooks inject; empty: the system's
+	Hermes   []string `json:"hermes,omitempty"`   // Hermes homes (HERMES_HOME) or state.db files read beside the transcripts; empty: none
 	Hooks    Hooks    `json:"hooks"`
 }
 
@@ -56,7 +57,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
+const keys = `sources, since, tei, reranker, timezone, hermes, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -147,9 +148,11 @@ func Load() (File, error) {
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
 	}
-	for i, s := range f.Sources { // a shell would expand ~; JSON does not
-		if s == "~" || strings.HasPrefix(s, "~/") {
-			f.Sources[i] = filepath.Join(home(), s[1:])
+	for _, list := range [][]string{f.Sources, f.Hermes} { // a shell would expand ~; JSON does not
+		for i, s := range list {
+			if s == "~" || strings.HasPrefix(s, "~/") {
+				list[i] = filepath.Join(home(), s[1:])
+			}
 		}
 	}
 	if _, err := time.LoadLocation(f.Timezone); err != nil {
@@ -228,4 +231,12 @@ func Sources() []string {
 		out = append(out, def)
 	}
 	return out
+}
+
+// HermesHome is Hermes Agent's home: $HERMES_HOME, else ~/.hermes.
+func HermesHome() string {
+	if d := os.Getenv("HERMES_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(home(), ".hermes")
 }
