@@ -308,7 +308,7 @@ func (b *builder) feed(r row, offset int64) *Exchange {
 				p := Part{Kind: ToolCall, Name: bl.Name, Text: toolInput(bl.Input), ID: bl.ID, Time: parseTime(r.Timestamp)}
 				// a dotenv file is all values: keep only its name, here and in the call's output
 				if names := redact.DotenvNames(p.Text); len(names) > 0 {
-					p.Text = "[touches " + strings.Join(names, " ") + ": content not recorded]"
+					p.Text = redact.DotenvCall(names)
 					b.env[bl.ID] = true
 				}
 				b.add(r, p)
@@ -350,7 +350,7 @@ func (b *builder) feedUser(r row, offset int64) *Exchange {
 			b.result(bl.ToolUseID, parseTime(r.Timestamp), bl.IsError)
 			out := toolOutput(bl.Content)
 			if b.env[bl.ToolUseID] {
-				out = "[a dotenv file: content not recorded]"
+				out = redact.DotenvOutput
 			}
 			b.add(r, Part{Kind: ToolOutput, Text: out, ID: bl.ToolUseID, Error: bl.IsError})
 		}

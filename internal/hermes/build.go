@@ -89,7 +89,7 @@ func Build(in BuildIn) BuildOut {
 			for _, c := range calls(m.ToolCalls) {
 				p := transcript.Part{Kind: transcript.ToolCall, Name: c.name, Text: c.input, ID: c.id, Time: m.Time}
 				if names := redact.DotenvNames(p.Text); len(names) > 0 {
-					p.Text = "[touches " + strings.Join(names, " ") + ": content not recorded]"
+					p.Text = redact.DotenvCall(names)
 					env[c.id] = true
 				}
 				add(m, p)
@@ -109,7 +109,7 @@ func Build(in BuildIn) BuildOut {
 			}
 			body := text(m.Content)
 			if env[m.ToolCallID] {
-				body = "[a dotenv file: content not recorded]"
+				body = redact.DotenvOutput
 			}
 			add(m, transcript.Part{Kind: transcript.ToolOutput, Text: body, ID: m.ToolCallID})
 		}
@@ -117,12 +117,10 @@ func Build(in BuildIn) BuildOut {
 	if cur == nil {
 		return out
 	}
+	// The last exchange stays where the next read starts, ended or not: a row Hermes adds to it later (a tool result
+	// written after ended_at, a resumed session) rebuilds it whole instead of falling before any exchange.
 	e := transcript.Finish(*cur)
-	if in.Session.Ended {
-		e.Closed = true
-		out.Closed = append(out.Closed, e)
-		return out
-	}
+	e.Closed = in.Session.Ended
 	out.Open = &e
 	out.Next = e.Offset
 	return out
