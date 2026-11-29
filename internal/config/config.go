@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -28,6 +29,7 @@ type File struct {
 	Reranker string   `json:"reranker,omitempty"` // TEI reranker URL; empty: no rerank
 	Timezone string   `json:"timezone,omitempty"` // IANA zone of the local time hooks inject; empty: the system's
 	Hooks    Hooks    `json:"hooks"`
+	Wake     Wake     `json:"wake"`
 }
 
 // Hooks tunes `chatlog hook`.
@@ -37,6 +39,64 @@ type Hooks struct {
 	WakeBytes     int      `json:"wake_bytes,omitempty"`      // cap of the digest injected at session start; default DefaultWakeBytes
 	ContextWindow int      `json:"context_window,omitempty"`  // tokens of the model's context, for the meter; default DefaultContextWindow
 	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
+}
+
+// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field is off at its zero value: a dump is then what it
+// always was. The commands live here and never in the notes: the notes can be written by an agent through MCP, and a
+// command taken from them would run whatever such an agent wrote.
+type Wake struct {
+	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump; the chat gets what the rest leaves (at least ChatFloor); 0: no cap
+	ChatBytes int           `json:"chat_bytes,omitempty"` // the newest exchanges put in the dump, oldest first; 0: no chat part
+	Commands  []WakeCommand `json:"commands,omitempty"`   // each run at --dump, its output a part of the dump
+}
+
+// WakeCommand is one command whose output goes into the dump as "=== RUN <name>". It is not run by a shell: Argv[0] is
+// the program; a pipe is ["sh", "-c", "..."].
+type WakeCommand struct {
+	Name    string   `json:"name"`                      // the part's name: letters, digits, - and _
+	Argv    []string `json:"argv"`                      // the program and its arguments
+	Dir     string   `json:"dir,omitempty"`             // the directory it runs in (~ expands); default the current one
+	Timeout int      `json:"timeout_seconds,omitempty"` // default DefaultCommandTimeout, at most MaxCommandTimeout
+}
+
+// The bounds of a wake command and of the chat part.
+const (
+	DefaultCommandTimeout = 60
+	MaxCommandTimeout     = 300
+	// ChatFloor is the least chat a capped dump keeps when the chat part is on: the latest turns matter most.
+	ChatFloor = 30000
+)
+
+// Seconds is the command's time bound in force.
+func (c WakeCommand) Seconds() int {
+	if c.Timeout > 0 {
+		return min(c.Timeout, MaxCommandTimeout)
+	}
+	return DefaultCommandTimeout
+}
+
+var commandName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// check says what is wrong with the wake section, nil when nothing.
+func (w Wake) check() error {
+	if w.MaxBytes < 0 || w.ChatBytes < 0 {
+		return errors.New("wake.max_bytes and wake.chat_bytes are bytes, 0 or more")
+	}
+	seen := map[string]bool{}
+	for i, c := range w.Commands {
+		switch {
+		case !commandName.MatchString(c.Name):
+			return fmt.Errorf("wake.commands[%d].name %q: 1 to 40 letters, digits, - or _", i, c.Name)
+		case seen[c.Name]:
+			return fmt.Errorf("wake.commands[%d].name %q is given twice", i, c.Name)
+		case len(c.Argv) == 0 || c.Argv[0] == "":
+			return fmt.Errorf("wake.commands[%d] (%s): argv names the program and its arguments", i, c.Name)
+		case c.Timeout < 0 || c.Timeout > MaxCommandTimeout:
+			return fmt.Errorf("wake.commands[%d] (%s): timeout_seconds between 0 and %d", i, c.Name, MaxCommandTimeout)
+		}
+		seen[c.Name] = true
+	}
+	return nil
 }
 
 // The pieces Hooks.Off may name.
@@ -57,7 +117,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceGate}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}, wake {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -147,6 +207,14 @@ func Load() (File, error) {
 	}
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
+	}
+	if err := f.Wake.check(); err != nil {
+		return File{}, fmt.Errorf("%s: %v", Path(), err)
+	}
+	for i, c := range f.Wake.Commands {
+		if c.Dir == "~" || strings.HasPrefix(c.Dir, "~/") {
+			f.Wake.Commands[i].Dir = filepath.Join(home(), c.Dir[1:])
+		}
 	}
 	for i, s := range f.Sources { // a shell would expand ~; JSON does not
 		if s == "~" || strings.HasPrefix(s, "~/") {
