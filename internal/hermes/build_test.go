@@ -160,3 +160,21 @@ func TestReaderReadsInBatchesSkipsRewoundRowsAndNeverWrites(t *testing.T) {
 		t.Fatal("the reader wrote Hermes's file")
 	}
 }
+
+func TestReaderCutsALongToolOutputAndSaysSo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.db")
+	h := hermestest.New(t, p, "WAL")
+	long := strings.Repeat("x", ToolOutputMax+10)
+	h.Add(hermestest.Msg{Session: "s", Role: "tool", Content: long, Time: 1})
+	h.Add(hermestest.Msg{Session: "s", Role: "assistant", Content: long, Time: 2}) // only a tool's output is cut
+	r, err := Open(OpenIn{Path: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	msgs, err := r.Messages(t.Context(), MessagesIn{Session: "s", From: 0, To: 9})
+	if err != nil || len(msgs) != 2 || !strings.HasPrefix(msgs[0].Content, long[:ToolOutputMax]) || strings.Contains(msgs[0].Content, long[:ToolOutputMax+1]) ||
+		!strings.HasSuffix(msgs[0].Content, "[... cut by chatlog at 32768 characters]") || msgs[1].Content != long {
+		t.Fatalf("%d %v", len(msgs), err)
+	}
+}
