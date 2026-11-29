@@ -35,6 +35,8 @@ type Options struct {
 	Uninstall  bool      // take chatlog's entries out instead
 	DryRun     bool      // say what would change, write nothing
 	Now        time.Time // the backup's suffix
+	Config     string    // chatlog's config.json, written only for Hermes
+	Hermes     string    // a Hermes home to read beside the transcripts, added to config.json's "hermes" (removed on uninstall); "" leaves it
 	Out        io.Writer // one line per file: what changed
 }
 
@@ -107,7 +109,42 @@ func Run(o Options) error {
 	if err != nil {
 		return err
 	}
+	if err := hermes(o); err != nil {
+		return err
+	}
 	return skill(o)
+}
+
+// hermes adds the Hermes home to config.json's "hermes" list, or takes it out on uninstall; the other keys stay as they were.
+func hermes(o Options) error {
+	if o.Hermes == "" {
+		return nil
+	}
+	f, err := load(o.Config)
+	if err != nil {
+		return err
+	}
+	var homes []string
+	if v, ok := f.obj.get("hermes"); ok {
+		if err := json.Unmarshal(v, &homes); err != nil {
+			return fmt.Errorf("%s: \"hermes\" is not a list of paths, nothing was changed: %w", o.Config, err)
+		}
+	}
+	has := slices.Contains(homes, o.Hermes)
+	note := "hermes: reads " + o.Hermes
+	switch {
+	case !o.Uninstall && !has:
+		homes = append(homes, o.Hermes)
+	case o.Uninstall && has:
+		homes = slices.DeleteFunc(homes, func(h string) bool { return h == o.Hermes })
+		note = "hermes: no longer reads " + o.Hermes
+	}
+	if len(homes) == 0 {
+		f.obj.del("hermes")
+	} else {
+		f.obj.set("hermes", raw(homes))
+	}
+	return f.write(o, note)
 }
 
 func runOnce(o Options) error {

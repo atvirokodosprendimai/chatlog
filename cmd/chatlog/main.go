@@ -204,6 +204,7 @@ func serverCmd(cfg config.File) *cli.Command {
 		Usage: "ingest transcripts and serve the socket",
 		Flags: []cli.Flag{
 			sourceFlag(cfg),
+			hermesFlag(cfg),
 			&cli.StringFlag{Name: "since", Value: cfg.Since, Usage: "exchanges older than this are not indexed (YYYY-MM-DD); empty: all"},
 			&cli.StringFlag{Name: "tei", Value: cfg.TEI, Usage: "TEI embedder URL; empty: no vectors, full-text search only"},
 			&cli.StringFlag{Name: "reranker", Value: cfg.Reranker, Usage: "TEI reranker URL; empty: no rerank"},
@@ -222,6 +223,11 @@ func sourceFlag(cfg config.File) cli.Flag {
 		src = config.Sources()
 	}
 	return &cli.StringSliceFlag{Name: "source", Usage: "a projects directory, file or glob (repeatable)", Value: src}
+}
+
+// hermesFlag names the Hermes homes read beside the transcripts: none unless config.json's "hermes" or the flag says so.
+func hermesFlag(cfg config.File) cli.Flag {
+	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: config.json \"hermes\", none", Value: cfg.Hermes}
 }
 
 func runServer(ctx context.Context, cmd *cli.Command) error {
@@ -260,7 +266,8 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	client := tei.New(cmd.String("tei"), cmd.String("reranker"))
-	in := &ingest.Ingester{Store: st, Vec: vec, KVVec: kvVec, TEI: client, Sources: cmd.StringSlice("source"), Since: since, Limit: chunk.DefaultLimit}
+	in := &ingest.Ingester{Store: st, Vec: vec, KVVec: kvVec, TEI: client, Sources: cmd.StringSlice("source"), Hermes: cmd.StringSlice("hermes"),
+		Since: since, Limit: chunk.DefaultLimit}
 
 	if cmd.Bool("once") {
 		return runOnce(ctx, in, vec)
