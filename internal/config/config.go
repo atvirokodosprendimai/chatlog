@@ -50,10 +50,11 @@ const (
 	PieceContext = "context" // the context meter at each prompt
 	PiecePrompt  = "prompt"  // notes found by the prompt's words, and the situations they name
 	PieceKarma   = "karma"   // a tool call that fits a situation's signature brings the situation, before the call
+	PieceGate    = "gate"    // the gates the notes turn on (hook/gate/<name> = on): a refused call or a blocked stop; none is on by default
 )
 
 // Pieces lists them, for validation and messages.
-var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
+var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceGate}
 
 // keys is what config.json may hold, for the message that refuses another key.
 const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`

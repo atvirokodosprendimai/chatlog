@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
@@ -38,7 +39,7 @@ func (d Deps) promptParts(ctx context.Context, in Input) (parts []string, errs [
 	var kvs []store.KV
 	if h.On(config.PieceNotes) || h.On(config.PiecePrompt) {
 		var err error
-		if kvs, err = d.kv(ctx, in, know.PromptPrefix, know.SitPrefix, know.CheckPrefix); err != nil {
+		if kvs, err = d.kv(ctx, in, know.PromptPrefix, know.SitPrefix, know.CheckPrefix, gate.Prefix); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -112,7 +113,8 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		errs = append(errs, err)
 		parts = append(parts, line)
 	}
-	if bad := append(append(append(badW, badS...), badC...), badO...); len(bad) > 0 {
+	badG := gate.Parse(gate.ParseIn{KVs: kvs}).Bad
+	if bad := append(append(append(append(badW, badS...), badC...), badO...), badG...); len(bad) > 0 {
 		parts = append(parts, "kv rules NOT read (a pattern Go's regexp rejects, or the wrong shape; fix or delete): "+strings.Join(bad, " "))
 	}
 	return parts, errs
