@@ -60,6 +60,18 @@ readSide), where an unknown key is a warning (stderr, `chatlog doctor`), never a
 the other branch's side file: scripts/compat-old.sh 5c70a56 (now installs with --hermes) and
 TestReleaseBinaryAcceptsWhatThisInstallWrote (now writes wake.json).
 
+## Known, not fixed (found by review on task/chatjoin, 2026-11-29; older than the join)
+- `install --hermes` and hermes.json, internal/install/install.go: the write checks for a change (`:240`) and renames
+  (`:247`) with no lock between, and `hermes()` (`:104`) is outside the three-try loop (`:108`), so two installs at once
+  can drop one home while both say changed; no fsync before the rename (`:247`), so a power loss may leave an empty
+  file; hermes.json is written (`:160`) before runOnce (`:109`) reads settings.json, so a broken settings.json leaves the
+  home added and the install exits with an error.
+- A broken side file, internal/config/config.go: `Load` returns `File{}` on a wake.json or hermes.json error
+  (`:255`, `:260`), dropping a good config.json; `hook` goes on with that zero config (cmd/chatlog/main.go:169-182), so
+  `since`, `timezone`, `sources` and `hooks.off` silently fall back to their defaults.
+- config.json trailing text, internal/config/config.go:242: one `Decode`, so text after the first JSON value is
+  ignored (the side files refuse it); kept, since a stricter parse could refuse a file users have now.
+
 ## Next
 1. Finish the PR #4 review; merge or ask for fixes; thank the contributor in the PR.
 2. Decide the local kv branches: push them as a PR onto main, so main = what runs.
