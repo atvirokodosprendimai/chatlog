@@ -30,6 +30,7 @@ already wires); `chatlog doctor` gains three checks (gates on a synthetic call, 
 - digest: `hook/digest/<kind>/<n>` adds a prefix; with `hook/score/marks` a clear digest shows session scores.
 - `sit/<g>/recall = <object>`: a word-fired situation prints the notes linked to the object, values and all.
 - commands: `chatlog kv autolink|sweep`, `chatlog score SESSION`, `chatlog day [DATE]`.
+- rollback: `scripts/compat-old.sh 5c70a56` runs the release binary on what this one wrote: compat ok (2026-11-29).
 ## Local, not on main
 - `task/kv-expires` (+5 commits on main 36dc2a1): kv_search by meaning, kv_link edges and kv_read follow/linked_to/age,
   `instructions --core`, optional `expires` per key with `kv_read stale=1`, stale prefixes task/ todo/ promise/.
