@@ -4,6 +4,14 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 a behaviour change was tested in its package only, and a test of the command went red
+- Who felt it: nobody outside the branch; the final run of the touched packages caught it.
+- Cause: kv autolink stopped making a pointer the subject of a supersedes edge; only internal/kvtool's tests were run
+  after the change, while cmd/chatlog held a test of the old output.
+- Rule: a change of what a command prints runs the tests of every package that names that command (grep the command's
+  name in *_test.go), not only the package that changed.
+- Where it lives: note only.
+
 ## 2026-11-29 an edit plan overwrote the --dump flag of chatlog wake
 - Who felt it: nobody outside the branch; the build failed at once (a duplicated Commands line), the flag was restored.
 - Cause: line addresses in a plan were taken from a read made before an earlier plan inserted an import, so every line

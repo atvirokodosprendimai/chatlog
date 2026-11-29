@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,15 +43,15 @@ func TestKVAutolinkCommand(t *testing.T) {
 	}
 	st.Close()
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--dry", "--project", "p"); err != nil ||
-		out != "keys 4, edges found 2 (supersedes 1, see_also 1)\nchat:9\tsupersedes\tfact/c\nrule/a\tsee_also\tfact/b\n" {
+		out != "keys 4, edges found 2 (supersedes 0, see_also 2)\nfact/c\tsee_also\tchat:9\nrule/a\tsee_also\tfact/b\n" { // chat:9 is no key: it stays the object
 		t.Fatalf("dry, the default prefixes: %v\n%q", err, out)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "rule/", "fact/b"); err != nil ||
 		out != "keys 2, edges found 1 (supersedes 0, see_also 1)\nbatch 1: ok\n" {
 		t.Fatalf("named prefixes: %v\n%q", err, out)
 	}
-	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "fact/c"); err == nil {
-		t.Fatalf("a refused batch must fail the command:\n%s", out)
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "fact/c"); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
+		t.Fatalf("a SUPERSEDED note that names a pointer links (it was refused on every run before):\n%v %s", err, out)
 	}
 }
 
