@@ -18,6 +18,10 @@ import (
 // DefaultBusy is how long a read waits for a lock Hermes holds before the pass gives the file up until the next one.
 const DefaultBusy = 200 * time.Millisecond
 
+// ToolOutputMax is the characters of a tool row read: an open exchange is read again whole at every pass, and a run of
+// thousands of long tool outputs must not be gigabytes each time. The cut is said in the text.
+const ToolOutputMax = 32768
+
 // Reader reads one Hermes state.db, read-only. Each method is one short statement: no transaction stays open.
 type Reader struct{ db *sql.DB }
 
@@ -113,9 +117,11 @@ type MessagesIn struct {
 
 // Messages reads a session's rows in the range, ascending; a row Hermes rewound away (neither active nor compacted) is not read.
 func (r *Reader) Messages(ctx context.Context, in MessagesIn) ([]Message, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, role, coalesce(content, ''), coalesce(tool_call_id, ''), coalesce(tool_calls, ''),
+	rows, err := r.db.QueryContext(ctx, `SELECT id, role, CASE WHEN role = 'tool' AND length(content) > ?1
+			THEN substr(content, 1, ?1) || '[... cut by chatlog at ' || ?1 || ' characters]' ELSE coalesce(content, '') END,
+		coalesce(tool_call_id, ''), coalesce(tool_calls, ''),
 		coalesce(message_uid, ''), timestamp, _compressed_summary FROM messages
-		WHERE session_id = ? AND id >= ? AND id <= ? AND (active = 1 OR compacted = 1) ORDER BY id`, in.Session, in.From, in.To)
+		WHERE session_id = ?2 AND id >= ?3 AND id <= ?4 AND (active = 1 OR compacted = 1) ORDER BY id`, ToolOutputMax, in.Session, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}

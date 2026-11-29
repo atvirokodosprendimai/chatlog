@@ -23,6 +23,10 @@ pipe: state.db (READ, ro) -> hermes.Reader (rows) -> hermes.Build (pure: rows ->
 
 ## The code in plain English
 
+- A tool row's content is read up to ToolOutputMax (32768) characters, the cut marked: an open exchange is read whole
+  again at every pass, and that must stay bounded. HermesBatch (a field, for tests) can set the batch below 2000.
+- The server's /info lists a file only after a pass read it to the end (HermesRead), so the provider stops its own turn
+  notes only for a file that is really read.
 ### Build(in BuildIn) BuildOut (build.go), pure
 1. Walk the messages in the order given (ascending id).
 2. If a message's role is "user" and it is not a compression summary: if an exchange is open, finish it (its last text

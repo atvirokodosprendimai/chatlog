@@ -116,6 +116,8 @@ it, Claude Code's sessions too; its uuid and source start with `hermes:`, its pr
 directory, or, without one, the profile's notes project (`chatlog.json` "project", else `<profile>-fleet`). Redaction is
 the transcripts'. Off until opted in; `chatlog install --uninstall --hermes` takes it out. An older chatlog refuses a
 config.json that holds "hermes": take it out before going back to one.
+A tool's output is read up to 32768 characters, the cut said in the text. Run chatlog as the user Hermes runs as: a
+reader of a WAL file may create its `-wal` and `-shm` beside it, as Hermes itself does, and they take the file's owner.
 ## Importing another memory
 
 
