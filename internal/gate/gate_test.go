@@ -334,10 +334,10 @@ func TestTurningAGateOffIsNeverRefused(t *testing.T) {
 	for input, pass := range map[string]bool{
 		`{"set":{"hook/gate/act":"off","global/hook/gate/wake":"OFF"}}`: true,
 		`{"del":["hook/gate/act","hook/gate/act/tool"]}`:                true,
-		`{"set":{"hook/gate/act":"on"}}`:                                 false,
-		`{"set":{"hook/gate/act/tool":"off"}}`:                           false,
-		`{"set":{"hook/gate/act":"off","now/x":"y"}}`:                     false,
-		`{"set":{"now/x":"y"}}`:                                          false,
+		`{"set":{"hook/gate/act":"on"}}`:                                false,
+		`{"set":{"hook/gate/act/tool":"off"}}`:                          false,
+		`{"set":{"hook/gate/act":"off","now/x":"y"}}`:                   false,
+		`{"set":{"now/x":"y"}}`:                                         false,
 	} {
 		in := locked
 		in.Input = json.RawMessage(input)
