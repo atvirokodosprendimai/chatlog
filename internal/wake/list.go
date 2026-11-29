@@ -141,10 +141,21 @@ func (f File) skipped() bool {
 	return f.Missing || f.NotFile || f.Over || f.Refused != "" || f.Err != ""
 }
 
-// Prefix is one listed prefix as read: its notes, full.
+// Prefix is one listed prefix as read: its notes, full. A filtered one (a list entry with fresh= or linked=) holds the
+// notes the filter kept, of Total under the prefix.
 type Prefix struct {
-	Prefix string
-	Notes  []store.KV
+	Prefix   string
+	Notes    []store.KV
+	Total    int
+	Filtered bool
+}
+
+// older is what a dump and an outline say of the keys a filter left, "" when it left none.
+func (p Prefix) older() string {
+	if n := p.Total - len(p.Notes); p.Filtered && n > 0 {
+		return fmt.Sprintf("; %d older keys not loaded (kv_search or a scout for them)", n)
+	}
+	return ""
 }
 
 // Report is everything a wake lists, read.
@@ -154,15 +165,26 @@ type Report struct {
 	Steps    []string
 }
 
+// BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, and the
+// time a prefix filter's age is measured from.
+type BuildIn struct {
+	Project   string
+	List      List
+	Home, Pwd string
+	Now       time.Time
+}
+
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
-// whatever name, once), each prefix with full 1 for the project. A file is read only when it is under the home or the
-// working directory and not a secret by name. A file that is not there is a line in the report, never an error.
-func Build(ctx context.Context, st *store.Store, project string, l List, home, pwd string) (Report, error) {
+// whatever name, once), each prefix with full 1 for the project, through its filter when it has one. A file is read only
+// when it is under the home or the working directory and not a secret by name. A file that is not there is a line in the
+// report, never an error; a prefix entry whose filter does not parse is.
+func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	var r Report
 	seen := map[string]bool{}
 	used := 0
+	home, pwd := in.Home, in.Pwd
 	roots := realRoots(home, pwd)
-	for _, raw := range l.Files {
+	for _, raw := range in.List.Files {
 		p := filepath.Clean(Expand(raw, home, pwd))
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
@@ -180,14 +202,26 @@ func Build(ctx context.Context, st *store.Store, project string, l List, home, p
 		used += len(f.Content)
 		r.Files = append(r.Files, f)
 	}
-	for _, p := range l.Prefixes {
-		kvs, err := st.KVReadFull(ctx, project, nil, []string{p}, time.Time{}, false, true)
+	for _, entry := range in.List.Prefixes {
+		p, f, err := ParsePrefix(entry)
+		if err != nil {
+			return r, fmt.Errorf("wake list prefix %q: %w", entry, err)
+		}
+		kvs, err := st.KVReadFull(ctx, in.Project, nil, []string{p}, time.Time{}, false, true)
 		if err != nil {
 			return r, fmt.Errorf("prefix %q: %w", p, err)
 		}
-		r.Prefixes = append(r.Prefixes, Prefix{p, kvs})
+		got := Prefix{Prefix: p, Notes: kvs, Total: len(kvs), Filtered: f.On()}
+		if got.Filtered {
+			out, into, err := st.KVEdges(ctx, in.Project, edgeKeys(kvs), time.Time{})
+			if err != nil {
+				return r, fmt.Errorf("prefix %q links: %w", p, err)
+			}
+			got.Notes = keepFresh(kvs, out, into, f, in.Now)
+		}
+		r.Prefixes = append(r.Prefixes, got)
 	}
-	r.Steps = l.Steps
+	r.Steps = in.List.Steps
 	return r, nil
 }
 
@@ -299,6 +333,10 @@ func (r Report) Loaded() string {
 	}
 	var kvs []string
 	for _, p := range r.Prefixes {
+		if p.Filtered {
+			kvs = append(kvs, fmt.Sprintf("%s=%d/%d", kvName(p.Prefix), len(p.Notes), p.Total))
+			continue
+		}
 		kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
 	}
 	s := "none"
@@ -341,7 +379,7 @@ func (r Report) Outline(groups ...string) string {
 	}
 	fmt.Fprintf(&b, "   total lines: %d\n== KV: kv_read each prefix with full 1 (whole)\n", total)
 	for _, p := range r.Prefixes {
-		fmt.Fprintf(&b, "  %s (%d notes)\n", p.Prefix, len(p.Notes))
+		fmt.Fprintf(&b, "  %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 	}
 	if len(r.Steps) > 0 {
 		b.WriteString("== STEPS:\n")
@@ -405,7 +443,7 @@ func (r Report) Content() string {
 		}
 	}
 	for _, p := range r.Prefixes {
-		fmt.Fprintf(&b, "=== KV %s (%d notes)\n", p.Prefix, len(p.Notes))
+		fmt.Fprintf(&b, "=== KV %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 		for _, n := range p.Notes {
 			fmt.Fprintf(&b, "%s: %s\n", n.Key, n.Value)
 			if n.Body != "" {
