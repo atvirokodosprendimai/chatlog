@@ -55,8 +55,8 @@ MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 ## Branch task/chatjoin (2026-11-29, not pushed)
 task/absorb with task/hermesingest merged in (a merge commit, both histories). Conflicts were config, README index,
 open.md and mistakes.md, each kept both ways. wake.json and hermes.json are read by one reader (internal/config
-readSide), where an unknown key is a warning (stderr, `chatlog doctor`), never a refusal, so a newer chatlog may add one
-(a prediction of the owner's pick, waiting on the owner). Both rollback checks run on the joined tree and each covers
+readSide), where an unknown key is a warning (stderr; `chatlog doctor` prints WARN and exits non-zero), never a refusal,
+so a newer chatlog may add one (decided by main 2026-11-29). Both rollback checks run on the joined tree and each covers
 the other branch's side file: scripts/compat-old.sh 5c70a56 (now installs with --hermes) and
 TestReleaseBinaryAcceptsWhatThisInstallWrote (now writes wake.json).
 

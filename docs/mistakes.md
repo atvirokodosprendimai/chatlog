@@ -4,14 +4,20 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 a plan line address guessed twice, off by one (task/chatjoin follow-up; the class of the mrw closing-brace entry)
+- Who felt it: nobody; mrw refused the plan both times on its `anchor=`, nothing was written.
+- Cause: a hunk range taken from the line count of an earlier insert, not from a read of the range.
+- Rule: read the range, then write; every multi-line hunk carries `anchor=`, which is the gate that refused it.
+- Where it lives: mrw's anchor check (refuses the step); a second hit of the class, the gate already in place.
+
 ## 2026-11-29 the side files refused an unknown key, so the next release would break a rollback to this one (task/chatjoin)
 - Who felt it: nobody (found by rv-compat on the joined branch before any install).
 - Cause: wake.json and hermes.json were made so that an older chatlog never reads a key it does not know, yet each was
   read with unknown keys refused: the same break, one release later. A strict reader was copied from config.json twice.
 - Rule: a file a newer chatlog may extend is read leniently: an unknown key is a warning, never a refusal; only a file
   from before that every release reads (config.json) stays strict. One reader for every side file.
-- Where it lives: internal/config readSide; TestAnUnknownKeyOfASideFileIsAWarning. Decided by prediction (B), waits on
-  the owner.
+- Where it lives: internal/config readSide; TestAnUnknownKeyOfASideFileIsAWarning; doctor WARN in cmd/chatlog/install.go,
+  TestDoctorWarnsOnAnUnknownKeyOfASideFile. B decided by main 2026-11-29.
 
 ## 2026-11-29 doctor said "config.json absent: defaults in force" over a broken side file (task/hermesingest, found in the join)
 - Who felt it: nobody installed it; a broken hermes.json with no config.json passed doctor's config check.
