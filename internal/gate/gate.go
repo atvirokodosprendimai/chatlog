@@ -211,7 +211,7 @@ func Parse(in ParseIn) ParseOut {
 		input := func(k string) *regexp.Regexp { return compile(k, p(k), inRX, &bad, name) }
 		num := func(k string) int {
 			n, err := strconv.Atoi(p(k))
-			if err != nil || n < 0 {
+			if err != nil || n < 0 || (k == "below" || k == "high") && n > 100 { // a percent: over 100 would gate a full context too
 				bad = append(bad, Prefix+name+"/"+k)
 			}
 			return n
@@ -323,6 +323,9 @@ func (g Gates) Needs(tool string, input json.RawMessage, subagent bool) (turn, p
 
 // PreToolUse runs the PreToolUse gates in order (wake, act, look, lookmcp); the first refusal wins, reminders add up.
 func (g Gates) PreToolUse(in CallIn) Decision {
+	if loosens(in.Tool, in.Input) {
+		return Decision{} // turning a gate off is never refused: else a note could lock the session out of its own tools
+	}
 	var d Decision
 	var notes []string
 	if g.Wake != nil {
@@ -497,4 +500,35 @@ func (l *LookGate) check(in CallIn) (deny, note string) {
 		return "", ""
 	}
 	return fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: start a scout agent (the question and the intent) in the background first (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name), ""
+}
+
+// loosens says whether a call only turns gates off: a kv_write whose every set key is a gate's on note (hook/gate/<n>,
+// global/ too) set to off, and whose every deleted key is a gate note. Such a write can only loosen the gates, so no gate
+// refuses it, whatever its patterns say.
+func loosens(tool string, input json.RawMessage) bool {
+	if !strings.HasSuffix(tool, "__kv_write") {
+		return false
+	}
+	var w struct {
+		Set map[string]any `json:"set"`
+		Del []string       `json:"del"`
+	}
+	if json.Unmarshal(input, &w) != nil || len(w.Set)+len(w.Del) == 0 {
+		return false
+	}
+	gateKey := func(k string) (string, bool) {
+		return strings.CutPrefix(strings.TrimPrefix(k, store.GlobalPrefix), Prefix)
+	}
+	for k, v := range w.Set {
+		name, ok := gateKey(k)
+		if s, isStr := v.(string); !ok || strings.Contains(name, "/") || !isStr || !strings.EqualFold(strings.TrimSpace(s), "off") {
+			return false
+		}
+	}
+	for _, k := range w.Del {
+		if _, ok := gateKey(k); !ok {
+			return false
+		}
+	}
+	return true
 }

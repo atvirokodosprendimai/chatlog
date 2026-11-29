@@ -5,6 +5,9 @@ package wake
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -456,26 +459,39 @@ type Page struct {
 // user's notes). Writers are serialised by a lock in the dir; a page is written whole under a temporary name and renamed
 // into place, and only then are the pages of an earlier dump that the new one does not replace removed. Other files in the dir
 // are left alone.
-func Dump(dir, content string) ([]Page, error) {
-	created := false
+func Dump(dir, content string) ([]Page, error) { return dump(dir, content, nil) }
+
+// DumpWithManifest is Dump that also writes the manifest m beside the pages, under the same lock: the old manifest goes
+// first, the new one comes last with each page and its sum filled in, so a manifest never names pages of another dump and a
+// dump that fails half way leaves none.
+func DumpWithManifest(dir, content string, m Manifest) ([]Page, error) { return dump(dir, content, &m) }
+
+// private refuses a dump dir that is not a real directory of this user, closed to others: the pages hold the user's notes.
+func private(dir string, fi fs.FileInfo) error {
+	if !fi.IsDir() {
+		return fmt.Errorf("dump dir %s is not a directory (a link is refused too)", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("dump dir %s belongs to another user: name another with --dump", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("dump dir %s is open to other users: chmod 700 it, or name another with --dump", dir)
+	}
+	return nil
+}
+
+func dump(dir, content string, m *Manifest) ([]Page, error) {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
-		created = true
 	}
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.IsDir() {
-		return nil, fmt.Errorf("dump dir %s is not a directory (a link is refused too)", dir)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return nil, fmt.Errorf("dump dir %s belongs to another user: name another with --dump", dir)
-	}
-	if !created && fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("dump dir %s is open to other users: chmod 700 it, or name another with --dump", dir)
+	if err := private(dir, fi); err != nil {
+		return nil, err
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -484,6 +500,12 @@ func Dump(dir, content string) ([]Page, error) {
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return nil, err
+	}
+	manifest := filepath.Join(dir, ManifestName)
+	if m != nil {
+		if err := os.Remove(manifest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	pages := Paginate(content, PageMax)
 	width := max(2, len(strconv.Itoa(len(pages))))
@@ -497,6 +519,10 @@ func Dump(dir, content string) ([]Page, error) {
 		}
 		keep[name] = true
 		out = append(out, Page{p, len(pg)})
+		if m != nil {
+			sum := sha256.Sum256([]byte(pg))
+			m.Sums = append(m.Sums, hex.EncodeToString(sum[:]))
+		}
 	}
 	es, err := os.ReadDir(dir)
 	if err != nil {
@@ -507,6 +533,16 @@ func Dump(dir, content string) ([]Page, error) {
 			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return out, err
 			}
+		}
+	}
+	if m != nil {
+		m.Pages = out
+		b, err := json.Marshal(m)
+		if err != nil {
+			return out, err
+		}
+		if err := writeAtomic(manifest, string(b)+"\n"); err != nil {
+			return out, fmt.Errorf("the pages are written but not the manifest %s, so chatlog wake done will refuse them: %w", manifest, err)
 		}
 	}
 	return out, nil

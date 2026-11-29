@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,7 +40,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			&cli.BoolFlag{Name: "digest", Usage: "print the digest even when a wake list exists"},
 			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the LOADED counts", wake.PageMax)},
 		},
-		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd()},
+		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg)},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if !slices.Contains(wake.Kinds, cmd.String("kind")) {
 				return fmt.Errorf("--kind: one of %s", strings.Join(wake.Kinds, ", "))
@@ -92,17 +93,9 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	if err != nil {
 		return err
 	}
-	sit, err := st.KVRead(ctx, p, nil, []string{know.SitPrefix}, time.Time{})
+	groups, err := owedGroups(ctx, st, p)
 	if err != nil {
 		return err
-	}
-	owed, err := wake.OwedWith(ctx, st, sit)
-	if err != nil {
-		return err
-	}
-	var groups []string
-	for _, a := range owed {
-		groups = append(groups, a.Group)
 	}
 	if ignored, err := ignoredWake(ctx, st, p); err != nil {
 		return err
@@ -114,16 +107,11 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		fmt.Print(rep.Outline(groups...))
 		return nil
 	}
-	x, err := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
-	if err != nil {
-		return err
-	}
+	x := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
 	din := wake.DumpIn{Report: rep, Extras: x, MaxBytes: wc.MaxBytes}
-	pages, err := wake.Dump(dir, wake.DumpText(din))
+	c := wake.Compose(din)
+	pages, err := wake.DumpWithManifest(dir, c.Text, wake.Manifest{Time: time.Now(), Project: p, Groups: groups, Parts: c.Parts, Loaded: din.Loaded()})
 	if err != nil {
-		return err
-	}
-	if err := wake.WriteManifest(dir, wake.Manifest{Time: time.Now(), Project: p, Pages: pages, Parts: wake.PartsOf(din), Loaded: din.Loaded()}); err != nil {
 		return err
 	}
 	fmt.Printf("== PAGES (at most %d bytes each; the pages listed here, no others): read ALL of them in ONE turn, in parallel\n", wake.PageMax)
@@ -132,6 +120,20 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	}
 	fmt.Print(wake.AnswerWith(din.Loaded(), groups...))
 	return nil
+}
+
+// owedGroups is the wake groups owed for a project now: its sit/ notes and the global ones, the global done counted.
+func owedGroups(ctx context.Context, st *store.Store, p string) ([]string, error) {
+	sit, err := st.KVRead(ctx, p, nil, []string{know.SitPrefix}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	owed, err := wake.OwedWith(ctx, st, sit)
+	var groups []string
+	for _, a := range owed {
+		groups = append(groups, a.Group)
+	}
+	return groups, err
 }
 
 // runWakeCommand is the real Runner: the program run directly (no shell), in its directory, bounded by its time, its
@@ -147,7 +149,7 @@ func runWakeCommand(ctx context.Context, c config.WakeCommand) ([]byte, error) {
 	x.Stdout, x.Stderr = &out, &out
 	x.WaitDelay = 2 * time.Second // a child that keeps the pipe open past the end does not hold the dump
 	err := x.Run()
-	if ctx.Err() != nil {
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("timed out after %d s: %w", c.Seconds(), err)
 	}
 	return out.b, err
@@ -166,7 +168,7 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func wakeDoneCmd() *cli.Command {
+func wakeDoneCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:      "done",
 		ArgsUsage: `"LOADED ..."`,
@@ -193,24 +195,20 @@ func wakeDoneCmd() *cli.Command {
 				dir = wake.DumpDir(p)
 			}
 			now := time.Now()
-			m, err := wake.CheckDump(wake.DoneIn{Dir: dir, Loaded: loaded, Now: now})
+			m, err := wake.CheckDump(wake.DoneIn{Dir: dir, Loaded: loaded, Want: wake.WantParts(cfg.Wake), Now: now})
 			if err != nil {
 				return fmt.Errorf("WAKE NOT CLEARED: %w", err)
 			}
 			if m.Project != p {
 				return fmt.Errorf("WAKE NOT CLEARED: the dump in %s is of project %s, not %s: dump this project's", dir, m.Project, p)
 			}
-			sit, err := st.KVRead(ctx, p, nil, []string{know.SitPrefix}, time.Time{})
+			owed, err := owedGroups(ctx, st, p)
 			if err != nil {
 				return err
 			}
-			owed, err := wake.OwedWith(ctx, st, sit)
-			if err != nil {
-				return err
-			}
-			var groups []string
-			for _, a := range owed {
-				groups = append(groups, a.Group)
+			groups := wake.Finishes(owed, m)
+			if len(owed) > len(groups) {
+				fmt.Printf("owed but not in this dump (it was made before they were armed): %s; dump again for them\n", strings.Join(slices.DeleteFunc(slices.Clone(owed), func(g string) bool { return slices.Contains(groups, g) }), " "))
 			}
 			if len(groups) == 0 {
 				fmt.Println("no wake is owed for this project: nothing written")
@@ -227,6 +225,9 @@ func wakeDoneCmd() *cli.Command {
 				}
 			}
 			if days := cmd.Int("sweep"); days > 0 {
+				if days > 36500 {
+					return fmt.Errorf("--sweep is days, at most 36500")
+				}
 				out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: store.AllProjects, MinAge: time.Duration(days) * 24 * time.Hour, Now: now})
 				if err != nil {
 					return fmt.Errorf("sweep: %w", err)
