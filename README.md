@@ -19,6 +19,7 @@ Licence: AGPL-3.0-only (see `LICENSE` and `NOTICE`). Copyright (C) 2026 Atviro k
 
 - AGENTS.md | session | 2026-11-25 | ttl=4 | ptr=AGENTS.md | how an agent organises and searches memory: chatlog (record + kv notes) vs a project's md tree, header lines, read and write rules
 - docs/index.md | session | 2026-11-25 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake; open first in a new session
+- packaging/hermes-plugin/chatlog/README.md | session | 2026-11-29 | ttl=4 | ptr=packaging/hermes-plugin/install.sh | chatlog as the memory of a Hermes profile, beside Claude Code on the same server and store: recall each turn, turns kept as notes
 
 ## Install
 
@@ -30,6 +31,9 @@ Pick one; then restart Claude Code.
 
     # the release binary, no Go needed (macOS arm64/Intel, Linux amd64/arm64)
     curl -fsSL https://raw.githubusercontent.com/atvirokodosprendimai/chatlog/main/install.sh | sh
+
+    # Hermes Agent too (optional, beside Claude Code, the same server and store)
+    packaging/hermes-plugin/install.sh
 
     # from a checkout, built with Go
     git clone https://github.com/atvirokodosprendimai/chatlog && cd chatlog && ./install.sh
