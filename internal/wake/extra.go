@@ -25,7 +25,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// The parts a dump adds beside the wake list when config.json's wake section asks for them (all off at their zero value):
+// The parts a dump adds beside the wake list when wake.json asks for them (all off at their zero value):
 // the output of each wake command and the newest chat. A manifest beside the pages records when the dump was made, for
 // which owed wakes, each page's sum and where each part starts, so `chatlog wake done` can refuse a dump that is old, not
 // whole, or without a part the config asks for. The pages are what they always were when no part is asked for.
