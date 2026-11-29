@@ -225,9 +225,9 @@ func sourceFlag(cfg config.File) cli.Flag {
 	return &cli.StringSliceFlag{Name: "source", Usage: "a projects directory, file or glob (repeatable)", Value: src}
 }
 
-// hermesFlag names the Hermes homes read beside the transcripts: none unless config.json's "hermes" or the flag says so.
+// hermesFlag names the Hermes homes read beside the transcripts: none unless hermes.json or the flag says so.
 func hermesFlag(cfg config.File) cli.Flag {
-	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: config.json \"hermes\", none", Value: cfg.Hermes}
+	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: hermes.json beside config.json, none", Value: cfg.Hermes}
 }
 
 func runServer(ctx context.Context, cmd *cli.Command) error {

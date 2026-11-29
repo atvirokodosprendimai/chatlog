@@ -10,8 +10,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hermes/hermestest"
 )
 
-// install --hermes opts in: config.json gains the Hermes home and keeps its other keys; ingest --all then reads Hermes's
-// state.db, twice without doubling; uninstall --hermes takes the home out again.
+// install --hermes opts in: hermes.json gains the Hermes home, config.json is not touched (an older chatlog refuses a key
+// it does not know); ingest --all then reads Hermes's
 func TestInstallHermesOptsInAndIngestReadsIt(t *testing.T) {
 	h := newHome(t)
 	h.write(".config/chatlog/config.json", `{"tei": "http://e:1"}`)
@@ -26,8 +26,11 @@ func TestInstallHermesOptsInAndIngestReadsIt(t *testing.T) {
 	if out, err := h.run("", "install", "--hermes"); err != nil || !strings.Contains(out, "hermes: reads "+h.path(".hermes")) {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if cfg := h.read(".config/chatlog/config.json"); !strings.Contains(cfg, `"tei": "http://e:1"`) || !strings.Contains(cfg, h.path(".hermes")) {
-		t.Fatalf("config: %s", cfg)
+	if cfg := h.read(".config/chatlog/config.json"); cfg != `{"tei": "http://e:1"}` {
+		t.Fatalf("config.json changed: %s", cfg)
+	}
+	if hj := h.read(".config/chatlog/hermes.json"); !strings.Contains(hj, `"homes"`) || !strings.Contains(hj, h.path(".hermes")) {
+		t.Fatalf("hermes.json: %s", hj)
 	}
 	for i := range 2 {
 		out, err := h.run("", "ingest", "--all")
@@ -41,7 +44,7 @@ func TestInstallHermesOptsInAndIngestReadsIt(t *testing.T) {
 	if out, err := h.run("", "install", "--uninstall", "--hermes"); err != nil || !strings.Contains(out, "no longer reads") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if cfg := h.read(".config/chatlog/config.json"); strings.Contains(cfg, "hermes") || !strings.Contains(cfg, "tei") {
-		t.Fatalf("config after uninstall: %s", cfg)
+	if hj := h.read(".config/chatlog/hermes.json"); strings.Contains(hj, ".hermes") {
+		t.Fatalf("hermes.json after uninstall: %s", hj)
 	}
 }

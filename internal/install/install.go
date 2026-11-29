@@ -35,8 +35,8 @@ type Options struct {
 	Uninstall  bool      // take chatlog's entries out instead
 	DryRun     bool      // say what would change, write nothing
 	Now        time.Time // the backup's suffix
-	Config     string    // chatlog's config.json, written only for Hermes
-	Hermes     string    // a Hermes home to read beside the transcripts, added to config.json's "hermes" (removed on uninstall); "" leaves it
+	HermesFile string    // chatlog's hermes.json (config.HermesPath), written only for Hermes; never config.json, which an older chatlog would refuse
+	Hermes     string    // a Hermes home to read beside the transcripts, added to hermes.json's "homes" (removed on uninstall); "" leaves it
 	Out        io.Writer // one line per file: what changed
 }
 
@@ -100,7 +100,7 @@ func Run(o Options) error {
 	if !filepath.IsAbs(o.Bin) {
 		return fmt.Errorf("the binary path must be absolute: %q", o.Bin)
 	}
-	// config.json first: a file that does not parse stops the install before Claude Code's files are touched
+	// hermes.json first: a file that does not parse stops the install before Claude Code's files are touched
 	if err := hermes(o); err != nil {
 		return err
 	}
@@ -116,19 +116,19 @@ func Run(o Options) error {
 	return skill(o)
 }
 
-// hermes adds the Hermes home to config.json's "hermes" list, or takes it out on uninstall; the other keys stay as they were.
+// hermes adds the Hermes home to hermes.json's "homes" list, or takes it out on uninstall; the other keys stay as they were.
 func hermes(o Options) error {
 	if o.Hermes == "" {
 		return nil
 	}
-	f, err := load(o.Config)
+	f, err := load(o.HermesFile)
 	if err != nil {
 		return err
 	}
 	var homes []string
-	if v, ok := f.obj.get("hermes"); ok {
+	if v, ok := f.obj.get("homes"); ok {
 		if err := json.Unmarshal(v, &homes); err != nil {
-			return fmt.Errorf("%s: \"hermes\" is not a list of paths, nothing was changed: %w", o.Config, err)
+			return fmt.Errorf("%s: \"homes\" is not a list of paths, nothing was changed: %w", o.HermesFile, err)
 		}
 	}
 	// an entry written by hand as ~/... names the same home: config.Load expands it
@@ -153,9 +153,9 @@ func hermes(o Options) error {
 		note = "hermes: no longer reads " + o.Hermes
 	}
 	if len(homes) == 0 {
-		f.obj.del("hermes")
+		f.obj.del("homes")
 	} else {
-		f.obj.set("hermes", raw(homes))
+		f.obj.set("homes", raw(homes))
 	}
 	return f.write(o, note)
 }
