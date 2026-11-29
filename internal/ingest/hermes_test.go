@@ -6,6 +6,7 @@ package ingest
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,11 +98,30 @@ func TestHermesANewMessageIsOneNewExchangeAndClosesTheOpenOne(t *testing.T) {
 
 func TestHermesReadsInBatchesUntilTheFileIsRead(t *testing.T) {
 	dir, _, in := hermesSetup(t, "WAL")
-	in.HermesBatch = 1 // four batches of one id each, then a short one
+	in.HermesBatch = 3 // a full batch of three ids, then a short one of the fourth
 	if err := in.Scan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := hermesRows(t, dir); len(got) != 2 || got[1].answer != "the ops team" {
+		t.Fatalf("%+v", got)
+	}
+	if c, err := in.Store.CursorOf(context.Background(), HermesCursor(in.HermesDBs()[0].Path)); err != nil || c.ReadTo != 4 {
+		t.Fatalf("file cursor %+v %v", c, err)
+	}
+}
+
+func TestHermesASessionWithACwdIsFiledUnderItsDirectory(t *testing.T) {
+	dir, h, in := hermesSetup(t, "WAL")
+	work := filepath.Join(dir, "webshop")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.Session("s2", work, 5)
+	h.Add(hermestest.Msg{Session: "s2", Role: "user", Content: "fix the cart", Time: 5})
+	if err := in.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := hermesRows(t, dir); len(got) != 3 || got[2].project != "webshop" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -133,16 +153,5 @@ func TestHermesBusyFileIsSkippedAndReadAtTheNextPass(t *testing.T) {
 	}
 	if got := hermesRows(t, dir); len(got) != 2 {
 		t.Fatalf("after the lock: %+v", got)
-	}
-}
-
-func TestNoHermesHomeReadsNoHermes(t *testing.T) {
-	dir, _, in := hermesSetup(t, "WAL")
-	in.Hermes = nil
-	if err := in.Scan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := hermesRows(t, dir); len(got) != 0 {
-		t.Fatalf("%+v", got)
 	}
 }

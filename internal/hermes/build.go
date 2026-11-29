@@ -90,7 +90,7 @@ func Build(in BuildIn) BuildOut {
 				p := transcript.Part{Kind: transcript.ToolCall, Name: c.name, Text: c.input, ID: c.id, Time: m.Time}
 				if names := redact.DotenvNames(p.Text); len(names) > 0 {
 					p.Text = redact.DotenvCall(names)
-					env[c.id] = true
+					env[c.id] = c.id != "" // a call with no id has no output to join: nothing else is dropped for it
 				}
 				add(m, p)
 			}
@@ -141,7 +141,7 @@ func text(s string) string {
 	var b strings.Builder
 	for _, p := range parts {
 		switch {
-		case p.Type == "text":
+		case p.Type == "text" || strings.HasSuffix(p.Type, "_text"): // text, input_text, output_text
 			b.WriteString(p.Text)
 		case strings.Contains(p.Type, "image"):
 			b.WriteString("[image]")
