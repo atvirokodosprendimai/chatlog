@@ -27,7 +27,10 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 		return "", err
 	}
 	defer st.Close()
-	cwd, _ := os.Getwd()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("the working directory cannot be read (%v): its project's gates are not known", err)
+	}
 	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gate.Prefix}, time.Time{})
 	if err != nil {
 		return "", err
