@@ -52,6 +52,14 @@ MCP clients pick up new tool fields only after a reconnect (`/mcp`).
   what parent_session_id means in Hermes (every session is read as main), a session that ends with no later message
   (its last exchange keeps closed=0 until a row comes).
 
+## Branch task/chatjoin (2026-11-29, not pushed)
+task/absorb with task/hermesingest merged in (a merge commit, both histories). Conflicts were config, README index,
+open.md and mistakes.md, each kept both ways. wake.json and hermes.json are read by one reader (internal/config
+readSide), where an unknown key is a warning (stderr, `chatlog doctor`), never a refusal, so a newer chatlog may add one
+(a prediction of the owner's pick, waiting on the owner). Both rollback checks run on the joined tree and each covers
+the other branch's side file: scripts/compat-old.sh 5c70a56 (now installs with --hermes) and
+TestReleaseBinaryAcceptsWhatThisInstallWrote (now writes wake.json).
+
 ## Next
 1. Finish the PR #4 review; merge or ask for fixes; thank the contributor in the PR.
 2. Decide the local kv branches: push them as a PR onto main, so main = what runs.
