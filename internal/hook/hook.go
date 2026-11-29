@@ -53,6 +53,8 @@ type Input struct {
 	Source              string          `json:"source"`  // SessionStart: startup, resume, clear, compact
 	Trigger             string          `json:"trigger"` // PreCompact: manual, auto
 	Reason              string          `json:"reason"`  // SessionEnd
+	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
+	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
 }
 
 // Deps is what a handler works with, so a test can give its own store and clock.
@@ -141,7 +143,8 @@ func (d Deps) drain(ctx context.Context) error {
 
 // Run reads one event's JSON from r, handles it, and writes the context to inject to w, as Claude Code reads it.
 // event is the name given on the command line; empty takes the one in the JSON. Context is written even when the
-// recording failed: the returned error is for the log.
+// recording failed: the returned error is for the log. A gate's refusal (PreToolUse) or block (Stop) is written in the
+// shape Claude Code reads for it; with no gate on, the output is what it always was.
 func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) error {
 	var in Input
 	if err := json.NewDecoder(io.LimitReader(r, 64<<20)).Decode(&in); err != nil {
@@ -150,9 +153,21 @@ func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) er
 	if event != "" {
 		in.Event = event
 	}
-	text, err := Handle(ctx, in, d)
-	if text != "" {
-		out := map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": text}}
+	o, err := handle(ctx, in, d)
+	var out any
+	switch {
+	case o.Block != "":
+		out = map[string]string{"decision": "block", "reason": o.Block}
+	case o.Deny != "":
+		h := map[string]string{"hookEventName": in.Event, "permissionDecision": "deny", "permissionDecisionReason": o.Deny}
+		if o.Context != "" {
+			h["additionalContext"] = o.Context
+		}
+		out = map[string]any{"hookSpecificOutput": h}
+	case o.Context != "":
+		out = map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": o.Context}}
+	}
+	if out != nil {
 		if werr := json.NewEncoder(w).Encode(out); werr != nil {
 			err = errors.Join(err, werr)
 		}
@@ -160,12 +175,24 @@ func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) er
 	return err
 }
 
+// Out is what one event answers: the context to inject; for PreToolUse a gate's refusal, for Stop a gate's block.
+type Out struct {
+	Context, Deny, Block string
+}
+
 // Handle records one event and returns the context to inject, "" for none.
 func Handle(ctx context.Context, in Input, d Deps) (string, error) {
+	o, err := handle(ctx, in, d)
+	return o.Context, err
+}
+
+// handle records one event and returns what it answers.
+func handle(ctx context.Context, in Input, d Deps) (Out, error) {
+
 	now := d.Now()
 	h := d.Config.Hooks
 	ev := store.Event{Time: now, Event: in.Event, Session: in.SessionID, Cwd: in.Cwd}
-	var text string
+	var text, block string
 	errs := []error{d.drain(ctx)}
 	switch in.Event {
 	case "UserPromptSubmit":
@@ -190,7 +217,17 @@ func Handle(ctx context.Context, in Input, d Deps) (string, error) {
 			text, err = d.karma(ctx, in)
 			errs = append(errs, err)
 		}
-		return text, errors.Join(errs...)
+		var o Out
+		if h.On(config.PieceGate) {
+			dec, err := d.preGates(ctx, in)
+			errs = append(errs, err)
+			o.Deny = dec.Deny
+			if dec.Context != "" {
+				text = strings.TrimPrefix(text+"\n"+dec.Context, "\n")
+			}
+		}
+		o.Context = text
+		return o, errors.Join(errs...)
 	case "PostToolUse":
 		out := outputField(in.ToolResponse, in.ToolInput, h.Max())
 		var start time.Time
@@ -221,9 +258,14 @@ func Handle(ctx context.Context, in Input, d Deps) (string, error) {
 		if h.On(config.PieceCheck) {
 			errs = append(errs, d.check(ctx, in))
 		}
+		if h.On(config.PieceGate) {
+			b, err := d.stopGates(ctx, in)
+			errs = append(errs, err)
+			block = b
+		}
 	case "SubagentStop":
 	default:
-		return "", fmt.Errorf("unknown hook event %q", in.Event)
+		return Out{}, fmt.Errorf("unknown hook event %q", in.Event)
 	}
 	if in.Event != "PostToolUse" {
 		errs = append(errs, d.record(ctx, ev))
@@ -245,7 +287,7 @@ func Handle(ctx context.Context, in Input, d Deps) (string, error) {
 		text = digest
 		errs = append(errs, err)
 	}
-	return text, errors.Join(errs...)
+	return Out{Context: text, Block: block}, errors.Join(errs...)
 }
 
 // push reads what a transcript gained since its cursor into the history: the same idempotent step the server runs.
