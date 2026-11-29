@@ -221,6 +221,9 @@ func doctorCmd(cfg config.File) *cli.Command {
 				}},
 				{name: "MCP server answers initialize", run: func(ctx context.Context) (string, error) { return mcpInitialize(ctx, exe, dataDir(cmd)) }},
 				{name: "every hook on a synthetic event", run: func(ctx context.Context) (string, error) { return hooksFire(ctx, exe, cfg.Hooks.Wake()) }},
+				{name: "gates on a synthetic call", run: func(ctx context.Context) (string, error) { return gatesFire(ctx, exe) }},
+				{name: "gates in force", info: true, run: func(ctx context.Context) (string, error) { return gatesInForce(ctx, cmd) }},
+				{name: "wake section", info: true, run: func(context.Context) (string, error) { return wakeSection(cfg.Wake) }},
 				{name: "history", info: true, run: func(ctx context.Context) (string, error) { return backlog(ctx, cmd, cfg) }},
 				{name: "search", info: true, run: func(context.Context) (string, error) {
 					if cfg.TEI == "" {
