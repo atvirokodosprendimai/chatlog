@@ -398,7 +398,7 @@ func readSide(p string, v any) (found bool, warning string, err error) {
 	if err := decodeOne(b, v, false); err != nil {
 		return true, "", err
 	}
-	return true, fmt.Sprintf("%s: %s, ignored (a newer chatlog may have written it)", p, strings.TrimPrefix(strict.Error(), "json: ")), nil
+	return true, fmt.Sprintf("%s: %s (the first; there may be more), ignored: a newer chatlog may have written it", p, strings.TrimPrefix(strict.Error(), "json: ")), nil
 }
 
 // decodeOne decodes the one JSON value b holds into v; strict refuses a key v does not have.
