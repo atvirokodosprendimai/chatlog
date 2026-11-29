@@ -54,7 +54,7 @@ if [ -z "$(timeout 30 hermes config get mcp_servers.chatlog.command 2>/dev/null 
 	run hermes mcp add chatlog --command "$chatlog_bin" --args mcp
 fi
 
-if ! timeout 10 chatlog doctor 2>/dev/null | grep -q "hermes" && ! grep -qs '"hermes"' "${XDG_CONFIG_HOME:-$HOME/.config}/chatlog/config.json"; then
+if ! grep -qs "\"$home\"" "$(dirname "${CHATLOG_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/chatlog/config.json}")/hermes.json"; then
 	echo "chatlog does not read this profile's conversations yet (the provider keeps a note per turn meanwhile):"
 	echo "  HERMES_HOME=$home chatlog install --hermes && chatlog server --stop   # the next chatlog mcp or server start reads it"
 fi

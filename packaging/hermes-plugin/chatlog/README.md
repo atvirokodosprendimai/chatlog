@@ -42,7 +42,7 @@ backed up to `$HERMES_HOME/backups/` first), sets `memory.provider: chatlog`, tu
 the chatlog MCP server if the profile has none, and prints `hermes memory status`. It changes nothing of chatlog:
 no Claude Code setting, hook or MCP entry, no data. The chatlog server must be running (`chatlog server`). For
 the server to read this profile's conversations, run `chatlog install --hermes` once (it adds `$HERMES_HOME` to
-chatlog's config.json) and restart `chatlog server`; until then the provider keeps a note per turn.
+chatlog's hermes.json, beside its config.json) and restart `chatlog server`; until then the provider keeps a note per turn.
 
 ## Configuration
 

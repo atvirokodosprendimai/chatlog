@@ -106,7 +106,7 @@ A hit is what was said then, not the state now: check it against the code.
 
 ## Hermes Agent
 
-    chatlog install --hermes     # or "hermes": ["~/.hermes"] in config.json; then restart chatlog server
+    chatlog install --hermes     # or {"homes": ["~/.hermes"]} in hermes.json beside config.json; then restart chatlog server
 
 chatlog also reads Hermes Agent's own conversations: `$HERMES_HOME/state.db` (else `~/.hermes/state.db`) and each
 profile's `profiles/<name>/state.db`, opened read-only (SQLite `mode=ro`, a reader of its WAL that waits at most 200 ms
@@ -114,12 +114,15 @@ for a lock Hermes holds, then leaves the file to the next pass), batch by batch 
 exchange (a user message up to the next one) is a normal exchange: `chat_search`, `chat_tail` and the wake digest find
 it, Claude Code's sessions too; its uuid and source start with `hermes:`, its project is the repository of the session's
 directory, or, without one, the profile's notes project (`chatlog.json` "project", else `<profile>-fleet`). Redaction is
-the transcripts'. Off until opted in; `chatlog install --uninstall --hermes` takes it out. An older chatlog refuses a
-config.json that holds "hermes": take it out before going back to one.
-A tool's output is read up to 32768 characters, the cut said in the text. Run chatlog as the user Hermes runs as: a
-reader of a WAL file may create its `-wal` and `-shm` beside it, as Hermes itself does, and they take the file's owner.
-## Importing another memory
+the transcripts'. Off until opted in; `chatlog install --uninstall --hermes` takes it out. The homes live in their own
+file, `hermes.json` beside `config.json`, never in `config.json`: a chatlog from before refuses a key it does not know,
+and the same config and data dir must keep working with it (rollback). A tool's output is read up to 32768 characters,
+the cut said in the text. Run chatlog as the user Hermes runs as: a reader of a WAL file may create its `-wal` and `-shm`
+beside it, as Hermes itself does, and they take the file's owner. Open question: Hermes's `parent_session_id` (a
+delegated subagent, or a session continued after a compression?) is not read yet; every Hermes session is origin
+`main`, so `chat_search` finds all of them by default.
 
+## Importing another memory
 
     chatlog import-aam FILE [--team T] [--wing W]... [--project-of wing=project]... [--dry-run]
 
@@ -151,7 +154,6 @@ does not run is named in `degraded`. `chatlog eval FILE` scores the variants on 
 ```json
 {
   "sources": ["~/.claude/projects"],
-  "hermes": ["~/.hermes"],
   "since": "2026-01-01",
   "tei": "http://127.0.0.1:8080",
   "reranker": "http://127.0.0.1:8081",
@@ -160,7 +162,7 @@ does not run is named in `degraded`. `chatlog eval FILE` scores the variants on 
 }
 ```
 
-`hermes` lists Hermes homes or state.db files to read (see "Hermes Agent" above); absent, none is read.
+The Hermes homes to read are not a key of this file: they are `hermes.json` (see "Hermes Agent" above).
 `since` empty (the default) reads the whole existing history on the first `ingest --all`. `hooks.off` turns pieces off:
 `time` (the injected clock), `tools` (tool call records), `ingest` (the transcript pushed at turn end), `recall` (the
 session-start digest), and the knowledge pieces `notes`, `prompt`, `karma`, `check`, `context` (below). `hooks.context_window`
