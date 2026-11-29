@@ -41,6 +41,9 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 		case KindFile:
 			l.Files = append(l.Files, rest)
 		case KindPrefix:
+			if _, _, err := ParsePrefix(rest); err != nil {
+				return l, notes, fmt.Errorf("line %d: %v", n, err)
+			}
 			l.Prefixes = append(l.Prefixes, rest)
 		case KindStep:
 			l.Steps = append(l.Steps, rest)

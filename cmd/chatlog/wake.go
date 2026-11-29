@@ -89,7 +89,7 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
-	rep, err := wake.Build(ctx, st, p, l, home, cwd)
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: time.Now()})
 	if err != nil {
 		return err
 	}

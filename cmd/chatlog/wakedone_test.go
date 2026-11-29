@@ -118,7 +118,7 @@ func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := wake.Build(ctx, st, project.Resolve(h.dir, st).Key, l, h.dir, h.dir)
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: project.Resolve(h.dir, st).Key, List: l, Home: h.dir, Pwd: h.dir, Now: time.Now()})
 	if err != nil || all.String() != rep.Content() {
 		t.Fatalf("%v: the pages are not the list's content:\n%q\nwant\n%q", err, all.String(), rep.Content())
 	}
