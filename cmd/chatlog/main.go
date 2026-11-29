@@ -284,7 +284,7 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 	up.Store(time.Now().Unix())
 	seen.Store(time.Now().Unix())
 	svc := &search.Service{Store: st, Vec: vec, KVVec: kvVec, TEI: client}
-	handler := api.Handler(svc, func(ctx context.Context) (api.Status, error) {
+	handler := api.Serve(api.ServeIn{Svc: svc, Status: func(ctx context.Context) (api.Status, error) {
 		s, err := st.Stats(ctx)
 		secs := time.Now().Unix() - up.Load()
 		rate := 0.0
@@ -292,7 +292,13 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 			rate = float64(vec.Count()-startVectors) / float64(secs) * 60
 		}
 		return api.Status{Status: s, Vectors: vec.Count(), EmbedPerMin: rate, UptimeSecond: secs}, err
-	})
+	}, Hermes: func() []string {
+		var out []string
+		for _, db := range in.HermesDBs() {
+			out = append(out, db.Path)
+		}
+		return out
+	}})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Store(time.Now().Unix())
 		handler.ServeHTTP(w, r)
