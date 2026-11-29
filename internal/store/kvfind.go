@@ -9,8 +9,9 @@ import (
 )
 
 // A note is found by its words as well as by meaning: kv_fts indexes every row's key and head (the set value; a body is
-// not indexed, as for the vectors), so a lookup answers in milliseconds with no embedder. kv rows are only ever inserted,
-// so the insert trigger keeps the index; an older chatlog writing the same file fires the same trigger, it lives in the file.
+// not indexed, as for the vectors), so a lookup answers in milliseconds with no embedder. chatlog only inserts kv rows,
+// so the insert trigger keeps the index (the delete trigger is for a row removed by hand); an older chatlog writing the
+// same file fires the same triggers, they live in the file.
 const kvFTSSchema = `
 CREATE VIRTUAL TABLE kv_fts USING fts5(key, value, content='kv', content_rowid='rid', tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER kv_fts_ai AFTER INSERT ON kv BEGIN INSERT INTO kv_fts(rowid, key, value) VALUES (new.rid, new.key, new.value); END;
@@ -61,67 +62,60 @@ type KVFound struct {
 	Score float64
 }
 
-// KVFind finds notes by words in the full-text index of kv. It ranks in the index alone, then keeps, batch by batch in
-// rank order, the rows that are still their key's last value in scope: an old value of a key matches too, and is passed over.
+// KVFind finds notes by words in the full-text index of kv. The match, the scope, the prefix and "still its key's last
+// value" are one statement, ranked by bm25 and cut at Limit, so a word in thousands of old values or of other projects'
+// notes costs one pass over the matches, never a pass over the table per batch (measured 20 s at 60k notes before).
+// The rows found are then read as KVLatestWith reads them, so a hit looks like a hit by meaning.
 func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	terms := Terms(in.Query)
 	if len(terms) == 0 {
 		return []KVFound{}, nil
 	}
-	if _, err := s.ResolveProject(ctx, in.Project); err != nil {
+	project, err := s.ResolveProject(ctx, in.Project)
+	if err != nil {
 		return nil, err
 	}
 	limit := in.Limit
 	if limit <= 0 {
 		limit = 10
 	}
-	type ranked struct {
-		rid   int64
-		score float64
+	scope, sargs, prefix := kvScope(project, in.Prefix)
+	later := `n.rid > k.rid` // a later row of the key, a delete included: this one is not its last value
+	if in.WithDeleted {
+		later += ` AND n.deleted = 0` // with deleted: the last value written, though a delete came after it
 	}
-	var all []ranked
-	err := func() error { // read whole before a row is looked at: see FTS
-		rows, err := s.r.QueryContext(ctx, `SELECT rowid, -bm25(kv_fts, 1.0, 2.0) FROM kv_fts WHERE kv_fts MATCH ?
-			ORDER BY bm25(kv_fts, 1.0, 2.0), rowid DESC`, ftsMatch(terms, ""))
-		if err != nil {
-			return err
+	args := append(append([]any{ftsMatch(terms, "")}, sargs...), prefix, limit)
+	rows, err := s.r.QueryContext(ctx, `SELECT kv_fts.rowid, -bm25(kv_fts, 1.0, 2.0) FROM kv_fts JOIN kv k ON k.rid = kv_fts.rowid
+		WHERE kv_fts MATCH ? AND `+scope+` AND instr(k.key, ?) = 1 AND k.deleted = 0
+		AND NOT EXISTS (SELECT 1 FROM kv n WHERE n.key = k.key AND n.project = k.project AND `+later+`)
+		ORDER BY bm25(kv_fts, 1.0, 2.0), kv_fts.rowid DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	var rids []int64
+	score := map[int64]float64{}
+	for rows.Next() {
+		var rid int64
+		var sc float64
+		if err := rows.Scan(&rid, &sc); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var r ranked
-			if err := rows.Scan(&r.rid, &r.score); err != nil {
-				return err
-			}
-			all = append(all, r)
-		}
-		return rows.Err()
-	}()
+		rids, score[rid] = append(rids, rid), sc
+	}
+	rows.Close() // closed before the second read: a cursor held while another connection is taken can starve the pool
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	live, err := s.KVLatestWith(ctx, in.Project, rids, in.Prefix, in.WithDeleted)
 	if err != nil {
 		return nil, err
 	}
 	out := []KVFound{}
-	seen := map[string]bool{} // one hit per key and project: two rows of one key are never both its last
-	size := max(4*limit, 64)
-	for len(all) > 0 && len(out) < limit {
-		batch := all[:min(size, len(all))]
-		all = all[len(batch):]
-		rids := make([]int64, len(batch))
-		for i, r := range batch {
-			rids[i] = r.rid
+	for _, rid := range rids {
+		if e, ok := live[rid]; ok {
+			out = append(out, KVFound{KV: e, Score: score[rid]})
 		}
-		live, err := s.KVLatestWith(ctx, in.Project, rids, in.Prefix, in.WithDeleted)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range batch {
-			e, ok := live[r.rid]
-			id := e.Project + "\x00" + e.Key
-			if ok && !seen[id] && len(out) < limit {
-				seen[id] = true
-				out = append(out, KVFound{KV: e, Score: r.score})
-			}
-		}
-		size = min(2*size, 500*16)
 	}
 	return out, nil
 }

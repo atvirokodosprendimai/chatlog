@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 )
@@ -34,17 +35,52 @@ func TestKVFindFindsANoteByARareWordAtItsLastValueInScope(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Key != "fact/deploy" || got[0].Value != "deploys go through the quokka gate" || got[0].Score <= 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if got, _ := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", WithDeleted: true}); len(got) != 2 {
-		t.Fatalf("with deleted: %v", keys(got))
+	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", WithDeleted: true}); err != nil || len(got) != 2 {
+		t.Fatalf("with deleted: %v %v", keys(got), err)
 	}
-	if got, _ := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", Prefix: "now/"}); len(got) != 0 {
-		t.Fatalf("prefix: %v", keys(got))
+	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", Prefix: "now/"}); err != nil || len(got) != 0 {
+		t.Fatalf("prefix: %v %v", keys(got), err)
 	}
-	if got, _ := s.KVFind(ctx, KVFindIn{Project: "p", Query: "deploy"}); len(got) != 1 || got[0].Key != "fact/deploy" { // the key's words count
-		t.Fatalf("by key: %v", keys(got))
+	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "deploy"}); err != nil || len(got) != 1 || got[0].Key != "fact/deploy" { // the key's words count
+		t.Fatalf("by key: %v %v", keys(got), err)
 	}
 	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "!!"}); err != nil || len(got) != 0 {
 		t.Fatalf("no words: %v %v", got, err)
+	}
+}
+
+func TestKVFindCountsAKeyOnceAndStopsAtTheLimit(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	for i := range 100 { // one key, a hundred values, each with the word: only its last value is a hit
+		if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/many": fmt.Sprintf("quokka version %d", i)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := map[string]string{}
+	for i := range 12 {
+		set[fmt.Sprintf("fact/k%02d", i)] = "a quokka note"
+	}
+	if _, err := s.KVWrite(ctx, "p", set, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", Limit: 20})
+	many := 0
+	for _, e := range got {
+		if e.Key == "fact/many" {
+			many++
+			if e.Value != "quokka version 99" {
+				t.Fatalf("not the last value: %q", e.Value)
+			}
+		}
+	}
+	if err != nil || len(got) != 13 || many != 1 {
+		t.Fatalf("%v %v", keys(got), err)
+	}
+	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", Limit: 5}); err != nil || len(got) != 5 {
+		t.Fatalf("limit: %v %v", keys(got), err)
+	}
+	if got, err := s.KVFind(ctx, KVFindIn{Project: "fresh", Query: "quokka"}); err != nil || len(got) != 0 { // another project's notes
+		t.Fatalf("scope: %v %v", keys(got), err)
 	}
 }
 
