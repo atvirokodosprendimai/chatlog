@@ -50,9 +50,9 @@ type Input struct {
 	ToolInput           json.RawMessage `json:"tool_input"`
 	ToolResponse        json.RawMessage `json:"tool_response"`
 	ToolUseID           string          `json:"tool_use_id"`
-	Source              string          `json:"source"`  // SessionStart: startup, resume, clear, compact
-	Trigger             string          `json:"trigger"` // PreCompact: manual, auto
-	Reason              string          `json:"reason"`  // SessionEnd
+	Source              string          `json:"source"`           // SessionStart: startup, resume, clear, compact
+	Trigger             string          `json:"trigger"`          // PreCompact: manual, auto
+	Reason              string          `json:"reason"`           // SessionEnd
 	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
 	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
 }
