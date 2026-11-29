@@ -2,18 +2,20 @@
 # Copyright (C) 2026 Atviro kodo sprendimai
 """chatlog memory provider for Hermes Agent (issue #3).
 
-Structural recall from the local chatlog archive: every turn, the top matching
-excerpts of past conversations are injected into context without a tool call.
-A hit is what was said then, not the state now; every hit carries its id and is
-marked as an excerpt, so a truncated chunk can never pass as complete evidence.
+chatlog is this agent's memory: every turn, the top matching excerpts of past
+conversations are injected into context without a tool call, and every turn is
+kept as a chatlog note. A hit is what was said then, not the state now; every
+hit carries its id and is marked as an excerpt, so a truncated chunk can never
+pass as complete evidence.
 
-Local only: the provider speaks HTTP over chatlog's unix socket. No network, no
-cloud, no credentials. The chatlog MCP server (chat_search, kv_*, ...) stays
-mounted for deliberate queries; this provider adds the automatic recall path,
-it does not duplicate those tools.
+Local only: the provider speaks HTTP over chatlog's unix socket, the same server
+and store Claude Code's hooks and the chatlog MCP server use. No network, no
+cloud, no credentials, no second store. The chatlog MCP server (chat_search,
+kv_*, ...) stays mounted for deliberate queries and notes; this provider adds
+the automatic recall path, it does not duplicate those tools.
 
-Install: copy this directory to $HERMES_HOME/plugins/chatlog/ and set
-``memory.provider: chatlog`` in config.yaml (or ``hermes memory setup``).
+Install: packaging/hermes-plugin/install.sh, or copy this directory to
+$HERMES_HOME/plugins/chatlog/ and set ``memory.provider: chatlog`` in config.yaml.
 One instance per profile load; all state is per-instance (multiplex contract).
 """
 
@@ -31,14 +33,18 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread
 
+try:  # Hermes's own secret scrubber; a turn may carry a pasted token
+    from agent.redact import redact_sensitive_text as _hermes_redact
+except Exception:  # pragma: no cover - older Hermes
+    _hermes_redact = None
+
 logger = logging.getLogger(__name__)
 
-_DEFAULT_DATA_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "chatlog")
-_SEARCH_TIMEOUT = 2.0     # sync prefetch budget: local FTS, normally milliseconds
+_SEARCH_TIMEOUT = 2.0     # sync prefetch budget: local FTS, normally under a second
 _RERANK_TIMEOUT = 10.0    # background path: embed + rerank via the configured endpoints
 _AVAIL_TIMEOUT = 0.25     # is_available connect probe: local IPC, not network
 _WRITE_TIMEOUT = 5.0
@@ -47,8 +53,10 @@ _TOP_KV = 3
 _WORDS_CLIP = 300
 _ANSWER_CLIP = 200
 _BLOCK_MAX = 2600         # chars of recall injected per turn
-_KV_VALUE_CLIP = 400      # head stored per turn note (kv_search embeds "key: value")
-_KV_BODY_CLIP = 8000      # server refuses bodies over 8192 bytes
+# The server counts bytes, not characters (internal/store/kv.go): a value over KVHard (500) or a body over
+# KVBodyMax (8192) refuses the whole write, a value over KVSoft (200) is kept with a warning.
+_KV_VALUE_BYTES = 200
+_KV_BODY_BYTES = 8192
 _TURN_KEY_PREFIX = "session/"
 _MEMORY_KEY_PREFIX = "memory/"
 
@@ -58,8 +66,29 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _clip_bytes(text: str, n: int) -> str:
+    """At most n UTF-8 bytes, never a split character; "…" (3 bytes) marks a cut."""
+    raw = (text or "").encode()
+    if len(raw) <= n:
+        return text or ""
+    return raw[: n - 3].decode(errors="ignore") + "…"
+
+
+def _redact(text: str) -> str:
+    """Secrets out before a turn is stored; force: a store is a boundary that keeps text for good."""
+    if not text or _hermes_redact is None:
+        return text or ""
+    try:
+        return _hermes_redact(text, force=True)
+    except Exception:
+        logger.warning("chatlog: redaction failed; the turn is not stored")
+        raise
+
+
 def _default_data_dir() -> str:
-    return os.environ.get("CHATLOG_DIR") or _DEFAULT_DATA_DIR
+    """Mirror config.DataDir(): $CHATLOG_DIR, else ${XDG_DATA_HOME:-~/.local/share}/chatlog."""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.environ.get("CHATLOG_DIR") or os.path.join(base, "chatlog")
 
 
 def _socket_candidates(data_dir: str) -> List[str]:
@@ -119,6 +148,15 @@ def _request(sock_path: str, method: str, path: str, body: Optional[dict], timeo
         conn.close()
 
 
+def _why(exc: Exception) -> str:
+    """The cause of a failed round, in words the operator can act on."""
+    if isinstance(exc, (FileNotFoundError, ConnectionRefusedError)) or str(exc) == "no socket":
+        return "the chatlog server does not answer on its socket; start `chatlog server`"
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return f"the search took longer than {_SEARCH_TIMEOUT:g} s"
+    return _clip(f"{type(exc).__name__}: {exc}", 160)
+
+
 class ChatlogMemoryProvider(MemoryProvider):
     """Local transcript archive as structural memory. One instance per load."""
 
@@ -133,6 +171,7 @@ class ChatlogMemoryProvider(MemoryProvider):
         self._cache: Dict[str, str] = {}          # session_id -> formatted recall block
         self._cache_query: Dict[str, str] = {}
         self._inflight: set = set()
+        self._pending_writes = 0
         self._turn_no: Dict[str, int] = {}
         self._last_count = 0
         self._last_chars = 0
@@ -203,19 +242,21 @@ class ChatlogMemoryProvider(MemoryProvider):
         logger.info("chatlog provider: project=%s socket=%s", self._project, self._socket)
 
     def _writes_allowed(self) -> bool:
-        # Multiplex: only the primary agent writes; secondaries recall read-only.
+        # Multiplex: only the primary agent writes; subagent, cron and flush contexts recall read-only.
         return self._agent_context in ("", "primary")
 
     def system_prompt_block(self) -> str:
         return (
-            "## chatlog recall\n"
-            "This session has chatlog, a local archive of past conversations, as structural memory: "
-            "relevant excerpts are injected with each turn, no tool call needed.\n"
+            "## chatlog: your memory\n"
+            "chatlog, a local archive of past conversations and notes, is this session's memory: "
+            "relevant excerpts are injected with each turn, no tool call needed, and every turn is kept in it.\n"
             "- A hit is what was said then, not the state now. Verify against code and config before acting on it.\n"
             "- Hits are excerpts, never complete evidence; each carries an id. Read the whole exchange with "
             "chat_get(id=N) when it matters.\n"
-            "- The chatlog MCP tools (chat_search, chat_get, kv_read, kv_search, kv_write, ...) stay available "
-            "for deliberate queries and notes."
+            "- When you lack context, or a question comes with no context, search chatlog first "
+            "(chat_search with the user's own words, kv_search for notes) before guessing or answering.\n"
+            f"- To remember something for later, write it with kv_write (project \"{self._project}\"): "
+            "one line under 200 bytes, a pointer to where the detail lies. chatlog is the only memory store."
         )
 
     # -- recall -------------------------------------------------------------
@@ -223,7 +264,7 @@ class ChatlogMemoryProvider(MemoryProvider):
     def _search_block(self, query: str, fast: bool = False) -> str:
         """One search round; formats the recall block. Raises on failure.
 
-        fast=True is the sync first-turn path: local FTS only, milliseconds.
+        fast=True is the sync first-turn path: local FTS only, under a second.
         The background path (fast=False) runs the full embed+rerank pipeline
         and adds the profile's notes; it may take seconds, off the turn path.
         """
@@ -286,15 +327,14 @@ class ChatlogMemoryProvider(MemoryProvider):
         with self._lock:
             if self._cache_query.get(sid) == query and sid in self._cache:
                 return self._cache[sid]
-        # Cache miss (first turn of a session): one bounded synchronous FTS round
-        # so a new session gets recall with no tool call. Local SQLite; milliseconds.
+        # Cache miss: one bounded synchronous FTS round, so a new session gets recall with no tool call.
         # The full embed+rerank recall for this query is queued for the next turn.
         try:
             block = self._search_block(query, fast=True)
         except Exception as exc:
             logger.warning("chatlog prefetch failed: %s", exc)
             self._last_count, self._last_chars = 0, 0
-            return "[chatlog recall unavailable this turn: server not answering — start `chatlog server`]"
+            return f"[chatlog recall unavailable this turn: {_why(exc)}; chat_search may still answer]"
         with self._lock:
             self._cache[sid] = block
             self._cache_query[sid] = query
@@ -343,6 +383,22 @@ class ChatlogMemoryProvider(MemoryProvider):
             req["del"] = delete
         _request(self._socket, "POST", "/kv/write", req, _WRITE_TIMEOUT)
 
+    def _spawn_write(self, what: str, fn: Callable[[], None]) -> None:
+        """A write off the turn path; shutdown() waits for it, so a one-shot run does not exit before it lands."""
+        with self._lock:
+            self._pending_writes += 1
+
+        def work() -> None:
+            try:
+                fn()
+            except Exception as exc:
+                logger.warning("chatlog %s write failed: %s", what, exc)
+            finally:
+                with self._lock:
+                    self._pending_writes -= 1
+
+        spawn_context_thread(work, name=f"chatlog-{what}").start()
+
     def sync_turn(self, user_content: str, assistant_content: str, session_id: str = "", **kwargs) -> None:
         if not self._writes_allowed() or self._stopping:
             return
@@ -353,20 +409,19 @@ class ChatlogMemoryProvider(MemoryProvider):
         with self._lock:
             n = self._turn_no.get(sid, 0) + 1
             self._turn_no[sid] = n
-        key = f"{_TURN_KEY_PREFIX}{sid[:16]}/turn-{n:04d}"
-        head = _clip(user_content, 180) + " → " + _clip(assistant_content, 180)
-        body = ("user: " + user_content + "\nassistant: " + assistant_content)[:_KV_BODY_CLIP]
+        # The stamp keeps a resumed session (a new process, its counter back at 1) from overwriting earlier turns.
+        key = f"{_TURN_KEY_PREFIX}{sid[:16]}/{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{n:04d}"
 
-        def work() -> None:
-            try:
-                self._kv_write({key: head[:_KV_VALUE_CLIP]}, {key: body})
-            except Exception as exc:
-                logger.debug("chatlog sync_turn write failed: %s", exc)
+        def write() -> None:
+            user, assistant = _redact(user_content), _redact(assistant_content)
+            head = _clip_bytes(_clip(user, 90) + " → " + _clip(assistant, 90), _KV_VALUE_BYTES)
+            body = _clip_bytes("user: " + user + "\nassistant: " + assistant, _KV_BODY_BYTES)
+            self._kv_write({key: head}, {key: body})
 
-        spawn_context_thread(work, name="chatlog-sync").start()
+        self._spawn_write("turn", write)
 
     def on_memory_write(self, action: str, target: str, content: str, metadata: Optional[dict] = None) -> None:
-        """Mirror built-in MEMORY.md / USER.md writes into chatlog notes."""
+        """Mirror built-in MEMORY.md / USER.md writes into chatlog notes (when the built-in store is on)."""
         if not self._writes_allowed() or self._stopping or target not in ("memory", "user"):
             return
         metadata = metadata or {}
@@ -374,23 +429,22 @@ class ChatlogMemoryProvider(MemoryProvider):
         def key_of(text: str) -> str:
             return _MEMORY_KEY_PREFIX + target + "/" + hashlib.sha256((text or "").encode()).hexdigest()[:12]
 
-        def work() -> None:
-            try:
-                if action == "add":
-                    self._kv_write({key_of(content): _clip(content, _KV_VALUE_CLIP)},
-                                   {key_of(content): content[:_KV_BODY_CLIP]})
-                elif action == "replace":
-                    old = str(metadata.get("previous_content") or "")
-                    self._kv_write({key_of(content): _clip(content, _KV_VALUE_CLIP)},
-                                   {key_of(content): content[:_KV_BODY_CLIP]},
-                                   delete=[key_of(old)] if old else None)
-                elif action == "remove":
-                    old = str(metadata.get("previous_content") or content)
-                    self._kv_write({}, delete=[key_of(old)])
-            except Exception as exc:
-                logger.debug("chatlog on_memory_write failed: %s", exc)
+        def note(text: str) -> tuple:
+            clean = _redact(text)
+            return ({key_of(text): _clip_bytes(_clip(clean, _KV_VALUE_BYTES), _KV_VALUE_BYTES)},
+                    {key_of(text): _clip_bytes(clean, _KV_BODY_BYTES)})
 
-        spawn_context_thread(work, name="chatlog-memory-mirror").start()
+        def write() -> None:
+            if action == "add":
+                self._kv_write(*note(content))
+            elif action == "replace":
+                old = str(metadata.get("previous_content") or "")
+                self._kv_write(*note(content), delete=[key_of(old)] if old else None)
+            elif action == "remove":
+                old = str(metadata.get("previous_content") or content)
+                self._kv_write({}, delete=[key_of(old)])
+
+        self._spawn_write("memory", write)
 
     # -- session boundaries ---------------------------------------------------
 
@@ -407,13 +461,15 @@ class ChatlogMemoryProvider(MemoryProvider):
         pass  # turns are already persisted by sync_turn; nothing to flush
 
     def shutdown(self) -> None:
+        """Wait for the pending writes (each bounded by its timeout); a background recall is not waited for."""
         self._stopping = True
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + _WRITE_TIMEOUT + 1.0
         while time.monotonic() < deadline:
             with self._lock:
-                if not self._inflight:
-                    break
+                if self._pending_writes == 0:
+                    return
             time.sleep(0.05)
+        logger.warning("chatlog: %d write(s) still pending at shutdown", self._pending_writes)
 
     # -- config / tools -------------------------------------------------------
 
