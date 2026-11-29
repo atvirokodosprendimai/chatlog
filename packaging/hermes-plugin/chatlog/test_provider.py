@@ -23,6 +23,8 @@ AGENT_SRC = os.environ.get("HERMES_AGENT_SRC", os.path.expanduser("~/.hermes/her
 sys.path.insert(0, AGENT_SRC)
 os.environ.setdefault("CHATLOG_PROJECT", "hermes-provider-test")
 PROJECT = os.environ["CHATLOG_PROJECT"]
+# The checks below read the per-turn notes: the flag keeps them on, whatever the server ingests (test_unit.py checks auto).
+os.environ.setdefault("CHATLOG_TURN_NOTES", "on")
 
 spec = importlib.util.spec_from_file_location("chatlog_provider_under_test", HERE / "__init__.py")
 assert spec is not None and spec.loader is not None

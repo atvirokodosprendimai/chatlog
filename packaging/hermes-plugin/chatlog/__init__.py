@@ -4,9 +4,11 @@
 
 chatlog is this agent's memory: every turn, the top matching excerpts of past
 conversations are injected into context without a tool call, and every turn is
-kept as a chatlog note. A hit is what was said then, not the state now; every
-hit carries its id and is marked as an excerpt, so a truncated chunk can never
-pass as complete evidence.
+kept in chatlog: the chatlog server reads Hermes's own session store (state.db)
+when `chatlog install --hermes` opted it in, else this provider writes each turn
+as a note (the old way, kept for a server that does not read Hermes). A hit is
+what was said then, not the state now; every hit carries its id and is marked as
+an excerpt, so a truncated chunk can never pass as complete evidence.
 
 Local only: the provider speaks HTTP over chatlog's unix socket, the same server
 and store Claude Code's hooks and the chatlog MCP server use. No network, no
@@ -47,6 +49,8 @@ logger = logging.getLogger(__name__)
 _SEARCH_TIMEOUT = 2.0     # sync prefetch budget: local FTS, normally under a second
 _RERANK_TIMEOUT = 10.0    # background path: embed + rerank via the configured endpoints
 _AVAIL_TIMEOUT = 0.25     # is_available connect probe: local IPC, not network
+_FTS_KV_TIMEOUT = 0.5     # sync first-turn notes lookup: the server's full-text index of kv, milliseconds
+_INFO_TIMEOUT = 0.5       # GET /info: what the server can do (kv fts, which Hermes files it reads)
 _WRITE_TIMEOUT = 5.0
 _TOP_HITS = 5
 _TOP_KV = 3
@@ -59,6 +63,9 @@ _KV_VALUE_BYTES = 200
 _KV_BODY_BYTES = 8192
 _TURN_KEY_PREFIX = "session/"
 _MEMORY_KEY_PREFIX = "memory/"
+# Per-turn notes: "auto" writes them only while the server does not read this profile's state.db itself;
+# "on" always (the behaviour before the server read Hermes), "off" never. Env CHATLOG_TURN_NOTES, then chatlog.json.
+_TURN_NOTES_MODES = ("auto", "on", "off")
 
 
 def _clip(text: str, n: int) -> str:
@@ -178,6 +185,8 @@ class ChatlogMemoryProvider(MemoryProvider):
         self._avail_cache: Optional[bool] = None
         self._avail_at = 0.0
         self._stopping = False
+        self._turn_notes = "auto"
+        self._info: Optional[dict] = None         # the server's GET /info, once it answered
 
     # -- identity / availability -------------------------------------------
 
@@ -228,18 +237,66 @@ class ChatlogMemoryProvider(MemoryProvider):
         self._socket = _find_socket(self._data_dir)
         # Project for this profile's notes: env > $HERMES_HOME/chatlog.json > <profile>-fleet.
         project = os.environ.get("CHATLOG_PROJECT", "")
-        if not project and self._hermes_home:
+        cfg: Dict[str, Any] = {}
+        if self._hermes_home:
             try:
                 cfg = json.loads((Path(self._hermes_home) / "chatlog.json").read_text())
-                project = str(cfg.get("project") or "")
             except Exception:
-                pass
+                cfg = {}
+        if not project:
+            project = str(cfg.get("project") or "")
         if not project:
             profile = os.path.basename(self._hermes_home.rstrip("/")) if self._hermes_home else ""
             project = f"{profile}-fleet" if profile and profile != ".hermes" else "hermes-fleet"
         self._project = project
+        mode = str(os.environ.get("CHATLOG_TURN_NOTES") or cfg.get("turn_notes") or "auto").lower()
+        if mode not in _TURN_NOTES_MODES:
+            logger.warning("chatlog: turn_notes %r is not one of %s; auto is used", mode, ", ".join(_TURN_NOTES_MODES))
+            mode = "auto"
+        self._turn_notes = mode
+        self._info = None
         self._stopping = False
-        logger.info("chatlog provider: project=%s socket=%s", self._project, self._socket)
+        self._load_info()
+        logger.info("chatlog provider: project=%s socket=%s turn_notes=%s", self._project, self._socket, self._turn_notes)
+
+    def _load_info(self) -> Optional[dict]:
+        """GET /info once it answers: a server from before it (404) or one not answering leaves it unknown."""
+        if self._info is not None:
+            return self._info
+        if not self._socket:
+            self._socket = _find_socket(self._data_dir)
+        if not self._socket:
+            return None
+        try:
+            info = _request(self._socket, "GET", "/info", None, _INFO_TIMEOUT)
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):  # an older server: no fts, no Hermes ingest, known for good
+                info = {"kv_search_modes": ["semantic"], "hermes": []}
+            else:
+                return None
+        except Exception:
+            return None
+        self._info = info if isinstance(info, dict) else {}
+        return self._info
+
+    def _kv_fts(self) -> bool:
+        info = self._info or {}
+        return "fts" in (info.get("kv_search_modes") or [])
+
+    def _server_reads_this_profile(self) -> bool:
+        """Whether the server ingests this profile's state.db itself: then a turn note would only repeat it."""
+        info = self._load_info()
+        if not info or not self._hermes_home:
+            return False
+        mine = os.path.realpath(os.path.join(self._hermes_home, "state.db"))
+        return any(os.path.realpath(str(p)) == mine for p in (info.get("hermes") or []))
+
+    def _writes_turn_notes(self) -> bool:
+        if self._turn_notes == "on":
+            return True
+        if self._turn_notes == "off":
+            return False
+        return not self._server_reads_this_profile()
 
     def _writes_allowed(self) -> bool:
         # Multiplex: only the primary agent writes; subagent, cron and flush contexts recall read-only.
@@ -264,9 +321,10 @@ class ChatlogMemoryProvider(MemoryProvider):
     def _search_block(self, query: str, fast: bool = False) -> str:
         """One search round; formats the recall block. Raises on failure.
 
-        fast=True is the sync first-turn path: local FTS only, under a second.
+        fast=True is the sync first-turn path: local FTS only, under a second,
+        notes included when the server has their full-text index (kv mode fts).
         The background path (fast=False) runs the full embed+rerank pipeline
-        and adds the profile's notes; it may take seconds, off the turn path.
+        and adds the profile's notes by meaning; it may take seconds, off the turn path.
         """
         if not self._socket:
             self._socket = _find_socket(self._data_dir)
@@ -282,15 +340,19 @@ class ChatlogMemoryProvider(MemoryProvider):
         hits = resp.get("hits") or []
         degraded = resp.get("degraded") or []
         kv_hits: List[dict] = []
-        if not fast:
-            try:
-                kv_hits = _request(
-                    self._socket, "POST", "/kv/search",
-                    {"query": query, "project": self._project, "limit": _TOP_KV},
-                    timeout,
-                ) or []
+        kv_req = {"query": query, "project": self._project, "limit": _TOP_KV}
+        try:
+            if not fast:
+                kv_hits = _request(self._socket, "POST", "/kv/search", kv_req, timeout) or []
+            elif self._kv_fts():  # never on a server from before mode: it would search by meaning, seconds
+                kv_hits = _request(self._socket, "POST", "/kv/search", dict(kv_req, mode="fts"), _FTS_KV_TIMEOUT) or []
+        except Exception:
+            pass  # notes are a bonus; transcript recall stands without them
+        if not fast and not kv_hits and self._kv_fts():
+            try:  # the embedder is down or found nothing: the notes by their words
+                kv_hits = _request(self._socket, "POST", "/kv/search", dict(kv_req, mode="fts"), _FTS_KV_TIMEOUT) or []
             except Exception:
-                pass  # notes are a bonus; transcript recall stands without them
+                pass
         lines: List[str] = []
         for i, h in enumerate(hits, 1):
             when = str(h.get("time", ""))[:10]
@@ -413,6 +475,9 @@ class ChatlogMemoryProvider(MemoryProvider):
         key = f"{_TURN_KEY_PREFIX}{sid[:16]}/{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{n:04d}"
 
         def write() -> None:
+            # decided off the turn path: GET /info may wait for its timeout
+            if not self._writes_turn_notes():
+                return  # the server reads this turn from Hermes's own state.db: a note would repeat it
             user, assistant = _redact(user_content), _redact(assistant_content)
             head = _clip_bytes(_clip(user, 90) + " → " + _clip(assistant, 90), _KV_VALUE_BYTES)
             body = _clip_bytes("user: " + user + "\nassistant: " + assistant, _KV_BODY_BYTES)
@@ -458,7 +523,7 @@ class ChatlogMemoryProvider(MemoryProvider):
             self._session_id = new_session_id or ""
 
     def on_session_end(self, messages: List[dict]) -> None:
-        pass  # turns are already persisted by sync_turn; nothing to flush
+        pass  # turns are kept already (the server reads state.db, or sync_turn wrote them); nothing to flush
 
     def shutdown(self) -> None:
         """Wait for the pending writes (each bounded by its timeout); a background recall is not waited for."""
@@ -476,6 +541,7 @@ class ChatlogMemoryProvider(MemoryProvider):
     def get_config_schema(self) -> List[Dict[str, Any]]:
         return [
             {"key": "project", "description": "chatlog project for this profile's notes (default: <profile>-fleet)", "default": ""},
+            {"key": "turn_notes", "description": "a chatlog note per turn: auto (only while the chatlog server does not read this profile's state.db), on, off", "default": "auto"},
         ]
 
     def save_config(self, values: Dict[str, Any], hermes_home: str) -> None:
