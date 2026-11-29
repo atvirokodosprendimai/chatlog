@@ -4,6 +4,29 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 an edit plan overwrote the --dump flag of chatlog wake
+- Who felt it: nobody outside the branch; the build failed at once (a duplicated Commands line), the flag was restored.
+- Cause: line addresses in a plan were taken from a read made before an earlier plan inserted an import, so every line
+  below had moved by one; the hunk had no anchor, so nothing checked that the line was the one meant.
+- Rule: every line hunk of an edit plan carries `anchor=` (the edit tool refuses a range whose first line does not hold it);
+  read the range again after any write above it.
+- Where it lives: note only (the edit tool's anchor check is the gate, used by habit).
+
+## 2026-11-29 the first gates could lock a session out of its own tools
+- Who felt it: nobody yet (found by the security review on the branch, before any install).
+- Cause: a gate's patterns are notes, and a note an injected agent writes (`hook/gate/act/tool = .*`, an empty recall)
+  refused every call, the `kv_write` that would turn the gate off among them.
+- Rule: a write that can only loosen the gates (sets `hook/gate/<n>` to off, or deletes gate notes) is never refused.
+- Where it lives: internal/gate (loosens, checked first in PreToolUse); TestTurningAGateOffIsNeverRefused.
+
+## 2026-11-29 the dump's manifest was written outside the dump's lock
+- Who felt it: nobody yet (rv-delivery on the branch): two dumps into one dir could leave one's manifest beside the
+  other's pages, and a same-size change of a page passed.
+- Cause: the manifest was a second write after Dump returned, and it held sizes only.
+- Rule: the manifest is part of the dump: written under its lock, the old one removed first, each page's sha256 in it.
+- Where it lives: internal/wake DumpWithManifest; TestDumpWithManifestReplacesTheOldManifestFirst, the sum case of
+  TestDoneTakesAWholeNewDumpAndRefusesTheRest.
+
 ## 2026-11-25 FTS search took seconds: the filter join read the row of every match
 - Who felt it: every session's recall; /search mode=fts answered in 1.4-10 s on a 58k-exchange file, past a 2 s
   first-turn budget, so recall did not land.

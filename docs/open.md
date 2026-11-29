@@ -20,6 +20,16 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+
+## Branch task/absorb (2026-11-29, not pushed)
+Moves session mechanics that lived beside chatlog as scripts into chatlog; everything new is off until a note or the
+config turns it on. `chatlog install` writes the same settings.json as before (the gates live inside the hook events it
+already wires); `chatlog doctor` gains three checks (gates on a synthetic call, gates in force, the wake section).
+- gates (docs/gates.md): wake, act, look, lookmcp, recall; `hook/gate/<name> = on`.
+- wake: `config.json` `wake {chat_bytes, max_bytes, commands}`, the manifest, `chatlog wake done "LOADED ..."` (docs/wake.md).
+- digest: `hook/digest/<kind>/<n>` adds a prefix; with `hook/score/marks` a clear digest shows session scores.
+- `sit/<g>/recall = <object>`: a word-fired situation prints the notes linked to the object, values and all.
+- commands: `chatlog kv autolink|sweep`, `chatlog score SESSION`, `chatlog day [DATE]`.
 ## Local, not on main
 - `task/kv-expires` (+5 commits on main 36dc2a1): kv_search by meaning, kv_link edges and kv_read follow/linked_to/age,
   `instructions --core`, optional `expires` per key with `kv_read stale=1`, stale prefixes task/ todo/ promise/.
@@ -36,3 +46,5 @@ MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 2. Decide the local kv branches: push them as a PR onto main, so main = what runs.
 3. Give the binary a `version` verb (the installed build cannot be named today).
 4. docs/wake.md and docs/kv-cas.md quote a person verbatim and dated (public repo): rewrite as plain intent.
+5. task/absorb: merge, install the binary, turn on per machine what the scripts did (the gates' on notes, the wake
+   section, `hook/score/marks`, `hook/digest/clear/<n>`, the `sit/<g>/recall` notes), then drop those hook lines.
