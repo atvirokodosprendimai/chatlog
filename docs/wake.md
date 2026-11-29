@@ -83,8 +83,9 @@ is the list alone.
   Commands live only in `config.json`, the user's own file: never in the notes, which an agent can write through MCP.
 - **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
   pages further back.
-- **max_bytes**: the size the dump aims at: the chat is cut to what the list and the runs leave, but never below 30000
-  bytes, the newest exchange kept (its end, when it alone is larger). The list and the runs are not cut by it.
+- **max_bytes**: the cap of the whole dump, the list, the runs and the chat together; the pages never pass it. What it
+  takes goes in this order: the oldest exchanges, the start of the newest (its end stays), the commands' output (the last
+  command's first), the list's end; the dump's last line, `=== CUT by max_bytes N: ...`, says what went.
 - **The manifest** `.wake-dump.json` beside the pages, written under the dump's lock after them (the old one removed first):
   the time, the project, the wakes owed at the dump, each page's size and sha256, where each part starts, the LOADED line.
 

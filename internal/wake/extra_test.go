@@ -93,29 +93,54 @@ func TestADumpCarriesEachCommandAndTheNewestChat(t *testing.T) {
 	}
 }
 
-func TestTheCapKeepsTheNewestChat(t *testing.T) {
+func TestTheCapIsTheWholeDumpAndTheChatGoesFirst(t *testing.T) {
 	pad := strings.Repeat(" pad", 4000) // 16 kB an exchange
 	st := chatStore(t, "said first"+pad, "said second"+pad, "said third"+pad)
 	x := ReadExtras(context.Background(), ExtrasIn{Store: st, Project: "webshop", Wake: config.Wake{ChatBytes: 1 << 20}})
-	full := Compose(DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x})
-	if full.ChatShown != 3 {
-		t.Fatalf("uncapped: all 3: %d", full.ChatShown)
+	rep := Report{Steps: []string{strings.Repeat("s", 5000)}}
+	full := Compose(DumpIn{Report: rep, Extras: x})
+	if full.ChatShown != 3 || full.Cut != "" || strings.Contains(full.Text, "=== CUT by max_bytes") {
+		t.Fatalf("uncapped: all 3, nothing said cut: %d %q", full.ChatShown, full.Cut)
 	}
-	// a cap of 1 byte leaves the chat its floor of 30000 bytes: the newest exchange whole, the second's 16 kB do not fit
-	in := DumpIn{Report: Report{Steps: []string{"s"}}, Extras: x, MaxBytes: 1}
+	// 45000 bytes: the list (5 kB) and the newest two exchanges fit, the oldest does not
+	in := DumpIn{Report: rep, Extras: x, MaxBytes: 45000}
 	c := Compose(in)
 	chat := c.Text[strings.Index(c.Text, "=== CHAT"):]
-	if !strings.Contains(chat, "said third") || strings.Contains(chat, "said second") || c.ChatShown != 1 || !strings.Contains(in.Loaded(), "chat=1;") {
-		t.Fatalf("the newest stays whole, the older go, the LOADED line counts what is shown:\n%.200s\n%s", chat, in.Loaded())
+	if len(c.Text) > in.MaxBytes || !strings.Contains(chat, "said third") || !strings.Contains(chat, "said second") || strings.Contains(chat, "said first") {
+		t.Fatalf("%d bytes over %d, or the wrong exchanges kept:\n%.300s", len(c.Text), in.MaxBytes, chat)
 	}
-	if !strings.Contains(chat, "older: chat_tail before=") || len(chat) > config.ChatFloor+200 {
-		t.Fatalf("the cut says where the older ones are, and holds the floor: %d bytes\n%.200s", len(chat), chat)
+	if c.ChatShown != 2 || !strings.Contains(in.Loaded(), "chat=2;") || !strings.Contains(chat, "older: chat_tail before=") ||
+		!strings.HasSuffix(c.Text, "=== CUT by max_bytes 45000: the 1 oldest of 3 exchanges\n") {
+		t.Fatalf("the dump says what was cut and where the older ones are:\n%s", c.Text[len(c.Text)-300:])
 	}
-	big := chatStore(t, "said huge"+strings.Repeat("\nline of the newest", 3000)) // 57 kB alone, over the floor
+	// the newest alone over what is left keeps its end
+	big := chatStore(t, "said huge"+strings.Repeat("\nline of the newest", 3000)) // 57 kB alone
 	xb := ReadExtras(context.Background(), ExtrasIn{Store: big, Project: "webshop", Wake: config.Wake{ChatBytes: 1 << 20}})
-	cb := Compose(DumpIn{Report: Report{}, Extras: xb, MaxBytes: 1})
-	if cb.ChatShown != 1 || !strings.Contains(cb.Text, "(its start is cut: chat_get id=") || !strings.HasSuffix(cb.Text, "line of the newest\n") {
-		t.Fatalf("the newest alone over the floor keeps its end:\n%.300s", cb.Text)
+	cb := Compose(DumpIn{Report: Report{}, Extras: xb, MaxBytes: 20000})
+	if len(cb.Text) > 20000 || cb.ChatShown != 1 || !strings.Contains(cb.Text, "(its start is cut: chat_get id=") || !strings.Contains(cb.Text, "line of the newest\n=== CUT") {
+		t.Fatalf("the newest alone keeps its end within the cap: %d bytes\n%.300s", len(cb.Text), cb.Text)
+	}
+}
+
+func TestTheCapCutsTheRunsThenTheListWhenTheChatIsNotEnough(t *testing.T) {
+	f := &fakeRunner{out: map[string]string{"a": strings.Repeat("a line\n", 3000), "b": strings.Repeat("b line\n", 3000)}}
+	wc := config.Wake{Commands: []config.WakeCommand{{Name: "a", Argv: []string{"x"}}, {Name: "b", Argv: []string{"x"}}}}
+	x := ReadExtras(context.Background(), ExtrasIn{Store: openStore(t), Project: "p", Wake: wc, Runner: f.run})
+	rep := Report{Steps: []string{strings.Repeat("l", 30000)}}
+	for _, max := range []int{55000, 33000, 10000} { // a's and b's 21 kB each and the 30 kB list: b goes first, then a, then the list
+		in := DumpIn{Report: rep, Extras: x, MaxBytes: max}
+		c := Compose(in)
+		if len(c.Text) > max || !strings.HasPrefix(c.Text[strings.LastIndex(c.Text, "=== CUT by max_bytes"):], fmt.Sprintf("=== CUT by max_bytes %d: the end of b's output", max)) {
+			t.Fatalf("cap %d: %d bytes, cut %q", max, len(c.Text), c.Cut)
+		}
+		for _, p := range c.Parts {
+			if !strings.HasPrefix(c.Text[p.At:], p.Header) {
+				t.Fatalf("cap %d: part %q is not where it says", max, p.Header)
+			}
+		}
+		if max == 55000 && strings.Contains(c.Cut, "a's") || max == 10000 && !strings.Contains(c.Cut, "the end of the list") {
+			t.Fatalf("cap %d: the order b, a, list: %q", max, c.Cut)
+		}
 	}
 }
 

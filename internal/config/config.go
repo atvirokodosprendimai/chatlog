@@ -47,7 +47,7 @@ type Hooks struct {
 // always was. The commands live here and never in the notes: the notes can be written by an agent through MCP, and a
 // command taken from them would run whatever such an agent wrote.
 type Wake struct {
-	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump; the chat gets what the rest leaves (at least ChatFloor); 0: no cap
+	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump (list, runs, chat); the oldest chat goes first; 0: no cap
 	ChatBytes int           `json:"chat_bytes,omitempty"` // the newest exchanges put in the dump, oldest first; 0: no chat part
 	Commands  []WakeCommand `json:"commands,omitempty"`   // each run at --dump, its output a part of the dump
 }
@@ -61,12 +61,10 @@ type WakeCommand struct {
 	Timeout int      `json:"timeout_seconds,omitempty"` // default DefaultCommandTimeout, at most MaxCommandTimeout
 }
 
-// The bounds of a wake command and of the chat part.
+// The bounds of a wake command.
 const (
 	DefaultCommandTimeout = 60
 	MaxCommandTimeout     = 300
-	// ChatFloor is the least chat a capped dump keeps when the chat part is on: the latest turns matter most.
-	ChatFloor = 30000
 )
 
 // Seconds is the command's time bound in force.
