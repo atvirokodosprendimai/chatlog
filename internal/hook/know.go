@@ -156,11 +156,7 @@ func value(kvs []store.KV, key string) string {
 
 // karma is a tool call that fits a situation's signature: the situation, its rules by key, and a linked library whole,
 // once a session. Each recognition is a row, so `chatlog events` can say which situations ever fire.
-func (d Deps) karma(ctx context.Context, in Input) (string, error) {
-	kvs, err := d.kv(ctx, in, know.SitPrefix)
-	if err != nil {
-		return "", err
-	}
+func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, error) {
 	sigs, _ := know.ParseSigs(kvs) // a bad one is reported at the next prompt, not at every call
 	groups := know.MatchSigs(sigs, in.ToolName, know.ToolText(in.ToolName, in.ToolInput))
 	if len(groups) == 0 {

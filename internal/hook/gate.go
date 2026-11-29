@@ -6,6 +6,7 @@ package hook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -35,14 +37,21 @@ func actorTranscript(in Input) (path string, agent bool) {
 	return filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents", "agent-"+in.AgentID+".jsonl"), true
 }
 
-// turnOf reads the actor's turn; a transcript that is not there is no turn, not an error.
+// turnOf reads the actor's turn. A main transcript that is not there is no turn; a subagent's that is not there is no turn
+// too (its gates pass), and the error says so, for the log: a wrong path must not pass in silence.
 func turnOf(in Input) (know.TurnOut, error) {
 	p, agent := actorTranscript(in)
 	if p == "" {
+		if agent {
+			return know.TurnOut{}, fmt.Errorf("subagent %q: its own transcript cannot be named, its gates pass", in.AgentID)
+		}
 		return know.TurnOut{}, nil
 	}
 	t, err := know.TurnOf(know.TurnIn{Path: p, Agent: agent})
 	if errors.Is(err, fs.ErrNotExist) {
+		if agent {
+			return know.TurnOut{}, fmt.Errorf("subagent transcript %s is not there, its gates pass", p)
+		}
 		return know.TurnOut{}, nil
 	}
 	return t, err
@@ -63,31 +72,30 @@ func (d Deps) usedPct(in Input) (int, error) {
 	return used * 100 / d.Config.Hooks.Window(), nil
 }
 
-// preGates answers the PreToolUse gates the notes turned on. With none on it reads the notes once and nothing else.
-func (d Deps) preGates(ctx context.Context, in Input) (gate.Decision, error) {
-	kvs, err := d.kv(ctx, in, gate.Prefix, know.SitPrefix)
-	if err != nil {
-		return gate.Decision{}, err
-	}
+// preGates answers the PreToolUse gates the notes kvs turned on (kvs: the call's read of sit/ and hook/gate/). A call no
+// gate looks at reads nothing more; one that a gate looks at reads only what that gate needs.
+func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Decision, error) {
 	g := gate.Parse(gate.ParseIn{KVs: kvs}).Gates // a bad note is named at the next prompt
 	if !g.AnyPre() {
 		return gate.Decision{}, nil
 	}
-	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, UsedPct: -1, Subagent: in.AgentID != ""}
+	sub := in.AgentID != ""
+	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, ToolUseID: in.ToolUseID, UsedPct: -1, Subagent: sub}
+	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	var errs []error
-	if g.Wake != nil {
+	if needOwed {
 		owed, err := wake.OwedWith(ctx, d.Store, kvs)
 		errs = append(errs, err)
 		for _, a := range owed {
 			call.Owed = append(call.Owed, a.Group)
 		}
 	}
-	if g.Wake != nil && len(call.Owed) > 0 || len(g.Look) > 0 {
+	if needPct && (len(call.Owed) > 0 || len(g.Look) > 0) {
 		pct, err := d.usedPct(in)
 		errs = append(errs, err)
 		call.UsedPct = pct
 	}
-	if g.Act != nil || len(g.Look) > 0 {
+	if needTurn {
 		t, err := turnOf(in)
 		errs = append(errs, err)
 		call.Turn, call.HasTurn = t.Turn, t.OK

@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-func use(name, input string) Use { return Use{name, json.RawMessage(input)} }
+func use(name, input string) Use { return Use{Name: name, Input: json.RawMessage(input)} }
 
 func bash(cmd string) Use {
 	b, _ := json.Marshal(map[string]string{"command": cmd})
-	return Use{"Bash", b}
+	return Use{Name: "Bash", Input: b}
 }
 
 func TestAudit(t *testing.T) {

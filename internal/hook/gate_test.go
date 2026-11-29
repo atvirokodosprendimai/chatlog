@@ -6,6 +6,7 @@ package hook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,13 +14,11 @@ import (
 	"testing"
 )
 
-// raw runs one event and returns the bytes Claude Code would read.
+// raw runs one event and returns the bytes Claude Code would read; an error is the log's, as in the command.
 func (r *rig) raw(event, js string) string {
 	r.t.Helper()
 	var out bytes.Buffer
-	if err := Run(context.Background(), event, strings.NewReader(js), &out, r.d); err != nil {
-		r.t.Fatal(err)
-	}
+	Run(context.Background(), event, strings.NewReader(js), &out, r.d)
 	return out.String()
 }
 
@@ -45,13 +44,19 @@ func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 	r.kv("hook/gate/act", "on")
 	tp := r.transcript(userLine, editLine)
 	got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{"file_path":"b"},"transcript_path":%q}`, tp))
-	for _, w := range []string{`"hookEventName":"PreToolUse"`, `"permissionDecision":"deny"`, `"permissionDecisionReason":"chatlog gate act:`} {
-		if !strings.Contains(got, w) {
-			t.Fatalf("%s missing from %s", w, got)
-		}
+	var o struct {
+		H struct {
+			Event    string `json:"hookEventName"`
+			Decision string `json:"permissionDecision"`
+			Reason   string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
 	}
-	if r.count("PreToolUse") != 1 {
-		t.Fatal("a refused call is still recorded")
+	if err := json.Unmarshal([]byte(got), &o); err != nil || o.H.Event != "PreToolUse" || o.H.Decision != "deny" || !strings.HasPrefix(o.H.Reason, "chatlog gate act:") {
+		t.Fatalf("not the deny Claude Code reads (%v): %s", err, got)
+	}
+	evs := r.events()
+	if len(evs) != 1 || evs[0].DurationMs == nil || evs[0].Output != "[refused by chatlog gate act]" {
+		t.Fatalf("a refused call is recorded and closed, saying why: %+v", evs)
 	}
 	recalled := r.transcript(userLine, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__chatlog__kv_search","input":{"query":"x"}}]}}`)
 	if got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u2","tool_input":{},"transcript_path":%q}`, recalled)); got != "" {
@@ -62,20 +67,26 @@ func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 func TestASubagentIsJudgedByItsOwnTurn(t *testing.T) {
 	r := newRig(t)
 	r.kv("hook/gate/act", "on")
-	main := r.transcript(userLine, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__chatlog__kv_search","input":{}}]}}`)
+	main := r.transcript(userLine, editLine) // main made no recall: a fallback to main's turn would refuse
 	sub := filepath.Join(strings.TrimSuffix(main, ".jsonl"), "subagents")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	brief := `{"type":"user","isSidechain":true,"message":{"role":"user","content":"do the task"}}`
-	if err := os.WriteFile(filepath.Join(sub, "agent-a1.jsonl"), []byte(brief+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	recall := `{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","name":"mcp__chatlog__kv_search","input":{}}]}}`
+	for id, body := range map[string]string{"a1": brief + "\n" + recall + "\n", "a3": brief + "\n"} {
+		if err := os.WriteFile(filepath.Join(sub, "agent-"+id+".jsonl"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	call := func(id string) string {
 		return r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","agent_id":%q,"tool_name":"Edit","tool_use_id":"u-%s","tool_input":{},"transcript_path":%q}`, id, id, main))
 	}
-	if got := call("a1"); !strings.Contains(got, "deny") {
-		t.Fatalf("main's recall is not the subagent's: %q", got)
+	if got := call("a1"); strings.Contains(got, "deny") {
+		t.Fatalf("the subagent's own recall counts: %q", got)
+	}
+	if got := call("a3"); !strings.Contains(got, "deny") {
+		t.Fatalf("a subagent with no recall of its own is refused: %q", got)
 	}
 	if got := call("a2"); strings.Contains(got, "deny") {
 		t.Fatalf("a subagent whose transcript is not there is not judged by main's: %q", got)

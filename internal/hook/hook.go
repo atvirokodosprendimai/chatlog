@@ -22,7 +22,9 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/redact"
@@ -212,18 +214,29 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			ev.Tool, ev.ToolUseID, ev.Input = in.ToolName, in.ToolUseID, inputField(in.ToolInput, h.Max())
 			errs = append(errs, d.record(ctx, ev))
 		}
+		var kvs []store.KV // one read serves both: karma's situations, the gates' notes and the owed wakes
+		if h.On(config.PieceKarma) || h.On(config.PieceGate) {
+			var err error
+			kvs, err = d.kv(ctx, in, know.SitPrefix, gate.Prefix)
+			errs = append(errs, err)
+		}
 		if h.On(config.PieceKarma) {
 			var err error
-			text, err = d.karma(ctx, in)
+			text, err = d.karma(ctx, in, kvs)
 			errs = append(errs, err)
 		}
 		var o Out
 		if h.On(config.PieceGate) {
-			dec, err := d.preGates(ctx, in)
+			dec, err := d.preGates(ctx, in, kvs)
 			errs = append(errs, err)
 			o.Deny = dec.Deny
 			if dec.Context != "" {
 				text = strings.TrimPrefix(text+"\n"+dec.Context, "\n")
+			}
+			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {
+				// a refused call never runs, so no PostToolUse closes its row: close it here, saying why
+				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field("[refused by "+strings.SplitN(o.Deny, ":", 2)[0]+"]", h.Max()))
+				errs = append(errs, err)
 			}
 		}
 		o.Context = text
