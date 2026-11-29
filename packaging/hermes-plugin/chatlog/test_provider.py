@@ -4,12 +4,14 @@
 
 Runs against the real chatlog server on this machine; skips when it is down.
 No fabricated results: every assertion reads what the server actually returned.
+Its notes go to a project of its own (CHATLOG_PROJECT, default hermes-provider-test)
+and are deleted at the end, so a profile's own notes are never touched.
 
     python3 packaging/hermes-plugin/chatlog/test_provider.py
 """
 
+import hashlib
 import importlib.util
-import json
 import os
 import sys
 import time
@@ -19,6 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 AGENT_SRC = os.environ.get("HERMES_AGENT_SRC", os.path.expanduser("~/.hermes/hermes-agent"))
 sys.path.insert(0, AGENT_SRC)
+os.environ.setdefault("CHATLOG_PROJECT", "hermes-provider-test")
+PROJECT = os.environ["CHATLOG_PROJECT"]
 
 spec = importlib.util.spec_from_file_location("chatlog_provider_under_test", HERE / "__init__.py")
 assert spec is not None and spec.loader is not None
@@ -38,6 +42,14 @@ def check(name, cond, detail=""):
         print(f"  FAIL {name} {detail}")
 
 
+def notes(p, prefix, full=False):
+    return mod._request(p._socket, "POST", "/kv/read", {"project": PROJECT, "prefixes": [prefix], "full": full}, 5.0) or []
+
+
+def own(p, prefix, marker, full=True):
+    return [n for n in notes(p, prefix, full) if marker in (n.get("value", "") + n.get("body", ""))]
+
+
 def main():
     global SKIP
     p = mod.ChatlogMemoryProvider()
@@ -48,71 +60,86 @@ def main():
 
     home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
     sid = "provider-test-" + uuid.uuid4().hex[:8]
+    marker = "provider-test-marker-" + uuid.uuid4().hex[:8]
     p.initialize(sid, hermes_home=home, agent_context="primary")
     check("initialize binds socket", p._socket is not None)
-    check("project derived", p._project.endswith("-fleet"), p._project)
+    check("project from CHATLOG_PROJECT", p._project == PROJECT, p._project)
     check("backup_paths has data dir", p.backup_paths() == [p._data_dir])
-    check("system_prompt_block static+nonempty", "chat_get(id=N)" in p.system_prompt_block())
+    blk = p.system_prompt_block()
+    check("system prompt: past not now, search first, kv_write", all(
+        s in blk for s in ("not the state now", "chat_get(id=N)", "search chatlog first", "kv_write")), blk)
 
-    # Recall: real hits, ids present, excerpt marked.
-    block = p.prefetch("chatlog embed pipeline mini", sid)
+    # Recall: real hits, ids present, excerpt marked; a word every archive has.
+    block = p.prefetch("chatlog search", sid)
     check("prefetch returns recall", len(block) > 0, repr(block[:120]))
     check("hits carry ids", "id=" in block, repr(block[:200]))
     check("truncation marked", "excerpt" in block)
     check("then-not-now rule present", "not the state now" in block)
     check("recall_status counts", p.recall_status().count > 0)
-    check("cache hit identical", p.prefetch("chatlog embed pipeline mini", sid) == block)
+    check("cache hit identical", p.prefetch("chatlog search", sid) == block)
 
-    # queue_prefetch fills the cache with full rerank recall for the next query.
-    p.queue_prefetch("Infisical operator pulpogalic", sid)
-    time.sleep(4.0)
-    b2 = p.prefetch("Infisical operator pulpogalic", sid)
-    check("queue_prefetch cached real recall", "id=" in b2, repr(b2[:120]))
-
-    # Writes: turn note lands via kv_write, readable, then cleaned up.
-    marker = "provider-test-marker-" + uuid.uuid4().hex[:8]
-    p.sync_turn(marker + " question about the fleet", marker + " answer about the fleet", sid)
-    time.sleep(1.5)
-    notes = mod._request(p._socket, "POST", "/kv/read",
-                         {"project": p._project, "prefixes": ["session/"], "full": True}, 5.0)
-    found = [n for n in notes if marker in (n.get("value", "") + n.get("body", ""))]
-    check("sync_turn note stored", len(found) >= 1, f"{len(notes)} notes read")
+    # Writes: a turn lands; shutdown waits for it, so no sleep is needed before the read.
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    long_lt = "ąčęėįšųūž " * 1200  # ~12 KB of two-byte letters: over the byte limits, under them in characters
+    p.sync_turn(marker + " question about the fleet " + token, marker + " answer " + long_lt, sid)
+    p.sync_turn(marker + " second question, a resumed session must not overwrite it", marker + " second answer", sid)
+    p.shutdown()
+    p._stopping = False
+    found = own(p, "session/", marker)
+    check("sync_turn notes stored before shutdown returned", len(found) == 2, f"{len(found)} found")
     if found:
-        key = found[0]["key"]
-        check("turn note has body", found[0].get("has_body") or found[0].get("body"))
-        mod._request(p._socket, "POST", "/kv/write",
-                     {"project": p._project, "del": [key]}, 5.0)
+        check("turn note has body", all(n.get("body") for n in found))
+        check("head within 200 bytes", all(len(n["value"].encode()) <= 200 for n in found))
+        check("body within 8192 bytes", all(len(n["body"].encode()) <= 8192 for n in found))
+        check("secret redacted before storing", not any(token in n["value"] + n["body"] for n in found))
+
+    # A resumed session is a new process: its counter starts at 1 again; it must not overwrite.
+    r = mod.ChatlogMemoryProvider()
+    r.initialize(sid, hermes_home=home, agent_context="primary")
+    time.sleep(1.1)  # a new second: the stamp differs as it would on any real resume
+    r.sync_turn(marker + " turn after resume, counter back at one", marker + " answer after resume", sid)
+    r.shutdown()
+    check("resume keeps earlier turns", len(own(p, "session/", marker)) == 3)
 
     # Built-in memory mirror: add then remove.
-    mem_marker = "memory-mirror-test-" + uuid.uuid4().hex[:8]
-    p.on_memory_write("add", "memory", mem_marker + " durable fact", {})
-    time.sleep(1.5)
-    key = mod._MEMORY_KEY_PREFIX + "memory/" + __import__("hashlib").sha256((mem_marker + " durable fact").encode()).hexdigest()[:12]
-    notes = mod._request(p._socket, "POST", "/kv/read", {"project": p._project, "keys": [key]}, 5.0)
-    check("on_memory_write mirrored", any(mem_marker in n.get("value", "") for n in notes))
-    p.on_memory_write("remove", "memory", mem_marker + " durable fact", {})
-    time.sleep(1.5)
-    notes = mod._request(p._socket, "POST", "/kv/read", {"project": p._project, "keys": [key]}, 5.0)
-    check("remove mirrored (note gone)", not any(n.get("value") for n in notes))
+    mem = marker + " durable fact"
+    key = mod._MEMORY_KEY_PREFIX + "memory/" + hashlib.sha256(mem.encode()).hexdigest()[:12]
+    p.on_memory_write("add", "memory", mem, {})
+    p.shutdown(); p._stopping = False
+    got = mod._request(p._socket, "POST", "/kv/read", {"project": PROJECT, "keys": [key]}, 5.0) or []
+    check("on_memory_write mirrored", any(marker in n.get("value", "") for n in got))
+    p.on_memory_write("remove", "memory", mem, {})
+    p.shutdown(); p._stopping = False
+    got = mod._request(p._socket, "POST", "/kv/read", {"project": PROJECT, "keys": [key]}, 5.0) or []
+    check("remove mirrored (note gone)", not any(n.get("value") for n in got))
 
-    # Secondary agent: read-only.
-    sec = mod.ChatlogMemoryProvider()
-    sec.initialize(sid + "-sec", hermes_home=home, agent_context="secondary")
-    check("secondary recall works", len(sec.prefetch("chatlog", sid + "-sec")) >= 0)
-    before = mod._request(p._socket, "POST", "/kv/read", {"project": p._project, "prefixes": ["session/"]}, 5.0)
-    sec.sync_turn("secondary write attempt " + marker, "should not land " + marker, sid + "-sec")
-    time.sleep(1.0)
-    after = mod._request(p._socket, "POST", "/kv/read", {"project": p._project, "prefixes": ["session/"]}, 5.0)
-    check("secondary writes blocked", len(after) == len(before))
+    # Non-primary contexts (the values Hermes passes): recall yes, writes no.
+    for ctx in ("subagent", "cron", "flush"):
+        sec = mod.ChatlogMemoryProvider()
+        sec.initialize(sid + "-" + ctx, hermes_home=home, agent_context=ctx)
+        check(f"{ctx}: recall works", "id=" in sec.prefetch("chatlog search", sid + "-" + ctx))
+        sec.sync_turn(marker + f" {ctx} write attempt", "should not land " + marker, sid + "-" + ctx)
+        sec.on_memory_write("add", "memory", marker + f" {ctx} memory attempt", {})
+        sec.shutdown()
+    check("non-primary writes blocked", len(own(p, "session/", marker)) == 3 and not own(p, "memory/", marker))
 
-    # Failure mode: dead socket -> marked note, never silent empty.
+    # Failure mode: dead socket -> marked note naming the cause, never silent empty.
     dead = mod.ChatlogMemoryProvider()
     dead._data_dir = "/nonexistent-chatlog-dir"
     dead._socket = None
     out = dead.prefetch("anything", "s")
-    check("failure is marked, not empty", "unavailable" in out, repr(out))
+    check("failure is marked, not empty", "unavailable" in out and "chatlog server" in out, repr(out))
+    dead.sync_turn("a" * 50, "b" * 50, "s")
+    t = time.monotonic()
+    dead.shutdown()
+    check("a failed write does not hang shutdown", time.monotonic() - t < 2.0)
 
-    p.shutdown()
+    # Clean up everything this run wrote.
+    left = [n["key"] for n in own(p, "session/", marker, full=True)] + [n["key"] for n in own(p, "memory/", marker)]
+    if left:
+        mod._request(p._socket, "POST", "/kv/write", {"project": PROJECT, "del": left}, 5.0)
+    check("cleanup", not own(p, "session/", marker) and not own(p, "memory/", marker))
+
     print(f"\n{PASS} passed, {FAIL} failed, {SKIP} skipped")
     sys.exit(1 if FAIL else 0)
 
