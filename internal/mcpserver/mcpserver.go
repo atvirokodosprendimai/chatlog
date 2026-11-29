@@ -144,18 +144,19 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 	})
 	s.AddTool(mcp.NewTool("kv_search",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("Find the session's own notes by meaning, when the key is not known: each key at its last value, nearest first, with the cosine score (compare within one result only). Only the head (the set value) is indexed, never a body; a hit shows has_body. A note written in the last interval (30 s) may not have its vector yet. with_deleted 1 also finds deleted notes, at the value they had, marked deleted_at."),
+		mcp.WithDescription("Find the session's own notes by meaning, when the key is not known: each key at its last value, nearest first, with the cosine score (compare within one result only). Only the head (the set value) is indexed, never a body; a hit shows has_body. A note written in the last interval (30 s) may not have its vector yet. with_deleted 1 also finds deleted notes, at the value they had, marked deleted_at. mode fts finds them by their words instead (any word of the query in the key or head, best bm25 first, score larger is better): milliseconds, no embedder, a note found as soon as it is written."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithString("query", mcp.Required(), mcp.Description("what to find, a subject")),
 		mcp.WithString("prefix", mcp.Description("only keys under it, e.g. fact/")),
 		mcp.WithNumber("limit", mcp.Description("default 10")),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also finds deleted notes; default 0")),
+		mcp.WithString("mode", mcp.Description("semantic (default: by meaning) or fts (by words, fast, no embedder)")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := r.RequireString("query")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return jsonResult(c.KVSearch(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1}))
+		return jsonResult(c.KVSearch(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")}))
 	})
 	s.AddTool(mcp.NewTool("kv_write",
 		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim a shared number: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a rewrite without body drops it (the write warns; the history keeps it)."),

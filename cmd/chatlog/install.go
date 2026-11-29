@@ -74,6 +74,7 @@ func installCmd() *cli.Command {
 			&cli.StringFlag{Name: "bin", Usage: "the chatlog binary the settings run; default: this one"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "say what would change, write nothing"},
 			&cli.BoolFlag{Name: "uninstall", Usage: "take chatlog's entries out; the data dir is kept"},
+			&cli.BoolFlag{Name: "hermes", Usage: "also read Hermes Agent's conversations ($HERMES_HOME, else ~/.hermes): adds it to hermes.json beside config.json; with --uninstall takes it out"},
 		),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			bin := cmd.String("bin")
@@ -91,7 +92,12 @@ func installCmd() *cli.Command {
 					}
 				}
 			}
+			hermesHome := ""
+			if cmd.Bool("hermes") {
+				hermesHome, _ = filepath.Abs(config.HermesHome())
+			}
 			err := install.Run(install.Options{Bin: bin, Settings: cmd.String("settings"), ClaudeJSON: cmd.String("claude-json"), Skill: cmd.String("skill"),
+				HermesFile: config.HermesPath(), Hermes: hermesHome,
 				Uninstall: cmd.Bool("uninstall"), DryRun: cmd.Bool("dry-run"), Now: time.Now(), Out: os.Stdout})
 			if err != nil || cmd.Bool("dry-run") || cmd.Bool("uninstall") {
 				return err

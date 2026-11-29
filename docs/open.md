@@ -42,6 +42,16 @@ already wires); `chatlog doctor` gains three checks (gates on a synthetic call, 
 Build `go build -o bin/chatlog ./cmd/chatlog`, copy over the installed binary, restart the chatlog service;
 MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 
+## Branch task/hermesingest (2026-11-29, not pushed)
+- chatlog reads Hermes Agent's state.db read-only as exchanges (internal/hermes, internal/ingest/hermes.go), opt-in by
+  hermes.json (beside config.json, so an older chatlog keeps working) or `chatlog install --hermes`; kv notes by words (kv_fts, `kv_search mode fts`), GET /info;
+  the Hermes provider writes turn notes only while the server does not read its state.db (turn_notes auto|on|off).
+- Rollback (main 2026-11-29): the Hermes homes are in hermes.json, never config.json; cmd/chatlog/rollback_test.go builds
+  the release 5c70a56 and runs every command and the server on what this install wrote.
+- Not checked here: a live Hermes and its real state.db (the schema was given, no data), the real Hermes provider load,
+  what parent_session_id means in Hermes (every session is read as main), a session that ends with no later message
+  (its last exchange keeps closed=0 until a row comes).
+
 ## Next
 1. Finish the PR #4 review; merge or ask for fixes; thank the contributor in the PR.
 2. Decide the local kv branches: push them as a PR onto main, so main = what runs.
@@ -49,3 +59,4 @@ MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 4. docs/wake.md and docs/kv-cas.md quote a person verbatim and dated (public repo): rewrite as plain intent.
 5. task/absorb: merge, install the binary, turn on per machine what the scripts did (the gates' on notes, the wake
    section, `hook/score/marks`, `hook/digest/clear/<n>`, the `sit/<g>/recall` notes), then drop those hook lines.
+6. task/chatjoin (task/absorb + task/hermesingest joined): test on the laptop against the live Hermes and chatlog; then merge.
