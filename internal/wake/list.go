@@ -142,12 +142,14 @@ func (f File) skipped() bool {
 }
 
 // Prefix is one listed prefix as read: its notes, full. A filtered one (a list entry with fresh= or linked=) holds the
-// notes the filter kept, of Total under the prefix.
+// notes the filter kept, of Total under the prefix. A refused one is an entry whose filter does not parse (Refused why):
+// nothing of it is read, and the LOADED line names it among the skipped.
 type Prefix struct {
 	Prefix   string
 	Notes    []store.KV
 	Total    int
 	Filtered bool
+	Refused  string
 }
 
 // older is what a dump and an outline say of the keys a filter left, "" when it left none.
@@ -204,8 +206,9 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	}
 	for _, entry := range in.List.Prefixes {
 		p, f, err := ParsePrefix(entry)
-		if err != nil {
-			return r, fmt.Errorf("wake list prefix %q: %w", entry, err)
+		if err != nil { // a line in the report, as a missing file is: the wake still finishes
+			r.Prefixes = append(r.Prefixes, Prefix{Prefix: entry, Refused: err.Error()})
+			continue
 		}
 		kvs, err := st.KVReadFull(ctx, in.Project, nil, []string{p}, time.Time{}, false, true)
 		if err != nil {
@@ -213,9 +216,11 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 		}
 		got := Prefix{Prefix: p, Notes: kvs, Total: len(kvs), Filtered: f.On()}
 		if got.Filtered {
-			out, into, err := st.KVEdges(ctx, in.Project, edgeKeys(kvs), time.Time{})
-			if err != nil {
-				return r, fmt.Errorf("prefix %q links: %w", p, err)
+			var out, into map[string][]store.Edge
+			if len(f.Linked) > 0 {
+				if out, into, err = edgesOf(ctx, st, in.Project, kvs); err != nil {
+					return r, fmt.Errorf("prefix %q links: %w", p, err)
+				}
 			}
 			got.Notes = keepFresh(kvs, out, into, f, in.Now)
 		}
@@ -333,11 +338,14 @@ func (r Report) Loaded() string {
 	}
 	var kvs []string
 	for _, p := range r.Prefixes {
-		if p.Filtered {
+		switch {
+		case p.Refused != "":
+			skipped = append(skipped, p.Prefix)
+		case p.Filtered:
 			kvs = append(kvs, fmt.Sprintf("%s=%d/%d", kvName(p.Prefix), len(p.Notes), p.Total))
-			continue
+		default:
+			kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
 		}
-		kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
 	}
 	s := "none"
 	if len(skipped) > 0 {
@@ -379,6 +387,10 @@ func (r Report) Outline(groups ...string) string {
 	}
 	fmt.Fprintf(&b, "   total lines: %d\n== KV: kv_read each prefix with full 1 (whole)\n", total)
 	for _, p := range r.Prefixes {
+		if p.Refused != "" {
+			fmt.Fprintf(&b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
+			continue
+		}
 		fmt.Fprintf(&b, "  %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 	}
 	if len(r.Steps) > 0 {
@@ -443,6 +455,10 @@ func (r Report) Content() string {
 		}
 	}
 	for _, p := range r.Prefixes {
+		if p.Refused != "" {
+			fmt.Fprintf(&b, "=== REFUSED KV %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
+			continue
+		}
 		fmt.Fprintf(&b, "=== KV %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 		for _, n := range p.Notes {
 			fmt.Fprintf(&b, "%s: %s\n", n.Key, n.Value)

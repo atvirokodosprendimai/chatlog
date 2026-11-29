@@ -4,9 +4,9 @@
 package wake
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,14 +17,14 @@ import (
 // linked, either way, to a key under one of Linked. The zero Filter loads the prefix whole.
 type Filter struct {
 	Fresh  time.Duration
-	Linked []string
+	Linked []string // global/ trimmed: a link's end is compared bare
 }
 
 // On says the filter takes something out.
 func (f Filter) On() bool { return f.Fresh > 0 || len(f.Linked) > 0 }
 
-// ParsePrefix reads a wake list prefix entry: the prefix, then optional `fresh=<age>` (72h, 90m, 3d) and
-// `linked=<prefix>,<prefix>`. A plain prefix is itself with the zero Filter; another option, an age that is not one or
+// ParsePrefix reads a wake list prefix entry: the prefix, then optional `fresh=<age>` (a Go duration: 72h, 90m) and
+// `linked=<prefix>,<prefix>`. A plain prefix has the zero Filter; no prefix, another option, an age that is not one or
 // not above zero, or an empty linked list is an error.
 func ParsePrefix(entry string) (string, Filter, error) {
 	fields := strings.Fields(entry)
@@ -36,15 +36,15 @@ func ParsePrefix(entry string) (string, Filter, error) {
 		name, val, _ := strings.Cut(opt, "=")
 		switch name {
 		case "fresh":
-			d, err := age(val)
+			d, err := time.ParseDuration(val)
 			if err != nil || d <= 0 {
-				return "", Filter{}, fmt.Errorf("fresh=%s: an age above zero, as 72h, 90m or 3d", val)
+				return "", Filter{}, fmt.Errorf("fresh=%s: an age above zero, as 72h or 90m", val)
 			}
 			f.Fresh = d
 		case "linked":
 			for _, p := range strings.Split(val, ",") {
 				if p != "" {
-					f.Linked = append(f.Linked, p)
+					f.Linked = append(f.Linked, bare(p))
 				}
 			}
 			if len(f.Linked) == 0 {
@@ -57,52 +57,60 @@ func ParsePrefix(entry string) (string, Filter, error) {
 	return fields[0], f, nil
 }
 
-// age is a Go duration, or whole days as <n>d.
-func age(s string) (time.Duration, error) {
-	if n, ok := strings.CutSuffix(s, "d"); ok {
-		days, err := strconv.Atoi(n)
-		return time.Duration(days) * 24 * time.Hour, err
-	}
-	return time.ParseDuration(s)
-}
+// bare is a key or prefix without global/: a global link's subject is stored so, and its object may be written either way.
+func bare(k string) string { return strings.TrimPrefix(k, store.GlobalPrefix) }
 
-// edgeKeys is each key as a link may name it: as read, and without global/ (a global link's subject is stored bare).
-func edgeKeys(kvs []store.KV) []string {
+// edgeBatch is the most keys one edge read names: each is bound twice (subject and object), well under SQLite's limit.
+const edgeBatch = 1000
+
+// edgesOf reads the edges, either way, of every note's key as read and bare, in batches of edgeBatch.
+func edgesOf(ctx context.Context, st *store.Store, project string, kvs []store.KV) (out, in map[string][]store.Edge, err error) {
 	var keys []string
 	for _, k := range kvs {
 		keys = append(keys, k.Key)
-		if bare, ok := strings.CutPrefix(k.Key, store.GlobalPrefix); ok {
-			keys = append(keys, bare)
+		if b := bare(k.Key); b != k.Key {
+			keys = append(keys, b)
 		}
 	}
-	return keys
+	out, in = map[string][]store.Edge{}, map[string][]store.Edge{}
+	for start := 0; start < len(keys); start += edgeBatch {
+		o, i, err := st.KVEdges(ctx, project, keys[start:min(start+edgeBatch, len(keys))], time.Time{})
+		if err != nil {
+			return nil, nil, err
+		}
+		for k, e := range o {
+			out[k] = append(out[k], e...)
+		}
+		for k, e := range i {
+			in[k] = append(in[k], e...)
+		}
+	}
+	return out, in, nil
 }
 
 // keepFresh is the notes f keeps, in order: written at most f.Fresh before now, or with an edge out of it (its object)
-// or into it (its subject) whose other end, global/ aside, starts with one of f.Linked.
+// or into it (its subject) whose other end, bare, starts with one of f.Linked.
 func keepFresh(notes []store.KV, out, in map[string][]store.Edge, f Filter, now time.Time) []store.KV {
 	var kept []store.KV
 	for _, n := range notes {
-		if f.Fresh > 0 && now.Sub(n.Time) <= f.Fresh || linkedTo(n.Key, out, in, f.Linked) {
+		if (f.Fresh > 0 && now.Sub(n.Time) <= f.Fresh) || linkedTo(n.Key, out, in, f.Linked) {
 			kept = append(kept, n)
 		}
 	}
 	return kept
 }
 
-// linkedTo says key has an edge, either way, to a key under one of prefixes.
+// linkedTo says key, as read or bare, has an edge either way to a key under one of prefixes.
 func linkedTo(key string, out, in map[string][]store.Edge, prefixes []string) bool {
 	under := func(other string) bool {
-		other = strings.TrimPrefix(other, store.GlobalPrefix)
 		for _, p := range prefixes {
-			if strings.HasPrefix(other, p) {
+			if strings.HasPrefix(bare(other), p) {
 				return true
 			}
 		}
 		return false
 	}
-	bare := strings.TrimPrefix(key, store.GlobalPrefix)
-	for _, k := range []string{key, bare} {
+	for _, k := range []string{key, bare(key)} {
 		for _, e := range out[k] {
 			if under(e.O) {
 				return true
