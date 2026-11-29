@@ -51,6 +51,7 @@ _RERANK_TIMEOUT = 10.0    # background path: embed + rerank via the configured e
 _AVAIL_TIMEOUT = 0.25     # is_available connect probe: local IPC, not network
 _FTS_KV_TIMEOUT = 0.5     # sync first-turn notes lookup: the server's full-text index of kv, milliseconds
 _INFO_TIMEOUT = 0.5       # GET /info: what the server can do (kv fts, which Hermes files it reads)
+_INFO_TTL = 60.0          # how long an /info answer (or its failure) stands: a server restarted with other files is seen
 _WRITE_TIMEOUT = 5.0
 _TOP_HITS = 5
 _TOP_KV = 3
@@ -186,7 +187,9 @@ class ChatlogMemoryProvider(MemoryProvider):
         self._avail_at = 0.0
         self._stopping = False
         self._turn_notes = "auto"
-        self._info: Optional[dict] = None         # the server's GET /info, once it answered
+        self._info: Optional[dict] = None         # the server's GET /info; None: unknown (not answering)
+        self._info_at = float("-inf")             # monotonic time of that answer, under _lock
+        self._info_ttl = _INFO_TTL
 
     # -- identity / availability -------------------------------------------
 
@@ -243,6 +246,8 @@ class ChatlogMemoryProvider(MemoryProvider):
                 cfg = json.loads((Path(self._hermes_home) / "chatlog.json").read_text())
             except Exception:
                 cfg = {}
+        if not isinstance(cfg, dict):  # null, a list: not a config, the defaults
+            cfg = {}
         if not project:
             project = str(cfg.get("project") or "")
         if not project:
@@ -254,33 +259,36 @@ class ChatlogMemoryProvider(MemoryProvider):
             logger.warning("chatlog: turn_notes %r is not one of %s; auto is used", mode, ", ".join(_TURN_NOTES_MODES))
             mode = "auto"
         self._turn_notes = mode
-        self._info = None
+        with self._lock:
+            self._info, self._info_at = None, float("-inf")
         self._stopping = False
-        self._load_info()
         logger.info("chatlog provider: project=%s socket=%s turn_notes=%s", self._project, self._socket, self._turn_notes)
 
     def _load_info(self) -> Optional[dict]:
-        """GET /info once it answers: a server from before it (404) or one not answering leaves it unknown."""
-        if self._info is not None:
-            return self._info
+        """GET /info, its answer kept _INFO_TTL seconds. A server from before it (404) is one without fts or Hermes
+        ingest; one not answering is unknown (None), and unknown keeps the turn notes and skips the fts lookup."""
+        now = time.monotonic()
+        with self._lock:
+            if now - self._info_at < self._info_ttl:
+                return self._info
         if not self._socket:
             self._socket = _find_socket(self._data_dir)
-        if not self._socket:
-            return None
-        try:
-            info = _request(self._socket, "GET", "/info", None, _INFO_TIMEOUT)
-        except RuntimeError as exc:
-            if "HTTP 404" in str(exc):  # an older server: no fts, no Hermes ingest, known for good
-                info = {"kv_search_modes": ["semantic"], "hermes": []}
-            else:
-                return None
-        except Exception:
-            return None
-        self._info = info if isinstance(info, dict) else {}
-        return self._info
+        info: Optional[dict] = None
+        if self._socket:
+            try:
+                got = _request(self._socket, "GET", "/info", None, _INFO_TIMEOUT)
+                info = got if isinstance(got, dict) else {}
+            except RuntimeError as exc:
+                if "HTTP 404" in str(exc):
+                    info = {"kv_search_modes": ["semantic"], "hermes": []}
+            except Exception as exc:
+                logger.debug("chatlog /info: %s", exc)
+        with self._lock:
+            self._info, self._info_at = info, now
+        return info
 
     def _kv_fts(self) -> bool:
-        info = self._info or {}
+        info = self._load_info() or {}
         return "fts" in (info.get("kv_search_modes") or [])
 
     def _server_reads_this_profile(self) -> bool:
@@ -318,10 +326,18 @@ class ChatlogMemoryProvider(MemoryProvider):
 
     # -- recall -------------------------------------------------------------
 
+    def _kv_notes(self, req: dict, timeout: float) -> List[dict]:
+        """The profile's notes for a recall; a failure is logged and costs only the notes, never the recall."""
+        try:
+            return _request(self._socket, "POST", "/kv/search", req, timeout) or []
+        except Exception as exc:
+            logger.debug("chatlog kv_search (%s): %s", req.get("mode") or "semantic", exc)
+            return []
+
     def _search_block(self, query: str, fast: bool = False) -> str:
         """One search round; formats the recall block. Raises on failure.
 
-        fast=True is the sync first-turn path: local FTS only, under a second,
+        fast=True is the sync first-turn path: local FTS only (2 s cap, normally well under one),
         notes included when the server has their full-text index (kv mode fts).
         The background path (fast=False) runs the full embed+rerank pipeline
         and adds the profile's notes by meaning; it may take seconds, off the turn path.
@@ -341,18 +357,10 @@ class ChatlogMemoryProvider(MemoryProvider):
         degraded = resp.get("degraded") or []
         kv_hits: List[dict] = []
         kv_req = {"query": query, "project": self._project, "limit": _TOP_KV}
-        try:
-            if not fast:
-                kv_hits = _request(self._socket, "POST", "/kv/search", kv_req, timeout) or []
-            elif self._kv_fts():  # never on a server from before mode: it would search by meaning, seconds
-                kv_hits = _request(self._socket, "POST", "/kv/search", dict(kv_req, mode="fts"), _FTS_KV_TIMEOUT) or []
-        except Exception:
-            pass  # notes are a bonus; transcript recall stands without them
-        if not fast and not kv_hits and self._kv_fts():
-            try:  # the embedder is down or found nothing: the notes by their words
-                kv_hits = _request(self._socket, "POST", "/kv/search", dict(kv_req, mode="fts"), _FTS_KV_TIMEOUT) or []
-            except Exception:
-                pass
+        if not fast:
+            kv_hits = self._kv_notes(kv_req, timeout)
+        if self._kv_fts() and not kv_hits:  # first turn, or the embedder down or empty: the notes by their words
+            kv_hits = self._kv_notes(dict(kv_req, mode="fts"), _FTS_KV_TIMEOUT)
         lines: List[str] = []
         for i, h in enumerate(hits, 1):
             when = str(h.get("time", ""))[:10]
