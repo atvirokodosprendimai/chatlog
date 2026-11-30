@@ -218,8 +218,8 @@ type builder struct {
 	env    map[string]bool // tool_use ids whose input names a dotenv file: their output is not kept
 }
 
-// finish moves the last text to Answer.
-func finish(e Exchange) Exchange {
+// Finish moves the last text to Answer: one rule for every source of exchanges (Claude transcripts, Hermes sessions).
+func Finish(e Exchange) Exchange {
 	for i := len(e.Parts) - 1; i >= 0; i-- {
 		if e.Parts[i].Kind == Text {
 			e.Answer = e.Parts[i].Text
@@ -237,7 +237,7 @@ func (b *builder) open(r row, words string, offset int64) *Exchange {
 	}
 	var closed *Exchange
 	if b.cur != nil {
-		e := finish(*b.cur)
+		e := Finish(*b.cur)
 		e.Closed = true
 		closed = &e
 	}
@@ -308,7 +308,7 @@ func (b *builder) feed(r row, offset int64) *Exchange {
 				p := Part{Kind: ToolCall, Name: bl.Name, Text: toolInput(bl.Input), ID: bl.ID, Time: parseTime(r.Timestamp)}
 				// a dotenv file is all values: keep only its name, here and in the call's output
 				if names := redact.DotenvNames(p.Text); len(names) > 0 {
-					p.Text = "[touches " + strings.Join(names, " ") + ": content not recorded]"
+					p.Text = redact.DotenvCall(names)
 					b.env[bl.ID] = true
 				}
 				b.add(r, p)
@@ -350,7 +350,7 @@ func (b *builder) feedUser(r row, offset int64) *Exchange {
 			b.result(bl.ToolUseID, parseTime(r.Timestamp), bl.IsError)
 			out := toolOutput(bl.Content)
 			if b.env[bl.ToolUseID] {
-				out = "[a dotenv file: content not recorded]"
+				out = redact.DotenvOutput
 			}
 			b.add(r, Part{Kind: ToolOutput, Text: out, ID: bl.ToolUseID, Error: bl.IsError})
 		}
@@ -412,7 +412,7 @@ func Read(path string, offset int64, emit func(e Exchange, next int64) error) (T
 	}
 	t := Tail{ReadTo: pos, Cursor: pos}
 	if b.cur != nil {
-		e := finish(*b.cur)
+		e := Finish(*b.cur)
 		t.Open = &e
 		t.Cursor = e.Offset
 	}

@@ -11,10 +11,12 @@ package wake
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
+	"github.com/atvirokodosprendimai/chatlog/internal/score"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
@@ -70,11 +72,15 @@ func Digest(ctx context.Context, st *store.Store, kind, project string, now time
 	name := st.Label(ctx, project) // the project as people name it: its first alias
 	b.add(fmt.Sprintf("\nCHATLOG WAKE (%s), project %q, %s. %s\n", kind, name, now.UTC().Format(time.RFC3339), w.opening))
 
-	notes, err := st.KVRead(ctx, project, nil, w.prefixes, time.Time{})
+	prefixes, err := digestPrefixes(ctx, st, project, kind, w.prefixes)
 	if err != nil {
 		return "", err
 	}
-	b.add(fmt.Sprintf("\n## Notes: kv_read prefixes %q (%d)\n", w.prefixes, len(notes)))
+	notes, err := st.KVRead(ctx, project, nil, prefixes, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	b.add(fmt.Sprintf("\n## Notes: kv_read prefixes %q (%d)\n", prefixes, len(notes)))
 	for _, n := range notes {
 		stale := ""
 		if n.Stale {
@@ -101,6 +107,15 @@ func Digest(ctx context.Context, st *store.Store, kind, project string, now time
 			}
 		}
 	}
+	if kind == Clear {
+		s, err := scores(ctx, st, project)
+		if err != nil {
+			return "", err
+		}
+		if s != "" {
+			b.add(s)
+		}
+	}
 
 	more := fmt.Sprintf("\n## More\nchat_search query=\"<the user's words>\" finds what was said; kv_search query=\"<subject>\" finds notes; chat_tail project=%q", name)
 	if oldest > 0 {
@@ -110,6 +125,64 @@ func Digest(ctx context.Context, st *store.Store, kind, project string, now time
 	}
 	b.reserve(more + ".\n")
 	return b.String(), nil
+}
+
+// DigestPrefix holds the prefixes a project (or global/) adds to one kind of digest: hook/digest/<kind>/<n> = a kv prefix.
+// Without such a note a digest reads what it always read.
+const DigestPrefix = "hook/digest/"
+
+// digestPrefixes is the kind's prefixes and those the notes add, each once, in the order given.
+func digestPrefixes(ctx context.Context, st *store.Store, project, kind string, base []string) ([]string, error) {
+	kvs, err := st.KVRead(ctx, project, nil, []string{DigestPrefix + kind + "/"}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	out := slices.Clone(base)
+	for _, e := range kvs {
+		if p := strings.TrimSpace(e.Value); p != "" && !strings.ContainsAny(p, " \t") && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// scoreSessions is how many of a project's latest sessions the clear digest scores; scoreRows bounds the read.
+const (
+	scoreSessions = 5
+	scoreRows     = 2000
+)
+
+// scores is the line of the latest sessions' scores (prompts, corrections by the marks), newest last, for a clear: shown
+// only when the marks note exists (score.MarksKey), so nobody sees it unasked. "" when there is nothing to show.
+func scores(ctx context.Context, st *store.Store, project string) (string, error) {
+	p, err := score.ReadPatterns(ctx, st)
+	if err != nil || !p.Written {
+		return "", err
+	}
+	rows, err := st.Recent(ctx, project, store.OriginMain, scoreRows, 1)
+	if err != nil {
+		return "", err
+	}
+	lines := map[string][]string{}
+	var order []string // sessions by their latest exchange, oldest first
+	for _, r := range rows {
+		if i := slices.Index(order, r.Session); i >= 0 {
+			order = slices.Delete(order, i, i+1)
+		}
+		order = append(order, r.Session)
+		lines[r.Session] = append(lines[r.Session], strings.ReplaceAll(r.Words, "\n", " "))
+	}
+	if len(order) == 0 {
+		return "", nil
+	}
+	var parts []string
+	for _, s := range order[max(0, len(order)-scoreSessions):] {
+		in := p.CountIn
+		in.Lines = lines[s]
+		c := score.Count(in)
+		parts = append(parts, fmt.Sprintf("%s prompts=%d corrections=%d rate=%s", s[:min(8, len(s))], c.Prompts, c.Corrections, c.Rate()))
+	}
+	return fmt.Sprintf("\n## Session scores (corrections by %s, the latest %d sessions, newest last; chatlog score SESSION --kv gives the note to write)\n%s\n", p.Said, len(parts), strings.Join(parts, "; ")), nil
 }
 
 // head is one exchange as a few lines: who said what, each tool call with its time, duration and input head, the answer.

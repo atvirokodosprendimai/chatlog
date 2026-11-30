@@ -22,6 +22,7 @@ const (
 type Use struct {
 	Name  string
 	Input json.RawMessage
+	ID    string // the tool_use id
 }
 
 // Turn is the last turn of a transcript: the prompt the user typed and the tool calls the assistant made after it, in order.
@@ -112,10 +113,31 @@ func promptText(raw json.RawMessage) (string, bool) {
 // LastTurn reads the last turn of the main thread: everything after the last prompt a person typed. ok is false when
 // the tail holds no such prompt.
 func LastTurn(path string) (t Turn, ok bool, err error) {
+	out, err := TurnOf(TurnIn{Path: path})
+	return out.Turn, out.OK, err
+}
+
+// TurnIn names the transcript to read a turn from. Agent is set for a subagent's own transcript, whose every entry is
+// marked a side chain: there they are the thread, not entries to pass over.
+type TurnIn struct {
+	Path  string
+	Agent bool
+}
+
+// TurnOut is the last turn read; OK is false when the tail holds no prompt.
+type TurnOut struct {
+	Turn Turn
+	OK   bool
+}
+
+// TurnOf reads the last turn of a transcript: the prompt and every tool call after it, in order.
+func TurnOf(in TurnIn) (TurnOut, error) {
+	var t Turn
+	ok := false
 	var uses []Use
-	err = backwards(path, func(line []byte) bool {
+	err := backwards(in.Path, func(line []byte) bool {
 		var e entry
-		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.Meta {
+		if json.Unmarshal(line, &e) != nil || e.Sidechain && !in.Agent || e.Meta {
 			return false
 		}
 		switch e.Type {
@@ -128,6 +150,7 @@ func LastTurn(path string) (t Turn, ok bool, err error) {
 		case "assistant":
 			var blocks []struct {
 				Type  string          `json:"type"`
+				ID    string          `json:"id"`
 				Name  string          `json:"name"`
 				Input json.RawMessage `json:"input"`
 			}
@@ -136,13 +159,13 @@ func LastTurn(path string) (t Turn, ok bool, err error) {
 			}
 			for j := len(blocks) - 1; j >= 0; j-- { // the walk is backwards: the whole list is reversed at the end
 				if blocks[j].Type == "tool_use" {
-					uses = append(uses, Use{blocks[j].Name, blocks[j].Input})
+					uses = append(uses, Use{Name: blocks[j].Name, Input: blocks[j].Input, ID: blocks[j].ID})
 				}
 			}
 		}
 		return false
 	})
-	return t, ok, err
+	return TurnOut{t, ok}, err
 }
 
 // Used is the context a conversation holds now: the last main-thread assistant message's input, cache read and cache

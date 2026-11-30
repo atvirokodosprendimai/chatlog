@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
@@ -38,7 +39,7 @@ func (d Deps) promptParts(ctx context.Context, in Input) (parts []string, errs [
 	var kvs []store.KV
 	if h.On(config.PieceNotes) || h.On(config.PiecePrompt) {
 		var err error
-		if kvs, err = d.kv(ctx, in, know.PromptPrefix, know.SitPrefix, know.CheckPrefix); err != nil {
+		if kvs, err = d.kv(ctx, in, know.PromptPrefix, know.SitPrefix, know.CheckPrefix, gate.Prefix); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -104,6 +105,7 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 	_, badS := know.ParseSigs(kvs)
 	_, badC := know.ParseRules(kvs)
 	_, badO := know.ParseOns(kvs)
+	shown := map[string]bool{} // an object two situations name is printed once
 	for _, g := range know.MatchWords(words, in.Prompt) {
 		if printed[g] {
 			continue // already printed whole with its reminder
@@ -111,8 +113,17 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		line, err := d.situation(ctx, in, kvs, g)
 		errs = append(errs, err)
 		parts = append(parts, line)
+		if obj := strings.TrimSpace(value(kvs, know.RecallKey(g))); obj != "" && !shown[obj] {
+			shown[obj] = true
+			t, err := d.linkedNotes(ctx, in, obj)
+			errs = append(errs, err)
+			if t != "" {
+				parts = append(parts, t)
+			}
+		}
 	}
-	if bad := append(append(append(badW, badS...), badC...), badO...); len(bad) > 0 {
+	badG := gate.Parse(gate.ParseIn{KVs: kvs}).Bad
+	if bad := append(append(append(append(badW, badS...), badC...), badO...), badG...); len(bad) > 0 {
 		parts = append(parts, "kv rules NOT read (a pattern Go's regexp rejects, or the wrong shape; fix or delete): "+strings.Join(bad, " "))
 	}
 	return parts, errs
@@ -122,6 +133,28 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 func (d Deps) situation(ctx context.Context, in Input, kvs []store.KV, g string) (string, error) {
 	linked, err := d.Store.KVLinkedTo(ctx, d.project(in), know.SitPrefix+g, time.Time{})
 	return "situation " + know.Situation(g, value(kvs, know.SitPrefix+g), linked), err
+}
+
+// linkedMax is the most linked notes a fired situation prints with their values.
+const linkedMax = 10
+
+// linkedNotes is what the notes linked to obj say, values and all, for a situation that names obj in sit/<g>/recall: what
+// is known about the thing the prompt named arrives before the first act. "" when nothing is linked to it.
+func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, error) {
+	keys, err := d.Store.KVLinkedTo(ctx, d.project(in), obj, time.Time{})
+	if err != nil || len(keys) == 0 {
+		return "", err
+	}
+	more := ""
+	if len(keys) > linkedMax {
+		more = fmt.Sprintf("\n(+%d more: kv_read linked_to %s)", len(keys)-linkedMax, obj)
+		keys = keys[:linkedMax]
+	}
+	rows, err := d.Store.KVRead(ctx, d.project(in), keys, nil, time.Time{})
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	return know.Linked(obj, rows) + more, nil
 }
 
 // arm owes every event situation whose pattern fits the SessionStart source: it writes sit/<g>/armed for the project,
@@ -154,11 +187,7 @@ func value(kvs []store.KV, key string) string {
 
 // karma is a tool call that fits a situation's signature: the situation, its rules by key, and a linked library whole,
 // once a session. Each recognition is a row, so `chatlog events` can say which situations ever fire.
-func (d Deps) karma(ctx context.Context, in Input) (string, error) {
-	kvs, err := d.kv(ctx, in, know.SitPrefix)
-	if err != nil {
-		return "", err
-	}
+func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, error) {
 	sigs, _ := know.ParseSigs(kvs) // a bad one is reported at the next prompt, not at every call
 	groups := know.MatchSigs(sigs, in.ToolName, know.ToolText(in.ToolName, in.ToolInput))
 	if len(groups) == 0 {

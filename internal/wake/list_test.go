@@ -71,7 +71,7 @@ func TestTheListIsTheGlobalNotesByKindAndKey(t *testing.T) {
 
 func buildOf(t *testing.T, st *store.Store, l List, pwd string) Report {
 	t.Helper()
-	r, err := Build(context.Background(), st, "webshop", l, "/nohome", pwd)
+	r, err := Build(context.Background(), st, BuildIn{Project: "webshop", List: l, Home: "/nohome", Pwd: pwd, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestAListedFileOutsideHomeAndProjectOrSecretByNameIsRefused(t *testing.T) {
 	}
 	os.Symlink(key, filepath.Join(work, "NOTES.md")) // a hostile repo's link to the key
 	l := List{Files: []string{good, key, env, out}}  // out is the outside-the-home case: a file of our own, so no host file is assumed
-	r, err := Build(context.Background(), listStore(t), "webshop", l, home, work)
+	r, err := Build(context.Background(), listStore(t), BuildIn{Project: "webshop", List: l, Home: home, Pwd: work, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestAListedFileOutsideHomeAndProjectOrSecretByNameIsRefused(t *testing.T) {
 	}
 	// each of these names the key by another road: a link inside the project, a .. through the home
 	for _, via := range []string{"$PWD/NOTES.md", "~/notes/../.ssh/id_rsa"} {
-		r, err := Build(context.Background(), listStore(t), "webshop", List{Files: []string{via}}, home, work)
+		r, err := Build(context.Background(), listStore(t), BuildIn{Project: "webshop", List: List{Files: []string{via}}, Home: home, Pwd: work, Now: time.Now()})
 		if err != nil || strings.Contains(r.Content(), "SECRET KEY") || !strings.Contains(r.Content(), "=== REFUSED") {
 			t.Errorf("%s: %v\n%s", via, err, r.Content())
 		}

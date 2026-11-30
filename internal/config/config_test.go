@@ -6,12 +6,47 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
+// The Hermes homes live in hermes.json, beside config.json: a chatlog from before refuses an unknown key of
+// config.json, and never reads this file. With or without a config.json, ~ is expanded; another key is refused.
+func TestLoadReadsHermesFromItsOwnFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATLOG_CONFIG", filepath.Join(dir, "config.json"))
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("hermes.json", `{"homes":["~/.hermes","/srv/agent/state.db"]}`)
+	h, herr := os.UserHomeDir()
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	for _, cfg := range []string{"", `{"tei":"http://e:1"}`} {
+		if cfg != "" {
+			write("config.json", cfg)
+		}
+		f, err := Load()
+		if err != nil || len(f.Hermes) != 2 || f.Hermes[0] != filepath.Join(h, ".hermes") || f.Hermes[1] != "/srv/agent/state.db" {
+			t.Fatalf("config %q: %+v %v", cfg, f.Hermes, err)
+		}
+	}
+	write("config.json", `{"hermes":["~/.hermes"]}`)
+	if _, err := Load(); err == nil {
+		t.Fatal("config.json with hermes: an older chatlog refuses it, so this one does too")
+	}
+	write("config.json", `{}`)
+	write("hermes.json", `{"home":"x"}`)
+	if _, err := Load(); err != nil {
+		t.Fatalf("an unknown key of hermes.json is a warning (a newer chatlog may have written it): %v", err)
+	}
+}
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")
@@ -87,4 +122,129 @@ func TestPathsStayOutOfTheRealHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	testenv.Check(t, append([]string{DataDir(), Dir(), ClaudeDir(), ClaudeJSON(), Path(), sock}, Sources()...)...)
+}
+
+func TestTheWakeSectionIsCheckedWhole(t *testing.T) {
+	ok := Wake{MaxBytes: 1, ChatBytes: 1, Commands: []WakeCommand{{Name: "adr-state", Argv: []string{"node", "x"}, Timeout: MaxCommandTimeout}}}
+	if err := ok.check(); err != nil || (Wake{}).check() != nil {
+		t.Fatalf("a good section and the empty one: %v", err)
+	}
+	if s := (WakeCommand{}).Seconds(); s != DefaultCommandTimeout {
+		t.Fatalf("default time: %d", s)
+	}
+	for name, w := range map[string]Wake{
+		"negative bytes":   {MaxBytes: -1},
+		"negative chat":    {ChatBytes: -1},
+		"a name with /":    {Commands: []WakeCommand{{Name: "a/b", Argv: []string{"x"}}}},
+		"no name":          {Commands: []WakeCommand{{Argv: []string{"x"}}}},
+		"a name twice":     {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}}, {Name: "a", Argv: []string{"y"}}}},
+		"no argv":          {Commands: []WakeCommand{{Name: "a"}}},
+		"an empty program": {Commands: []WakeCommand{{Name: "a", Argv: []string{""}}}},
+		"a long time":      {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}, Timeout: MaxCommandTimeout + 1}}},
+		"a negative time":  {Commands: []WakeCommand{{Name: "a", Argv: []string{"x"}, Timeout: -1}}},
+	} {
+		if err := w.check(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// The wake section lives in wake.json, read by this chatlog only; config.json stays what an older chatlog reads.
+func TestTheWakeSectionIsReadFromWakeJSON(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wake.json")
+	if w, _, err := LoadWakeFrom(p); err != nil || len(w.Commands) != 0 {
+		t.Fatalf("no file, no section: %v %+v", err, w)
+	}
+	os.WriteFile(p, []byte(`{"wake":{"chat_bytes":9,"commands":[{"name":"a","argv":["x"],"dir":"~/r"}]}}`), 0o600)
+	w, _, err := LoadWakeFrom(p)
+	if err != nil || w.ChatBytes != 9 || len(w.Commands) != 1 || strings.HasPrefix(w.Commands[0].Dir, "~") {
+		t.Fatalf("read, ~ expanded: %v %+v", err, w)
+	}
+	for _, bad := range []string{`{"wake":{"commands":[{"name":"a"}]}}`, `{"wake":`} {
+		os.WriteFile(p, []byte(bad), 0o600)
+		if _, _, err := LoadWakeFrom(p); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if slices.Contains(Pieces, "gate") {
+		t.Fatal("hooks.off holds only the pieces an older chatlog knows")
+	}
+}
+
+// wake.json and hermes.json are side files of one shape, read by one reader: both are read by Load beside one config.json,
+// and either is refused whole when it holds more than one JSON value, as a cut or doubled write would leave it.
+func TestTheSideFilesAreReadTogetherAndWhole(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATLOG_CONFIG", filepath.Join(dir, "config.json"))
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake, hermes := `{"wake":{"chat_bytes":9}}`, `{"homes":["/srv/a/state.db"]}`
+	write("config.json", `{}`)
+	write("wake.json", wake)
+	write("hermes.json", hermes)
+	f, err := Load()
+	if err != nil || f.Wake.ChatBytes != 9 || len(f.Hermes) != 1 || f.Hermes[0] != "/srv/a/state.db" {
+		t.Fatalf("both side files: %+v %+v %v", f.Wake, f.Hermes, err)
+	}
+	for _, tail := range []string{` {}`, ` x`} {
+		for _, name := range []string{"wake.json", "hermes.json"} {
+			write("wake.json", wake)
+			write("hermes.json", hermes)
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(name, string(b)+tail)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "after the first JSON value") {
+				t.Errorf("%s with %q after it: %v", name, tail, err)
+			}
+		}
+	}
+	for _, name := range []string{"wake.json", "hermes.json"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, err := Load(); err != nil || len(f.Wake.Commands) != 0 || f.Wake.ChatBytes != 0 || f.Hermes != nil {
+		t.Fatalf("no side files is no wake section and no Hermes: %+v %+v %v", f.Wake, f.Hermes, err)
+	}
+}
+
+// A side file holds what a newer chatlog may add, and a rollback to this one must keep working on it: an unknown key of
+// wake.json or hermes.json is a warning that names the file and the key, never a refusal, and what is known is read.
+// config.json, which a release before the side files reads too, keeps refusing one.
+func TestAnUnknownKeyOfASideFileIsAWarning(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATLOG_CONFIG", filepath.Join(dir, "config.json"))
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.json", `{}`)
+	write("wake.json", `{"wake":{"chat_bytes":9,"later":1}}`)
+	write("hermes.json", `{"homes":["/srv/a/state.db"],"next":true}`)
+	f, err := Load()
+	if err != nil || f.Wake.ChatBytes != 9 || len(f.Hermes) != 1 || f.Hermes[0] != "/srv/a/state.db" {
+		t.Fatalf("the known keys read: %+v %+v %v", f.Wake, f.Hermes, err)
+	}
+	all := strings.Join(f.Warnings, "\n")
+	for _, want := range []string{"wake.json", `"later"`, "hermes.json", `"next"`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("warnings %q do not name %s", f.Warnings, want)
+		}
+	}
+	write("wake.json", `{"wake":{"chat_bytes":9}}`)
+	write("hermes.json", `{"homes":[]}`)
+	if f, err := Load(); err != nil || len(f.Warnings) != 0 {
+		t.Fatalf("known keys only, no warning: %q %v", f.Warnings, err)
+	}
+	write("config.json", `{"later":1}`)
+	if _, err := Load(); err == nil {
+		t.Fatal("config.json with an unknown key: refused, as the release before reads it")
+	}
 }

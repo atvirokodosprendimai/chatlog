@@ -74,6 +74,7 @@ func installCmd() *cli.Command {
 			&cli.StringFlag{Name: "bin", Usage: "the chatlog binary the settings run; default: this one"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "say what would change, write nothing"},
 			&cli.BoolFlag{Name: "uninstall", Usage: "take chatlog's entries out; the data dir is kept"},
+			&cli.BoolFlag{Name: "hermes", Usage: "also read Hermes Agent's conversations ($HERMES_HOME, else ~/.hermes): adds it to hermes.json beside config.json; with --uninstall takes it out"},
 		),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			bin := cmd.String("bin")
@@ -91,7 +92,12 @@ func installCmd() *cli.Command {
 					}
 				}
 			}
+			hermesHome := ""
+			if cmd.Bool("hermes") {
+				hermesHome, _ = filepath.Abs(config.HermesHome())
+			}
 			err := install.Run(install.Options{Bin: bin, Settings: cmd.String("settings"), ClaudeJSON: cmd.String("claude-json"), Skill: cmd.String("skill"),
+				HermesFile: config.HermesPath(), Hermes: hermesHome,
 				Uninstall: cmd.Bool("uninstall"), DryRun: cmd.Bool("dry-run"), Now: time.Now(), Out: os.Stdout})
 			if err != nil || cmd.Bool("dry-run") || cmd.Bool("uninstall") {
 				return err
@@ -126,6 +132,9 @@ type doctorCheck struct {
 	info bool // a failure is reported, not counted
 }
 
+// doctorWarn is a check's result that is neither ok nor a failure: printed WARN, counted, and doctor exits non-zero.
+type doctorWarn struct{ error }
+
 func doctorCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "doctor",
@@ -149,11 +158,18 @@ func doctorCmd(cfg config.File) *cli.Command {
 					return p, nil
 				}},
 				{name: "config", run: func(context.Context) (string, error) {
-					_, err := config.Load()
-					if _, serr := os.Stat(config.Path()); os.IsNotExist(serr) {
-						return config.Path() + " absent: defaults in force", nil
+					cfg, err := config.Load()
+					if err != nil { // also with no config.json: wake.json and hermes.json are read on their own
+						return config.Path(), err
 					}
-					return config.Path(), err
+					where := config.Path()
+					if _, serr := os.Stat(config.Path()); os.IsNotExist(serr) {
+						where += " absent: defaults in force"
+					}
+					if len(cfg.Warnings) > 0 { // read past, not refused, but not green: a file to look at
+						return "", doctorWarn{fmt.Errorf("%s; %s", where, strings.Join(cfg.Warnings, "; "))}
+					}
+					return where, nil
 				}},
 				{name: "database", run: func(ctx context.Context) (string, error) {
 					st, err := openStore(cmd, 5*time.Second)
@@ -221,6 +237,9 @@ func doctorCmd(cfg config.File) *cli.Command {
 				}},
 				{name: "MCP server answers initialize", run: func(ctx context.Context) (string, error) { return mcpInitialize(ctx, exe, dataDir(cmd)) }},
 				{name: "every hook on a synthetic event", run: func(ctx context.Context) (string, error) { return hooksFire(ctx, exe, cfg.Hooks.Wake()) }},
+				{name: "gates on a synthetic call", run: func(ctx context.Context) (string, error) { return gatesFire(ctx, exe) }},
+				{name: "gates in force", info: true, run: func(ctx context.Context) (string, error) { return gatesInForce(ctx, cmd) }},
+				{name: "wake section", info: true, run: func(context.Context) (string, error) { return wakeSection(cfg.Wake) }},
 				{name: "history", info: true, run: func(ctx context.Context) (string, error) { return backlog(ctx, cmd, cfg) }},
 				{name: "search", info: true, run: func(context.Context) (string, error) {
 					if cfg.TEI == "" {
@@ -237,12 +256,16 @@ func doctorCmd(cfg config.File) *cli.Command {
 					return "answers on " + socketPath(cmd), nil
 				}},
 			}
-			failed := 0
+			failed, warned := 0, 0
 			for _, c := range checks {
 				detail, err := c.run(ctx)
+				var warn doctorWarn
 				switch {
 				case err == nil:
 					fmt.Printf("ok    %s: %s\n", c.name, detail)
+				case errors.As(err, &warn):
+					warned++
+					fmt.Printf("WARN  %s: %v\n", c.name, err)
 				case c.info:
 					fmt.Printf("note  %s: %v\n", c.name, err)
 				default:
@@ -250,8 +273,8 @@ func doctorCmd(cfg config.File) *cli.Command {
 					fmt.Printf("FAIL  %s: %v\n", c.name, err)
 				}
 			}
-			if failed > 0 {
-				return fmt.Errorf("%d check(s) failed", failed)
+			if failed > 0 || warned > 0 {
+				return fmt.Errorf("%d check(s) failed, %d warned", failed, warned)
 			}
 			return nil
 		},

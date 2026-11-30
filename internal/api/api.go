@@ -95,7 +95,7 @@ type KVWriteResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// KVSearchRequest finds notes by meaning; Prefix narrows to a subtree of keys.
+// KVSearchRequest finds notes by meaning, or with Mode "fts" by their words; Prefix narrows to a subtree of keys.
 type KVSearchRequest struct {
 	Project string `json:"project"`
 	Cwd     string `json:"cwd,omitempty"` // the caller\'s directory, read as the CLI reads it when Project is empty
@@ -104,6 +104,22 @@ type KVSearchRequest struct {
 	Limit   int    `json:"limit,omitempty"`
 	// WithDeleted also finds deleted notes, at the value they had.
 	WithDeleted bool `json:"with_deleted,omitempty"`
+	// Mode is KVModeSemantic (the default, "" too: by meaning, through the embedder) or KVModeFTS (by words, in the
+	// full-text index: milliseconds, no embedder). A server from before Mode ignores it and searches by meaning.
+	Mode string `json:"mode,omitempty"`
+}
+
+// The modes of a kv search.
+const (
+	KVModeSemantic = "semantic"
+	KVModeFTS      = "fts"
+)
+
+// Info is what a client may ask before it relies on a feature: the kv search modes and the Hermes files this server reads.
+// A server from before /info answers 404: a client then assumes semantic kv search only and no Hermes ingest.
+type Info struct {
+	KVSearchModes []string `json:"kv_search_modes"`
+	Hermes        []string `json:"hermes"` // absolute paths of the Hermes state.db files the server ingests
 }
 
 // ArchiveRequest archives a row or, with archived false, restores it: that row only, and a why that says what was checked.
@@ -138,7 +154,27 @@ type Page struct {
 
 // Handler serves the socket.
 func Handler(svc *search.Service, status func(context.Context) (Status, error)) http.Handler {
+	return Serve(ServeIn{Svc: svc, Status: status})
+}
+
+// ServeIn is what the socket serves: the search service, the status, and the Hermes files read (nil: none).
+type ServeIn struct {
+	Svc    *search.Service
+	Status func(context.Context) (Status, error)
+	Hermes func() []string
+}
+
+// Serve is Handler with every part named.
+func Serve(in ServeIn) http.Handler {
+	svc, status := in.Svc, in.Status
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
+		info := Info{KVSearchModes: []string{KVModeSemantic, KVModeFTS}, Hermes: []string{}}
+		if in.Hermes != nil {
+			info.Hermes = append(info.Hermes, in.Hermes()...)
+		}
+		reply(w, info, nil)
+	})
 	mux.HandleFunc("POST /search", func(w http.ResponseWriter, r *http.Request) {
 		var req search.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -224,8 +260,21 @@ func Handler(svc *search.Service, status func(context.Context) (Status, error)) 
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		hits, err := svc.KVSearch(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Query, req.Prefix, req.Limit, req.WithDeleted)
-		reply(w, hits, err)
+		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		switch req.Mode {
+		case "", KVModeSemantic:
+			hits, err := svc.KVSearch(r.Context(), project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
+			reply(w, hits, err)
+		case KVModeFTS:
+			found, err := svc.Store.KVFind(r.Context(), store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
+			hits := make([]search.KVHit, len(found))
+			for i, f := range found {
+				hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
+			}
+			reply(w, hits, err)
+		default:
+			http.Error(w, fmt.Sprintf("mode %q: %s or %s", req.Mode, KVModeSemantic, KVModeFTS), http.StatusBadRequest)
+		}
 	})
 	mux.HandleFunc("POST /archive", func(w http.ResponseWriter, r *http.Request) {
 		var req ArchiveRequest
@@ -508,6 +557,12 @@ func (c *Client) KVLink(ctx context.Context, r KVLinkRequest) (KVLinkResponse, e
 func (c *Client) KVSearch(ctx context.Context, r KVSearchRequest) ([]search.KVHit, error) {
 	out := []search.KVHit{}
 	return out, c.do(ctx, http.MethodPost, "/kv/search", r, &out)
+}
+
+// Info asks what the server can do; a server from before /info fails it (404).
+func (c *Client) Info(ctx context.Context) (Info, error) {
+	var out Info
+	return out, c.do(ctx, http.MethodGet, "/info", nil, &out)
 }
 
 // Archive archives a row, or restores it and lists the archived rows next to it.

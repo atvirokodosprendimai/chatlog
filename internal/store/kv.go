@@ -650,15 +650,7 @@ func (s *Store) kvLatest(ctx context.Context, project string, rids []int64, pref
 	if err != nil {
 		return nil, err
 	}
-	scope, args := `1`, []any{}
-	switch p, globalOnly := strings.CutPrefix(prefix, GlobalPrefix); {
-	case globalOnly:
-		prefix, scope = p, `k.project = ''`
-	case project == AllProjects:
-	default:
-		scope = `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ?)))`
-		args = append(args, colOf(project), colOf(project))
-	}
+	scope, args, prefix := kvScope(project, prefix)
 	args = append(args, prefix)
 	last := latestLive
 	if withDeleted {
@@ -694,6 +686,20 @@ func (s *Store) kvLatest(ctx context.Context, project string, rids []int64, pref
 		out[rid] = e
 	}
 	return out, rows.Err()
+}
+
+// kvScope is the condition on a kv row k that it is in the scope of a resolved project: its own notes and the global ones,
+// its own winning; every project's for AllProjects; the global notes only for a prefix under global/, which is returned
+// without it. One rule for every read by rid (kvLatest) and by words (KVFind).
+func kvScope(project, prefix string) (string, []any, string) {
+	switch p, globalOnly := strings.CutPrefix(prefix, GlobalPrefix); {
+	case globalOnly:
+		return `k.project = ''`, nil, p
+	case project == AllProjects:
+		return `1`, nil, prefix
+	}
+	return `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ?)))`,
+		[]any{colOf(project), colOf(project)}, prefix
 }
 
 // KVHas returns which of keys have ever been written in exactly this project's scope (global for a key under global/), a
