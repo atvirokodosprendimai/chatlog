@@ -5,10 +5,22 @@
 // It is best-effort: it knows shapes, not secrets, and a password said in plain prose passes.
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // Marker replaces every secret value.
 const Marker = "[REDACTED]"
+
+// DotenvOutput replaces the whole output of a tool call that touches a dotenv file: such a file is all values.
+const DotenvOutput = "[a dotenv file: content not recorded]"
+
+// DotenvCall replaces the input of a tool call that names dotenv files: only their names are kept, so the call stays
+// findable by its file. One text for every source (hooks, Claude transcripts, Hermes sessions).
+func DotenvCall(names []string) string {
+	return "[touches " + strings.Join(names, " ") + ": content not recorded]"
+}
 
 // rule is one shape; repl keeps the parts of the match that are not secret.
 type rule struct {

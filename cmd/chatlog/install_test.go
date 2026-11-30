@@ -536,3 +536,20 @@ func TestInstallRollsBackHalfAnInstall(t *testing.T) {
 		t.Fatalf("settings not restored:\n%s", h.read(".claude/settings.json"))
 	}
 }
+
+// A side file a newer chatlog wrote (an unknown key in wake.json or hermes.json) is read past, never refused, but doctor
+// is not green on it: the config line is WARN, names the file and the key, and doctor exits non-zero; without the key
+// the line is ok.
+func TestDoctorWarnsOnAnUnknownKeyOfASideFile(t *testing.T) {
+	h := newHome(t)
+	h.write(".config/chatlog/wake.json", `{"wake":{"chat_bytes":9,"later":1}}`)
+	out, err := h.run("", "doctor")
+	if err == nil || !strings.Contains(out, "WARN  config: ") || !strings.Contains(out, "wake.json") ||
+		!strings.Contains(out, `"later"`) || strings.Contains(out, "ok    config") || !strings.Contains(out, ", 1 warned") {
+		t.Fatalf("doctor on an unknown key of wake.json: %v\n%s", err, out)
+	}
+	h.write(".config/chatlog/wake.json", `{"wake":{"chat_bytes":9}}`)
+	if out, _ := h.run("", "doctor"); !strings.Contains(out, "ok    config") || strings.Contains(out, "WARN") {
+		t.Fatalf("doctor on a known wake.json:\n%s", out)
+	}
+}

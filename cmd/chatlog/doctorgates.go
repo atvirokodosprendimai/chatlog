@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
+// gatesInForce says which gates this directory's project has on, and which gate notes do not read.
+func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
+	st, err := openStore(cmd, 5*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("the working directory cannot be read (%v): its project's gates are not known", err)
+	}
+	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gate.Prefix}, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	p := gate.Parse(gate.ParseIn{KVs: kvs})
+	if len(p.Bad) > 0 {
+		return "", fmt.Errorf("gate notes that do not read (their gate stays off): %s", strings.Join(p.Bad, " "))
+	}
+	if on := p.Gates.On(); len(on) > 0 {
+		return "on: " + strings.Join(on, " "), nil
+	}
+	return fmt.Sprintf("none on (%s<name> = on turns one on: %s)", gate.Prefix, strings.Join(gate.Names, " ")), nil
+}
+
+// wakeSection says what wake.json asks of a dump, and whether each command can run.
+func wakeSection(w config.Wake) (string, error) {
+	if len(w.Commands) == 0 && w.ChatBytes == 0 && w.MaxBytes == 0 {
+		return "none: a dump is the wake list alone", nil
+	}
+	var bad []string
+	for _, c := range w.Commands {
+		if _, err := exec.LookPath(c.Argv[0]); err != nil {
+			bad = append(bad, fmt.Sprintf("%s: %s is not found", c.Name, c.Argv[0]))
+		}
+		if fi, err := os.Stat(c.Dir); c.Dir != "" && (err != nil || !fi.IsDir()) {
+			bad = append(bad, fmt.Sprintf("%s: dir %s is not a directory", c.Name, c.Dir))
+		}
+	}
+	if len(bad) > 0 {
+		return "", fmt.Errorf("a dump will carry these as FAILED: %s", strings.Join(bad, "; "))
+	}
+	return fmt.Sprintf("%d command(s), chat %d bytes, cap %d bytes", len(w.Commands), w.ChatBytes, w.MaxBytes), nil
+}
+
+// gatesFire turns the act and recall gates on in a throwaway data dir and runs the hooks on synthetic calls: a change
+// with no recall is refused, one after a recall passes, a question answered without a recall blocks the stop once.
+func gatesFire(ctx context.Context, exe string) (string, error) {
+	tmp, err := os.MkdirTemp("", "chatlog-doctor-gates-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	st, err := store.Open(filepath.Join(tmp, "chatlog.db"))
+	if err != nil {
+		return "", err
+	}
+	_, err = st.KVWrite(ctx, store.GlobalProject, map[string]string{gate.Prefix + gate.Act: "on", gate.Prefix + gate.Recall: "on"}, nil)
+	st.Close()
+	if err != nil {
+		return "", err
+	}
+	user := `{"type":"user","message":{"role":"user","content":"why is the doctor red?"}}`
+	recall := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"mcp__chatlog__kv_search","input":{"query":"doctor"}}]}}`
+	plain, recalled := filepath.Join(tmp, "plain.jsonl"), filepath.Join(tmp, "recalled.jsonl")
+	if err := os.WriteFile(plain, []byte(user+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(recalled, []byte(user+"\n"+recall+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	run := func(event, js string) (string, error) {
+		c := exec.CommandContext(ctx, exe, "--data-dir", tmp, "hook", event)
+		c.Stdin = strings.NewReader(js)
+		c.Env = append(os.Environ(), "CHATLOG_CONFIG="+filepath.Join(tmp, "none.json"))
+		out, err := c.Output()
+		return string(out), err
+	}
+	edit := func(tr string) string {
+		return fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","tool_name":"Edit","tool_use_id":"t1","tool_input":{"file_path":"x"},"transcript_path":%q}`, tr)
+	}
+	for _, c := range []struct {
+		event, in, want, not string
+	}{
+		{"PreToolUse", edit(plain), `"permissionDecision":"deny"`, ""},
+		{"PreToolUse", edit(recalled), "", "deny"},
+		{"Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q}`, plain), `"decision":"block"`, ""},
+		{"Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q,"stop_hook_active":true}`, plain), "", "block"},
+	} {
+		out, err := run(c.event, c.in)
+		if err != nil {
+			return "", fmt.Errorf("%s exited with %v", c.event, err)
+		}
+		if c.want != "" && !strings.Contains(out, c.want) || c.not != "" && strings.Contains(out, c.not) {
+			return "", fmt.Errorf("%s answered %q (want %q, not %q)", c.event, out, c.want, c.not)
+		}
+	}
+	return "a change before a recall refused, after one passed; a question with no recall blocks the stop once", nil
+}

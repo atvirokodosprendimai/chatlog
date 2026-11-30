@@ -386,7 +386,11 @@ func BenchmarkKarmaNoMatch(b *testing.B) {
 	in := Input{SessionID: "s", ToolName: "Bash", ToolInput: []byte(`{"command":"ls -la /tmp && echo hello"}`)}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := d.karma(context.Background(), in); err != nil {
+		kvs, err := d.kv(context.Background(), in, "sit/", "hook/gate/")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := d.karma(context.Background(), in, kvs); err != nil {
 			b.Fatal(err)
 		}
 	}

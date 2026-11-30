@@ -20,6 +20,17 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+
+## Branch task/absorb (2026-11-29, not pushed)
+Moves session mechanics that lived beside chatlog as scripts into chatlog; everything new is off until a note or the
+config turns it on. `chatlog install` writes the same settings.json as before (the gates live inside the hook events it
+already wires); `chatlog doctor` gains three checks (gates on a synthetic call, gates in force, the wake section).
+- gates (docs/gates.md): wake, act, look, lookmcp, recall; `hook/gate/<name> = on`.
+- wake: `wake.json` beside `config.json`: `{"wake": {chat_bytes, max_bytes, commands}}`, the manifest, `chatlog wake done "LOADED ..."` (docs/wake.md).
+- digest: `hook/digest/<kind>/<n>` adds a prefix; with `hook/score/marks` a clear digest shows session scores.
+- `sit/<g>/recall = <object>`: a word-fired situation prints the notes linked to the object, values and all.
+- commands: `chatlog kv autolink|sweep`, `chatlog score SESSION`, `chatlog day [DATE]`.
+- rollback: `scripts/compat-old.sh 5c70a56` runs the release binary on what this one wrote: compat ok (2026-11-29).
 ## Local, not on main
 - `task/kv-expires` (+5 commits on main 36dc2a1): kv_search by meaning, kv_link edges and kv_read follow/linked_to/age,
   `instructions --core`, optional `expires` per key with `kv_read stale=1`, stale prefixes task/ todo/ promise/.
@@ -31,8 +42,41 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 Build `go build -o bin/chatlog ./cmd/chatlog`, copy over the installed binary, restart the chatlog service;
 MCP clients pick up new tool fields only after a reconnect (`/mcp`).
 
+## Branch task/hermesingest (2026-11-29, not pushed)
+- chatlog reads Hermes Agent's state.db read-only as exchanges (internal/hermes, internal/ingest/hermes.go), opt-in by
+  hermes.json (beside config.json, so an older chatlog keeps working) or `chatlog install --hermes`; kv notes by words (kv_fts, `kv_search mode fts`), GET /info;
+  the Hermes provider writes turn notes only while the server does not read its state.db (turn_notes auto|on|off).
+- Rollback (main 2026-11-29): the Hermes homes are in hermes.json, never config.json; cmd/chatlog/rollback_test.go builds
+  the release 5c70a56 and runs every command and the server on what this install wrote.
+- Not checked here: a live Hermes and its real state.db (the schema was given, no data), the real Hermes provider load,
+  what parent_session_id means in Hermes (every session is read as main), a session that ends with no later message
+  (its last exchange keeps closed=0 until a row comes).
+
+## Branch task/chatjoin (2026-11-29, not pushed)
+task/absorb with task/hermesingest merged in (a merge commit, both histories). Conflicts were config, README index,
+open.md and mistakes.md, each kept both ways. wake.json and hermes.json are read by one reader (internal/config
+readSide), where an unknown key is a warning (stderr; `chatlog doctor` prints WARN and exits non-zero), never a refusal,
+so a newer chatlog may add one (decided by main 2026-11-29). Both rollback checks run on the joined tree and each covers
+the other branch's side file: scripts/compat-old.sh 5c70a56 (now installs with --hermes) and
+TestReleaseBinaryAcceptsWhatThisInstallWrote (now writes wake.json).
+
+## Known, not fixed (found by review on task/chatjoin, 2026-11-29; older than the join)
+- `install --hermes` and hermes.json, internal/install/install.go: the write checks for a change (`:240`) and renames
+  (`:247`) with no lock between, and `hermes()` (`:104`) is outside the three-try loop (`:108`), so two installs at once
+  can drop one home while both say changed; no fsync before the rename (`:247`), so a power loss may leave an empty
+  file; hermes.json is written (`:160`) before runOnce (`:109`) reads settings.json, so a broken settings.json leaves the
+  home added and the install exits with an error.
+- A broken side file, internal/config/config.go: `Load` returns `File{}` on a wake.json or hermes.json error
+  (`:255`, `:260`), dropping a good config.json; `hook` goes on with that zero config (cmd/chatlog/main.go:169-182), so
+  `since`, `timezone`, `sources` and `hooks.off` silently fall back to their defaults.
+- config.json trailing text, internal/config/config.go:242: one `Decode`, so text after the first JSON value is
+  ignored (the side files refuse it); kept, since a stricter parse could refuse a file users have now.
+
 ## Next
 1. Finish the PR #4 review; merge or ask for fixes; thank the contributor in the PR.
 2. Decide the local kv branches: push them as a PR onto main, so main = what runs.
 3. Give the binary a `version` verb (the installed build cannot be named today).
 4. docs/wake.md and docs/kv-cas.md quote a person verbatim and dated (public repo): rewrite as plain intent.
+5. task/absorb: merge, install the binary, turn on per machine what the scripts did (the gates' on notes, the wake
+   section, `hook/score/marks`, `hook/digest/clear/<n>`, the `sit/<g>/recall` notes), then drop those hook lines.
+6. task/chatjoin (task/absorb + task/hermesingest joined): test on the laptop against the live Hermes and chatlog; then merge.

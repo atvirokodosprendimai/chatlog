@@ -35,6 +35,8 @@ type Options struct {
 	Uninstall  bool      // take chatlog's entries out instead
 	DryRun     bool      // say what would change, write nothing
 	Now        time.Time // the backup's suffix
+	HermesFile string    // chatlog's hermes.json (config.HermesPath), written only for Hermes; never config.json, which an older chatlog would refuse
+	Hermes     string    // a Hermes home to read beside the transcripts, added to hermes.json's "homes" (removed on uninstall); "" leaves it
 	Out        io.Writer // one line per file: what changed
 }
 
@@ -98,6 +100,10 @@ func Run(o Options) error {
 	if !filepath.IsAbs(o.Bin) {
 		return fmt.Errorf("the binary path must be absolute: %q", o.Bin)
 	}
+	// hermes.json first: a file that does not parse stops the install before Claude Code's files are touched
+	if err := hermes(o); err != nil {
+		return err
+	}
 	var err error
 	for range 3 {
 		if err = runOnce(o); !errors.Is(err, errRace) {
@@ -108,6 +114,50 @@ func Run(o Options) error {
 		return err
 	}
 	return skill(o)
+}
+
+// hermes adds the Hermes home to hermes.json's "homes" list, or takes it out on uninstall; the other keys stay as they were.
+func hermes(o Options) error {
+	if o.Hermes == "" {
+		return nil
+	}
+	f, err := load(o.HermesFile)
+	if err != nil {
+		return err
+	}
+	var homes []string
+	if v, ok := f.obj.get("homes"); ok {
+		if err := json.Unmarshal(v, &homes); err != nil {
+			return fmt.Errorf("%s: \"homes\" is not a list of paths, nothing was changed: %w", o.HermesFile, err)
+		}
+	}
+	// an entry written by hand as ~/... names the same home: config.Load expands it
+	same := func(h string) bool {
+		if rest, ok := strings.CutPrefix(h, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				h = filepath.Join(home, rest)
+			}
+		}
+		return filepath.Clean(h) == filepath.Clean(o.Hermes)
+	}
+	has := slices.ContainsFunc(homes, same)
+	note := "hermes: reads " + o.Hermes
+	if _, err := os.Stat(filepath.Join(o.Hermes, "state.db")); err != nil && !o.Uninstall {
+		note += " (no state.db there yet: it is read once Hermes writes one)"
+	}
+	switch {
+	case !o.Uninstall && !has:
+		homes = append(homes, o.Hermes)
+	case o.Uninstall && has:
+		homes = slices.DeleteFunc(homes, same)
+		note = "hermes: no longer reads " + o.Hermes
+	}
+	if len(homes) == 0 {
+		f.obj.del("homes")
+	} else {
+		f.obj.set("homes", raw(homes))
+	}
+	return f.write(o, note)
 }
 
 func runOnce(o Options) error {

@@ -5,6 +5,9 @@ package wake
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -138,10 +141,23 @@ func (f File) skipped() bool {
 	return f.Missing || f.NotFile || f.Over || f.Refused != "" || f.Err != ""
 }
 
-// Prefix is one listed prefix as read: its notes, full.
+// Prefix is one listed prefix as read: its notes, full. A filtered one (a list entry with fresh= or linked=) holds the
+// notes the filter kept, of Total under the prefix. A refused one is an entry whose filter does not parse (Refused why):
+// nothing of it is read, and the LOADED line names it among the skipped.
 type Prefix struct {
-	Prefix string
-	Notes  []store.KV
+	Prefix   string
+	Notes    []store.KV
+	Total    int
+	Filtered bool
+	Refused  string
+}
+
+// older is what a dump and an outline say of the keys a filter left, "" when it left none.
+func (p Prefix) older() string {
+	if n := p.Total - len(p.Notes); p.Filtered && n > 0 {
+		return fmt.Sprintf("; %d older keys not loaded (kv_search or a scout for them)", n)
+	}
+	return ""
 }
 
 // Report is everything a wake lists, read.
@@ -151,15 +167,26 @@ type Report struct {
 	Steps    []string
 }
 
+// BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, and the
+// time a prefix filter's age is measured from.
+type BuildIn struct {
+	Project   string
+	List      List
+	Home, Pwd string
+	Now       time.Time
+}
+
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
-// whatever name, once), each prefix with full 1 for the project. A file is read only when it is under the home or the
-// working directory and not a secret by name. A file that is not there is a line in the report, never an error.
-func Build(ctx context.Context, st *store.Store, project string, l List, home, pwd string) (Report, error) {
+// whatever name, once), each prefix with full 1 for the project, through its filter when it has one. A file is read only
+// when it is under the home or the working directory and not a secret by name. A file that is not there is a line in the
+// report, never an error; a prefix entry whose filter does not parse is.
+func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	var r Report
 	seen := map[string]bool{}
 	used := 0
+	home, pwd := in.Home, in.Pwd
 	roots := realRoots(home, pwd)
-	for _, raw := range l.Files {
+	for _, raw := range in.List.Files {
 		p := filepath.Clean(Expand(raw, home, pwd))
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
@@ -177,14 +204,29 @@ func Build(ctx context.Context, st *store.Store, project string, l List, home, p
 		used += len(f.Content)
 		r.Files = append(r.Files, f)
 	}
-	for _, p := range l.Prefixes {
-		kvs, err := st.KVReadFull(ctx, project, nil, []string{p}, time.Time{}, false, true)
+	for _, entry := range in.List.Prefixes {
+		p, f, err := ParsePrefix(entry)
+		if err != nil { // a line in the report, as a missing file is: the wake still finishes
+			r.Prefixes = append(r.Prefixes, Prefix{Prefix: entry, Refused: err.Error()})
+			continue
+		}
+		kvs, err := st.KVReadFull(ctx, in.Project, nil, []string{p}, time.Time{}, false, true)
 		if err != nil {
 			return r, fmt.Errorf("prefix %q: %w", p, err)
 		}
-		r.Prefixes = append(r.Prefixes, Prefix{p, kvs})
+		got := Prefix{Prefix: p, Notes: kvs, Total: len(kvs), Filtered: f.On()}
+		if got.Filtered {
+			var out, into map[string][]store.Edge
+			if len(f.Linked) > 0 {
+				if out, into, err = edgesOf(ctx, st, in.Project, kvs); err != nil {
+					return r, fmt.Errorf("prefix %q links: %w", p, err)
+				}
+			}
+			got.Notes = keepFresh(kvs, out, into, f, in.Now)
+		}
+		r.Prefixes = append(r.Prefixes, got)
 	}
-	r.Steps = l.Steps
+	r.Steps = in.List.Steps
 	return r, nil
 }
 
@@ -296,7 +338,14 @@ func (r Report) Loaded() string {
 	}
 	var kvs []string
 	for _, p := range r.Prefixes {
-		kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
+		switch {
+		case p.Refused != "":
+			skipped = append(skipped, p.Prefix)
+		case p.Filtered:
+			kvs = append(kvs, fmt.Sprintf("%s=%d/%d", kvName(p.Prefix), len(p.Notes), p.Total))
+		default:
+			kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
+		}
 	}
 	s := "none"
 	if len(skipped) > 0 {
@@ -338,7 +387,11 @@ func (r Report) Outline(groups ...string) string {
 	}
 	fmt.Fprintf(&b, "   total lines: %d\n== KV: kv_read each prefix with full 1 (whole)\n", total)
 	for _, p := range r.Prefixes {
-		fmt.Fprintf(&b, "  %s (%d notes)\n", p.Prefix, len(p.Notes))
+		if p.Refused != "" {
+			fmt.Fprintf(&b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
+			continue
+		}
+		fmt.Fprintf(&b, "  %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 	}
 	if len(r.Steps) > 0 {
 		b.WriteString("== STEPS:\n")
@@ -352,8 +405,11 @@ func (r Report) Outline(groups ...string) string {
 }
 
 // Answer is the line to answer with and the key that ends the wake, for each owed situation.
-func (r Report) Answer(groups ...string) string {
-	return "== ANSWER with (the counts you really read, if they differ): " + r.Loaded() + "\n" + Finish(groups...)
+func (r Report) Answer(groups ...string) string { return AnswerWith(r.Loaded(), groups...) }
+
+// AnswerWith is Answer for a LOADED line made elsewhere (a dump's, which counts the parts beside the list).
+func AnswerWith(loaded string, groups ...string) string {
+	return "== ANSWER with (the counts you really read, if they differ): " + loaded + "\n" + Finish(groups...)
 }
 
 // Finish is the line that ends a wake: the key to write with the LOADED line, for each owed situation (a generic one when
@@ -399,7 +455,11 @@ func (r Report) Content() string {
 		}
 	}
 	for _, p := range r.Prefixes {
-		fmt.Fprintf(&b, "=== KV %s (%d notes)\n", p.Prefix, len(p.Notes))
+		if p.Refused != "" {
+			fmt.Fprintf(&b, "=== REFUSED KV %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
+			continue
+		}
+		fmt.Fprintf(&b, "=== KV %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
 		for _, n := range p.Notes {
 			fmt.Fprintf(&b, "%s: %s\n", n.Key, n.Value)
 			if n.Body != "" {
@@ -453,26 +513,39 @@ type Page struct {
 // user's notes). Writers are serialised by a lock in the dir; a page is written whole under a temporary name and renamed
 // into place, and only then are the pages of an earlier dump that the new one does not replace removed. Other files in the dir
 // are left alone.
-func Dump(dir, content string) ([]Page, error) {
-	created := false
+func Dump(dir, content string) ([]Page, error) { return dump(dir, content, nil) }
+
+// DumpWithManifest is Dump that also writes the manifest m beside the pages, under the same lock: the old manifest goes
+// first, the new one comes last with each page and its sum filled in, so a manifest never names pages of another dump and a
+// dump that fails half way leaves none.
+func DumpWithManifest(dir, content string, m Manifest) ([]Page, error) { return dump(dir, content, &m) }
+
+// private refuses a dump dir that is not a real directory of this user, closed to others: the pages hold the user's notes.
+func private(dir string, fi fs.FileInfo) error {
+	if !fi.IsDir() {
+		return fmt.Errorf("dump dir %s is not a directory (a link is refused too)", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("dump dir %s belongs to another user: name another with --dump", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("dump dir %s is open to other users: chmod 700 it, or name another with --dump", dir)
+	}
+	return nil
+}
+
+func dump(dir, content string, m *Manifest) ([]Page, error) {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
-		created = true
 	}
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.IsDir() {
-		return nil, fmt.Errorf("dump dir %s is not a directory (a link is refused too)", dir)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return nil, fmt.Errorf("dump dir %s belongs to another user: name another with --dump", dir)
-	}
-	if !created && fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("dump dir %s is open to other users: chmod 700 it, or name another with --dump", dir)
+	if err := private(dir, fi); err != nil {
+		return nil, err
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -481,6 +554,12 @@ func Dump(dir, content string) ([]Page, error) {
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return nil, err
+	}
+	manifest := filepath.Join(dir, ManifestName)
+	if m != nil {
+		if err := os.Remove(manifest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	pages := Paginate(content, PageMax)
 	width := max(2, len(strconv.Itoa(len(pages))))
@@ -494,6 +573,10 @@ func Dump(dir, content string) ([]Page, error) {
 		}
 		keep[name] = true
 		out = append(out, Page{p, len(pg)})
+		if m != nil {
+			sum := sha256.Sum256([]byte(pg))
+			m.Sums = append(m.Sums, hex.EncodeToString(sum[:]))
+		}
 	}
 	es, err := os.ReadDir(dir)
 	if err != nil {
@@ -504,6 +587,16 @@ func Dump(dir, content string) ([]Page, error) {
 			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return out, err
 			}
+		}
+	}
+	if m != nil {
+		m.Pages = out
+		b, err := json.Marshal(m)
+		if err != nil {
+			return out, err
+		}
+		if err := writeAtomic(manifest, string(b)+"\n"); err != nil {
+			return out, fmt.Errorf("the pages are written but not the manifest %s, so chatlog wake done will refuse them: %w", manifest, err)
 		}
 	}
 	return out, nil

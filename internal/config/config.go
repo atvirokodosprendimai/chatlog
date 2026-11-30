@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -28,6 +31,14 @@ type File struct {
 	Reranker string   `json:"reranker,omitempty"` // TEI reranker URL; empty: no rerank
 	Timezone string   `json:"timezone,omitempty"` // IANA zone of the local time hooks inject; empty: the system's
 	Hooks    Hooks    `json:"hooks"`
+	// Wake is read from wake.json beside config.json, never from config.json: an older chatlog refuses a key it does not
+	// know in config.json, and must keep working on the same files after a rollback.
+	Wake Wake `json:"-"`
+	// Hermes is the Hermes homes (HERMES_HOME) or state.db files read beside the transcripts, from hermes.json (HermesPath),
+	// never from config.json, for the same reason.
+	Hermes []string `json:"-"`
+	// Warnings are what Load read past without refusing: an unknown key of a side file (wake.json, hermes.json).
+	Warnings []string `json:"-"`
 }
 
 // Hooks tunes `chatlog hook`.
@@ -37,6 +48,62 @@ type Hooks struct {
 	WakeBytes     int      `json:"wake_bytes,omitempty"`      // cap of the digest injected at session start; default DefaultWakeBytes
 	ContextWindow int      `json:"context_window,omitempty"`  // tokens of the model's context, for the meter; default DefaultContextWindow
 	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
+}
+
+// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field is off at its zero value: a dump is then what it
+// always was. The commands live here and never in the notes: the notes can be written by an agent through MCP, and a
+// command taken from them would run whatever such an agent wrote.
+type Wake struct {
+	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump (list, runs, chat); the oldest chat goes first; 0: no cap
+	ChatBytes int           `json:"chat_bytes,omitempty"` // the newest exchanges put in the dump, oldest first; 0: no chat part
+	Commands  []WakeCommand `json:"commands,omitempty"`   // each run at --dump, its output a part of the dump
+}
+
+// WakeCommand is one command whose output goes into the dump as "=== RUN <name>". It is not run by a shell: Argv[0] is
+// the program; a pipe is ["sh", "-c", "..."].
+type WakeCommand struct {
+	Name    string   `json:"name"`                      // the part's name: letters, digits, - and _
+	Argv    []string `json:"argv"`                      // the program and its arguments
+	Dir     string   `json:"dir,omitempty"`             // the directory it runs in (~ expands); default the current one
+	Timeout int      `json:"timeout_seconds,omitempty"` // default DefaultCommandTimeout, at most MaxCommandTimeout
+}
+
+// The bounds of a wake command.
+const (
+	DefaultCommandTimeout = 60
+	MaxCommandTimeout     = 300
+)
+
+// Seconds is the command's time bound in force.
+func (c WakeCommand) Seconds() int {
+	if c.Timeout > 0 {
+		return min(c.Timeout, MaxCommandTimeout)
+	}
+	return DefaultCommandTimeout
+}
+
+var commandName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// check says what is wrong with the wake section, nil when nothing.
+func (w Wake) check() error {
+	if w.MaxBytes < 0 || w.ChatBytes < 0 {
+		return errors.New("wake.max_bytes and wake.chat_bytes are bytes, 0 or more")
+	}
+	seen := map[string]bool{}
+	for i, c := range w.Commands {
+		switch {
+		case !commandName.MatchString(c.Name):
+			return fmt.Errorf("wake.commands[%d].name %q: 1 to 40 letters, digits, - or _", i, c.Name)
+		case seen[c.Name]:
+			return fmt.Errorf("wake.commands[%d].name %q is given twice", i, c.Name)
+		case len(c.Argv) == 0 || c.Argv[0] == "":
+			return fmt.Errorf("wake.commands[%d] (%s): argv names the program and its arguments", i, c.Name)
+		case c.Timeout < 0 || c.Timeout > MaxCommandTimeout:
+			return fmt.Errorf("wake.commands[%d] (%s): timeout_seconds between 0 and %d", i, c.Name, MaxCommandTimeout)
+		}
+		seen[c.Name] = true
+	}
+	return nil
 }
 
 // The pieces Hooks.Off may name.
@@ -53,10 +120,12 @@ const (
 )
 
 // Pieces lists them, for validation and messages.
+// Pieces lists them, for validation and messages. A new piece would make an older chatlog refuse a config.json that names
+// it, so a new mechanism is turned off by its own notes instead (the gates: hook/gate/<name> = off).
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep}`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -123,13 +192,47 @@ func Path() string {
 	return filepath.Join(Dir(), "config.json")
 }
 
-// Load reads the config file. A missing file is the defaults; a file that does not parse, an unknown key or an unknown
-// piece is an error, so a typo is not silently ignored.
+// WakePath is wake.json beside the config file: the wake section of the dump (WakeFile), read by this chatlog only.
+func WakePath() string { return filepath.Join(filepath.Dir(Path()), "wake.json") }
+
+// WakeFile is wake.json.
+type WakeFile struct {
+	Wake Wake `json:"wake"`
+}
+
+// LoadWake reads wake.json. A missing file is no wake section; one that does not parse or a bad command is an error, an
+// unknown key a warning (readSide).
+func LoadWake() (Wake, string, error) { return LoadWakeFrom(WakePath()) }
+
+// LoadWakeFrom reads a wake file at p: the section, a warning (empty: none), an error.
+func LoadWakeFrom(p string) (Wake, string, error) {
+	var f WakeFile
+	found, warning, err := readSide(p, &f)
+	if err != nil {
+		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
+	}
+	if !found {
+		return Wake{}, "", nil
+	}
+	if err := f.Wake.check(); err != nil {
+		return Wake{}, "", fmt.Errorf("%s: %v", p, err)
+	}
+	for i, c := range f.Wake.Commands {
+		if c.Dir == "~" || strings.HasPrefix(c.Dir, "~/") {
+			f.Wake.Commands[i].Dir = filepath.Join(home(), c.Dir[1:])
+		}
+	}
+	return f.Wake, warning, nil
+}
+
+// Load reads the config file, wake.json and hermes.json. A missing file is the defaults; a file that does not parse, an
+// unknown key of config.json or an unknown piece is an error, so a typo is not silently ignored; an unknown key of a side
+// file is in Warnings.
 func Load() (File, error) {
 	var f File
 	b, err := os.ReadFile(Path())
 	if errors.Is(err, fs.ErrNotExist) {
-		return f, nil
+		b, err = []byte("{}"), nil // the defaults; wake.json and hermes.json stand on their own and are still read
 	}
 	if err != nil {
 		return f, err
@@ -147,9 +250,25 @@ func Load() (File, error) {
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
 	}
-	for i, s := range f.Sources { // a shell would expand ~; JSON does not
-		if s == "~" || strings.HasPrefix(s, "~/") {
-			f.Sources[i] = filepath.Join(home(), s[1:])
+	w, warning, err := LoadWake()
+	if err != nil {
+		return File{}, err
+	}
+	f.Wake = w
+	var hwarning string
+	if f.Hermes, hwarning, err = loadHermes(); err != nil {
+		return File{}, err
+	}
+	for _, s := range []string{warning, hwarning} {
+		if s != "" {
+			f.Warnings = append(f.Warnings, s)
+		}
+	}
+	for _, list := range [][]string{f.Sources, f.Hermes} { // a shell would expand ~; JSON does not
+		for i, s := range list {
+			if s == "~" || strings.HasPrefix(s, "~/") {
+				list[i] = filepath.Join(home(), s[1:])
+			}
 		}
 	}
 	if _, err := time.LoadLocation(f.Timezone); err != nil {
@@ -228,4 +347,71 @@ func Sources() []string {
 		out = append(out, def)
 	}
 	return out
+}
+
+// HermesHome is Hermes Agent's home: $HERMES_HOME, else ~/.hermes.
+func HermesHome() string {
+	if d := os.Getenv("HERMES_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(home(), ".hermes")
+}
+
+// HermesFile is hermes.json: which Hermes homes chatlog reads. `chatlog install --hermes` writes it.
+type HermesFile struct {
+	Homes []string `json:"homes"`
+}
+
+// HermesPath is hermes.json, beside the config file.
+func HermesPath() string { return filepath.Join(filepath.Dir(Path()), "hermes.json") }
+
+// loadHermes reads hermes.json: missing is none; a file that does not parse is an error, another key a warning (readSide).
+func loadHermes() ([]string, string, error) {
+	var h HermesFile
+	_, warning, err := readSide(HermesPath(), &h)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s does not read as chatlog's Hermes file (%v); it holds {\"homes\": [paths]}; fix or move the file", HermesPath(), err)
+	}
+	return h.Homes, warning, nil
+}
+
+// readSide reads a side file beside config.json (wake.json, hermes.json) into v, a pointer to a struct. A missing file
+// is found=false. A file that does not read, or holds text after its first JSON value, is an error. A key v does not
+// have is a warning, not an error: a newer chatlog may have added it, and a rollback to this one must keep working on
+// the file (config.json, read by a release from before the side files too, keeps refusing one).
+func readSide(p string, v any) (found bool, warning string, err error) {
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, "", nil
+	}
+	if err != nil {
+		return true, "", err
+	}
+	strict := decodeOne(b, v, true)
+	if strict == nil {
+		return true, "", nil
+	}
+	if !strings.HasPrefix(strict.Error(), "json: unknown field ") {
+		return true, "", strict
+	}
+	reflect.ValueOf(v).Elem().SetZero() // the strict pass stopped half way; read again from nothing
+	if err := decodeOne(b, v, false); err != nil {
+		return true, "", err
+	}
+	return true, fmt.Sprintf("%s: %s (the first; there may be more), ignored: a newer chatlog may have written it", p, strings.TrimPrefix(strict.Error(), "json: ")), nil
+}
+
+// decodeOne decodes the one JSON value b holds into v; strict refuses a key v does not have.
+func decodeOne(b []byte, v any, strict bool) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return errors.New("text after the first JSON value")
+	}
+	return nil
 }

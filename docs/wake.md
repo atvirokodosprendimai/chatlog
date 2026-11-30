@@ -21,6 +21,14 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
 - **wake list**: in the global notes, `global/wake/file/<n>` a path (`~`, `$HOME`, `$PWD` expand; a file that is not there
   is printed MISSING), `global/wake/prefix/<n>` a kv prefix to read with full 1, `global/wake/step/<n>` a free line
   (a skill to call, chat_tail). Global, so every project and every machine that shares the notes has it.
+- **prefix filter**: a prefix entry may carry `fresh=<age>` (a Go duration: `72h`, `90m`) and `linked=<prefix>,<prefix>`, as
+  `known/ fresh=72h linked=now/,waits/`: then only a key written within the age, or linked either way (kv_link) to a key
+  under one of those prefixes, is loaded; the dump and the outline say `N older keys not loaded (kv_search or a scout for
+  them)`. A plain prefix is read whole, as before. Another option, or an age that is not one, is refused by `chatlog wake
+  load` with its line; written into the notes by hand, it is a `REFUSED` line of the wake (named among the skipped in
+  LOADED) and the rest loads. A chatlog from before the filter reads such an entry as a prefix that matches nothing
+  (`known/ fresh=72h linked=now/,waits/=0` in its LOADED line): it loads none of it, and fails nothing. The LOADED count
+  of a filtered prefix is `name=loaded/total`, not `name=n`; nothing in chatlog parses the count.
 - **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies, into
   `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
   reads every page in one turn, in parallel: that is the speed.
@@ -61,10 +69,43 @@ searchable, versioned) are the only place a new machine needs.
    file is cut at a line end and says CUT, the file after the budget says OVER BUDGET); a read that fails is a READ ERROR,
    not a short file. A file listed twice, by whatever name, is read once. A path expands only `~`, `$HOME`, `$PWD` (whole
    names; `$HOMEDIR` is not `$HOME`); another `$NAME` is not expanded and so the file is MISSING. The LOADED line counts
-   files read, lines, notes per prefix, files cut, and names the skipped ones.
+   files read, lines, notes per prefix (a filtered one as loaded/total, `known=193/1283`), files cut, and names the
+   skipped ones.
 9. `chatlog wake load FILE` replaces the list in one transaction; a file with no `file`, `prefix` or `step` line is
    refused unless `--clear`; the keys it deletes are deleted on the condition that they still hold what the load read, so a
    key written meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys.
+
+## The parts beside the list, and done
+
+`wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
+must keep working on the same files after a rollback) may hold the wake section; absent, nothing below happens and a dump
+is the list alone. A key wake.json's reader does not know is a warning (stderr of every command but `hook`, which stays
+quiet; `chatlog doctor` prints its config line WARN and exits non-zero), never a refusal, so a newer chatlog may add one;
+a file that does not parse, or a bad command, is refused. Only the first unknown key is named.
+
+```
+{"wake": {"chat_bytes": 50000, "max_bytes": 380000,
+          "commands": [{"name": "adr-state", "argv": ["node", "/path/adr-state.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
+```
+
+- **commands**: each runs at `--dump`, without a shell (`argv[0]` is the program; a pipe is `["sh", "-c", "..."]`), in its
+  `dir`, bounded by its time (60 s by default, at most 300) and its output by 256 KiB (cut at a line end, said `CUT`). Its
+  output is the part `=== RUN <name> (<n> bytes)`; a failure is the part with `FAILED: <why>`, never a failed dump.
+  Commands live only in `wake.json`, the user's own file: never in the notes, which an agent can write through MCP.
+- **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
+  pages further back.
+- **max_bytes**: the cap of the whole dump, the list, the runs and the chat together; the pages never pass it. What it
+  takes goes in this order: the oldest exchanges, the start of the newest (its end stays), the commands' output (the last
+  command's first), the list's end; the dump's last line, `=== CUT by max_bytes N: ...`, says what went.
+- **The manifest** `.wake-dump.json` beside the pages, written under the dump's lock after them (the old one removed first):
+  the time, the project, the wakes owed at the dump, each page's size and sha256, where each part starts, the LOADED line.
+
+`chatlog wake done [--dir DIR] [--sweep DAYS] "LOADED ..."` (DIR by default the one the reminder names) finishes the wake:
+it refuses, writing nothing, a dir that is not this user's own and closed, a missing or unreadable manifest, a dump older
+than 1 h (or dated ahead of the clock), a page missing, changed (its sum) or not a regular file, a part the config asks for
+now that the dump does not hold where the manifest says, a dump of another project, an empty or multi-line LOADED line.
+Else it writes `sit/<g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
+was not in its pages: it says so). `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
 
 ## A new machine
 
@@ -82,8 +123,9 @@ paths first). Nothing else lives outside the notes.
 - The text of a listed file or note is printed as it is: it is the user's own and the session is told to read it, so it
   may be read as instructions. The path rule above keeps a hostile repository's link out of the home; it does not make
   a file in the project trustworthy. A listed `$PWD/CLAUDE.md` is the same file Claude Code reads on its own.
-- The prefixes are read whole with their bodies and the number of list entries is not capped; the budget bounds the files
-  only. A page set in the temp dir stays there until the next dump (mode 0600 in a 0700 dir of the user).
+- A plain prefix is read whole with its bodies and the number of list entries is not capped; the budget bounds the files
+  only (a filter, above, is how a large prefix is kept under max_bytes). A page set in the temp dir stays there until the
+  next dump (mode 0600 in a 0700 dir of the user).
 - A directory is now keyed, and its repository found, by its path **with links resolved** (`internal/project`). Before, a hook
   given a cwd that goes through a link and the CLI that reads its own working directory named two projects, so a wake armed
   by the hook was not seen by `chatlog wake` (macOS CI: `/var/folders` is `/private/var/folders`). The price is stated, not

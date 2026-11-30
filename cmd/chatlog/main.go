@@ -60,6 +60,9 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link
   chatlog eval FILE                           score the retrieval variants
   chatlog wake [--dump DIR] | load FILE       the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
+  chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
+  chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
+  chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
 Reading a search result:
   score    the reranker's when it ran (0..1), else the fused rank; compare within one result only
@@ -123,6 +126,15 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
   hook/check/rule/<n>      "TOOLRX :: INRX :: message": a turn that made such a call is told message at the next prompt
   hook/check/change/<n>    a regex over Bash commands that counts as a state change (with no kv_write: a miss)
   hook/check/bare, hook/check/skip/<n>   answers that need no recall (comma list), prompt prefixes not audited
+  sit/<g>/recall           an object (a key or a pointer): when sit/<g> fires by the prompt's words, the notes linked to it come
+                           with their values (island/webshop: what kv knows about it, before the first act)
+  hook/gate/<name>         on | off: a gate that refuses a tool call or blocks a stop once (wake, act, look, lookmcp, recall), off
+                           until on; hook/gate/<name>/<param> tunes it (docs/gates.md); a write that turns gates off is never refused
+  hook/digest/<kind>/<n>   a kv prefix the session-start digest of that kind (compact, clear, start) reads besides its own
+  hook/score/marks, hook/score/skip   the patterns of chatlog score (corrections, prompts not counted); with marks written a
+                           clear digest shows the latest sessions' scores
+  wake.json {"wake": {max_bytes, chat_bytes, commands}}   beside config.json: what chatlog wake --dump adds beside the list: the newest chat, each
+                           command's output (commands live only in wake.json, never in the notes)
   patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
   situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6).
 `
@@ -168,6 +180,11 @@ func main() {
 			log.Printf("chatlog: warning, defaults used: %v", cfgErr)
 		}
 	}
+	if !slices.Contains(os.Args[1:], "hook") { // hook stays quiet; doctor names them too
+		for _, w := range cfg.Warnings {
+			log.Printf("chatlog: warning: %s", w)
+		}
+	}
 	root := &cli.Command{
 		Name:    "chatlog",
 		Version: version,
@@ -177,7 +194,7 @@ func main() {
 			&cli.StringFlag{Name: "socket", Sources: cli.EnvVars("CHATLOG_SOCKET"), Usage: "default: a short per-data-dir path under $XDG_RUNTIME_DIR, else the temp dir"},
 		},
 		Commands: []*cli.Command{serverCmd(cfg), searchCmd(), statusCmd(), mcpCmd(), hookCmd(cfg, cfgErr), ingestCmd(cfg), eventsCmd(),
-			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), {
+			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), scoreCmd(), dayCmd(), {
 				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone)",
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "core", Usage: "print only the rules every session follows; the same text the MCP server gives at initialize"}},
 				Action: func(_ context.Context, cmd *cli.Command) error {
@@ -204,6 +221,7 @@ func serverCmd(cfg config.File) *cli.Command {
 		Usage: "ingest transcripts and serve the socket",
 		Flags: []cli.Flag{
 			sourceFlag(cfg),
+			hermesFlag(cfg),
 			&cli.StringFlag{Name: "since", Value: cfg.Since, Usage: "exchanges older than this are not indexed (YYYY-MM-DD); empty: all"},
 			&cli.StringFlag{Name: "tei", Value: cfg.TEI, Usage: "TEI embedder URL; empty: no vectors, full-text search only"},
 			&cli.StringFlag{Name: "reranker", Value: cfg.Reranker, Usage: "TEI reranker URL; empty: no rerank"},
@@ -222,6 +240,11 @@ func sourceFlag(cfg config.File) cli.Flag {
 		src = config.Sources()
 	}
 	return &cli.StringSliceFlag{Name: "source", Usage: "a projects directory, file or glob (repeatable)", Value: src}
+}
+
+// hermesFlag names the Hermes homes read beside the transcripts: none unless hermes.json or the flag says so.
+func hermesFlag(cfg config.File) cli.Flag {
+	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: hermes.json beside config.json, none", Value: cfg.Hermes}
 }
 
 func runServer(ctx context.Context, cmd *cli.Command) error {
@@ -260,7 +283,8 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	client := tei.New(cmd.String("tei"), cmd.String("reranker"))
-	in := &ingest.Ingester{Store: st, Vec: vec, KVVec: kvVec, TEI: client, Sources: cmd.StringSlice("source"), Since: since, Limit: chunk.DefaultLimit}
+	in := &ingest.Ingester{Store: st, Vec: vec, KVVec: kvVec, TEI: client, Sources: cmd.StringSlice("source"), Hermes: cmd.StringSlice("hermes"),
+		Since: since, Limit: chunk.DefaultLimit}
 
 	if cmd.Bool("once") {
 		return runOnce(ctx, in, vec)
@@ -277,7 +301,7 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 	up.Store(time.Now().Unix())
 	seen.Store(time.Now().Unix())
 	svc := &search.Service{Store: st, Vec: vec, KVVec: kvVec, TEI: client}
-	handler := api.Handler(svc, func(ctx context.Context) (api.Status, error) {
+	handler := api.Serve(api.ServeIn{Svc: svc, Status: func(ctx context.Context) (api.Status, error) {
 		s, err := st.Stats(ctx)
 		secs := time.Now().Unix() - up.Load()
 		rate := 0.0
@@ -285,7 +309,7 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 			rate = float64(vec.Count()-startVectors) / float64(secs) * 60
 		}
 		return api.Status{Status: s, Vectors: vec.Count(), EmbedPerMin: rate, UptimeSecond: secs}, err
-	})
+	}, Hermes: in.HermesRead})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Store(time.Now().Unix())
 		handler.ServeHTTP(w, r)

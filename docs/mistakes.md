@@ -4,6 +4,95 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-11-29 a plan line address guessed twice, off by one (task/chatjoin follow-up; the class of the mrw closing-brace entry)
+- Who felt it: nobody; mrw refused the plan both times on its `anchor=`, nothing was written.
+- Cause: a hunk range taken from the line count of an earlier insert, not from a read of the range.
+- Rule: read the range, then write; every multi-line hunk carries `anchor=`, which is the gate that refused it.
+- Where it lives: mrw's anchor check (refuses the step); a second hit of the class, the gate already in place.
+
+## 2026-11-29 the side files refused an unknown key, so the next release would break a rollback to this one (task/chatjoin)
+- Who felt it: nobody (found by rv-compat on the joined branch before any install).
+- Cause: wake.json and hermes.json were made so that an older chatlog never reads a key it does not know, yet each was
+  read with unknown keys refused: the same break, one release later. A strict reader was copied from config.json twice.
+- Rule: a file a newer chatlog may extend is read leniently: an unknown key is a warning, never a refusal; only a file
+  from before that every release reads (config.json) stays strict. One reader for every side file.
+- Where it lives: internal/config readSide; TestAnUnknownKeyOfASideFileIsAWarning; doctor WARN in cmd/chatlog/install.go,
+  TestDoctorWarnsOnAnUnknownKeyOfASideFile. B decided by main 2026-11-29.
+
+## 2026-11-29 doctor said "config.json absent: defaults in force" over a broken side file (task/hermesingest, found in the join)
+- Who felt it: nobody installed it; a broken hermes.json with no config.json passed doctor's config check.
+- Cause: the check asked whether config.json exists before it looked at Load's error, written when Load read only it.
+- Rule: a check returns the loader's error first, then describes the files.
+- Where it lives: cmd/chatlog/install.go doctor "config" check; note only (no test of the doctor line).
+
+## 2026-11-29 a test line used a helper declared below it (task/chatjoin)
+- Who felt it: nobody; go vet failed the package build once.
+- Cause: a check was added inside a test before the closure it called was declared, read from another part of the test.
+- Rule: build and vet the package after a test edit, before its run.
+- Where it lives: note only (go vet refuses it).
+
+## 2026-11-29 new config went into config.json, which an older chatlog refuses
+- Who felt it: nobody installed it; the owner's review of the branch: a rollback to the release binary would have stopped
+  every CLI command on a config.json holding the new `wake` key or `"gate"` in `hooks.off`.
+- Cause: config.json is read with unknown keys refused (rightly, for typos), so any new key or piece is a break for the
+  binary before it; "off by default" was checked, "an older binary on the same files" was not.
+- Rule: a new setting goes where an older chatlog never reads (wake.json beside config.json, notes in kv); `hooks.off`
+  keeps only the pieces the last release knows; a new mechanism is turned off by its own note.
+- Where it lives: scripts/compat-old.sh REV (runs every command and hook of the REV binary on what this one wrote, with a
+  selftest that a refusal is seen); TestTheWakeSectionIsReadFromWakeJSON (no "gate" piece).
+
+## 2026-11-29 a behaviour change was tested in its package only, and a test of the command went red
+- Who felt it: nobody outside the branch; the final run of the touched packages caught it.
+- Cause: kv autolink stopped making a pointer the subject of a supersedes edge; only internal/kvtool's tests were run
+  after the change, while cmd/chatlog held a test of the old output.
+- Rule: a change of what a command prints runs the tests of every package that names that command (grep the command's
+  name in *_test.go), not only the package that changed.
+- Where it lives: note only.
+
+## 2026-11-29 an edit plan overwrote the --dump flag of chatlog wake
+- Who felt it: nobody outside the branch; the build failed at once (a duplicated Commands line), the flag was restored.
+- Cause: line addresses in a plan were taken from a read made before an earlier plan inserted an import, so every line
+  below had moved by one; the hunk had no anchor, so nothing checked that the line was the one meant.
+- Rule: every line hunk of an edit plan carries `anchor=` (the edit tool refuses a range whose first line does not hold it);
+  read the range again after any write above it.
+- Where it lives: note only (the edit tool's anchor check is the gate, used by habit).
+
+## 2026-11-29 the first gates could lock a session out of its own tools
+- Who felt it: nobody yet (found by the security review on the branch, before any install).
+- Cause: a gate's patterns are notes, and a note an injected agent writes (`hook/gate/act/tool = .*`, an empty recall)
+  refused every call, the `kv_write` that would turn the gate off among them.
+- Rule: a write that can only loosen the gates (sets `hook/gate/<n>` to off, or deletes gate notes) is never refused.
+- Where it lives: internal/gate (loosens, checked first in PreToolUse); TestTurningAGateOffIsNeverRefused.
+
+## 2026-11-29 the dump's manifest was written outside the dump's lock
+- Who felt it: nobody yet (rv-delivery on the branch): two dumps into one dir could leave one's manifest beside the
+  other's pages, and a same-size change of a page passed.
+- Cause: the manifest was a second write after Dump returned, and it held sizes only.
+- Rule: the manifest is part of the dump: written under its lock, the old one removed first, each page's sha256 in it.
+- Where it lives: internal/wake DumpWithManifest; TestDumpWithManifestReplacesTheOldManifestFirst, the sum case of
+  TestDoneTakesAWholeNewDumpAndRefusesTheRest.
+
+## 2026-11-29 mrw ranges that ended on a closing brace dropped or doubled it (branch task/hermesingest)
+- Who felt it: nobody outside; two builds failed (internal/store/kvfind.go lost the `}` of KVFind, internal/hermes/build.go
+  had one twice) and a test run was spent on a refused plan.
+- Cause: a delete or replace range written from memory of the line numbers, not from a read of the range's last line.
+- Rule: read the range's last line before a range write, and run `go build ./...` after every multi-hunk plan; mrw's
+  "closer line repeats" hint is a stop, not noise.
+- Where it lives: note only (mrw prints the hint; nothing refuses the step).
+
+## 2026-11-29 code written before its red test (branch task/hermesingest)
+- Who felt it: nobody; the Hermes reader, the ingest pass and kv_fts were written first and their tests went green at the
+  first run, so no test was seen red before its code.
+- Cause: the shape was planned whole and written whole before the tests.
+- Rule: red test first, per step; a test seen only green is checked by its mutant at the end (done: one per member).
+- Where it lives: ~/fix/common-process.md (red test first); note only here.
+
+## 2026-11-29 a compiled .pyc was committed with the Hermes plugin
+- Who felt it: nobody yet; the branch task/hermes-memory carried packaging/hermes-plugin/chatlog/__pycache__/ in one commit.
+- Cause: the live test imports the plugin, Python writes __pycache__ beside it, and `git add -A` took it.
+- Rule: generated files are ignored, never staged by hand.
+- Where it lives: .gitignore (`__pycache__/`).
+
 ## 2026-11-25 FTS search took seconds: the filter join read the row of every match
 - Who felt it: every session's recall; /search mode=fts answered in 1.4-10 s on a 58k-exchange file, past a 2 s
   first-turn budget, so recall did not land.
