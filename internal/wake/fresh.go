@@ -13,9 +13,9 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// Filter is a listed prefix's freshness filter: a key is loaded when it was written within Fresh of the wake, or is
-// linked, either way, to a key under one of Linked. The zero Filter loads the prefix whole. Heads loads each kept key's
-// head (its set value) without its body: it takes no key out, so On does not count it.
+// Filter is a listed prefix entry's options: the freshness filter (a key is loaded when it was written within Fresh of the
+// wake, or is linked, either way, to a key under one of Linked) and the read mode Heads (each kept key's head, its set
+// value, without its body). The zero Filter loads the prefix whole. Heads takes no key out, so On does not count it.
 type Filter struct {
 	Fresh  time.Duration
 	Linked []string // global/ trimmed: a link's end is compared bare
