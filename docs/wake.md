@@ -29,8 +29,16 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
   LOADED) and the rest loads. A chatlog from before the filter reads such an entry as a prefix that matches nothing
   (`known/ fresh=72h linked=now/,waits/=0` in its LOADED line): it loads none of it, and fails nothing. The LOADED count
   of a filtered prefix is `name=loaded/total`, not `name=n`; nothing in chatlog parses the count.
-- **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies, into
-  `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
+- **heads**: a prefix entry may carry the bare word `heads`, as `examples/ heads` (with a filter too: `known/ heads fresh=72h`):
+  every key it keeps is loaded as its head, the set value, and no body is read. A key that has a body is printed
+  `key: head [body N B]`, and the dump and the outline say `heads only: kv_read a key with full 1 for its body before you use
+  it`. The LOADED count is followed by `heads` (`examples=118 heads`, `known=3/9 heads`), so a reader knows the bodies were
+  not loaded. A shelf of long bodies (verbatim docs) then costs a few KB at wake instead of most of the dump; a plain prefix
+  still loads every body, byte for byte as before. `heads=` with a value is refused. A chatlog from before `heads` refuses the
+  entry (a `REFUSED` line, the rest loads; one from before the filter reads a prefix that matches nothing), so deploy the
+  binary before writing such an entry.
+- **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies (a `heads` one without),
+  into `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
   reads every page in one turn, in parallel: that is the speed.
 
 ## Why
