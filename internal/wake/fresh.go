@@ -14,18 +14,20 @@ import (
 )
 
 // Filter is a listed prefix's freshness filter: a key is loaded when it was written within Fresh of the wake, or is
-// linked, either way, to a key under one of Linked. The zero Filter loads the prefix whole.
+// linked, either way, to a key under one of Linked. The zero Filter loads the prefix whole. Heads loads each kept key's
+// head (its set value) without its body: it takes no key out, so On does not count it.
 type Filter struct {
 	Fresh  time.Duration
 	Linked []string // global/ trimmed: a link's end is compared bare
+	Heads  bool
 }
 
 // On says the filter takes something out.
 func (f Filter) On() bool { return f.Fresh > 0 || len(f.Linked) > 0 }
 
-// ParsePrefix reads a wake list prefix entry: the prefix, then optional `fresh=<age>` (a Go duration: 72h, 90m) and
-// `linked=<prefix>,<prefix>`. A plain prefix has the zero Filter; no prefix, another option, an age that is not one or
-// not above zero, or an empty linked list is an error.
+// ParsePrefix reads a wake list prefix entry: the prefix, then optional `heads` (the bare word), `fresh=<age>` (a Go
+// duration: 72h, 90m) and `linked=<prefix>,<prefix>`. A plain prefix has the zero Filter; no prefix, another option (heads
+// with a value too), an age that is not one or not above zero, or an empty linked list is an error.
 func ParsePrefix(entry string) (string, Filter, error) {
 	fields := strings.Fields(entry)
 	if len(fields) == 0 {
@@ -33,6 +35,10 @@ func ParsePrefix(entry string) (string, Filter, error) {
 	}
 	var f Filter
 	for _, opt := range fields[1:] {
+		if opt == "heads" {
+			f.Heads = true
+			continue
+		}
 		name, val, _ := strings.Cut(opt, "=")
 		switch name {
 		case "fresh":
@@ -51,7 +57,7 @@ func ParsePrefix(entry string) (string, Filter, error) {
 				return "", Filter{}, errors.New("linked= names one or more prefixes, as now/,waits/")
 			}
 		default:
-			return "", Filter{}, fmt.Errorf("%q: a prefix takes only fresh=<age> and linked=<prefixes>", opt)
+			return "", Filter{}, fmt.Errorf("%q: a prefix takes only heads, fresh=<age> and linked=<prefixes>", opt)
 		}
 	}
 	return fields[0], f, nil

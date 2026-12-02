@@ -142,13 +142,15 @@ func (f File) skipped() bool {
 }
 
 // Prefix is one listed prefix as read: its notes, full. A filtered one (a list entry with fresh= or linked=) holds the
-// notes the filter kept, of Total under the prefix. A refused one is an entry whose filter does not parse (Refused why):
-// nothing of it is read, and the LOADED line names it among the skipped.
+// notes the filter kept, of Total under the prefix. A heads one (a list entry with heads) holds each note's head without
+// its body (HasBody still says it has one). A refused one is an entry whose filter does not parse (Refused why): nothing
+// of it is read, and the LOADED line names it among the skipped.
 type Prefix struct {
 	Prefix   string
 	Notes    []store.KV
 	Total    int
 	Filtered bool
+	Heads    bool
 	Refused  string
 }
 
@@ -156,6 +158,14 @@ type Prefix struct {
 func (p Prefix) older() string {
 	if n := p.Total - len(p.Notes); p.Filtered && n > 0 {
 		return fmt.Sprintf("; %d older keys not loaded (kv_search or a scout for them)", n)
+	}
+	return ""
+}
+
+// headsOnly is what a dump and an outline say of a heads prefix, "" for one read with its bodies.
+func (p Prefix) headsOnly() string {
+	if p.Heads {
+		return ", heads only: kv_read a key with full 1 for its body before you use it"
 	}
 	return ""
 }
@@ -177,9 +187,9 @@ type BuildIn struct {
 }
 
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
-// whatever name, once), each prefix with full 1 for the project, through its filter when it has one. A file is read only
-// when it is under the home or the working directory and not a secret by name. A file that is not there is a line in the
-// report, never an error; a prefix entry whose filter does not parse is.
+// whatever name, once), each prefix with full 1 for the project (a heads entry without, so no body is read), through its
+// filter when it has one. A file is read only when it is under the home or the working directory and not a secret by
+// name. A file that is not there is a line in the report, never an error; a prefix entry whose filter does not parse is.
 func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	var r Report
 	seen := map[string]bool{}
@@ -210,11 +220,11 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 			r.Prefixes = append(r.Prefixes, Prefix{Prefix: entry, Refused: err.Error()})
 			continue
 		}
-		kvs, err := st.KVReadFull(ctx, in.Project, nil, []string{p}, time.Time{}, false, true)
+		kvs, err := st.KVReadFull(ctx, in.Project, nil, []string{p}, time.Time{}, false, !f.Heads)
 		if err != nil {
 			return r, fmt.Errorf("prefix %q: %w", p, err)
 		}
-		got := Prefix{Prefix: p, Notes: kvs, Total: len(kvs), Filtered: f.On()}
+		got := Prefix{Prefix: p, Notes: kvs, Total: len(kvs), Filtered: f.On(), Heads: f.Heads}
 		if got.Filtered {
 			var out, into map[string][]store.Edge
 			if len(f.Linked) > 0 {
@@ -321,7 +331,8 @@ func readBody(f *File, r io.Reader, limit int) {
 func kvName(p string) string { return strings.TrimSuffix(p, "/") }
 
 // Loaded is the line a session answers with, the counts of what the list holds: files read of listed, their lines, the
-// notes under each prefix, the files cut, and the files skipped by name.
+// notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded), the files cut, and the
+// files skipped by name.
 func (r Report) Loaded() string {
 	read, lines, cut := 0, 0, 0
 	var skipped []string
@@ -338,14 +349,20 @@ func (r Report) Loaded() string {
 	}
 	var kvs []string
 	for _, p := range r.Prefixes {
+		var n string
 		switch {
 		case p.Refused != "":
 			skipped = append(skipped, p.Prefix)
+			continue
 		case p.Filtered:
-			kvs = append(kvs, fmt.Sprintf("%s=%d/%d", kvName(p.Prefix), len(p.Notes), p.Total))
+			n = fmt.Sprintf("%s=%d/%d", kvName(p.Prefix), len(p.Notes), p.Total)
 		default:
-			kvs = append(kvs, fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes)))
+			n = fmt.Sprintf("%s=%d", kvName(p.Prefix), len(p.Notes))
 		}
+		if p.Heads {
+			n += " heads"
+		}
+		kvs = append(kvs, n)
 	}
 	s := "none"
 	if len(skipped) > 0 {
@@ -391,7 +408,7 @@ func (r Report) Outline(groups ...string) string {
 			fmt.Fprintf(&b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
 			continue
 		}
-		fmt.Fprintf(&b, "  %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
+		fmt.Fprintf(&b, "  %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
 	}
 	if len(r.Steps) > 0 {
 		b.WriteString("== STEPS:\n")
@@ -459,8 +476,12 @@ func (r Report) Content() string {
 			fmt.Fprintf(&b, "=== REFUSED KV %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
 			continue
 		}
-		fmt.Fprintf(&b, "=== KV %s (%d notes%s)\n", p.Prefix, len(p.Notes), p.older())
+		fmt.Fprintf(&b, "=== KV %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
 		for _, n := range p.Notes {
+			if p.Heads && n.HasBody {
+				fmt.Fprintf(&b, "%s: %s [body %d B]\n", n.Key, n.Value, n.BodyLen)
+				continue
+			}
 			fmt.Fprintf(&b, "%s: %s\n", n.Key, n.Value)
 			if n.Body != "" {
 				b.WriteString(n.Body)
