@@ -111,6 +111,10 @@ func TestAHeadsPrefixLoadsEveryHeadAndNoBodyAndAPlainOneLoadsTheBodies(t *testin
 	if p, f, err := ParsePrefix("examples/ heads"); err != nil || p != "examples/" || !f.Heads || f.On() {
 		t.Fatalf("heads: %q %+v %v", p, f, err)
 	}
+	// heads beside a filter, in any order, and twice (the same as once)
+	if p, f, err := ParsePrefix("known/ linked=now/ heads heads"); err != nil || p != "known/" || !f.Heads || strings.Join(f.Linked, "|") != "now/" {
+		t.Fatalf("heads with linked: %q %+v %v", p, f, err)
+	}
 	if _, f, err := ParsePrefix("examples/"); err != nil || f.Heads {
 		t.Fatalf("a plain prefix is not heads: %+v %v", f, err)
 	}
@@ -128,9 +132,15 @@ func TestAHeadsPrefixLoadsEveryHeadAndNoBodyAndAPlainOneLoadsTheBodies(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the read itself carries no body, not only the print: the bytes never leave the store
+	for _, n := range r.Prefixes[0].Notes {
+		if n.Body != "" {
+			t.Errorf("%s: a heads read returned its body (%d bytes)", n.Key, len(n.Body))
+		}
+	}
 	c := r.Content()
-	for _, w := range []string{"=== KV examples/ (3 notes, heads only:", "examples/q/00: q index head [body ", "examples/tea/01: tea actions head [body ",
-		"examples/tea/02: tea url head\n"} {
+	for _, w := range []string{"=== KV examples/ (3 notes, heads only:", "examples/q/00: q index head [body 1080 B]\n",
+		"examples/tea/01: tea actions head [body 1080 B]\n", "examples/tea/02: tea url head\n"} {
 		if !strings.Contains(c, w) {
 			t.Errorf("%q missing from\n%s", w, c)
 		}
