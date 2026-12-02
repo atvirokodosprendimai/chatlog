@@ -4,6 +4,13 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-02 a go test run outside its own memory scope was killed with exit 137 (task/wakeheads)
+- Who felt it: the agent only; the run had to be repeated (a lost test run of the budget), nothing was written.
+- Cause: a `go test` started straight from the agent's shell, not under `systemd-run --user --scope -p MemoryMax=...`, so a
+  kill (the cgroup cap or the pause that stopped the agent at the same time) took the run with it.
+- Rule: every go test, bench or build of a fleet agent runs in its own scope, as the fleet brief says.
+- Where it lives: the fleet brief (note only); no check refuses a bare go test.
+
 ## 2026-11-29 a plan line address guessed twice, off by one (task/chatjoin follow-up; the class of the mrw closing-brace entry)
 - Who felt it: nobody; mrw refused the plan both times on its `anchor=`, nothing was written.
 - Cause: a hunk range taken from the line count of an earlier insert, not from a read of the range.

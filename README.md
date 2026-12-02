@@ -61,7 +61,9 @@ A container image exists for running the MCP server without installing anything:
   more. A compaction gets the most, a `/clear` only the notes.
 - **Wake, whole** (`chatlog wake`, [docs/wake.md](docs/wake.md)): the wake list is three kinds of note in the global notes
   (`global/wake/file/<n>` a path, `global/wake/prefix/<n>` a kv prefix, `global/wake/step/<n>` a free line), so every
-  project and every machine that shares the notes loads the same. A situation with `sit/<g>/on/<n>` = `startup|compact|clear`
+  project and every machine that shares the notes loads the same. A prefix entry `examples/ heads` loads each key's head
+  without its body (LOADED `examples=N heads`; a body is read with `kv_read full 1` before use), so a shelf of long bodies
+  costs a few KB at wake. A situation with `sit/<g>/on/<n>` = `startup|compact|clear`
   is armed by that event and every later prompt, the user's or a cron tick, says `WAKE NOT DONE` until a `kv_write` of
   `sit/<g>/done` (the LOADED line) is newer. `chatlog wake --dump DIR` writes the list into pages of at most 24000 bytes to
   read in one parallel turn. A new machine: install chatlog, then `chatlog wake load docs/wake-list.txt`.
