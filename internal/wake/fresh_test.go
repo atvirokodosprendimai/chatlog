@@ -104,3 +104,57 @@ func TestBuildLoadsAPlainPrefixWholeAndCountsWhatAFilterLeft(t *testing.T) {
 		t.Errorf("a bad entry is a REFUSED line:\n%s", c)
 	}
 }
+
+// `examples/ heads` loads every key's head (its set value) and no body: a shelf of long verbatim bodies costs its heads at
+// wake, and each key with a body says how to read it. A plain prefix still loads the bodies, byte for byte as before.
+func TestAHeadsPrefixLoadsEveryHeadAndNoBodyAndAPlainOneLoadsTheBodies(t *testing.T) {
+	if p, f, err := ParsePrefix("examples/ heads"); err != nil || p != "examples/" || !f.Heads || f.On() {
+		t.Fatalf("heads: %q %+v %v", p, f, err)
+	}
+	if _, f, err := ParsePrefix("examples/"); err != nil || f.Heads {
+		t.Fatalf("a plain prefix is not heads: %+v %v", f, err)
+	}
+	for _, bad := range []string{"examples/ heads=1", "examples/ head", "examples/ HEADS"} {
+		if _, _, err := ParsePrefix(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	st := listStore(t)
+	body := strings.Repeat("BODYTEXT verbatim doc line\n", 40)
+	put(t, st, "webshop", map[string]string{"examples/tea/01": "tea actions head", "examples/tea/02": "tea url head", "examples/q/00": "q index head"},
+		map[string]string{"examples/tea/01": body, "examples/q/00": body})
+	l := List{Prefixes: []string{"examples/ heads"}}
+	r, err := Build(context.Background(), st, BuildIn{Project: "webshop", List: l, Home: "/nohome", Pwd: "/w", Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.Content()
+	for _, w := range []string{"=== KV examples/ (3 notes, heads only:", "examples/q/00: q index head [body ", "examples/tea/01: tea actions head [body ",
+		"examples/tea/02: tea url head\n"} {
+		if !strings.Contains(c, w) {
+			t.Errorf("%q missing from\n%s", w, c)
+		}
+	}
+	if strings.Contains(c, "BODYTEXT") {
+		t.Errorf("a heads prefix loaded body bytes:\n%s", c)
+	}
+	if got := r.Loaded(); !strings.Contains(got, "kv examples=3 heads;") {
+		t.Errorf("loaded: %s", got)
+	}
+	if out := r.Outline(); !strings.Contains(out, "examples/ (3 notes, heads only:") {
+		t.Errorf("outline:\n%s", out)
+	}
+	// heads with a filter: the count is the filter's, and still heads
+	l = List{Prefixes: []string{"examples/ heads fresh=1h", "examples/"}}
+	r, err = Build(context.Background(), st, BuildIn{Project: "webshop", List: l, Home: "/nohome", Pwd: "/w", Now: time.Now().Add(30 * 24 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Loaded(); !strings.Contains(got, "kv examples=0/3 heads examples=3;") {
+		t.Errorf("loaded: %s", got)
+	}
+	// the plain prefix: every body, whole, as before
+	if c := r.Content(); strings.Count(c, body) != 2 || !strings.Contains(c, "=== KV examples/ (3 notes)\n") || strings.Contains(c, "[body ") {
+		t.Errorf("a plain prefix did not load its bodies as before:\n%s", c)
+	}
+}
