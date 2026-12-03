@@ -46,6 +46,7 @@ type Hooks struct {
 	Off           []string `json:"off,omitempty"`             // pieces turned off, of Pieces
 	MaxFieldBytes int      `json:"max_field_bytes,omitempty"` // cap of a stored prompt, tool input or tool output; default DefaultMaxField
 	WakeBytes     int      `json:"wake_bytes,omitempty"`      // cap of the digest injected at session start; default DefaultWakeBytes
+	KarmaBytes    int      `json:"karma_bytes,omitempty"`     // cap of the linked notes a matched situation prints whole; default DefaultKarmaBytes
 	ContextWindow int      `json:"context_window,omitempty"`  // tokens of the model's context, for the meter; default DefaultContextWindow
 	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
 }
@@ -145,7 +146,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, karma_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -154,6 +155,9 @@ const (
 	// 40 notes and a dozen turns with their tool calls, small against a 200k-token window; the digest says how to fetch
 	// the rest.
 	DefaultWakeBytes = 24000
+	// DefaultKarmaBytes is the default cap of the notes a matched situation prints whole: a few lessons with their bodies,
+	// about 2k tokens; the ones past it are named with the kv_read that gets them.
+	DefaultKarmaBytes = 8192
 	// DefaultContextWindow is the standard Claude Code context, in tokens; a larger model's is set in hooks.context_window.
 	DefaultContextWindow = 200_000
 	// DefaultSleep is the share of the window at which the meter says to write the pointers down and sleep: early enough
@@ -178,6 +182,14 @@ func (h Hooks) Wake() int {
 		return h.WakeBytes
 	}
 	return DefaultWakeBytes
+}
+
+// Karma is the cap in force of the linked notes a matched situation prints whole.
+func (h Hooks) Karma() int {
+	if h.KarmaBytes > 0 {
+		return h.KarmaBytes
+	}
+	return DefaultKarmaBytes
 }
 
 // Window is the context size the meter counts against.
@@ -269,6 +281,9 @@ func Load() (File, error) {
 	}
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
+	}
+	if f.Hooks.KarmaBytes < 0 {
+		return File{}, fmt.Errorf("%s: hooks.karma_bytes is bytes, 0 (the default %d) or more", Path(), DefaultKarmaBytes)
 	}
 	w, warning, err := LoadWake()
 	if err != nil {

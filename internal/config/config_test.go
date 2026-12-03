@@ -99,6 +99,13 @@ func TestMeterAndKnowledgePieces(t *testing.T) {
 			t.Errorf("%s is a piece: %v", piece, err)
 		}
 	}
+	if (Hooks{}).Karma() != DefaultKarmaBytes || (Hooks{KarmaBytes: 100}).Karma() != 100 {
+		t.Fatalf("karma cap: %d %d", (Hooks{}).Karma(), (Hooks{KarmaBytes: 100}).Karma())
+	}
+	os.WriteFile(p, []byte(`{"hooks":{"karma_bytes":-1}}`), 0o600)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "hooks.karma_bytes is bytes") {
+		t.Errorf("a negative karma_bytes is refused: %v", err)
+	}
 }
 
 func TestPaths(t *testing.T) {
