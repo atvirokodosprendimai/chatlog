@@ -89,7 +89,8 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
-	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: time.Now()})
+	now := time.Now() // the dump's time: the recent keys' window ends at it
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: now})
 	if err != nil {
 		return err
 	}
@@ -108,7 +109,8 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		return nil
 	}
 	x := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
-	din := wake.DumpIn{Report: rep, Extras: x, MaxBytes: wc.MaxBytes}
+	rec := wake.ReadRecent(ctx, wake.RecentIn{Store: st, Project: p, Minutes: wc.Recent(), Now: now})
+	din := wake.DumpIn{Report: rep, Recent: rec, Extras: x, MaxBytes: wc.MaxBytes}
 	c := wake.Compose(din)
 	pages, err := wake.DumpWithManifest(dir, c.Text, wake.Manifest{Time: time.Now(), Project: p, Groups: groups, Parts: c.Parts, Loaded: din.Loaded()})
 	if err != nil {

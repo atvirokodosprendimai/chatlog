@@ -41,7 +41,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 		t.Fatalf("done before any dump is refused: %v\n%s", err, out)
 	}
 	out, err := h.chatlog(d, "", "wake", "--dump", dir)
-	if err != nil || !strings.Contains(out, " runs=1/1 chat=") {
+	if err != nil || !strings.Contains(out, " recent=") || !strings.Contains(out, " runs=1/1 chat=") {
 		t.Fatalf("dump: %v\n%s", err, out)
 	}
 	var all strings.Builder
@@ -50,7 +50,8 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 		b, _ := os.ReadFile(p)
 		all.Write(b)
 	}
-	for _, w := range []string{"=== RUN adr-state (", "governs-what", "=== CHAT ("} {
+	// the list just loaded is a write of the last minutes: its keys are in the recent part, by the default window
+	for _, w := range []string{"=== KV recent (edited in the 20 min before ", "global/wake/prefix/01: ", "=== RUN adr-state (", "governs-what", "=== CHAT ("} {
 		if !strings.Contains(all.String(), w) {
 			t.Fatalf("%q missing from the pages:\n%s", w, all.String())
 		}
@@ -71,6 +72,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	if out, err := h.chatlog(d, "", "wake", "done", "--dir", h.path("other"), "LOADED x"); err == nil || !strings.Contains(out, "is of project") {
 		t.Fatalf("a dump of another project is refused: %v\n%s", err, out)
 	}
+	// a LOADED line of the form before recent= is taken as it is
 	if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, "LOADED files=1/2"); err != nil || !strings.Contains(out, "wake cleared (kv sit/醒/done): LOADED files=1/2") {
 		t.Fatalf("done: %v\n%s", err, out)
 	}
@@ -91,14 +93,15 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	}
 }
 
-// With no wake section the dump is what it was: no command runs, no chat, the same LOADED line.
+// With the wake section's parts off (recent_minutes 0, the one on by default) the dump is what it was: no command runs, no
+// chat, no recent keys, the same LOADED line.
 func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 	h, d := wakeHome(t)
-	if out, err := h.chatlog(d, "", "wake", "load", h.path("list.txt")); err != nil {
+	h.write(".config/chatlog/wake.json", `{"wake":{"recent_minutes":0}}`)
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err := h.chatlog(d, "", "wake", "--dump", h.path("dump"))
-	if err != nil || strings.Contains(out, "runs=") || strings.Contains(out, "chat=") {
+	if err != nil || strings.Contains(out, "runs=") || strings.Contains(out, "chat=") || strings.Contains(out, "recent=") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	pages, _ := filepath.Glob(filepath.Join(h.path("dump"), "page-*.txt"))
