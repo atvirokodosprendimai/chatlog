@@ -49,6 +49,13 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
   same command after a write to Go.
 - Where it lives: mrw's balance advisory and the pattern line (warns, does not refuse); note only.
 
+## 2026-12-03 a plan hunk replaced one line too many and a test file stopped compiling (task/wakerecent)
+- Who felt it: nobody outside the branch; one commit (fe14691) held a test file gofmt could not parse, fixed in the next.
+- Cause: a replace range 94-97 written from the head of a function, not read to its end: line 97 was the `if` that opened
+  a block, and its body stayed. mrw printed a `balance { +2 → +1` advisory on that hunk; it was not read before the commit.
+- Rule: a balance advisory on a write is read before the next step; gofmt -l runs before every commit, not after it.
+- Where it lives: note only (mrw's advisory says it; no hook runs gofmt before a commit on this repo).
+
 ## 2026-12-02 a go test run outside its own memory scope was killed with exit 137 (task/wakeheads)
 - Who felt it: the agent only; the run had to be repeated (a lost test run of the budget), nothing was written.
 - Cause: a `go test` started straight from the agent's shell, not under `systemd-run --user --scope -p MemoryMax=...`, so a

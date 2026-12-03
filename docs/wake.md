@@ -86,13 +86,13 @@ searchable, versioned) are the only place a new machine needs.
 ## The parts beside the list, and done
 
 `wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
-must keep working on the same files after a rollback) may hold the wake section; absent, nothing below happens and a dump
-is the list alone. A key wake.json's reader does not know is a warning (stderr of every command but `hook`, which stays
-quiet; `chatlog doctor` prints its config line WARN and exits non-zero), never a refusal, so a newer chatlog may add one;
-a file that does not parse, or a bad command, is refused. Only the first unknown key is named.
+must keep working on the same files after a rollback) may hold the wake section; absent, a dump is the list and the recent
+keys of the last 20 minutes (below), nothing else. A key wake.json's reader does not know is a warning (stderr of every
+command but `hook`, which stays quiet; `chatlog doctor` prints its config line WARN and exits non-zero), never a refusal,
+so a newer chatlog may add one; a file that does not parse, or a bad command, is refused. Only the first unknown key is named.
 
 ```
-{"wake": {"chat_bytes": 50000, "max_bytes": 380000,
+{"wake": {"chat_bytes": 50000, "max_bytes": 380000, "recent_minutes": 20,
           "commands": [{"name": "adr-state", "argv": ["node", "/path/adr-state.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
 ```
 
@@ -100,11 +100,21 @@ a file that does not parse, or a bad command, is refused. Only the first unknown
   `dir`, bounded by its time (60 s by default, at most 300) and its output by 256 KiB (cut at a line end, said `CUT`). Its
   output is the part `=== RUN <name> (<n> bytes)`; a failure is the part with `FAILED: <why>`, never a failed dump.
   Commands live only in `wake.json`, the user's own file: never in the notes, which an agent can write through MCP.
+- **recent_minutes** (missing: 20; 0: off; at most 10080): every kv key of the project and of the global notes written or
+  deleted in the N minutes before the dump (the window ends at the dump's time, not at the arm), whatever its prefix, as
+  `=== KV recent (edited in the N min before <UTC time>: K keys, newest change first)` right after the list. Each key is
+  `key: value` and its body, as a KV part prints it, a global one named `global/...`; a deleted one has the last value it
+  had and `  deleted_at: <time>`; then its edges, `  out: <p> <o>` and `  in: <s> <p>`. A key the list already printed
+  whole (a prefix entry without `heads`) is named only: `key (whole above)`. After a /clear the newest state is in the
+  keys written just before it (a handoff, a rule of the last minutes, a delete), and the list reads only its prefixes.
+  The LOADED line gains `recent=K`, after the kv counts.
 - **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
   pages further back.
-- **max_bytes**: the cap of the whole dump, the list, the runs and the chat together; the pages never pass it. What it
-  takes goes in this order: the oldest exchanges, the start of the newest (its end stays), the commands' output (the last
-  command's first), the list's end; the dump's last line, `=== CUT by max_bytes N: ...`, says what went.
+- **max_bytes**: the cap of the whole dump, the list, the recent keys, the runs and the chat together; the pages never pass
+  it. What it takes goes in this order: the oldest exchanges, the start of the newest (its end stays), the commands' output
+  (the last command's first), the oldest recent keys (whole; the part's last line `=== KV recent CUT by max_bytes: K of N
+  keys left out (the oldest): kv_read ...` names the call that gets every key of the window), the list's end; the dump's
+  last line, `=== CUT by max_bytes N: ...`, says what went.
 - **The manifest** `.wake-dump.json` beside the pages, written under the dump's lock after them (the old one removed first):
   the time, the project, the wakes owed at the dump, each page's size and sha256, where each part starts, the LOADED line.
 
@@ -112,6 +122,8 @@ a file that does not parse, or a bad command, is refused. Only the first unknown
 it refuses, writing nothing, a dir that is not this user's own and closed, a missing or unreadable manifest, a dump older
 than 1 h (or dated ahead of the clock), a page missing, changed (its sum) or not a regular file, a part the config asks for
 now that the dump does not hold where the manifest says, a dump of another project, an empty or multi-line LOADED line.
+The LOADED line itself is not parsed: one with or without `recent=` (the form before it) is taken as it is. The recent part
+is not one a done asks for, so a dump of the release before it still finishes a wake within its hour.
 Else it writes `sit/<g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
 was not in its pages: it says so). `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
 

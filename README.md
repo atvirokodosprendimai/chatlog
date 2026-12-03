@@ -66,7 +66,8 @@ A container image exists for running the MCP server without installing anything:
   costs a few KB at wake. A situation with `sit/<g>/on/<n>` = `startup|compact|clear`
   is armed by that event and every later prompt, the user's or a cron tick, says `WAKE NOT DONE` until a `kv_write` of
   `sit/<g>/done` (the LOADED line) is newer. `chatlog wake --dump DIR` writes the list into pages of at most 24000 bytes to
-  read in one parallel turn. A new machine: install chatlog, then `chatlog wake load docs/wake-list.txt`.
+  read in one parallel turn, with every kv key written or deleted in the 20 minutes before it (`wake.recent_minutes`).
+  A new machine: install chatlog, then `chatlog wake load docs/wake-list.txt`.
 - **Gates** ([docs/gates.md](docs/gates.md)): notes can turn on gates that refuse a tool call or block the end of a turn
   once when the session skipped a step it owes (the wake, a recall before acting or answering, a scout instead of
   searching by hand). Every gate is off until `hook/gate/<name>` = `on`; a write that turns gates off is never refused.

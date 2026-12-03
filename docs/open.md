@@ -44,7 +44,7 @@ Moves session mechanics that lived beside chatlog as scripts into chatlog; every
 config turns it on. `chatlog install` writes the same settings.json as before (the gates live inside the hook events it
 already wires); `chatlog doctor` gains three checks (gates on a synthetic call, gates in force, the wake section).
 - gates (docs/gates.md): wake, act, look, lookmcp, recall; `hook/gate/<name> = on`.
-- wake: `wake.json` beside `config.json`: `{"wake": {chat_bytes, max_bytes, commands}}`, the manifest, `chatlog wake done "LOADED ..."` (docs/wake.md).
+- wake: `wake.json` beside `config.json`: `{"wake": {chat_bytes, max_bytes, recent_minutes, commands}}`, the manifest, `chatlog wake done "LOADED ..."` (docs/wake.md); the dump's `=== KV recent` part, on by default (20 min), recent=K in LOADED (task/wakerecent).
 - digest: `hook/digest/<kind>/<n>` adds a prefix; with `hook/score/marks` a clear digest shows session scores.
 - `sit/<g>/recall = <object>`: a word-fired situation prints the notes linked to the object, values and all.
 - commands: `chatlog kv autolink|sweep`, `chatlog score SESSION`, `chatlog day [DATE]`.
