@@ -109,13 +109,14 @@ func cutAtLine(s string, max int) string {
 	return s[:k]
 }
 
-// DumpIn is a dump's whole content: the list read, the parts beside it, and the cap of the whole.
+// DumpIn is a dump's whole content: the list read, the recent keys, the parts beside it, and the cap of the whole.
 type DumpIn struct {
 	Report Report
+	Recent Recent
 	Extras Extras
-	// MaxBytes is the cap of the whole dump: the list, the runs and the chat together. Past it, in this order, go the
-	// oldest exchanges, the start of the newest, the commands' output (the last command's first), the list's end; a
-	// last line says what went. 0: no cap.
+	// MaxBytes is the cap of the whole dump: the list, the recent keys, the runs and the chat together. Past it, in this
+	// order, go the oldest exchanges, the start of the newest, the commands' output (the last command's first), the
+	// oldest recent keys, the list's end; a last line says what went. 0: no cap.
 	MaxBytes int
 }
 
@@ -125,25 +126,33 @@ type PartAt struct {
 	At     int    `json:"at"`
 }
 
-// Composed is a dump's text, where each part starts, and how many exchanges the chat part shows.
+// Composed is a dump's text, where each part starts, and how many exchanges the chat part and keys the recent part show.
 type Composed struct {
-	Text      string
-	Parts     []PartAt
-	ChatShown int
-	Cut       string // what the cap took, "" when nothing
+	Text        string
+	Parts       []PartAt
+	ChatShown   int
+	RecentShown int
+	Cut         string // what the cap took, "" when nothing
 }
 
 // capRoom is held back from the cap for the lines Compose writes around the parts: the chat's header and the cut line (its
-// list and chat entries); runRoom for each command's header and its entry in the cut line.
+// list and chat entries); runRoom for each command's header and its entry in the cut line; recentRoom for the recent
+// part's header, its line of the keys left out and that line's entry in the cut line.
 const (
-	capRoom = 600
-	runRoom = 300
+	capRoom    = 600
+	runRoom    = 300
+	recentRoom = 700
 )
 
-// Compose makes a dump's text: the list's content as before, then each command's part, then the chat, cut to MaxBytes in
-// all. It is the one place that writes the part headers.
+// Compose makes a dump's text: the list's content as before, then the recent keys, then each command's part, then the
+// chat, cut to MaxBytes in all. It is the one place that writes the part headers.
 func Compose(in DumpIn) Composed {
 	list := in.Report.Content()
+	var recent []string
+	if in.Recent.On && in.Recent.Err == "" {
+		recent = recentItems(in.Recent, wholeInList(in.Report))
+	}
+	recentKept, recentLeft := len(recent), ""
 	outs := make([]string, len(in.Extras.Runs))
 	for i, r := range in.Extras.Runs {
 		outs[i] = r.Out
@@ -162,6 +171,12 @@ func Compose(in DumpIn) Composed {
 	listCut := false
 	if in.MaxBytes > 0 {
 		size := len(list) + fetched + len(outs)*runRoom
+		if in.Recent.On {
+			size += recentRoom
+		}
+		for _, r := range recent {
+			size += len(r)
+		}
 		if in.Extras.ChatOn {
 			size += capRoom
 		} else {
@@ -205,6 +220,14 @@ func Compose(in DumpIn) Composed {
 			runsCut[i] = true
 			cuts = append(cuts, fmt.Sprintf("the end of %s's output (%d of %d bytes kept)", in.Extras.Runs[i].Name, len(outs[i]), old))
 		}
+		for recentKept > 0 && over() > 0 { // then the oldest recent keys, whole
+			recentKept--
+			size -= len(recent[recentKept])
+		}
+		if recentKept < len(recent) {
+			recentLeft = fmt.Sprintf("%d of %d keys left out (the oldest): %s", len(recent)-recentKept, len(recent), in.Recent.recentCall())
+			cuts = append(cuts, "the recent keys' "+recentLeft)
+		}
 		if over() > 0 && list != "" { // last, the list's end
 			old := len(list)
 			list = cutAtLine(list, max(old-over(), 0))
@@ -218,6 +241,19 @@ func Compose(in DumpIn) Composed {
 	b.WriteString(list)
 	if listCut && !strings.HasSuffix(list, "\n") && list != "" {
 		b.WriteString("\n")
+	}
+	if in.Recent.On {
+		c.Parts = append(c.Parts, PartAt{recentHeader, b.Len()})
+		if in.Recent.Err != "" {
+			fmt.Fprintf(&b, "%s(FAILED: %s)\n", recentHeader, oneLine(in.Recent.Err, 200))
+		} else {
+			fmt.Fprintf(&b, "%s(edited in the %d min before %s: %d keys, newest change first)\n", recentHeader, in.Recent.Minutes, in.Recent.Until.UTC().Format(time.RFC3339), recentKept)
+			b.WriteString(strings.Join(recent[:recentKept], ""))
+			if recentLeft != "" {
+				fmt.Fprintf(&b, "%sCUT by max_bytes: %s\n", recentHeader, recentLeft)
+			}
+			c.RecentShown = recentKept
+		}
 	}
 	for i, r := range in.Extras.Runs {
 		state := ""
@@ -280,10 +316,18 @@ func WantParts(w config.Wake) []string {
 	return p
 }
 
-// Loaded is the LOADED line of a dump: the list's counts, then the parts beside it when there are any.
+// Loaded is the LOADED line of a dump: the list's counts, then the parts beside it when there are any: recent=N the keys
+// the recent part shows, runs=ok/all, chat=N the exchanges shown.
 func (in DumpIn) Loaded() string {
 	s := in.Report.Loaded()
 	var extra []string
+	var c Composed
+	if in.Recent.On || in.Extras.ChatOn {
+		c = Compose(in)
+	}
+	if in.Recent.On {
+		extra = append(extra, fmt.Sprintf("recent=%d", c.RecentShown))
+	}
 	if len(in.Extras.Runs) > 0 {
 		ok := 0
 		for _, r := range in.Extras.Runs {
@@ -294,7 +338,7 @@ func (in DumpIn) Loaded() string {
 		extra = append(extra, fmt.Sprintf("runs=%d/%d", ok, len(in.Extras.Runs)))
 	}
 	if in.Extras.ChatOn {
-		extra = append(extra, fmt.Sprintf("chat=%d", Compose(in).ChatShown))
+		extra = append(extra, fmt.Sprintf("chat=%d", c.ChatShown))
 	}
 	if len(extra) == 0 {
 		return s
