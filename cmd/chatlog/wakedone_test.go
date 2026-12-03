@@ -98,6 +98,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 	h, d := wakeHome(t)
 	h.write(".config/chatlog/wake.json", `{"wake":{"recent_minutes":0}}`)
+	if out, err := h.chatlog(d, "", "wake", "load", h.path("list.txt")); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err := h.chatlog(d, "", "wake", "--dump", h.path("dump"))
