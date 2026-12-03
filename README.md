@@ -180,7 +180,8 @@ The Hermes homes to read are not a key of this file: they are `hermes.json` (see
 `time` (the injected clock), `tools` (tool call records), `ingest` (the transcript pushed at turn end), `recall` (the
 session-start digest), and the knowledge pieces `notes`, `prompt`, `karma`, `check`, `context` (below). `hooks.context_window`
 (tokens of your model's context, default 200000) and `hooks.sleep` (the share of it at which the meter says to sleep,
-default 0.6) tune the `context` piece. Environment: `CHATLOG_DIR` (data dir), `CHATLOG_SOCKET`, `CHATLOG_CONFIG`,
+default 0.6) tune the `context` piece; `hooks.karma_bytes` (default 8192) caps the linked notes `karma` prints whole at a
+matched situation, each once a session while its value stands (docs/hooks.md). Environment: `CHATLOG_DIR` (data dir), `CHATLOG_SOCKET`, `CHATLOG_CONFIG`,
 `CHATLOG_AUTOSTART=0`.
 
 ## Knowledge in kv

@@ -15,7 +15,7 @@ a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `co
 |---|---|---|---|---|
 | SessionStart | a row with `source` (startup, resume, clear, compact) | `recall`: the wake digest (`chatlog wake --kind compact` after a compaction, `clear` after /clear, `start` otherwise): the first-class rule, the notes, the latest exchanges with their tool calls, the fetch calls; capped at `hooks.wake_bytes` (24000) | yes, before the digest is made | ~20 ms + the digest's reads |
 | UserPromptSubmit | a row with the prompt | `time`: `now <UTC> UTC \| <local> <zone> \| previous prompt 3m12s ago \| CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL...` (the rule's first line); then `notes` (the `hook/prompt/*` lines), the last turn's misses (`check`), the `context` meter, and `prompt` (notes found by the words, situations the words name) | yes: the previous turn closes | ~20 ms, plus the turn's read; ~60 ms with the search |
-| PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Karma` row per situation recognised | `karma`: the situation, its rules by key, a linked library once a session; `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
+| PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Karma` row per situation recognised, a `KarmaKey` row per linked note printed whole | `karma`: the situation, its rules by key, a linked library once a session, the linked notes whole (below); `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
@@ -67,5 +67,16 @@ embedder adds its own time):
 Karma's cost is reading `sit/` and compiling its patterns at each call: about 11 ms at 300 situations, in proportion to
 their number (a team's own library is a few dozen). The check reads the transcript from its end, 128 KB at a time, and
 stops at the last prompt the person typed.
+
+**Karma's linked notes, whole**: when a situation matches, every key linked to it under `rule/`, `lesson/`, `known/`,
+`fact/` or `tool/` (or their `global/` forms) is printed with its value and its body (a body past 2000 bytes is cut with
+`[body cut: kv_read <key> full 1]`), as one block after the situation lines and libraries: `linked notes, whole (each
+once a session while its value stands):` then `<key>: <value>` and the body under it. Each printed note is a `KarmaKey`
+row with input `<key>@<12 hex of sha256 of value and body>`: the same session with the same value gets the name only
+(the `rules:` list still names every linked key); a changed value, or a new session, prints it again; a call with no
+session id prints names only. `hooks.karma_bytes` in `config.json` (default 8192; 0 or missing is the default; a
+negative is refused) caps the printed notes: one past it is named with `kv_read keys [...] full 1` and not recorded, so
+it comes at the next match. Other linked keys (`sit/`, `legend/`, ...) stay names. An older chatlog reads `config.json`
+strictly and refuses a key it does not know: set `karma_bytes` only once every chatlog reading that file knows it.
 
 **The project of a hook**: the rules a hook reads (`hook/`, `sit/`, `lib/`) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.

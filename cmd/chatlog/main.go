@@ -154,7 +154,9 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
                            command's output (commands live only in wake.json, never in the notes), the kv keys written or
                            deleted in the last recent_minutes (default 20, 0 off)
   patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
-  situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6).
+  situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6). A matched
+  situation prints its linked rule/ lesson/ known/ fact/ tool/ notes whole, once a session while the value stands (event
+  KarmaKey), capped by config hooks.karma_bytes (default 8192).
 `
 
 func dataDir(cmd *cli.Command) string { return cmd.String("data-dir") }
