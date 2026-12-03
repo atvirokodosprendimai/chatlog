@@ -254,7 +254,7 @@ func TestKarmaRecognisesAToolCallAndCountsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "karma (situation recognised; its move, then its rules by key): sit/push a push | ask first | rules: rule/ask"; got != want {
+	if want := "karma (situation recognised; its move, then its rules by key): sit/push a push | ask first | rules: rule/ask || linked notes, whole (each once a session while its value stands):\nrule/ask: ask before a push"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	if got, _ := r.pre("s1", "Bash", `{"command":"ls"}`); got != "" {
@@ -423,6 +423,55 @@ func TestKarmaPrintsNoLibraryWithoutASession(t *testing.T) {
 	got, _ := r.pre("", "Bash", `{"command":"ssh h1"}`)
 	if !strings.Contains(got, "sit/prod") || strings.Contains(got, "lib/hosts (loaded") {
 		t.Fatalf("%q", got)
+	}
+}
+
+// A note linked to a situation is printed whole at the match, once a session while its value stands: a name is not the
+// lesson. The same session sees its name only; a new session, or a changed value, prints it again.
+func TestKarmaPrintsALinkedNoteWholeOncePerSessionAndValue(t *testing.T) {
+	r := newRig(t)
+	r.kv("sit/push", "a push | ask first", "sit/push/sig/1", `Bash :: git +push`, "other/x", "never printed whole")
+	if _, err := r.d.Store.KVWritePlan(context.Background(), store.KVPlan{Project: "unknown", Set: map[string]string{"lesson/main": "never push to main"}, Body: map[string]string{"lesson/main": "it broke the release twice"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.link("lesson/main", "sit/push")
+	r.link("other/x", "sit/push")
+	push := `{"command":"git push"}`
+	first, _ := r.pre("s1", "Bash", push)
+	if !strings.Contains(first, "lesson/main: never push to main\nit broke the release twice") || strings.Contains(first, "never printed whole") || !strings.Contains(first, "rules: lesson/main other/x") {
+		t.Fatalf("the first match prints the lesson whole, other/ by name: %q", first)
+	}
+	if second, _ := r.pre("s1", "Bash", push); strings.Contains(second, "never push to main") || !strings.Contains(second, "rules: lesson/main") {
+		t.Fatalf("the same session: the name only: %q", second)
+	}
+	if other, _ := r.pre("s2", "Bash", push); !strings.Contains(other, "lesson/main: never push to main") {
+		t.Fatalf("a new session prints it again: %q", other)
+	}
+	r.kv("lesson/main", "never push to main, ask")
+	if changed, _ := r.pre("s1", "Bash", push); !strings.Contains(changed, "lesson/main: never push to main, ask") {
+		t.Fatalf("a changed value prints again: %q", changed)
+	}
+	if none, _ := r.pre("", "Bash", push); strings.Contains(none, "never push to main") {
+		t.Fatalf("no session: names only: %q", none)
+	}
+}
+
+// The cap of the printed notes names what it left out and the call that gets it; a note left out is printed at the next
+// match.
+func TestKarmaCapNamesWhatItLeftOut(t *testing.T) {
+	r := newRig(t)
+	r.d.Config.Hooks.KarmaBytes = 40
+	r.kv("sit/push", "a push | ask first", "sit/push/sig/1", `Bash :: git +push`, "lesson/a", "short one", "lesson/b", strings.Repeat("long ", 10))
+	r.link("lesson/a", "sit/push")
+	r.link("lesson/b", "sit/push")
+	push := `{"command":"git push"}`
+	first, _ := r.pre("s1", "Bash", push)
+	if !strings.Contains(first, "lesson/a: short one") || strings.Contains(first, "lesson/b: long") || !strings.Contains(first, `left out by hooks.karma_bytes (40 bytes; printed at the next match): kv_read keys ["lesson/b"] full 1`) {
+		t.Fatalf("%q", first)
+	}
+	r.d.Config.Hooks.KarmaBytes = 0
+	if second, _ := r.pre("s1", "Bash", push); !strings.Contains(second, "lesson/b: long") || strings.Contains(second, "lesson/a: short") {
+		t.Fatalf("the left-out note comes at the next match, the printed one does not: %q", second)
 	}
 }
 

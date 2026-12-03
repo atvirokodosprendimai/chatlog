@@ -22,6 +22,7 @@ import (
 const (
 	EventKarma    = "Karma"    // a situation recognised at a tool call: tool = the tool, input = sit/<g>; a situation never seen is a candidate to drop
 	EventKarmaLib = "KarmaLib" // a library printed in a session: input = its name, so it is printed once
+	EventKarmaKey = "KarmaKey" // a linked note printed whole in a session: input = know.KeyMark (key@hash of value and body), so it is printed once while its value stands
 	EventCheck    = "Check"    // a turn's misses, input = the text; an empty input is the same cleared
 )
 
@@ -185,8 +186,9 @@ func value(kvs []store.KV, key string) string {
 	return ""
 }
 
-// karma is a tool call that fits a situation's signature: the situation, its rules by key, and a linked library whole,
-// once a session. Each recognition is a row, so `chatlog events` can say which situations ever fire.
+// karma is a tool call that fits a situation's signature: the situation, its rules by key, a linked library whole, once a
+// session, and the linked notes whole, each once a session while its value stands. Each recognition is a row, so `chatlog
+// events` can say which situations ever fire.
 func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, error) {
 	sigs, _ := know.ParseSigs(kvs) // a bad one is reported at the next prompt, not at every call
 	groups := know.MatchSigs(sigs, in.ToolName, know.ToolText(in.ToolName, in.ToolInput))
@@ -195,11 +197,19 @@ func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, erro
 	}
 	var out []string
 	var errs []error
+	var whole []string // the linked notes to print whole, once across the situations
+	listed := map[string]bool{}
 	for _, g := range groups {
 		linked, err := d.Store.KVLinkedTo(ctx, d.project(in), know.SitPrefix+g, time.Time{})
 		errs = append(errs, err)
 		out = append(out, know.Situation(g, value(kvs, know.SitPrefix+g), linked))
 		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarma, Session: in.SessionID, Cwd: in.Cwd, Tool: in.ToolName, Input: know.SitPrefix + g}))
+		for _, k := range linked {
+			if know.ValueKey(k) && !listed[k] {
+				listed[k] = true
+				whole = append(whole, k)
+			}
+		}
 		for _, lib := range know.Lib(linked) {
 			if in.SessionID == "" {
 				continue
@@ -218,7 +228,38 @@ func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, erro
 			errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarmaLib, Session: in.SessionID, Cwd: in.Cwd, Input: lib}))
 		}
 	}
+	block, es := d.karmaWhole(ctx, in, whole)
+	errs = append(errs, es...)
+	if block != "" {
+		out = append(out, block)
+	}
 	return "karma (situation recognised; its move, then its rules by key): " + strings.Join(out, " || "), errors.Join(errs...)
+}
+
+// karmaWhole reads the linked notes with their bodies, leaves out the ones this session already printed with the same
+// value, and records the ones it prints; the cap's leftovers are not recorded, so they come at the next match. No session:
+// nothing, the names stay in the rules: list (as a library).
+func (d Deps) karmaWhole(ctx context.Context, in Input, keys []string) (string, []error) {
+	if in.SessionID == "" || len(keys) == 0 {
+		return "", nil
+	}
+	rows, err := d.Store.KVReadFull(ctx, d.project(in), keys, nil, time.Time{}, false, true)
+	if err != nil {
+		return "", []error{err}
+	}
+	var errs []error
+	seen := map[string]bool{}
+	for _, e := range rows {
+		mark := know.KeyMark(e)
+		ok, err := d.Store.HasEvent(ctx, in.SessionID, EventKarmaKey, mark)
+		errs = append(errs, err) // a failed read prints the note again: more context, never less
+		seen[mark] = ok
+	}
+	v := know.LinkedValues(know.LinkedIn{Rows: rows, Seen: seen, Cap: d.Config.Hooks.Karma()})
+	for _, mark := range v.Printed {
+		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarmaKey, Session: in.SessionID, Cwd: in.Cwd, Input: mark}))
+	}
+	return v.Text, errs
 }
 
 // check audits the turn that just ended and stores what it missed, to be printed at the next prompt. It never blocks.
