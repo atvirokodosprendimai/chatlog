@@ -50,13 +50,30 @@ type Hooks struct {
 	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
 }
 
-// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field is off at its zero value: a dump is then what it
-// always was. The commands live here and never in the notes: the notes can be written by an agent through MCP, and a
-// command taken from them would run whatever such an agent wrote.
+// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field but RecentMinutes is off at its zero value: a dump
+// is then what it always was, but for the recent keys. The commands live here and never in the notes: the notes can be
+// written by an agent through MCP, and a command taken from them would run whatever such an agent wrote.
 type Wake struct {
-	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump (list, runs, chat); the oldest chat goes first; 0: no cap
+	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump (list, recent keys, runs, chat); the oldest chat goes first; 0: no cap
 	ChatBytes int           `json:"chat_bytes,omitempty"` // the newest exchanges put in the dump, oldest first; 0: no chat part
 	Commands  []WakeCommand `json:"commands,omitempty"`   // each run at --dump, its output a part of the dump
+	// RecentMinutes puts in the dump every kv key written or deleted in the N minutes before it; missing:
+	// DefaultRecentMinutes, 0: no such part. A pointer, so a missing key and 0 differ.
+	RecentMinutes *int `json:"recent_minutes,omitempty"`
+}
+
+// The window of the recent keys a dump carries: its default and its most, in minutes.
+const (
+	DefaultRecentMinutes = 20
+	MaxRecentMinutes     = 7 * 24 * 60
+)
+
+// Recent is the window of the recent keys in force, in minutes; 0: none.
+func (w Wake) Recent() int {
+	if w.RecentMinutes == nil {
+		return DefaultRecentMinutes
+	}
+	return *w.RecentMinutes
 }
 
 // WakeCommand is one command whose output goes into the dump as "=== RUN <name>". It is not run by a shell: Argv[0] is
@@ -88,6 +105,9 @@ var commandName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 func (w Wake) check() error {
 	if w.MaxBytes < 0 || w.ChatBytes < 0 {
 		return errors.New("wake.max_bytes and wake.chat_bytes are bytes, 0 or more")
+	}
+	if m := w.Recent(); m < 0 || m > MaxRecentMinutes {
+		return fmt.Errorf("wake.recent_minutes is minutes, 0 (off) to %d", MaxRecentMinutes)
 	}
 	seen := map[string]bool{}
 	for i, c := range w.Commands {
@@ -209,7 +229,7 @@ func LoadWakeFrom(p string) (Wake, string, error) {
 	var f WakeFile
 	found, warning, err := readSide(p, &f)
 	if err != nil {
-		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
+		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, recent_minutes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
 	}
 	if !found {
 		return Wake{}, "", nil
