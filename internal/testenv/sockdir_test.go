@@ -33,25 +33,33 @@ func TestSockDirGivesAShortPath(t *testing.T) {
 	}
 }
 
-// sockName matches a socket file name in Go source; built from parts so this file does not match itself.
-var sockName = regexp.MustCompile(`\.so` + `ck"`)
+// sockName matches a socket file name in Go source, in a quoted or a raw string; built from parts so this file does not match
+// itself.
+var sockName = regexp.MustCompile(`\.so` + "ck[\"`]")
 
-// badSockLines returns the lines of a test file that name a socket path not joined onto a SockDir directory: the call on
-// the line itself, or a variable assigned from SockDir in the file.
+// badSockLines returns the lines of a test file that name a socket path not made in a SockDir directory. A line is good when
+// it, or one of the two lines above it (a Join split over lines), calls SockDir or joins onto a variable assigned from SockDir
+// in the same function; a line that names t.TempDir is bad whatever else it holds.
 func badSockLines(src string) []int {
+	assign := regexp.MustCompile(`(\w+)\s*:?=\s*(testenv\.)?SockDir\(`)
+	join := regexp.MustCompile(`filepath\.Join\(\s*(\w+)\s*,`)
+	lines := strings.Split(src, "\n")
 	vars := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(\w+)\s*:?=\s*(testenv\.)?SockDir\(`).FindAllStringSubmatch(src, -1) {
-		vars[m[1]] = true
-	}
-	join := regexp.MustCompile(`filepath\.Join\((\w+),`)
 	var bad []int
-	for i, line := range strings.Split(src, "\n") {
-		if !sockName.MatchString(line) || strings.Contains(line, "SockDir(") {
+	for i, line := range lines {
+		if strings.HasPrefix(line, "func ") {
+			vars = map[string]bool{} // a variable counts only in the function that assigned it
+		}
+		for _, m := range assign.FindAllStringSubmatch(line, -1) {
+			vars[m[1]] = true
+		}
+		if !sockName.MatchString(line) {
 			continue
 		}
-		ok := false
-		for _, m := range join.FindAllStringSubmatch(line, -1) {
-			ok = ok || vars[m[1]]
+		window := strings.Join(lines[max(0, i-2):i+1], "\n")
+		ok := !strings.Contains(line, "TempDir(") && strings.Contains(window, "SockDir(")
+		for _, m := range join.FindAllStringSubmatch(window, -1) {
+			ok = ok || (vars[m[1]] && !strings.Contains(line, "TempDir("))
 		}
 		if !ok {
 			bad = append(bad, i+1)
@@ -72,6 +80,10 @@ func TestEverySocketPathOfTheTestsIsInASockDir(t *testing.T) {
 		{"\tsock := filepath.Join(h.dir, \"s" + ".sock\")", 1},
 		{"\tsock := filepath.Join(testenv.SockDir(t), \"s" + ".sock\")", 0},
 		{"\tdir := testenv.SockDir(t)\n\ta, b := filepath.Join(dir, \"a" + ".sock\"), filepath.Join(dir, \"b" + ".sock\")", 0},
+		{"func A() {\n\tdir := testenv.SockDir(t)\n}\nfunc B() {\n\tdir := t.TempDir()\n\tsock := filepath.Join(dir, \"s" + ".sock\")\n}", 1},
+		{"\tsock := filepath.Join(\n\t\ttestenv.SockDir(t),\n\t\t\"s" + ".sock\")", 0},
+		{"\tsock := filepath.Join(t.TempDir(), `s.so" + "ck`)", 1},
+		{"\ta, b := filepath.Join(testenv.SockDir(t), \"a" + ".sock\"), filepath.Join(t.TempDir(), \"b" + ".sock\")", 1},
 	} {
 		if got := badSockLines(c.src); len(got) != c.bad {
 			t.Errorf("%q: bad lines %v, want %d", c.src, got, c.bad)

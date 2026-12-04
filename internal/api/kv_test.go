@@ -645,7 +645,7 @@ func TestKVReadWalkMarksSupersededKeys(t *testing.T) {
 		t.Fatalf("c: %+v", r)
 	}
 	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":2}`)
-	if json.Unmarshal([]byte(body), &w); len(w.Keys) != 1 || !slices.Equal(w.Keys[0].SupersededBy, []string{"rule/a"}) {
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Keys) != 1 || !slices.Equal(w.Keys[0].SupersededBy, []string{"rule/a"}) {
 		t.Fatalf("a named key that is superseded: %s", body)
 	}
 	if _, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":1}`); strings.Contains(body, "superseded_by") {
