@@ -478,6 +478,21 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if err != nil {
 		return KVReadWalk{}, err
 	}
+	// a key a live supersedes link points at is old: marked on the named keys and the reached ones, before any rank
+	names := slices.Clone(start)
+	for _, r := range w.Reached {
+		names = append(names, r.Key)
+	}
+	old, err := svc.Store.KVSupersededBy(ctx, req.Project, names, at)
+	if err != nil {
+		return KVReadWalk{}, err
+	}
+	for i := range kv {
+		kv[i].SupersededBy = old[kv[i].Key]
+	}
+	for i := range w.Reached {
+		w.Reached[i].SupersededBy = old[w.Reached[i].Key]
+	}
 	out := KVReadWalk{Keys: kv, Reached: w.Reached, Truncated: w.Truncated}
 	if w.Truncated {
 		out.Cap = store.KVWalkCap

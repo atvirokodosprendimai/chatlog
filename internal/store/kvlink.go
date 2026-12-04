@@ -235,3 +235,31 @@ func (s *Store) KVLinkedTo(ctx context.Context, project, o string, at time.Time)
 	slices.Sort(subj)
 	return slices.Compact(subj), nil
 }
+
+// KVSupersededBy returns, for each of names that is the object of a live supersedes link as links stood at at (zero is
+// now), the sorted subjects of those links, in the scope of project: the newer keys that replaced it. Names are read in
+// parts, so a wide walk does not pass SQLite's bound on variables.
+func (s *Store) KVSupersededBy(ctx context.Context, project string, names []string, at time.Time) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	project, err := s.ResolveProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	for part := range slices.Chunk(names, 400) {
+		links, err := s.liveLinks(ctx, project, `p = 'supersedes' AND o IN (%s)`, part, at)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range links {
+			out[l.O] = append(out[l.O], l.S)
+		}
+	}
+	for k, v := range out {
+		slices.Sort(v)
+		out[k] = slices.Compact(v)
+	}
+	return out, nil
+}
