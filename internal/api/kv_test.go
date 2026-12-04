@@ -69,8 +69,62 @@ func TestKVReadFollowsEdgesBothWaysAndByObject(t *testing.T) {
 	if _, body = post(t, srv, "/kv/read", `{"project":"p","linked_to":"island/none"}`); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("nothing linked is an empty list: %s", body)
 	}
-	if code, _ := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/x"],"follow":2}`); code != 400 {
-		t.Fatalf("follow 2: %d", code)
+	if code, _ := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/x"],"follow":11}`); code != 400 {
+		t.Fatalf("follow 11: %d", code)
+	}
+}
+
+// A walk: a -> b -> c -> a is a cycle, c -> d, e -> d, d -> x (x deleted), a -> chat:1 (a pointer, not a key).
+func walkFixture(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := st.KVWrite(ctx, "p", map[string]string{"fact/a": "A", "fact/b": "B", "fact/c": "C", "fact/d": "D", "fact/e": "E", "fact/x": "X"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.KVLink(ctx, "p", []store.Link{{S: "fact/a", P: "see_also", O: "fact/b"}, {S: "fact/b", P: "see_also", O: "fact/c"},
+		{S: "fact/c", P: "see_also", O: "fact/a"}, {S: "fact/c", P: "affects", O: "fact/d"}, {S: "fact/e", P: "applies_to", O: "fact/d"},
+		{S: "fact/d", P: "see_also", O: "fact/x"}, {S: "fact/a", P: "decided_by", O: "chat:1"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(ctx, "p", nil, []string{"fact/x"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKVReadFollowWalksTheGraphToItsDepth(t *testing.T) {
+	srv, st := server(t)
+	walkFixture(t, st)
+	code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5}`)
+	if code != 200 {
+		t.Fatalf("follow 5: %d %s", code, body)
+	}
+	var got struct {
+		Keys      []store.KV      `json:"keys"`
+		Reached   []store.Reached `json:"reached"`
+		Truncated bool            `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("%s %v", body, err)
+	}
+	if len(got.Keys) != 1 || got.Keys[0].Key != "fact/a" || len(got.Keys[0].Out) != 2 || len(got.Keys[0].In) != 1 {
+		t.Fatalf("the named key comes as with follow 1: %s", body)
+	}
+	want := []store.Reached{
+		{Key: "fact/b", Head: "B", Depth: 2, Via: store.Link{S: "fact/a", P: "see_also", O: "fact/b"}},
+		{Key: "fact/c", Head: "C", Depth: 2, Via: store.Link{S: "fact/c", P: "see_also", O: "fact/a"}},
+		{Key: "fact/d", Head: "D", Depth: 3, Via: store.Link{S: "fact/c", P: "affects", O: "fact/d"}},
+		{Key: "fact/e", Head: "E", Depth: 4, Via: store.Link{S: "fact/e", P: "applies_to", O: "fact/d"}},
+	}
+	if len(got.Reached) != len(want) || got.Truncated {
+		t.Fatalf("reached: %s", body)
+	}
+	for i := range want {
+		if got.Reached[i] != want[i] {
+			t.Fatalf("reached[%d] = %+v, want %+v\n%s", i, got.Reached[i], want[i], body)
+		}
+	}
+	if strings.Contains(body, `"body"`) {
+		t.Fatalf("no bodies past depth 1: %s", body)
 	}
 }
 
