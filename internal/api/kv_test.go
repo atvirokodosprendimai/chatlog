@@ -651,3 +651,20 @@ func TestKVReadWalkMarksSupersededKeys(t *testing.T) {
 		t.Fatalf("follow 1 unchanged: %s", body)
 	}
 }
+
+// Ranked by a context, the current key of a chain comes first though the old ones fit the words better.
+func TestKVReadRankPutsTheCurrentKeyOfAChainFirst(t *testing.T) {
+	srv, st := server(t)
+	ctx := context.Background()
+	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A now", "rule/b": "B was", "rule/c": "C was before", "rule/d": "D"}, nil)
+	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "supersedes", O: "rule/b"}, {S: "rule/b", P: "supersedes", O: "rule/c"},
+		{S: "rule/d", P: "see_also", O: "rule/a"}, {S: "rule/d", P: "see_also", O: "rule/b"}, {S: "rule/d", P: "see_also", O: "rule/c"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["rule/d"],"follow":2,"context":"was"}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Reached) != 3 || w.Reached[0].Key != "rule/a" || w.Reached[0].SupersededBy != nil ||
+		len(w.Reached[1].SupersededBy) != 1 || len(w.Reached[2].SupersededBy) != 1 || !slices.Contains(w.RankWhy, "superseded: 2 ranked below the current keys") {
+		t.Fatalf("%v %s", err, body)
+	}
+}

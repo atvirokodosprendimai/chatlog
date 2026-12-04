@@ -254,3 +254,19 @@ func TestKVRankScoresAProjectsOwnNoteOverAGlobalOne(t *testing.T) {
 		t.Fatalf("project fact/x (car) 0, global/fact/x (apple) 1: %v", got)
 	}
 }
+
+// An old key never outranks the key that replaced it: a superseded key that wins on score, or on the reranker's score, still
+// lands below every current key, and rank_why says how many went down.
+func TestKVRankPutsSupersededKeysBelowTheCurrentOnes(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	reached[3].SupersededBy = []string{"fact/newer"} // fact/fruit: the best by meaning for "apple"
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"})
+	if want := []string{"fact/fruit2", "fact/other", "fact/vehicle", "fact/fruit"}; !slices.Equal(keys, want) || !slices.Contains(out.Why, "superseded: 1 ranked below the current keys") {
+		t.Fatalf("%q why %q", keys, out.Why)
+	}
+	reached[3].SupersededBy, reached[1].SupersededBy = nil, []string{"fact/newer"} // fact/vehicle: the reranker's favourite
+	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true})
+	if keys[3] != "fact/vehicle" || out.RankedBy != RankedByRerank {
+		t.Fatalf("after a rerank: %q by %s", keys, out.RankedBy)
+	}
+}
