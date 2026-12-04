@@ -56,7 +56,7 @@ func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 	tools := newServer(nil, "test").ListTools()
 	rules := map[string][]string{
 		"kv_read": {"under a prefix", "as they stood then", "`age`", "stale: true", "12h", "expires_at", "deleted keys", "kv_link edges", "linked to it",
-			"no value", "written or deleted since", "has_body", "its text comes with full 1", "depth 0..10, 5 recommended", "shortest depth", "no body", "truncated"},
+			"no value", "written or deleted since", "has_body", "its text comes with full 1", "depth 0..10, 5 recommended", "2+ walks them: heads only", "inverse (superseded_by)"},
 		"kv_write": {"one transaction", "200 bytes", "500", "5 segments", "expires", "soft", "if_absent", "if_value", "same transaction", "and project",
 			"body {key: text}", "8 KiB", "head", "drops it"},
 		"kv_search":   {"by meaning", "the head (the set value)", "has_body", "with_deleted 1", "30 s"},
@@ -75,7 +75,7 @@ func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 	}
 	// every field the notes protocol has is a parameter, so a client's schema offers it
 	params := map[string][]string{
-		"kv_read":     {"keys", "prefixes", "at", "linked_to", "follow", "with_deleted", "stale", "full", "keys_only", "changed_since"},
+		"kv_read":     {"keys", "prefixes", "at", "linked_to", "follow", "with_deleted", "stale", "full", "keys_only", "changed_since", "inverse"},
 		"kv_write":    {"set", "del", "expires", "if_absent", "if_value", "body"},
 		"kv_search":   {"query", "prefix", "limit", "with_deleted"},
 		"chat_search": {"query", "limit", "since", "until", "role", "repo"},
