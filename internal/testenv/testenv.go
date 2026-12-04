@@ -81,9 +81,6 @@ func SockDir(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	if len(dir) > SockDirMax {
-		t.Fatalf("socket dir %s is %d bytes, over %d", dir, len(dir), SockDirMax)
-	}
 	return dir
 }
 

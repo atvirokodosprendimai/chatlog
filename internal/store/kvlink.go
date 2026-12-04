@@ -23,7 +23,10 @@ var KVPredicates = []string{"affects", "blocked_by", "fixed_by", "decided_by", "
 // KVInverse names each predicate as read from its object's side: s supersedes o is, from o, o superseded_by s. An in-edge
 // that shows only the forward name is easy to read backwards; see_also reads the same both ways.
 var KVInverse = map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
-	"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also"}
+	"applies_to": "applied_by", KVSupersedes: "superseded_by", "see_also": "see_also"}
+
+// KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
+const KVSupersedes = "supersedes"
 
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
@@ -249,7 +252,7 @@ func (s *Store) KVSupersededBy(ctx context.Context, project string, names []stri
 		return nil, err
 	}
 	for part := range slices.Chunk(names, 400) {
-		links, err := s.liveLinks(ctx, project, `p = 'supersedes' AND o IN (%s)`, part, at)
+		links, err := s.liveLinks(ctx, project, `p = '`+KVSupersedes+`' AND o IN (%s)`, part, at)
 		if err != nil {
 			return nil, err
 		}
