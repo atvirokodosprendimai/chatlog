@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -268,5 +269,68 @@ func TestKVRankPutsSupersededKeysBelowTheCurrentOnes(t *testing.T) {
 	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true})
 	if keys[3] != "fact/vehicle" || out.RankedBy != RankedByRerank {
 		t.Fatalf("after a rerank: %q by %s", keys, out.RankedBy)
+	}
+}
+
+func scored(key string, v float64) store.Reached { return store.Reached{Key: key, Score: &v, Depth: 2} }
+
+func keysOf(list []store.Reached) []string {
+	var keys []string
+	for _, r := range list {
+		keys = append(keys, r.Key)
+	}
+	return keys
+}
+
+// Freshness: equal scores go newer first; a lasting key (rule/) ages six times slower than the rest, so an old rule/ with a
+// clearly higher score still beats a fresh weak now/, where a known/ of the same age and score does not; a negative score
+// is demoted by age too.
+func TestKVRankFreshnessDemotesByAge(t *testing.T) {
+	now := time.Date(2026, 12, 4, 23, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	list := []store.Reached{scored("fact/old", 0.5), scored("fact/new", 0.5)}
+	freshen(list, map[string]time.Time{"fact/old": now.Add(-60 * day), "fact/new": now.Add(-day)}, now)
+	if !slices.Equal(keysOf(list), []string{"fact/new", "fact/old"}) {
+		t.Fatalf("equal scores: %q", keysOf(list))
+	}
+	times := map[string]time.Time{"rule/x": now.Add(-90 * day), "known/x": now.Add(-90 * day), "now/y": now}
+	list = []store.Reached{scored("now/y", 0.3), scored("rule/x", 0.8)}
+	freshen(list, times, now)
+	if !slices.Equal(keysOf(list), []string{"rule/x", "now/y"}) || math.Abs(*list[0].Score-0.8/1.5) > 1e-9 || *list[1].Score != 0.3 {
+		t.Fatalf("old rule/ 0.8 vs fresh now/ 0.3: %q %v %v", keysOf(list), *list[0].Score, *list[1].Score)
+	}
+	list = []store.Reached{scored("now/y", 0.3), scored("known/x", 0.8)}
+	freshen(list, times, now)
+	if !slices.Equal(keysOf(list), []string{"now/y", "known/x"}) || math.Abs(*list[1].Score-0.8/4) > 1e-9 {
+		t.Fatalf("old known/ 0.8 (ages at 30 days) vs fresh now/ 0.3: %q %v", keysOf(list), *list[1].Score)
+	}
+	list = []store.Reached{scored("fact/old", -0.2), scored("fact/new", -0.2)}
+	freshen(list, map[string]time.Time{"fact/old": now.Add(-60 * day), "fact/new": now}, now)
+	if !slices.Equal(keysOf(list), []string{"fact/new", "fact/old"}) || math.Abs(*list[1].Score+0.2*(1+60.0/180)) > 1e-9 {
+		t.Fatalf("negative scores: %q %v", keysOf(list), *list[1].Score)
+	}
+	list = []store.Reached{scored("fact/a", 0.1), scored("fact/b", 0.9)}
+	freshen(list, nil, now)
+	if !slices.Equal(keysOf(list), []string{"fact/a", "fact/b"}) {
+		t.Fatalf("no times, no change: %q", keysOf(list))
+	}
+}
+
+// A rank with a clock names the freshness in rank_why and, the notes being of one age, keeps their order; without one
+// (as every read without Now) nothing changes and rank_why does not name it.
+func TestKVRankFreshnessIsNamedAndNeedsTheClock(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	want := []string{"fact/fruit", "fact/fruit2", "fact/other", "fact/vehicle"}
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Now: time.Now().Add(10 * 24 * time.Hour)})
+	if !slices.Equal(keys, want) || !slices.Contains(out.Why, kvFreshWhy) || *out.Reached[0].Score >= 1 {
+		t.Fatalf("with a clock: %q %q %v", keys, out.Why, *out.Reached[0].Score)
+	}
+	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple"})
+	if !slices.Equal(keys, want) || slices.ContainsFunc(out.Why, func(w string) bool { return strings.HasPrefix(w, "fresh:") }) || math.Abs(*out.Reached[0].Score-1) > 1e-6 {
+		t.Fatalf("without a clock: %q %q", keys, out.Why)
+	}
+	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true, Now: time.Now().Add(10 * 24 * time.Hour)})
+	if keys[0] != "fact/vehicle" || out.RankedBy != RankedByRerank || *out.Reached[0].Score >= 0.9 {
+		t.Fatalf("the reranked head ages too: %q by %s, %v", keys, out.RankedBy, *out.Reached[0].Score)
 	}
 }
