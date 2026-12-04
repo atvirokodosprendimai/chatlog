@@ -48,3 +48,8 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
 - Cost: a ranked read queries the whole notes vector index once (as kv_search does) and reads the latest rows of its hits.
 - Not here: scores past the rerank pool stay on the embed or fts scale (the list is not monotone across the 50th item);
   `score` lives on store.Reached (a reviewer would keep it in the api type; left, one field, omitempty).
+- Superseded keys (owner's decision 2026-12-04, note 3, after a reader quoted a twice-superseded rule as current): on a walk
+  (follow 2+) every named and reached key that a live `supersedes` link points at carries `superseded_by: [newer keys]`
+  (store.KVSupersededBy, one batched query on kv_link; follow 1 never sets it, the golden test holds). With a context a stable
+  partition after the score sort, and again after a rerank, puts every superseded key below every current one, whatever its
+  score; `rank_why` says "superseded: N ranked below the current keys". Without a context: marks only, the walk's order.

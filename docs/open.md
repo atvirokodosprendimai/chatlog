@@ -27,6 +27,7 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - follow 1 output unchanged (TestKVReadFollow1IsUnchanged); the MCP server refuses a non-whole follow (was truncated).
 - in-edges name their inverse (superseded_by...): follow 1 only with `inverse`, a walk always (main's note 1, 2026-12-04).
 - `context` ranks the reached keys (embed, fts fallback, optional `rerank` of the best 50, `limit` 20, `ranked_by`), main's note 2.
+- superseded keys marked `superseded_by` on a walk and ranked below the current ones (note 3); test sockets in testenv.SockDir with a guard (the macOS CI red on e089154).
 - Not done here: no install, no live MCP call against the running server (clients see the new text after a reconnect).
 
 ## Branch task/absorb (2026-11-29, not pushed)
