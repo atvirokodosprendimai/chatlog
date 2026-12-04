@@ -25,6 +25,7 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
   once at its shortest depth with head, depth and via edge; capped at 500 (`truncated`). Design: kv-cas.md section 6.
 - follow 1 output unchanged (TestKVReadFollow1IsUnchanged); the MCP server refuses a non-whole follow (was truncated).
+- in-edges name their inverse (superseded_by...): follow 1 only with `inverse`, a walk always (main's note 1, 2026-12-04).
 - Not done here: no install, no live MCP call against the running server (clients see the new text after a reconnect).
 
 ## Branch task/absorb (2026-11-29, not pushed)

@@ -86,7 +86,8 @@ kv_write {"set": {"now/release": "STATE build green, tag pending | repo@3f2a1c9 
   "now/vault"}]`. Predicates: `affects`, `blocked_by`, `fixed_by`, `decided_by`, `applies_to`, `supersedes`,
   `see_also`. `kv_read follow=1` lists each key's edges both ways; `linked_to=<object>` reads everything linked to it.
   Recall walks the graph: `kv_read follow=5` (a depth 0..10) adds every key met within that many levels, each once with
-  its head, depth and the edge that reached it; read the best 5-10 of them whole after.
+  its head, depth and the edge that reached it; read the best 5-10 of them whole after. An in-edge {s, p} is the other key
+  pointing at this one: `inverse=1` names it from this key's side (`superseded_by`); a walk always does.
 
 ## Tasks as steps
 
