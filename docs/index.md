@@ -7,7 +7,7 @@ The project's own memory and its design notes: one file a topic, headers here. H
 ## Index
 
 - open.md | session | 2026-12-04 | ttl=3 | ptr=open.md | where work stopped: open PRs and issues (PR #4 review verdict), local branches not on main (absorb, hermesingest, their join chatjoin, kvfollow), what is installed, Next; open first in a new session size=90
-- mistakes.md | session | 2026-12-04 | ttl=3 | ptr=mistakes.md | what went wrong, why, the rule and where it lives now; read before a step of the same kind size=136
+- mistakes.md | session | 2026-12-04 | ttl=3 | ptr=mistakes.md | what went wrong, why, the rule and where it lives now; read before a step of the same kind size=137
 - playbook.md | code | 2026-12-04 | ttl=3 | ptr=playbook.md | day-to-day use: the rule every session carries, what goes where, how notes are written (recall walks the graph: kv_read follow=5), how a session wakes; docs_test.go checks README and INSTALL point here size=209
 - hooks.md | code | 2026-11-29 | ttl=3 | ptr=hooks.md | what `chatlog install` wires into Claude Code settings.json: one command per event and what each prints, the gate piece size=71
 - wake.md | code | 2026-12-02 | ttl=3 | ptr=wake.md | the wake after a compaction or /clear: the whole load is owed until done, the gate and its list, the prefix filter and `heads` (heads without bodies), the dump's parts (commands, chat) and `chatlog wake done`; wake.json and its unknown keys (a warning) size=147
