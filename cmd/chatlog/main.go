@@ -109,7 +109,8 @@ Notes in detail (kv_*):
   rank     kv_read follow=5 context="<what you look for>" ranks the reached keys by fit, best first, top limit (default 20):
            each gets a score, the answer says ranked_by: embed (cosine of the context to each head's vector), fts (the
            context's words, when the embedder fails or takes over 3 s), rerank (rerank=true: the reranker orders the best 50)
-           or none; rank_why names each way passed over and why. The named keys stay on top. Without context no model is asked.
+           or none; then each score is demoted by its key's age, softly (x 1/(1 + days/30); rule/ fact/ tool/: days/180), said
+           in rank_why, which also names each way passed over and why. The named keys stay on top. Without context no model is asked.
            A key a live supersedes link points at is marked superseded_by (walk keys and reached ones); a rank puts it below
            every current key and says how many in rank_why. Never quote a superseded key as current
   claim    kv_write if_absent ["<key>"] / if_value {"<key>": "<expected>"}: refused whole unless the key has no live value / holds that value;

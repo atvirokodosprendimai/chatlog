@@ -49,7 +49,8 @@ const (
 )
 
 // KVRankIn ranks Reached (in the walk's order) by Context; Rerank also asks the reranker; Limit cuts the answer (zero:
-// KVRankLimit). WithDeleted lets a deleted key's last value be scored, as the walk let it be reached.
+// KVRankLimit). WithDeleted lets a deleted key's last value be scored, as the walk let it be reached. Now is the read's
+// clock: each score is demoted by the age of its key's last write as of Now (zero: no demotion).
 type KVRankIn struct {
 	Project     string
 	Reached     []store.Reached
@@ -57,6 +58,7 @@ type KVRankIn struct {
 	Rerank      bool
 	Limit       int
 	WithDeleted bool
+	Now         time.Time
 }
 
 // KVRankOut is the ranked list, each item with its Score, and what ranked it. Why says why a way was passed over (the
@@ -106,12 +108,23 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 		out.Reached[i].Score = &v
 	}
 	slices.SortStableFunc(out.Reached, byScore)
-	demoted := demoteSuperseded(out.Reached)
+	var times map[string]time.Time
+	if !in.Now.IsZero() && len(out.Reached) > 0 {
+		if times, err = s.kvTimes(ctx, in); err != nil {
+			out.Why = append(out.Why, "fresh: "+err.Error())
+		} else {
+			out.Why = append(out.Why, kvFreshWhy)
+			freshen(out.Reached, times, in.Now)
+		}
+	}
+	demoted := demoteSuperseded(out.Reached) // after the freshness: an old key stays below its successor whatever its age
 	if in.Rerank {
-		if err := s.kvRerank(ctx, in.Context, out.Reached[:min(KVRerankPool, len(out.Reached))]); err != nil {
+		head := out.Reached[:min(KVRerankPool, len(out.Reached))]
+		if err := s.kvRerank(ctx, in.Context, head); err != nil {
 			out.Why = append(out.Why, "rerank: "+err.Error())
 		} else {
 			out.RankedBy = RankedByRerank
+			freshen(head, times, in.Now) // the reranker's scores are new: they age as the first ones did
 			demoteSuperseded(out.Reached)
 		}
 	}
@@ -132,6 +145,67 @@ func demoteSuperseded(list []store.Reached) int {
 		n += old(r)
 	}
 	return n
+}
+
+// A score is demoted by the age of its key's last write, softly, never cut: score x 1/(1 + age_days/30); a rule/, fact/ or
+// tool/ key stays true until superseded, so it ages six times slower (age_days/180). A negative score is divided by the
+// factor instead, so an older key always ranks lower than the same score written later.
+const (
+	kvFreshDays        = 30.0
+	kvFreshDaysLasting = 180.0
+	kvFreshWhy         = "fresh: each score x 1/(1 + age_days/30) by its key's last write (rule/ fact/ tool/: age_days/180); a negative score divided"
+)
+
+var kvLasting = []string{"rule/", "fact/", "tool/"}
+
+// kvFresh is the factor of a key of this age: 1 when new, a half at 30 days (180 for a lasting key), never 0.
+func kvFresh(key string, age time.Duration) float64 {
+	days, h := max(age, 0).Hours()/24, kvFreshDays
+	if k := strings.TrimPrefix(key, store.GlobalPrefix); slices.ContainsFunc(kvLasting, func(p string) bool { return strings.HasPrefix(k, p) }) {
+		h = kvFreshDaysLasting
+	}
+	return 1 / (1 + days/h)
+}
+
+// freshen scales each score of list by its key's freshness as of now and sorts list again (byScore, stable); a key with no
+// time in times keeps its score. Pure.
+func freshen(list []store.Reached, times map[string]time.Time, now time.Time) {
+	if times == nil {
+		return
+	}
+	for i := range list {
+		t, ok := times[list[i].Key]
+		if !ok || list[i].Score == nil {
+			continue
+		}
+		v, f := *list[i].Score, kvFresh(list[i].Key, now.Sub(t))
+		if v >= 0 {
+			v *= f
+		} else {
+			v /= f
+		}
+		list[i].Score = &v
+	}
+	slices.SortStableFunc(list, byScore)
+}
+
+// kvTimes is the time of each reached key's last write, under the names the walk gives it (as the scores are filed).
+func (s *Service) kvTimes(ctx context.Context, in KVRankIn) (map[string]time.Time, error) {
+	keys := make([]string, len(in.Reached))
+	for i, r := range in.Reached {
+		keys[i] = r.Key
+	}
+	t := newNamed[time.Time]()
+	for _, scope := range rankScopes(in) {
+		got, err := s.Store.KVReadFull(ctx, scope, keys, nil, in.Now, in.WithDeleted, false) // the notes as they stood at the read
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range got {
+			t.put(e, e.Time)
+		}
+	}
+	return t.v, nil
 }
 
 // byScore puts the higher score first, then the shorter depth; a stable sort keeps the walk's order after that.
@@ -209,20 +283,16 @@ func rankScopes(in KVRankIn) []string {
 	return scopes
 }
 
-// scores files each note's score under the names the walk can give it: its key, and for a global note also global/<key>
-// (a link object written so). A project's own note wins its key over a global note of the same key, whatever the order;
-// a score that is not a finite number is dropped (JSON cannot carry it).
-type scores struct {
-	v   map[string]float64
+// named files a value of each note under the names the walk can give it: its key, and for a global note also global/<key>
+// (a link object written so). A project's own note wins its key over a global note of the same key, whatever the order.
+type named[T any] struct {
+	v   map[string]T
 	own map[string]bool
 }
 
-func newScores() scores { return scores{v: map[string]float64{}, own: map[string]bool{}} }
+func newNamed[T any]() named[T] { return named[T]{v: map[string]T{}, own: map[string]bool{}} }
 
-func (s scores) put(e store.KV, v float64) {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return
-	}
+func (s named[T]) put(e store.KV, v T) {
 	if e.Project != store.GlobalProject {
 		s.v[e.Key], s.own[e.Key] = v, true
 		return
@@ -231,6 +301,18 @@ func (s scores) put(e store.KV, v float64) {
 	if !s.own[e.Key] {
 		s.v[e.Key] = v
 	}
+}
+
+// scores are the notes' scores, named so; a score that is not a finite number is dropped (JSON cannot carry it).
+type scores struct{ named[float64] }
+
+func newScores() scores { return scores{newNamed[float64]()} }
+
+func (s scores) put(e store.KV, v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
+	s.named.put(e, v)
 }
 
 // kvRerank asks the reranker to judge "key: head" of each of head against the context and orders head by its score (equal

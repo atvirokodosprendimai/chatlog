@@ -500,7 +500,8 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if req.Context == "" {
 		return out, nil
 	}
-	r, err := svc.KVRank(ctx, search.KVRankIn{Project: req.Project, Reached: w.Reached, Context: req.Context, Rerank: req.Rerank, Limit: req.Limit, WithDeleted: req.WithDeleted})
+	r, err := svc.KVRank(ctx, search.KVRankIn{Project: req.Project, Reached: w.Reached, Context: req.Context, Rerank: req.Rerank, Limit: req.Limit,
+		WithDeleted: req.WithDeleted, Now: at})
 	if err != nil {
 		return KVReadWalk{}, err
 	}
