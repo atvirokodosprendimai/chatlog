@@ -7,19 +7,15 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // The server exits when idle; a client whose call finds no socket starts it once and is answered.
 func TestClientRevivesTheServer(t *testing.T) {
-	dir, err := os.MkdirTemp("", "cl") // short: a unix socket path has a length limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	sock := filepath.Join(dir, "s.sock")
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
 	c := NewClient(sock)
 	if _, err := c.Status(context.Background()); err == nil {
 		t.Fatal("no server and no Revive: the call must fail")

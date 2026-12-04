@@ -8,12 +8,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // A remote host reaches one chatlog through a socket that something forwards (ssh -R <remote.sock>:<local.sock>): to the
@@ -24,11 +24,7 @@ func TestTheClientWorksThroughAForwardedSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	dir, err := os.MkdirTemp("", "relay")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testenv.SockDir(t)
 	real, forwarded := filepath.Join(dir, "real.sock"), filepath.Join(dir, "fwd.sock")
 	ln, err := net.Listen("unix", real)
 	if err != nil {

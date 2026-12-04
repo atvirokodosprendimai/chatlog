@@ -16,6 +16,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/hermes/hermestest"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // releaseCommit is the release a rollback goes back to: a chatlog from before Hermes, kv_fts and hermes.json.
@@ -80,7 +81,7 @@ func cp(t *testing.T, from, to string) {
 func TestReleaseBinaryAcceptsWhatThisInstallWrote(t *testing.T) {
 	release := buildRelease(t)
 	h := newHome(t)
-	sock := filepath.Join(h.dir, "s.sock")
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
 	h.env = append(h.env, "CHATLOG_SOCKET="+sock)
 	bin := filepath.Join(h.dir, "bin", "chatlog") // the one path both versions take, in turn
 	if err := os.MkdirAll(filepath.Dir(bin), 0o700); err != nil {

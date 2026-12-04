@@ -65,3 +65,27 @@ func Check(t testing.TB, paths ...string) {
 		}
 	}
 }
+
+// SockDirMax is the longest directory SockDir may return. A unix socket path is bound to sun_path, 104 bytes on macOS and
+// 108 on Linux; the directory plus a short file name ("forwarded.sock") stays under 100.
+const SockDirMax = 70
+
+// SockDir is a fresh, short directory for a test's unix sockets, removed when the test ends. t.TempDir is no place for
+// one: on macOS it is /var/folders/../T/<TestName>/NNN, past the bound, and bind fails with "invalid argument" (the CI of
+// 2026-12-04 on macos-latest). It is made in the system temp directory when that is short, else in /tmp.
+func SockDir(t testing.TB) string {
+	t.Helper()
+	parent := os.TempDir()
+	if len(parent) > SockDirMax-16 {
+		parent = "/tmp"
+	}
+	dir, err := os.MkdirTemp(parent, "cs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if len(dir) > SockDirMax {
+		t.Fatalf("socket dir %s is %d bytes, over %d", dir, len(dir), SockDirMax)
+	}
+	return dir
+}
