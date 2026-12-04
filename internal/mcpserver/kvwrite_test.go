@@ -1,8 +1,8 @@
 package mcpserver
 
 import (
-	"testing"
 	"strings"
+	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
