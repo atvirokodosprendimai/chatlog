@@ -98,6 +98,10 @@ Notes in detail (kv_*):
   find     kv_read keys/prefixes when you know the key; kv_search query when you know only the subject
   follow   kv_read follow=1 lists each key's edges, out {p, o} and in {s, p}; linked_to=<object> also reads every key linked to that object
            ("what applies_to repo/webshop"; a key or a pointer), with follow=1 to see how
+  walk     kv_read follow=N is a depth 0..10, 5 recommended for recall: 2 or more answers {keys, reached}: keys as follow=1 gives
+           them, reached = every key met walking the edges both ways that far, each once at its shortest depth with its head
+           (never a body), depth and via (the edge that first reached it); pointers and deleted keys are not walked (deleted
+           ones with with_deleted=1); at most 500, then truncated: true. Read the best 5-10 of them whole after
   claim    kv_write if_absent ["<key>"] / if_value {"<key>": "<expected>"}: refused whole unless the key has no live value / holds that value;
            the refusal names each key with its value, time and project. Put a token in a claimed value: a retry is refused by its own row
   long     kv_write body {"<key>": "<text>"}, a long text (the limit is in the kv_write description), with its head in set (required);
