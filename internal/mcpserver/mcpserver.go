@@ -134,7 +134,7 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		mcp.WithString("linked_to", mcp.Description("an object (a key or a pointer, e.g. repo/webshop): also reads every key linked to it")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
-		mcp.WithNumber("inverse", mcp.Description("1: an in-edge also says inverse (superseded_by); 2+ always")),
+		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at; default 0")),
 		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all), to rewrite or delete each; default 0")),
 		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one); default 0")),
