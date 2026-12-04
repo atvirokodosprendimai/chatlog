@@ -53,3 +53,5 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   (store.KVSupersededBy, one batched query on kv_link; follow 1 never sets it, the golden test holds). With a context a stable
   partition after the score sort, and again after a rerank, puts every superseded key below every current one, whatever its
   score; `rank_why` says "superseded: N ranked below the current keys". Without a context: marks only, the walk's order.
+  A link whose subject was deleted later still marks its object (the link is live; the owner said "a live supersedes edge"),
+  and a supersedes cycle marks both keys; neither is guarded.

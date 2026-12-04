@@ -10,7 +10,8 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
   the 104-byte sun_path. Two older tests in the same package made their own short dir; the new one did not, and Linux, where
   t.TempDir is short, cannot show it. The same class has hit the engine five times (TMPDIR length, kv known/*tmpdir*).
 - Rule: a test's unix socket lives in testenv.SockDir(t) (short, cleaned up), never under t.TempDir.
-- Where it lives: a check refuses it: internal/testenv TestEverySocketPathOfTheTestsIsInASockDir walks every _test.go.
+- Where it lives: a check refuses it: internal/testenv TestEverySocketPathOfTheTestsIsInASockDir walks every _test.go
+  (a socket path held only in a variable named elsewhere, never as a ".sock" string, passes it unseen).
 
 ## 2026-12-04 the same insert point a third time: a new function put between a doc comment and its func (task/kvfollow note 2)
 - Who felt it: nobody; seen on the read after the write, moved back with a `from=` move before any commit.
