@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -156,5 +157,28 @@ func TestKVRankRerankOrdersTheHeadAndKeepsTheOrderOnError(t *testing.T) {
 	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true})
 	if want := []string{"fact/fruit", "fact/fruit2", "fact/other", "fact/vehicle"}; !slices.Equal(keys, want) || out.RankedBy != RankedByEmbed {
 		t.Fatalf("rerank error: %q by %s", keys, out.RankedBy)
+	}
+}
+
+// Neither the embedder nor the index answering: the walk's order stands, every score 0, and the answer says nothing ranked.
+func TestKVRankSaysNoneWhenNothingCanRank(t *testing.T) {
+	s, fake, reached := rankFixture(t)
+	fake.embedErr = errors.New("down")
+	s.Store.Close()
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"})
+	if out.RankedBy != RankedByNone || !slices.Equal(keys, []string{"fact/other", "fact/vehicle", "fact/fruit", "fact/fruit2"}) || *out.Reached[0].Score != 0 {
+		t.Fatalf("%q by %s", keys, out.RankedBy)
+	}
+}
+
+// The reranker judges only the best 50, however many were reached.
+func TestKVRankRerankJudgesTheBest50(t *testing.T) {
+	s, fake, _ := rankFixture(t)
+	var many []store.Reached
+	for i := range 60 {
+		many = append(many, store.Reached{Key: "fact/n" + strconv.Itoa(i), Depth: 2})
+	}
+	if _, out := rank(t, s, KVRankIn{Reached: many, Context: "apple", Rerank: true, Limit: 60}); fake.reranked != 50 || len(out.Reached) != 60 {
+		t.Fatalf("%d reranked, %d returned", fake.reranked, len(out.Reached))
 	}
 }

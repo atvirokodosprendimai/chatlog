@@ -49,4 +49,9 @@ func TestKVReadRequestTakesAWholeDepthUpTo10(t *testing.T) {
 	if req, _ := kvReadRequest(call(map[string]any{"inverse": 1}), "p"); !req.Inverse {
 		t.Fatalf("inverse 1: %+v", req)
 	}
+	for _, rerank := range []any{true, 1} {
+		if req, _ := kvReadRequest(call(map[string]any{"context": "what", "rerank": rerank, "limit": 7}), "p"); req.Context != "what" || !req.Rerank || req.Limit != 7 {
+			t.Fatalf("context, rerank %v, limit: %+v", rerank, req)
+		}
+	}
 }

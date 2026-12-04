@@ -19,6 +19,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
 func server(t *testing.T) (*httptest.Server, *store.Store) {
@@ -260,6 +261,58 @@ func TestClientSendsAWalkToKVReadWalk(t *testing.T) {
 	t.Cleanup(func() { old.Close() })
 	if _, err := NewClient(sock).KVReadWalk(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5}); err == nil || !strings.Contains(err.Error(), "restart it with the new binary") {
 		t.Fatalf("an older server: %v", err)
+	}
+}
+
+// countModels is an embedder and reranker that count their calls: a walk without a context must make none.
+type countModels struct{ embeds, reranks int }
+
+func (c *countModels) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	c.embeds++
+	out := make([][]float32, len(texts))
+	for i := range texts {
+		out[i] = []float32{1, 0}
+	}
+	return out, nil
+}
+
+func (c *countModels) Rerank(_ context.Context, _ string, texts []string) ([]float32, error) {
+	c.reranks++
+	return make([]float32, len(texts)), nil
+}
+
+// context ranks the walk: each reached key gets a score and the answer says what ranked; without a context no model is
+// asked and the answer is the plain walk. rerank and limit need a context, a context needs a walk.
+func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	vec, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := &countModels{}
+	srv := httptest.NewServer(Handler(&search.Service{Store: st, KVVec: vec, Models: models}, nil))
+	t.Cleanup(srv.Close)
+	walkFixture(t, st)
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5}`)
+	if models.embeds+models.reranks != 0 || strings.Contains(body, `"score"`) || strings.Contains(body, `"ranked_by"`) {
+		t.Fatalf("no context, yet %+v: %s", models, body)
+	}
+	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5,"context":"what we look for","rerank":true,"limit":2}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || w.RankedBy != search.RankedByRerank || len(w.Reached) != 2 || w.Reached[0].Score == nil || len(w.Keys) != 1 {
+		t.Fatalf("%v %s", err, body)
+	}
+	if models.embeds != 1 || models.reranks != 1 {
+		t.Fatalf("one embed, one rerank: %+v", models)
+	}
+	for _, bad := range []string{`"follow":5,"rerank":true`, `"follow":5,"limit":3`, `"follow":1,"context":"x"`, `"follow":5,"context":"x","limit":-1`} {
+		if code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],`+bad+`}`); code != 400 {
+			t.Fatalf("%s: %d %s", bad, code, body)
+		}
 	}
 }
 
