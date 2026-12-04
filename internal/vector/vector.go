@@ -5,8 +5,13 @@
 package vector
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"math"
+	"os"
+	"slices"
 	"strconv"
 
 	chromem "github.com/philippgille/chromem-go"
@@ -39,6 +44,89 @@ func Open(dir string) (*Index, error) {
 		return nil, err
 	}
 	return &Index{c: c}, nil
+}
+
+// OpenRead loads the collection in dir for a reader beside its writer (the server): it creates neither the directory nor
+// the collection, so it writes nothing there. A file the writer replaces while it loads can fail the load: run it again.
+func OpenRead(dir string) (*Index, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("no vectors at %s (the server writes them as it embeds): %w", dir, err)
+	}
+	db, err := chromem.NewPersistentDB(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	c := db.GetCollection("exchanges", noEmbed)
+	if c == nil {
+		return nil, fmt.Errorf("no vectors at %s yet: the server writes them as it embeds", dir)
+	}
+	return &Index{c: c}, nil
+}
+
+// Get returns the stored vector of each id that has one; an id without one is left out.
+func (x *Index) Get(ctx context.Context, ids []int64) (map[int64][]float32, error) {
+	out := make(map[int64][]float32, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if d, err := x.c.GetByID(ctx, strconv.FormatInt(id, 10)); err == nil { // chromem's only error for an id given is "not found"
+			out[id] = d.Embedding
+		}
+	}
+	return out, nil
+}
+
+// Vec is one vector by its id, of unit length (Unit makes it so), so a dot product is its cosine.
+type Vec struct {
+	ID   int64
+	Unit []float32
+}
+
+// Unit returns v scaled to length 1; nil for a zero vector or one of NaN, which is near nothing.
+func Unit(v []float32) []float32 {
+	var sum float64
+	for _, f := range v {
+		sum += float64(f) * float64(f)
+	}
+	n := math.Sqrt(sum)
+	if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return nil
+	}
+	out := make([]float32, len(v))
+	for i, f := range v {
+		out[i] = float32(float64(f) / n)
+	}
+	return out
+}
+
+// NearestIn is one look: the K vectors of Among nearest Query (all are unit vectors), leaving out those Skip names.
+type NearestIn struct {
+	Query []float32
+	Among []Vec
+	K     int
+	Skip  func(id int64) bool
+}
+
+// Nearest returns, by cosine high to low and ties by id, at most K of Among; one of another length is near nothing.
+// Pure: the same in gives the same out.
+func Nearest(in NearestIn) []Hit {
+	if in.K <= 0 || len(in.Query) == 0 {
+		return nil
+	}
+	var hits []Hit
+	for _, c := range in.Among {
+		if len(c.Unit) != len(in.Query) || (in.Skip != nil && in.Skip(c.ID)) {
+			continue
+		}
+		var dot float32
+		for i, f := range in.Query {
+			dot += f * c.Unit[i]
+		}
+		hits = append(hits, Hit{ID: c.ID, Score: dot})
+	}
+	slices.SortFunc(hits, func(a, b Hit) int { return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ID, b.ID)) })
+	return hits[:min(in.K, len(hits))]
 }
 
 // Add stores or replaces one vector. The only content is the id: chromem refuses neither, and no text is duplicated on disk.

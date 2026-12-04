@@ -690,6 +690,41 @@ func (s *Store) kvLatest(ctx context.Context, project string, rids []int64, pref
 	return out, rows.Err()
 }
 
+// KVHead is a key's last live row as the notes' vectors know it: the vector of rid is that of "key: value".
+type KVHead struct {
+	Rid     int64
+	Key     string
+	Value   string
+	Project string // global, or the project's key as people read it
+}
+
+// KVHeads returns, sorted by key, the last live row of every key under prefix in the scope of project (its own notes and
+// the global ones, its own winning; the same rule as kvLatest), so a reader of the vectors can find each key's by rid.
+func (s *Store) KVHeads(ctx context.Context, project, prefix string) ([]KVHead, error) {
+	project, err := s.ResolveProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	scope, args, prefix := kvScope(project, prefix)
+	rows, err := s.r.QueryContext(ctx, `SELECT k.rid, k.key, k.project, k.value FROM kv k WHERE `+scope+` AND instr(k.key, ?) = 1
+		AND k.rid IN (`+latestLive+`) ORDER BY k.key, k.project`, append(args, prefix)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []KVHead
+	for rows.Next() {
+		var h KVHead
+		var col string
+		if err := rows.Scan(&h.Rid, &h.Key, &col, &h.Value); err != nil {
+			return nil, err
+		}
+		h.Project = label(col)
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // kvScope is the condition on a kv row k that it is in the scope of a resolved project: its own notes and the global ones,
 // its own winning; every project's for AllProjects; the global notes only for a prefix under global/, which is returned
 // without it. One rule for every read by rid (kvLatest) and by words (KVFind).

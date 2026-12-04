@@ -138,18 +138,6 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 		}
 		return out, nil
 	}
-	size := in.Batch
-	if size <= 0 {
-		size = LinkBatch
-	}
-	for i := 0; i < len(links); i += size {
-		batch := links[i:min(i+size, len(links))]
-		if err := in.Store.KVLink(ctx, in.Project, batch, nil); err != nil {
-			fmt.Fprintf(in.Out, "batch %d: %v\n", i/size+1, err)
-			out.Failed++
-			continue
-		}
-		fmt.Fprintf(in.Out, "batch %d: ok\n", i/size+1)
-	}
+	out.Failed = writeLinks(ctx, in.Store, in.Project, links, in.Batch, in.Out)
 	return out, nil
 }
