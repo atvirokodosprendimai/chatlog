@@ -126,19 +126,22 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 	})
 	s.AddTool(mcp.NewTool("kv_read",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("The session's own notes: one short line per key, a pointer into the other stores (chat:<id>, file:line, sha, a URL), never the payload. Read many in one call: each named key and every key under a prefix (\"\" is all), its last value, sorted by key. Each key has `age`; `stale: true` is a past expires_at, or a now/, waits/, task/, todo/ or promise/ key over 12h (fact/, known/, rule/, tool/ never): the state then, check the source, rewrite or delete. A long note shows `has_body`; its text comes with full 1. More in the parameters and `chatlog instructions`."),
+		mcp.WithDescription("The session's own notes: one short line per key, a pointer (chat:<id>, file:line, sha, URL), never the payload. Read many in one call: each named key and every key under a prefix (\"\" is all), its last value, sorted by key. Each key has `age`; `stale: true` is a past expires_at, or a now/, waits/, task/, todo/ or promise/ key over 12h (fact/, rule/ never): the state then: check, rewrite or delete. A long note shows `has_body`; its text comes with full 1. More in the parameters and `chatlog instructions`."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("keys", mcp.WithStringItems(), mcp.Description("exact keys")),
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
-		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then; age counts to it")),
+		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
 		mcp.WithString("linked_to", mcp.Description("an object (a key or a pointer, e.g. repo/webshop): also reads every key linked to it")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
-		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at; default 0")),
-		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all), to rewrite or delete each; default 0")),
-		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one); default 0")),
-		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value, the cheap look; default 0")),
+		mcp.WithString("context", mcp.Description("ranks the reached keys (follow 2+) by fit: score, ranked_by")),
+		mcp.WithNumber("rerank", mcp.Description("1: the reranker orders the best 50 (needs context)")),
+		mcp.WithNumber("limit", mcp.Description("ranked keys returned, default 20")),
+		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at")),
+		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all)")),
+		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one)")),
+		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value")),
 		mcp.WithString("changed_since", mcp.Description("RFC3339 or a span back (1h, 7d): only keys written or deleted since; deleted ones need with_deleted 1")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvReadRequest(r, here.Key)
@@ -217,7 +220,8 @@ func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error
 		return api.KVReadRequest{}, err
 	}
 	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
-		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1}, nil
+		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1,
+		Context: r.GetString("context", ""), Rerank: r.GetBool("rerank", false), Limit: r.GetInt("limit", 0)}, nil
 }
 
 // kvWriteRequest reads kv_write's arguments strictly: an argument of the wrong type is a refusal, never dropped. A condition
