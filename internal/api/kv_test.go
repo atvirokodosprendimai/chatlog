@@ -262,6 +262,23 @@ func TestClientSendsAWalkToKVReadWalk(t *testing.T) {
 	if _, err := NewClient(sock).KVReadWalk(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5}); err == nil || !strings.Contains(err.Error(), "restart it with the new binary") {
 		t.Fatalf("an older server: %v", err)
 	}
+	// a server that walks but does not rank ignores the context: the answer has no ranked_by, and the client says so
+	sock2 := filepath.Join(t.TempDir(), "walk.sock")
+	ln2, err := net.Listen("unix", sock2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walker := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"keys":[],"reached":[]}`))
+	})}
+	go walker.Serve(ln2)
+	t.Cleanup(func() { walker.Close() })
+	if _, err := NewClient(sock2).KVReadWalk(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5, Context: "x"}); err == nil || !strings.Contains(err.Error(), "ranks nothing by a context") {
+		t.Fatalf("a server older than the rank: %v", err)
+	}
+	if _, err := NewClient(sock2).KVReadWalk(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5}); err != nil {
+		t.Fatalf("no context, no ranked_by expected: %v", err)
+	}
 }
 
 // countModels is an embedder and reranker that count their calls: a walk without a context must make none.
@@ -278,7 +295,13 @@ func (c *countModels) Embed(_ context.Context, texts []string) ([][]float32, err
 
 func (c *countModels) Rerank(_ context.Context, _ string, texts []string) ([]float32, error) {
 	c.reranks++
-	return make([]float32, len(texts)), nil
+	out := make([]float32, len(texts))
+	for i, t := range texts {
+		if strings.HasPrefix(t, "fact/c:") {
+			out[i] = 1 // the reranker likes c, so its order shows in the answer
+		}
+	}
+	return out, nil
 }
 
 // context ranks the walk: each reached key gets a score and the answer says what ranked; without a context no model is
@@ -303,14 +326,16 @@ func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
 	}
 	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5,"context":"what we look for","rerank":true,"limit":2}`)
 	var w KVReadWalk
-	if err := json.Unmarshal([]byte(body), &w); err != nil || w.RankedBy != search.RankedByRerank || len(w.Reached) != 2 || w.Reached[0].Score == nil || len(w.Keys) != 1 {
+	if err := json.Unmarshal([]byte(body), &w); err != nil || w.RankedBy != search.RankedByRerank || len(w.Reached) != 2 || w.Reached[0].Key != "fact/c" ||
+		*w.Reached[0].Score != 1 || w.Reached[1].Key != "fact/b" || len(w.Keys) != 1 || len(w.RankWhy) != 1 || !strings.HasPrefix(w.RankWhy[0], "embed: ") {
 		t.Fatalf("%v %s", err, body)
 	}
 	if models.embeds != 1 || models.reranks != 1 {
 		t.Fatalf("one embed, one rerank: %+v", models)
 	}
-	for _, bad := range []string{`"follow":5,"rerank":true`, `"follow":5,"limit":3`, `"follow":1,"context":"x"`, `"follow":5,"context":"x","limit":-1`} {
-		if code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],`+bad+`}`); code != 400 {
+	for bad, why := range map[string]string{`"follow":5,"rerank":true`: "give context too", `"follow":5,"limit":3`: "give context too",
+		`"follow":1,"context":"x"`: "give follow 2 or more", `"follow":5,"context":"x","limit":-1`: "limit is 1 or more"} {
+		if code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],`+bad+`}`); code != 400 || !strings.Contains(body, why) {
 			t.Fatalf("%s: %d %s", bad, code, body)
 		}
 	}

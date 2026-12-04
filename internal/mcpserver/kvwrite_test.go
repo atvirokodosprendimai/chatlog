@@ -49,9 +49,18 @@ func TestKVReadRequestTakesAWholeDepthUpTo10(t *testing.T) {
 	if req, _ := kvReadRequest(call(map[string]any{"inverse": 1}), "p"); !req.Inverse {
 		t.Fatalf("inverse 1: %+v", req)
 	}
-	for _, rerank := range []any{true, 1} {
-		if req, _ := kvReadRequest(call(map[string]any{"context": "what", "rerank": rerank, "limit": 7}), "p"); req.Context != "what" || !req.Rerank || req.Limit != 7 {
-			t.Fatalf("context, rerank %v, limit: %+v", rerank, req)
+}
+
+// The rank's arguments reach the request as given, and a wrong type is refused, never read as a plain walk or the default.
+func TestKVReadRequestTakesTheRankArgumentsStrictly(t *testing.T) {
+	for _, rerank := range []any{true, 1, 1.0} {
+		if req, err := kvReadRequest(call(map[string]any{"context": "what", "rerank": rerank, "limit": 7.0}), "p"); err != nil || req.Context != "what" || !req.Rerank || req.Limit != 7 {
+			t.Fatalf("context, rerank %v, limit: %+v %v", rerank, req, err)
+		}
+	}
+	for name, bad := range map[string]any{"context": 5.0, "rerank": "yes", "limit": 2.5} {
+		if _, err := kvReadRequest(call(map[string]any{name: bad}), "p"); err == nil || !strings.Contains(err.Error(), "context is a string") {
+			t.Errorf("%s %v: %v", name, bad, err)
 		}
 	}
 }

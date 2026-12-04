@@ -40,3 +40,11 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   behind a `search.Models` port: the real one is the configured `tei.Client`, tests pass a fake (no network).
 - The rerank pool is 50 as asked; chat_search's own pool is 6 because a reranker sharing a GPU with the embedder took 11-20 s
   for 10 texts (search.go rerankPool): on such a host a rank's rerank may run out its 15 s and fall back to the embed order.
+- Review fixes (rank): an embed whose index holds no vector of any reached key falls back to the words; a project's own note
+  wins its key over a global note of the same key; a score that is not a finite number is dropped (a reranker one fails the
+  rerank: JSON cannot carry NaN); `rank_why` lists each way passed over with its error ("embed: ...", "fts: ...",
+  "rerank: ..."). The client `KVReadWalk` names a server older than the rank (a context answered without `ranked_by`). MCP:
+  `rerank` is a boolean in the schema (1 also taken); `context`, `rerank` or `limit` of a wrong type is refused, not dropped.
+- Cost: a ranked read queries the whole notes vector index once (as kv_search does) and reads the latest rows of its hits.
+- Not here: scores past the rerank pool stay on the embed or fts scale (the list is not monotone across the 50th item);
+  `score` lives on store.Reached (a reviewer would keep it in the api type; left, one field, omitempty).
