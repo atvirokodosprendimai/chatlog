@@ -6,6 +6,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -128,5 +130,39 @@ func TestKVAgeIsShort(t *testing.T) {
 		if got := kvAge(d); got != want {
 			t.Errorf("kvAge(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// A key a live supersedes link points at is marked with the newer keys, sorted; a deleted link marks nothing; a set of names
+// wider than one query (400) is read in parts and the last name is still marked.
+func TestKVSupersededByNamesTheNewerKeys(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	set := map[string]string{"rule/new": "N", "rule/new2": "N2", "rule/gone": "G"}
+	var names []string
+	for i := range 450 {
+		k := fmt.Sprintf("rule/old%03d", i)
+		set[k], names = "O", append(names, k)
+	}
+	seed(t, s, set)
+	var links []Link
+	for _, k := range names {
+		links = append(links, Link{S: "rule/new", P: KVSupersedes, O: k})
+	}
+	links = append(links, Link{S: "rule/new2", P: KVSupersedes, O: "rule/old449"}, Link{S: "rule/new", P: KVSupersedes, O: "rule/gone"})
+	if err := s.KVLink(ctx, "p", links, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KVLink(ctx, "p", nil, []Link{{S: "rule/new", P: KVSupersedes, O: "rule/gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.KVSupersededBy(ctx, "p", append(names, "rule/gone", "rule/new"), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 450 || !slices.Equal(got["rule/old449"], []string{"rule/new", "rule/new2"}) || got["rule/gone"] != nil || got["rule/new"] != nil {
+		t.Fatalf("%d marked; old449 %v, gone %v, new %v", len(got), got["rule/old449"], got["rule/gone"], got["rule/new"])
+	}
+	if empty, err := s.KVSupersededBy(ctx, "p", nil, time.Time{}); err != nil || len(empty) != 0 {
+		t.Fatalf("no names: %v %v", empty, err)
 	}
 }

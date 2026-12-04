@@ -28,7 +28,15 @@ func TestSockDirGivesAShortPath(t *testing.T) {
 	if got := sockParent("/tmp/x"); got != "/tmp/x" {
 		t.Fatalf("a short temp dir is kept: %s", got)
 	}
-	if n := len(sockParent(strings.Repeat("d", SockDirMax-16))) + len("/cs") + 10 + len(filepath.Base(p)) + 1; n >= 100 {
+	// the boundary: the longest temp dir kept, and one byte more goes to /tmp
+	if got := sockParent(strings.Repeat("d", SockDirMax-16)); len(got) != SockDirMax-16 {
+		t.Fatalf("a temp dir of %d bytes is kept: %s", SockDirMax-16, got)
+	}
+	if got := sockParent(strings.Repeat("d", SockDirMax-15)); got != "/tmp" {
+		t.Fatalf("a temp dir of %d bytes goes to /tmp: %s", SockDirMax-15, got)
+	}
+	// MkdirTemp adds a separator, the prefix "cs" and at most ten digits
+	if n := SockDirMax - 16 + len("/cs") + 10 + len(filepath.Base(p)) + 1; n >= 100 {
 		t.Fatalf("the longest parent kept still gives %d bytes", n)
 	}
 }
@@ -93,7 +101,7 @@ func TestEverySocketPathOfTheTestsIsInASockDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := 0
+	seen := map[string]bool{}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -109,7 +117,7 @@ func TestEverySocketPathOfTheTestsIsInASockDir(t *testing.T) {
 			return err
 		}
 		if sockName.Match(b) {
-			seen++
+			seen[filepath.Base(p)] = true
 		}
 		for _, n := range badSockLines(string(b)) {
 			t.Errorf("%s:%d: a unix socket path outside testenv.SockDir (t.TempDir is too long on macOS)", p, n)
@@ -119,7 +127,9 @@ func TestEverySocketPathOfTheTestsIsInASockDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen < 4 {
-		t.Fatalf("only %d test files name a socket: is the walk looking at the repository?", seen)
+	for _, f := range []string{"kv_test.go", "relay_test.go", "revive_test.go", "rollback_test.go", "project_test.go"} {
+		if !seen[f] {
+			t.Errorf("the walk did not see %s, a test that names a socket: is it looking at the repository?", f)
+		}
 	}
 }
