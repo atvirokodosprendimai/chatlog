@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,7 +124,7 @@ func TestKVReadFollowWalksTheGraphToItsDepth(t *testing.T) {
 		t.Fatalf("reached: %s", body)
 	}
 	for i := range want {
-		if got.Reached[i] != want[i] {
+		if !reflect.DeepEqual(got.Reached[i], want[i]) {
 			t.Fatalf("reached[%d] = %+v, want %+v\n%s", i, got.Reached[i], want[i], body)
 		}
 	}
@@ -618,5 +620,34 @@ func TestKVWriteRefusesABodyOfAbsurdSize(t *testing.T) {
 	huge := `{"set":{"k":"v"},"pad":"` + strings.Repeat("x", 5<<20) + `"}`
 	if code, _ := post(t, srv, "/kv/write", huge); code != 400 && code != 413 {
 		t.Fatalf("5 MiB: %d", code)
+	}
+}
+
+// A key that a live supersedes link points at is old: a walk marks it superseded_by, on a reached key and on a named one,
+// so a reader never quotes it as current. Without a context the order is the walk's; follow 1 carries no mark.
+func TestKVReadWalkMarksSupersededKeys(t *testing.T) {
+	srv, st := server(t)
+	ctx := context.Background()
+	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A now", "rule/b": "B was", "rule/c": "C was before"}, nil)
+	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "supersedes", O: "rule/b"}, {S: "rule/b", P: "supersedes", O: "rule/c"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["rule/a"],"follow":3}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Keys) != 1 || w.Keys[0].SupersededBy != nil || len(w.Reached) != 2 {
+		t.Fatalf("%v %s", err, body)
+	}
+	if r := w.Reached[0]; r.Key != "rule/b" || !slices.Equal(r.SupersededBy, []string{"rule/a"}) {
+		t.Fatalf("b: %+v", r)
+	}
+	if r := w.Reached[1]; r.Key != "rule/c" || !slices.Equal(r.SupersededBy, []string{"rule/b"}) {
+		t.Fatalf("c: %+v", r)
+	}
+	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":2}`)
+	if json.Unmarshal([]byte(body), &w); len(w.Keys) != 1 || !slices.Equal(w.Keys[0].SupersededBy, []string{"rule/a"}) {
+		t.Fatalf("a named key that is superseded: %s", body)
+	}
+	if _, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":1}`); strings.Contains(body, "superseded_by") {
+		t.Fatalf("follow 1 unchanged: %s", body)
 	}
 }

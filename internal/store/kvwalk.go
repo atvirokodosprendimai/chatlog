@@ -41,6 +41,8 @@ type Reached struct {
 	Depth int      `json:"depth"`
 	Via   Via      `json:"via"`
 	Score *float64 `json:"score,omitempty"`
+	// SupersededBy names the keys whose live supersedes link points at this one: it is old, never quote it as current.
+	SupersededBy []string `json:"superseded_by,omitempty"`
 }
 
 // KVWalkIn starts a walk. Start is the depth-1 keys (they are never reached again); Depth is the deepest level, 2 or more
