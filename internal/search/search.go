@@ -92,12 +92,13 @@ type Response struct {
 	Until string `json:"until,omitempty"`
 }
 
-// Service holds the stores.
+// Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI.
 type Service struct {
-	Store *store.Store
-	Vec   *vector.Index
-	KVVec *vector.Index
-	TEI   *tei.Client
+	Store  *store.Store
+	Vec    *vector.Index
+	KVVec  *vector.Index
+	TEI    *tei.Client
+	Models Models
 }
 
 // KVHit is a note found by meaning: its last value, and the cosine similarity of "key: value" to the query.

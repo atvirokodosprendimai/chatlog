@@ -33,12 +33,14 @@ type Via struct {
 }
 
 // Reached is a key a walk met past depth 1: its head (the value, never the body), its shortest depth and the edge that
-// first reached it. A key written as a link object under global/ is named so, the way a read of it names it.
+// first reached it. A key written as a link object under global/ is named so, the way a read of it names it. Score is set
+// only when a read ranks the walk by a context (search.KVRank).
 type Reached struct {
-	Key   string `json:"key"`
-	Head  string `json:"head,omitempty"`
-	Depth int    `json:"depth"`
-	Via   Via    `json:"via"`
+	Key   string   `json:"key"`
+	Head  string   `json:"head,omitempty"`
+	Depth int      `json:"depth"`
+	Via   Via      `json:"via"`
+	Score *float64 `json:"score,omitempty"`
 }
 
 // KVWalkIn starts a walk. Start is the depth-1 keys (they are never reached again); Depth is the deepest level, 2 or more
