@@ -132,7 +132,7 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then; age counts to it")),
 		mcp.WithString("linked_to", mcp.Description("an object (a key or a pointer, e.g. repo/webshop): also reads every key linked to it")),
-		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("a depth 0..%d, %d recommended for recall; default 0. 1: each key lists its kv_link edges, out {p, o} and in {s, p}. 2 or more: the answer is {keys, reached}: keys as with 1, reached = every key met walking the edges both ways that far, once at its shortest depth, with its head (no body), depth and via (the edge that reached it); at most %d, then truncated: true",
+		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; default 0. 1: each key's kv_link edges, out {p, o}, in {s, p}. 2+: {keys, reached}: each key met walking both ways, once at its shortest depth: head, depth, via edge; no body; max %d, then truncated",
 			store.KVWalkMaxDepth, store.KVWalkDepth, store.KVWalkCap))),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at; default 0")),
 		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all), to rewrite or delete each; default 0")),
@@ -140,12 +140,10 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value, the cheap look; default 0")),
 		mcp.WithString("changed_since", mcp.Description("RFC3339 or a span back (1h, 7d): only keys written or deleted since; deleted ones need with_deleted 1")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		follow := r.GetFloat("follow", 0)
-		if err := api.CheckFollow(follow); err != nil {
+		req, err := kvReadRequest(r, here.Key)
+		if err != nil {
 			return jsonResult(nil, err)
 		}
-		req := api.KVReadRequest{Project: r.GetString("project", here.Key), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
-			KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", "")}
 		if req.Follow >= 2 {
 			return jsonResult(c.KVReadWalk(ctx, req))
 		}
@@ -209,6 +207,17 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 
 // kvWriteArgs are the arguments kv_write knows; any other is named in the refusal.
 var kvWriteArgs = []string{"project", "set", "del", "expires", "if_absent", "if_value", "body"}
+
+// kvReadRequest reads kv_read's arguments; a follow that is not a whole depth in range is refused here, before it is
+// converted, so 2.5 is not read as 2.
+func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error) {
+	follow := r.GetFloat("follow", 0)
+	if err := api.CheckFollow(follow); err != nil {
+		return api.KVReadRequest{}, err
+	}
+	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
+		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", "")}, nil
+}
 
 // kvWriteRequest reads kv_write's arguments strictly: an argument of the wrong type is a refusal, never dropped. A condition
 // that is not understood would otherwise turn a claim into an unconditional write.

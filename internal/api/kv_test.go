@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,45 @@ func TestKVReadFollowWalksTheGraphToItsDepth(t *testing.T) {
 	}
 	if strings.Contains(body, `"body"`) {
 		t.Fatalf("no bodies past depth 1: %s", body)
+	}
+}
+
+// follow 1 is the answer it always was, byte for byte (time and age aside); the same test passes on the code before follow
+// took a depth.
+func TestKVReadFollow1IsUnchanged(t *testing.T) {
+	srv, st := server(t)
+	walkFixture(t, st)
+	code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a","fact/d"],"follow":1}`)
+	norm := regexp.MustCompile(`"(time|age|project)":"[^"]*"`).ReplaceAllString(strings.TrimSpace(body), `"$1":"-"`)
+	want := `[{"key":"fact/a","value":"A","project":"-","time":"-","age":"-","out":[{"p":"decided_by","o":"chat:1"},{"p":"see_also","o":"fact/b"}],"in":[{"s":"fact/c","p":"see_also"}]},` +
+		`{"key":"fact/d","value":"D","project":"-","time":"-","age":"-","out":[{"p":"see_also","o":"fact/x"}],"in":[{"s":"fact/c","p":"affects"},{"s":"fact/e","p":"applies_to"}]}]`
+	if code != 200 || norm != want {
+		t.Fatalf("follow 1 changed: %d\n%s\nwant\n%s", code, norm, want)
+	}
+}
+
+// Every depth 0..10 is taken, 5 recommended; outside it, and in the refusal, the range is named. keys_only leaves the heads out.
+func TestKVReadFollowTakesDepths0To10(t *testing.T) {
+	srv, st := server(t)
+	walkFixture(t, st)
+	for follow := range 11 {
+		if code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":`+strconv.Itoa(follow)+`}`); code != 200 || (follow >= 2) != strings.HasPrefix(body, `{"keys":`) {
+			t.Fatalf("follow %d: %d %s", follow, code, body)
+		}
+	}
+	for _, bad := range []string{"-1", "11", "2.5"} {
+		code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":`+bad+`}`)
+		if code != 400 || (bad != "2.5" && !strings.Contains(body, "follow is a depth 0..10 (5 recommended)")) {
+			t.Fatalf("follow %s: %d %s", bad, code, body)
+		}
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":2,"keys_only":true}`)
+	if !strings.Contains(body, `"key":"fact/b"`) || strings.Contains(body, `"head"`) || strings.Contains(body, `"value"`) {
+		t.Fatalf("keys only: %s", body)
+	}
+	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":2}`)
+	if !strings.Contains(body, `{"key":"fact/c","head":"C","depth":2,"via":{"s":"fact/c","p":"see_also","o":"fact/a"}}`) || strings.Contains(body, `"fact/d"`) {
+		t.Fatalf("follow 2 reaches the neighbours only: %s", body)
 	}
 }
 
