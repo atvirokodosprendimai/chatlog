@@ -55,3 +55,9 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   score; `rank_why` says "superseded: N ranked below the current keys". Without a context: marks only, the walk's order.
   A link whose subject was deleted later still marks its object (the link is live; the owner said "a live supersedes edge"),
   and a supersedes cycle marks both keys; neither is guarded.
+- Freshness (owner's decision 2026-12-04, kvsim note 2, after a status question picked 11-22 done/ keys over that day's
+  decisions): with a context each score is multiplied by 1/(1 + age_days/30) by its key's last write as of the read's moment
+  (rule/ fact/ tool/ stay true until superseded: age_days/180); a negative score is divided instead, so age always demotes.
+  Soft, never a cut. Applied after the score sort and again on the reranked head, each time BEFORE the superseded partition,
+  so a superseded key stays below every current one however fresh. `rank_why` gets "fresh: ...". The ages come from one
+  KVReadFull of the reached keys at the read's moment (api passes it as KVRankIn.Now); no Now (or nothing reached) = no change.

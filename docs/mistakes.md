@@ -4,6 +4,23 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-04 kv autolink took minutes for a list of aliases (task/kvsim, found by main on the laptop store)
+- Who felt it: main; `chatlog kv autolink --dry` over 7 prefixes did not end in 120 s nor 600 s (context canceled), so
+  the linking of ~3000 notes waited on it.
+- Cause: autolink needed only every project's aliases and called store.Projects, which counts each project's exchanges and
+  notes (two scans per project; exchanges has no index on pkey). On a generated store it was 11.05 s of 11.1 s; on a store of
+  gigabytes, minutes. The run printed nothing while it waited.
+- Rule: a reader takes the narrowest store read that answers it (AllAliases, one query); a bulk command prints progress.
+- Where it lives: a check refuses it: internal/kvtool reads the store only through its `Notes` port (no Projects there),
+  and TestAutolinkAndSimilarCallsStayBounded bounds the store calls on 3000 notes. `chatlog project ls` still counts (its output).
+
+## 2026-12-04 a replace range ended before the function's closing brace, again (task/kvsim)
+- Who felt it: nobody; vet failed at once ("expected declaration, found '}'"), fixed before a commit.
+- Cause: a body that ends with `return ...` and `}` replaced lines up to `return` only, so the old `}` stayed: the class of
+  the entry "two plan hunks off by one past their anchor" below, the same day; mrw's balance advisory said `+0 -> -1`.
+- Rule: a replace body that closes a function covers the function's `}` line too; read past the range before writing it.
+- Where it lives: note only (mrw's advisory names it on the write; not a refusal).
+
 ## 2026-12-04 a test socket under t.TempDir turned the macOS CI red on main (task/kvfollow, run 47420335247)
 - Who felt it: main; chatlog CI macos-latest red on e089154 (TestClientSendsAWalkToKVReadWalk: bind: invalid argument).
 - Cause: a new test listened on a unix socket under t.TempDir; on macOS that path (/var/folders/../T/<TestName>/NNN) passes
