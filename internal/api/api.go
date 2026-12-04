@@ -60,6 +60,11 @@ type KVReadRequest struct {
 	ChangedSince string `json:"changed_since,omitempty"`
 	// Inverse also names each in-edge as read from the key's own side (supersedes as superseded_by); a walk always does.
 	Inverse bool `json:"inverse,omitempty"`
+	// Context ranks a walk's reached keys by how well each fits it (search.KVRank): each gets a score, the answer says what
+	// ranked (ranked_by). Rerank also asks the reranker; Limit cuts the ranked list (0: search.KVRankLimit). Both need Context.
+	Context string `json:"context,omitempty"`
+	Rerank  bool   `json:"rerank,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
 }
 
 // KVWriteRequest sets and deletes keys in one transaction.
@@ -222,7 +227,7 @@ func Serve(in ServeIn) http.Handler {
 		}
 		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
 		if req.Follow >= 2 {
-			walk, err := kvReadWalk(r.Context(), svc.Store, req, at)
+			walk, err := kvReadWalk(r.Context(), svc, req, at)
 			reply(w, walk, err)
 			return
 		}
@@ -385,6 +390,14 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	if err := CheckFollow(float64(req.Follow)); err != nil {
 		return nil, err
 	}
+	switch {
+	case req.Context == "" && (req.Rerank || req.Limit != 0):
+		return nil, fmt.Errorf("%w: rerank and limit rank a walk by a context: give context too", store.ErrRefused)
+	case req.Context != "" && req.Follow < 2:
+		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
+	case req.Limit < 0:
+		return nil, fmt.Errorf("%w: limit is 1 or more (default %d)", store.ErrRefused, search.KVRankLimit)
+	}
 	if req.Stale != 0 && req.Stale != 1 {
 		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
 	}
@@ -435,21 +448,23 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 
 // KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
 // walk met past them, each once at its shortest depth with its head and the edge that reached it. Truncated says the cap
-// (Cap) stopped the walk.
+// (Cap) stopped the walk. With a context Reached is ranked, each with a score, and RankedBy says what ranked it.
 type KVReadWalk struct {
 	Keys      []store.KV      `json:"keys"`
 	Reached   []store.Reached `json:"reached"`
 	Truncated bool            `json:"truncated,omitempty"`
 	Cap       int             `json:"cap,omitempty"`
+	RankedBy  string          `json:"ranked_by,omitempty"`
 }
 
-// kvReadWalk is kvRead whose keys start a walk of req.Follow levels. Both read one moment: now, when the request names none,
-// so a write between them cannot show in the walk and not in the keys.
-func kvReadWalk(ctx context.Context, st *store.Store, req KVReadRequest, at time.Time) (KVReadWalk, error) {
+// kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
+// see one moment: now, when the request names none, so a write between them cannot show in the walk and not in the keys.
+// Without a context no model is asked.
+func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at time.Time) (KVReadWalk, error) {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	kv, err := kvRead(ctx, st, req, at)
+	kv, err := kvRead(ctx, svc.Store, req, at)
 	if err != nil {
 		return KVReadWalk{}, err
 	}
@@ -457,7 +472,7 @@ func kvReadWalk(ctx context.Context, st *store.Store, req KVReadRequest, at time
 	for i, e := range kv {
 		start[i] = e.Key
 	}
-	w, err := st.KVWalk(ctx, store.KVWalkIn{Project: req.Project, Start: start, Depth: req.Follow, At: at, WithDeleted: req.WithDeleted, KeysOnly: req.KeysOnly})
+	w, err := svc.Store.KVWalk(ctx, store.KVWalkIn{Project: req.Project, Start: start, Depth: req.Follow, At: at, WithDeleted: req.WithDeleted, KeysOnly: req.KeysOnly})
 	if err != nil {
 		return KVReadWalk{}, err
 	}
@@ -465,6 +480,14 @@ func kvReadWalk(ctx context.Context, st *store.Store, req KVReadRequest, at time
 	if w.Truncated {
 		out.Cap = store.KVWalkCap
 	}
+	if req.Context == "" {
+		return out, nil
+	}
+	r, err := svc.KVRank(ctx, search.KVRankIn{Project: req.Project, Reached: w.Reached, Context: req.Context, Rerank: req.Rerank, Limit: req.Limit, WithDeleted: req.WithDeleted})
+	if err != nil {
+		return KVReadWalk{}, err
+	}
+	out.Reached, out.RankedBy = r.Reached, r.RankedBy
 	return out, nil
 }
 
