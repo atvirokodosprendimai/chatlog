@@ -342,4 +342,9 @@ func TestKVRankFreshnessIsNamedAndNeedsTheClock(t *testing.T) {
 	if _, out := rank(t, s, KVRankIn{Context: "apple", Now: later}); slices.ContainsFunc(out.Why, func(w string) bool { return strings.HasPrefix(w, "fresh:") }) {
 		t.Fatalf("nothing reached: %q", out.Why)
 	}
+	// a superseded key stays below every current one after the freshness too, however fresh it is
+	reached[3].SupersededBy = []string{"fact/newer"} // fact/fruit: the best for "apple"
+	if keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Now: later}); keys[3] != "fact/fruit" || !slices.Contains(out.Why, kvFreshWhy) {
+		t.Fatalf("superseded with a clock: %q %q", keys, out.Why)
+	}
 }
