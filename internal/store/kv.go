@@ -65,6 +65,8 @@ type KV struct {
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	Out       []Edge     `json:"out,omitempty"`
 	In        []Edge     `json:"in,omitempty"`
+	// SupersededBy, set only by a walk (follow 2 or more), names the keys whose live supersedes link points at this one.
+	SupersededBy []string `json:"superseded_by,omitempty"`
 }
 
 // mark sets Age, Stale and HasBody as of ref. A note with an expiry is stale once it has passed; one without follows its
