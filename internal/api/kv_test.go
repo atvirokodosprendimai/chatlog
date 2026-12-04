@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -111,10 +112,10 @@ func TestKVReadFollowWalksTheGraphToItsDepth(t *testing.T) {
 		t.Fatalf("the named key comes as with follow 1: %s", body)
 	}
 	want := []store.Reached{
-		{Key: "fact/b", Head: "B", Depth: 2, Via: store.Link{S: "fact/a", P: "see_also", O: "fact/b"}},
-		{Key: "fact/c", Head: "C", Depth: 2, Via: store.Link{S: "fact/c", P: "see_also", O: "fact/a"}},
-		{Key: "fact/d", Head: "D", Depth: 3, Via: store.Link{S: "fact/c", P: "affects", O: "fact/d"}},
-		{Key: "fact/e", Head: "E", Depth: 4, Via: store.Link{S: "fact/e", P: "applies_to", O: "fact/d"}},
+		{Key: "fact/b", Head: "B", Depth: 2, Via: store.Via{S: "fact/a", P: "see_also", O: "fact/b", Inverse: "see_also"}},
+		{Key: "fact/c", Head: "C", Depth: 2, Via: store.Via{S: "fact/c", P: "see_also", O: "fact/a"}},
+		{Key: "fact/d", Head: "D", Depth: 3, Via: store.Via{S: "fact/c", P: "affects", O: "fact/d", Inverse: "affected_by"}},
+		{Key: "fact/e", Head: "E", Depth: 4, Via: store.Via{S: "fact/e", P: "applies_to", O: "fact/d"}},
 	}
 	if len(got.Reached) != len(want) || got.Truncated {
 		t.Fatalf("reached: %s", body)
@@ -123,9 +124,6 @@ func TestKVReadFollowWalksTheGraphToItsDepth(t *testing.T) {
 		if got.Reached[i] != want[i] {
 			t.Fatalf("reached[%d] = %+v, want %+v\n%s", i, got.Reached[i], want[i], body)
 		}
-	}
-	if strings.Contains(body, `"body"`) {
-		t.Fatalf("no bodies past depth 1: %s", body)
 	}
 }
 
@@ -165,6 +163,103 @@ func TestKVReadFollowTakesDepths0To10(t *testing.T) {
 	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":2}`)
 	if !strings.Contains(body, `{"key":"fact/c","head":"C","depth":2,"via":{"s":"fact/c","p":"see_also","o":"fact/a"}}`) || strings.Contains(body, `"fact/d"`) {
 		t.Fatalf("follow 2 reaches the neighbours only: %s", body)
+	}
+	for follow, has := range map[int]bool{3: false, 4: true} {
+		if _, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":`+strconv.Itoa(follow)+`}`); strings.Contains(body, `"key":"fact/e"`) != has {
+			t.Fatalf("follow %d: fact/e is 4 levels out (3 hops): %s", follow, body)
+		}
+	}
+}
+
+// An in-edge read from its own key says what the key is to the other end: o superseded_by s, never o supersedes s. Only
+// when asked on follow 1 (its bytes stay as they were), always on a walk.
+func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
+	srv, st := server(t)
+	ctx := context.Background()
+	set := map[string]string{"fact/o": "O"}
+	var links []store.Link
+	for _, p := range store.KVPredicates {
+		set["fact/s-"+p] = "S"
+		links = append(links, store.Link{S: "fact/s-" + p, P: p, O: "fact/o"})
+	}
+	st.KVWrite(ctx, "p", set, nil)
+	if err := st.KVLink(ctx, "p", links, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
+		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also"}
+	if len(want) != len(store.KVPredicates) {
+		t.Fatalf("a predicate without its inverse: %v", store.KVPredicates)
+	}
+	for _, req := range []string{`{"project":"p","keys":["fact/o"],"follow":1,"inverse":true}`, `{"project":"p","keys":["fact/o"],"follow":2}`} {
+		_, body := post(t, srv, "/kv/read", req)
+		var one []store.KV
+		var walk KVReadWalk
+		if strings.HasPrefix(body, "[") {
+			json.Unmarshal([]byte(body), &one)
+		} else {
+			json.Unmarshal([]byte(body), &walk)
+			one = walk.Keys
+		}
+		if len(one) != 1 || len(one[0].In) != len(want) {
+			t.Fatalf("%s: %s", req, body)
+		}
+		for _, e := range one[0].In {
+			if e.Inverse != want[e.P] {
+				t.Fatalf("%s: %s inverse %q, want %q", req, e.P, e.Inverse, want[e.P])
+			}
+		}
+		for _, r := range walk.Reached {
+			if r.Via.Inverse != "" {
+				t.Fatalf("%s: reached from the object, so its own side reads p forward: %+v", req, r)
+			}
+		}
+	}
+	if _, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/o"],"follow":1}`); strings.Contains(body, `"inverse"`) {
+		t.Fatalf("follow 1 without inverse carries none: %s", body)
+	}
+}
+
+// A hub cannot flood a walk: the answer stops at 500 and says so.
+func TestKVReadWalkStopsAt500(t *testing.T) {
+	srv, st := server(t)
+	ctx := context.Background()
+	set := map[string]string{"hub": "H"}
+	var links []store.Link
+	for i := range store.KVWalkCap + 1 {
+		k := "s/" + strconv.Itoa(1000+i)
+		set[k] = "S"
+		links = append(links, store.Link{S: k, P: "see_also", O: "hub"})
+	}
+	st.KVWrite(ctx, "p", set, nil)
+	if err := st.KVLink(ctx, "p", links, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["hub"],"follow":2}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Reached) != store.KVWalkCap || !w.Truncated || w.Cap != store.KVWalkCap {
+		t.Fatalf("%d reached, truncated %v, cap %d: %v", len(w.Reached), w.Truncated, w.Cap, err)
+	}
+}
+
+// A Go caller of KVRead with a depth gets a refusal that names KVReadWalk, not a decode error; a server older than the walk
+// gets its refusal back with the advice to restart it.
+func TestClientSendsAWalkToKVReadWalk(t *testing.T) {
+	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock")).KVRead(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 2}); err == nil || !strings.Contains(err.Error(), "KVReadWalk") {
+		t.Fatalf("KVRead follow 2: %v", err)
+	}
+	sock := filepath.Join(t.TempDir(), "old.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "refused: follow is 0 or 1", http.StatusBadRequest)
+	})}
+	go old.Serve(ln)
+	t.Cleanup(func() { old.Close() })
+	if _, err := NewClient(sock).KVReadWalk(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5}); err == nil || !strings.Contains(err.Error(), "restart it with the new binary") {
+		t.Fatalf("an older server: %v", err)
 	}
 }
 

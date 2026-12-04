@@ -40,13 +40,13 @@ func TestKVReadRequestTakesAWholeDepthUpTo10(t *testing.T) {
 			t.Errorf("follow %v: %v", bad, err)
 		}
 	}
-	for _, good := range []any{0, 1, 5.0, 10, "5"} {
+	for good, want := range map[any]int{0: 0, 1: 1, 5.0: 5, 10: 10, "5": 5} {
 		req, err := kvReadRequest(call(map[string]any{"follow": good, "keys": []any{"a"}}), "p")
-		if err != nil || req.Project != "p" || len(req.Keys) != 1 {
+		if err != nil || req.Project != "p" || len(req.Keys) != 1 || req.Follow != want {
 			t.Errorf("follow %v: %+v %v", good, req, err)
 		}
 	}
-	if req, _ := kvReadRequest(call(map[string]any{"follow": 5.0}), "p"); req.Follow != 5 {
-		t.Fatalf("follow 5: %d", req.Follow)
+	if req, _ := kvReadRequest(call(map[string]any{"inverse": 1}), "p"); !req.Inverse {
+		t.Fatalf("inverse 1: %+v", req)
 	}
 }
