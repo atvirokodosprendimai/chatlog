@@ -1,0 +1,42 @@
+# kv_read follow: the walk, inverse names, the rank
+
+Up: index.md
+
+Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
+
+## kv_read `follow` is a depth (2026-12-04)
+
+- `follow: 0..10`, 5 recommended for recall. 0: no edges; 1: each key's edges, out {p, o} and in {s, p}, the answer byte for byte
+  what it was (a test pins it). Outside 0..10 or not a whole number: refused, the message names the range and the recommendation.
+- 2 or more: the answer is an object `{keys, reached, truncated?, cap?}`. `keys` is the follow 1 array; `reached` lists the keys
+  met walking the edges both ways, depth 2 being the neighbours of the named keys: `{key, head, depth, via: {s, p, o}}`. Each key
+  once, at its shortest depth, `via` the first edge (in s, p, o order) that reached it; a named key is never reached again.
+  Heads only, never a body; `keys_only` leaves the heads out too. A link's far end that is not a key (a pointer) or is deleted is
+  neither returned nor walked; `with_deleted` walks deleted keys at their last value. `at` walks the edges as they stood then.
+- Bound: at most 500 reached keys (`store.KVWalkCap`), then `truncated: true` and `cap: 500`, so a hub cannot flood the answer;
+  a wide level is read in parts of 400 keys (SQLite's variable limit).
+- One implementation: `store.(*Store).KVWalk` (breadth first, a visited set); the HTTP `/kv/read` and the MCP `kv_read` call it,
+  and `api.CheckFollow` is the one refusal (the MCP server asks it before converting its float). The CLI has no `kv read`.
+- Compat: only follow 2..10 is new (it was refused). A non-whole follow such as 1.5 was read as 1 by the MCP server and is
+  refused now; HTTP never took it (a JSON decode error).
+- Inverse names (owner's decision 2026-12-04, after a reader took B's in-edge `{s: A, p: supersedes}` for "B supersedes A"):
+  an in-edge may carry `inverse`, the predicate as read from its own key (`store.KVInverse`: supersedes superseded_by,
+  decided_by decides, blocked_by blocks, fixed_by fixes, affects affected_by, applies_to applied_by, see_also see_also).
+  On follow 1 only with the new flag `inverse` (MCP `1`, HTTP `true`), so follow 1 stays byte for byte; a walk (a new shape)
+  always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
+- Review fixes: a level's links are gathered from every part, sorted (s, p, o) and taken once, so `via` and the cap cut do not
+  depend on where a part was cut; heads are read part by part until the cap; a link object written `global/x` reaches the
+  global note and the walk goes on from it; the keys and the walk read one moment (now, when `at` is not given).
+- Client: `KVRead` refuses follow 2 or more, naming `KVReadWalk`; `KVReadWalk` against a server older than the walk adds
+  "restart it with the new binary" to its refusal. Not tested here: `at` (the store's link times come from the wall clock).
+- Rank by a context (owner's decision 2026-12-04, note 2): `context` (string) ranks the reached keys, best first, ties by the
+  shorter depth then the walk's order; `limit` (default 20) cuts them; each gets `score`; the answer says `ranked_by`.
+  embed = one embed call of the context (bounded 3 s) and the cosine to each key's stored "key: head" vector (kv_search's
+  index; a key whose last value has no vector yet scores 0). fts = the bm25 of the context's words (the kv full-text index,
+  first 5000 matches), when the embedder is off, fails or is slow. none = both failed: the walk's order, scores 0.
+  `rerank` (needs context) sends "key: head" of the best 50 to the configured reranker (`reranker`, bounded 15 s, the same
+  client chat_search uses); on any error the order and `ranked_by` stay. `rerank` or `limit` without context, and `context`
+  below follow 2, are refused. No context: no model call (a test counts them). One function `search.(*Service).KVRank`
+  behind a `search.Models` port: the real one is the configured `tei.Client`, tests pass a fake (no network).
+- The rerank pool is 50 as asked; chat_search's own pool is 6 because a reranker sharing a GPU with the embedder took 11-20 s
+  for 10 texts (search.go rerankPool): on such a host a rank's rerank may run out its 15 s and fall back to the embed order.
