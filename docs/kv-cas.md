@@ -59,3 +59,19 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
 ## 5. Descriptions <= 1500 characters
 
 A test asserts it for every tool description and for the server instructions (`mcpserver.Core`). What does not fit moves to `chatlog instructions`, which the descriptions point to.
+
+## 6. kv_read `follow` is a depth (2026-12-04)
+
+- `follow: 0..10`, 5 recommended for recall. 0: no edges; 1: each key's edges, out {p, o} and in {s, p}, the answer byte for byte
+  what it was (a test pins it). Outside 0..10 or not a whole number: refused, the message names the range and the recommendation.
+- 2 or more: the answer is an object `{keys, reached, truncated?, cap?}`. `keys` is the follow 1 array; `reached` lists the keys
+  met walking the edges both ways, depth 2 being the neighbours of the named keys: `{key, head, depth, via: {s, p, o}}`. Each key
+  once, at its shortest depth, `via` the first edge (in s, p, o order) that reached it; a named key is never reached again.
+  Heads only, never a body; `keys_only` leaves the heads out too. A link's far end that is not a key (a pointer) or is deleted is
+  neither returned nor walked; `with_deleted` walks deleted keys at their last value. `at` walks the edges as they stood then.
+- Bound: at most 500 reached keys (`store.KVWalkCap`), then `truncated: true` and `cap: 500`, so a hub cannot flood the answer;
+  a wide level is read in parts of 400 keys (SQLite's variable limit).
+- One implementation: `store.(*Store).KVWalk` (breadth first, a visited set); the HTTP `/kv/read` and the MCP `kv_read` call it,
+  and `api.CheckFollow` is the one refusal (the MCP server asks it before converting its float). The CLI has no `kv read`.
+- Compat: only follow 2..10 is new (it was refused). A non-whole follow such as 1.5 was read as 1 by the MCP server and is
+  refused now; HTTP never took it (a JSON decode error).

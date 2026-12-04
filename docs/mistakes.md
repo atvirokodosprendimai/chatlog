@@ -4,6 +4,15 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-04 two plan hunks off by one past their anchor (task/kvfollow)
+- Who felt it: nobody; gofmt/vet failed at once and both were fixed before a commit.
+- Cause: an insert-after line taken as "the line before the comment" landed inside a doc comment, and a replace range ended
+  one line before the `func` line it meant to include, so the body's own `func` line made a duplicate. The anchor checks
+  only line N, not the end of the range.
+- Rule: read past the end of a range before writing it (mrw's balance advisory said so on every such write); vet in the
+  same command after a write to Go.
+- Where it lives: mrw's balance advisory and the pattern line (warns, does not refuse); note only.
+
 ## 2026-12-02 a go test run outside its own memory scope was killed with exit 137 (task/wakeheads)
 - Who felt it: the agent only; the run had to be repeated (a lost test run of the budget), nothing was written.
 - Cause: a `go test` started straight from the agent's shell, not under `systemd-run --user --scope -p MemoryMax=...`, so a

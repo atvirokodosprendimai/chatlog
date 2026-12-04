@@ -21,6 +21,12 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Remote branch `fix/embed-batch`: not read yet.
 
 
+## Branch task/kvfollow (2026-12-04, not pushed)
+- `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
+  once at its shortest depth with head, depth and via edge; capped at 500 (`truncated`). Design: kv-cas.md section 6.
+- follow 1 output unchanged (TestKVReadFollow1IsUnchanged); the MCP server refuses a non-whole follow (was truncated).
+- Not done here: no install, no live MCP call against the running server (clients see the new text after a reconnect).
+
 ## Branch task/absorb (2026-11-29, not pushed)
 Moves session mechanics that lived beside chatlog as scripts into chatlog; everything new is off until a note or the
 config turns it on. `chatlog install` writes the same settings.json as before (the gates live inside the hook events it
