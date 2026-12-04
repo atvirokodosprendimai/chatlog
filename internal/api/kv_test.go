@@ -21,6 +21,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
@@ -248,10 +249,10 @@ func TestKVReadWalkStopsAt500(t *testing.T) {
 // A Go caller of KVRead with a depth gets a refusal that names KVReadWalk, not a decode error; a server older than the walk
 // gets its refusal back with the advice to restart it.
 func TestClientSendsAWalkToKVReadWalk(t *testing.T) {
-	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock")).KVRead(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 2}); err == nil || !strings.Contains(err.Error(), "KVReadWalk") {
+	if _, err := NewClient(filepath.Join(testenv.SockDir(t), "none.sock")).KVRead(context.Background(), KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 2}); err == nil || !strings.Contains(err.Error(), "KVReadWalk") {
 		t.Fatalf("KVRead follow 2: %v", err)
 	}
-	sock := filepath.Join(t.TempDir(), "old.sock")
+	sock := filepath.Join(testenv.SockDir(t), "old.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +266,7 @@ func TestClientSendsAWalkToKVReadWalk(t *testing.T) {
 		t.Fatalf("an older server: %v", err)
 	}
 	// a server that walks but does not rank ignores the context: the answer has no ranked_by, and the client says so
-	sock2 := filepath.Join(t.TempDir(), "walk.sock")
+	sock2 := filepath.Join(testenv.SockDir(t), "walk.sock")
 	ln2, err := net.Listen("unix", sock2)
 	if err != nil {
 		t.Fatal(err)

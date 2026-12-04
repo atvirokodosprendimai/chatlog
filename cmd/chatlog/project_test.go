@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 func (h *home) runIn(dir string, args ...string) (string, error) {
@@ -93,7 +95,7 @@ func TestProjectCommandListsNamesAndKeepsOneKeyPerName(t *testing.T) {
 func TestMCPNeedsNoLocalDataDir(t *testing.T) {
 	h := newHome(t)
 	data := h.path("no-such-dir/data")
-	h.env = append(h.env, "CHATLOG_DIR="+data, "CHATLOG_SOCKET="+h.path("forwarded.sock"), "CHATLOG_PROJECT=webshop-fleet")
+	h.env = append(h.env, "CHATLOG_DIR="+data, "CHATLOG_SOCKET="+filepath.Join(testenv.SockDir(t), "forwarded.sock"), "CHATLOG_PROJECT=webshop-fleet")
 	out, err := h.run(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`+"\n", "mcp")
 	if err != nil || !strings.Contains(out, "How to use chatlog") {
 		t.Fatalf("%v\n%s", err, out)
