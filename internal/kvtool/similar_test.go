@@ -80,7 +80,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 	if !slices.Equal(out.Links, want) {
 		t.Fatalf("links\n%v\nwant\n%v", out.Links, want)
 	}
-	head := "keys 6, under 5 links 5, no_vector 1, candidate edges 5 (score >= 0.50: 3), pairs found from both ends 3\n" +
+	head := "keys 6, with fewer than 5 links: 5, no_vector 1, candidate edges 5 (score >= 0.50: 3), pairs found from both ends 3\n" +
 		"scores of the top 2 per key, before --min-score:\n0.95\t1\n0.90\t1\n0.60\t1\n0.30\t1\n0.00\t1\n"
 	if !strings.HasPrefix(dry.String(), head) || !strings.Contains(dry.String(), "0.600\tfact/d\trule/c\n\tfact/d: FACT delta\n\trule/c: RULE gamma\n") {
 		t.Fatalf("dry:\n%s", dry.String())
@@ -95,7 +95,8 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 		t.Fatalf("%+v %v\n%s", out, err, buf.String())
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "rule/b", "fact/d"}, time.Time{})
-	if err != nil || len(o["rule/a"]) != 1 || len(o["rule/b"]) != 1 || len(o["fact/d"]) != 1 {
+	edge := func(o string) []store.Edge { return []store.Edge{{P: "see_also", O: o}} }
+	if err != nil || !slices.Equal(o["rule/a"], edge("rule/b")) || !slices.Equal(o["rule/b"], edge("rule/c")) || !slices.Equal(o["fact/d"], edge("rule/c")) {
 		t.Fatalf("written: %v %v", o, err)
 	}
 	// run again: every pair is now linked, so nothing new is found
@@ -118,7 +119,13 @@ func TestSimilarDefaultsAndNamedPrefixes(t *testing.T) {
 		}
 	}
 	// MinLinks 6 takes rule/full in too (it has 5)
-	if out, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinLinks: 6, MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}}); err != nil || out.Under != 4 {
-		t.Fatalf("min links 6: %+v %v", out, err)
+	var six bytes.Buffer
+	if out, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinLinks: 6, MinScore: 0.5, Dry: true, Out: &six}); err != nil || out.Under != 4 ||
+		!strings.HasPrefix(six.String(), "keys 4, with fewer than 6 links: 4, ") {
+		t.Fatalf("min links 6: %+v %v\n%s", out, err, six.String())
+	}
+	// an index with no vector of any note is an error, not every note counted as no_vector
+	if _, err := Similar(ctx, SimilarIn{Store: s, Vectors: fakeVectors{}, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}}); err == nil || !strings.Contains(err.Error(), "none of the 9 notes has a stored vector") {
+		t.Fatalf("no vectors: %v", err)
 	}
 }
