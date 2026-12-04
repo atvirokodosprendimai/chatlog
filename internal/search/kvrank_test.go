@@ -6,6 +6,7 @@ package search
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 // else a third; the reranker likes cars. It counts the calls, so a test sees that none was made.
 type fakeModels struct {
 	embedErr, rerankErr error
+	rerankNaN           bool
 	embeds, reranks     int
 	reranked            int // texts in the last rerank
 }
@@ -49,8 +51,13 @@ func (f *fakeModels) Embed(_ context.Context, texts []string) ([][]float32, erro
 func (f *fakeModels) Rerank(_ context.Context, _ string, texts []string) ([]float32, error) {
 	f.reranks++
 	f.reranked = len(texts)
-	if f.rerankErr != nil {
-		return nil, f.rerankErr
+	if f.rerankErr != nil { // a full answer beside the error: the rank must heed the error, not only a short answer
+		return make([]float32, len(texts)), f.rerankErr
+	}
+	if f.rerankNaN {
+		out := make([]float32, len(texts))
+		out[0] = float32(math.NaN())
+		return out, nil
 	}
 	out := make([]float32, len(texts))
 	for i, t := range texts {
@@ -125,7 +132,7 @@ func TestKVRankOrdersTheReachedKeysByTheContext(t *testing.T) {
 	if fake.embeds != 1 || fake.reranks != 0 {
 		t.Fatalf("one embed, no rerank: %+v", fake)
 	}
-	if *out.Reached[0].Score < 0.99 || *out.Reached[3].Score > 0.01 {
+	if math.Abs(*out.Reached[0].Score-1) > 1e-6 || math.Abs(*out.Reached[3].Score) > 1e-6 {
 		t.Fatalf("cosine scores: %v %v", *out.Reached[0].Score, *out.Reached[3].Score)
 	}
 	if keys, _ := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Limit: 2}); !slices.Equal(keys, []string{"fact/fruit", "fact/fruit2"}) {
@@ -180,5 +187,70 @@ func TestKVRankRerankJudgesTheBest50(t *testing.T) {
 	}
 	if _, out := rank(t, s, KVRankIn{Reached: many, Context: "apple", Rerank: true, Limit: 60}); fake.reranked != 50 || len(out.Reached) != 60 {
 		t.Fatalf("%d reranked, %d returned", fake.reranked, len(out.Reached))
+	}
+}
+
+// No limit: 20 at most, all when fewer were reached.
+func TestKVRankCutsTo20ByDefault(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	if keys, _ := rank(t, s, KVRankIn{Reached: reached, Context: "apple"}); len(keys) != 4 {
+		t.Fatalf("4 reached: %q", keys)
+	}
+	var many []store.Reached
+	for i := range KVRankLimit + 1 {
+		many = append(many, store.Reached{Key: "fact/n" + strconv.Itoa(i), Depth: 2})
+	}
+	if keys, _ := rank(t, s, KVRankIn{Reached: many, Context: "apple"}); len(keys) != KVRankLimit {
+		t.Fatalf("%d of %d", len(keys), KVRankLimit+1)
+	}
+}
+
+// An index that holds no vector of the reached keys ranks nothing by meaning: the words rank, and rank_why says why.
+func TestKVRankFallsBackToWordsWhenNoReachedKeyHasAVector(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	empty, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.KVVec = empty
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"})
+	if out.RankedBy != RankedByFTS || len(out.Why) != 1 || !strings.HasPrefix(out.Why[0], "embed: ") || !slices.Contains(keys[:2], "fact/fruit") {
+		t.Fatalf("%q by %s why %q", keys, out.RankedBy, out.Why)
+	}
+}
+
+// A reranker score that is not a number fails the rerank (JSON cannot carry it): the order by meaning stands.
+func TestKVRankRerankThatIsNotANumberKeepsTheOrder(t *testing.T) {
+	s, fake, reached := rankFixture(t)
+	fake.rerankNaN = true
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true})
+	if out.RankedBy != RankedByEmbed || keys[0] != "fact/fruit" || len(out.Why) != 1 || !strings.HasPrefix(out.Why[0], "rerank: ") {
+		t.Fatalf("%q by %s why %q", keys, out.RankedBy, out.Why)
+	}
+}
+
+// A project's own note wins its key over a global note of the same key: its score is the project note's.
+func TestKVRankScoresAProjectsOwnNoteOverAGlobalOne(t *testing.T) {
+	s, _, _ := rankFixture(t)
+	ctx := context.Background()
+	if _, err := s.Store.KVWrite(ctx, "p", map[string]string{"fact/x": "car", "global/fact/x": "apple"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.Store.KVPending(ctx, 10)
+	if err != nil || len(pending) != 6 {
+		t.Fatalf("%d pending: %v", len(pending), err)
+	}
+	for _, p := range pending {
+		if err := s.KVVec.Add(ctx, p.ID, fakeVec(p.Text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out := rank(t, s, KVRankIn{Reached: []store.Reached{{Key: "fact/x", Depth: 2}, {Key: "global/fact/x", Depth: 2}}, Context: "apple"})
+	got := map[string]float64{}
+	for _, r := range out.Reached {
+		got[r.Key] = *r.Score
+	}
+	if math.Abs(got["fact/x"]) > 1e-6 || math.Abs(got["global/fact/x"]-1) > 1e-6 {
+		t.Fatalf("project fact/x (car) 0, global/fact/x (apple) 1: %v", got)
 	}
 }
