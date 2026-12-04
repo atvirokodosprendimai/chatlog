@@ -75,10 +75,7 @@ const SockDirMax = 70
 // 2026-12-04 on macos-latest). It is made in the system temp directory when that is short, else in /tmp.
 func SockDir(t testing.TB) string {
 	t.Helper()
-	parent := os.TempDir()
-	if len(parent) > SockDirMax-16 {
-		parent = "/tmp"
-	}
+	parent := sockParent(os.TempDir())
 	dir, err := os.MkdirTemp(parent, "cs")
 	if err != nil {
 		t.Fatal(err)
@@ -88,4 +85,13 @@ func SockDir(t testing.TB) string {
 		t.Fatalf("socket dir %s is %d bytes, over %d", dir, len(dir), SockDirMax)
 	}
 	return dir
+}
+
+// sockParent is where SockDir makes its directory: tmp when a directory made in it stays within SockDirMax (MkdirTemp adds
+// a separator, the prefix and up to ten digits), else /tmp.
+func sockParent(tmp string) string {
+	if len(tmp) > SockDirMax-16 {
+		return "/tmp"
+	}
+	return tmp
 }
