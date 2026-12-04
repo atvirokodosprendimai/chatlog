@@ -20,6 +20,11 @@ import (
 // KVPredicates is the fixed list a link's predicate must come from; a closed list keeps the edges queryable by name.
 var KVPredicates = []string{"affects", "blocked_by", "fixed_by", "decided_by", "applies_to", "supersedes", "see_also"}
 
+// KVInverse names each predicate as read from its object's side: s supersedes o is, from o, o superseded_by s. An in-edge
+// that shows only the forward name is easy to read backwards; see_also reads the same both ways.
+var KVInverse = map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
+	"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also"}
+
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
 	KVStaleAfter = 12 * time.Hour
@@ -58,11 +63,13 @@ type Link struct {
 	O string `json:"o"`
 }
 
-// Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}.
+// Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
+// when the read asks, is p as read from this key's side (KVInverse).
 type Edge struct {
-	S string `json:"s,omitempty"`
-	P string `json:"p"`
-	O string `json:"o,omitempty"`
+	S       string `json:"s,omitempty"`
+	P       string `json:"p"`
+	O       string `json:"o,omitempty"`
+	Inverse string `json:"inverse,omitempty"`
 }
 
 func kvLinkShape(l Link) error {
