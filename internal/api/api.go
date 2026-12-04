@@ -39,7 +39,8 @@ const (
 // client from before projects fails loudly instead of writing into the wrong one.
 
 // KVReadRequest names keys and prefixes; At, RFC3339, reads the notes as they stood then. LinkedTo adds the keys linked
-// to that object; Follow 1 lists each key's edges out and in, one hop.
+// to that object; Follow is a depth 0..store.KVWalkMaxDepth: 1 lists each key's edges out and in, one hop, and 2 or more
+// also walks the edges that far and answers a KVReadWalk.
 type KVReadRequest struct {
 	Project  string   `json:"project"`
 	Cwd      string   `json:"cwd,omitempty"` // the caller\'s directory, read as the CLI reads it when Project is empty
@@ -218,6 +219,11 @@ func Serve(in ServeIn) http.Handler {
 			}
 		}
 		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		if req.Follow >= 2 {
+			walk, err := kvReadWalk(r.Context(), svc.Store, req, at)
+			reply(w, walk, err)
+			return
+		}
 		kv, err := kvRead(r.Context(), svc.Store, req, at)
 		reply(w, kv, err)
 	})
@@ -347,8 +353,18 @@ func unknownFields(body []byte, v any) []string {
 	return out
 }
 
-// kvRead is a read with its edges: the keys linked to LinkedTo join the named ones, and Follow 1 hangs each key's
-// edges on it. Without both it is the plain read.
+// CheckFollow refuses a follow that is not a whole depth 0..store.KVWalkMaxDepth, naming the range and the recommended depth;
+// the MCP server, whose numbers arrive as floats, asks it before it converts.
+func CheckFollow(f float64) error {
+	if f < 0 || f > store.KVWalkMaxDepth || f != float64(int(f)) {
+		return fmt.Errorf("%w: follow is a depth 0..%d (%d recommended), got %v: 0 no edges, 1 each key's edges, 2 or more also walks the links that far and returns each key met with its head",
+			store.ErrRefused, store.KVWalkMaxDepth, store.KVWalkDepth, f)
+	}
+	return nil
+}
+
+// kvRead is a read with its edges: the keys linked to LinkedTo join the named ones, and a Follow of 1 or more hangs each
+// key's edges on it. Without both it is the plain read.
 func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Time) ([]store.KV, error) {
 	var since time.Time // a span counts back from `at` when the notes are read as they stood then, as age does, else from now
 	if req.ChangedSince != "" {
@@ -361,8 +377,8 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 			return nil, fmt.Errorf("%w: changed_since: %s", store.ErrRefused, err)
 		}
 	}
-	if req.Follow != 0 && req.Follow != 1 {
-		return nil, fmt.Errorf("%w: follow is 0 or 1", store.ErrRefused)
+	if err := CheckFollow(float64(req.Follow)); err != nil {
+		return nil, err
 	}
 	if req.Stale != 0 && req.Stale != 1 {
 		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
@@ -405,6 +421,36 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		kv[i].Out, kv[i].In = out[kv[i].Key], in[kv[i].Key]
 	}
 	return kv, nil
+}
+
+// KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns, Reached the keys the walk met past them,
+// each once at its shortest depth with its head and the edge that reached it. Truncated says Cap stopped the walk.
+type KVReadWalk struct {
+	Keys      []store.KV      `json:"keys"`
+	Reached   []store.Reached `json:"reached"`
+	Truncated bool            `json:"truncated,omitempty"`
+	Cap       int             `json:"cap,omitempty"`
+}
+
+// kvReadWalk is kvRead whose keys start a walk of req.Follow levels.
+func kvReadWalk(ctx context.Context, st *store.Store, req KVReadRequest, at time.Time) (KVReadWalk, error) {
+	kv, err := kvRead(ctx, st, req, at)
+	if err != nil {
+		return KVReadWalk{}, err
+	}
+	start := make([]string, len(kv))
+	for i, e := range kv {
+		start[i] = e.Key
+	}
+	w, err := st.KVWalk(ctx, store.KVWalkIn{Project: req.Project, Start: start, Depth: req.Follow, At: at, WithDeleted: req.WithDeleted, KeysOnly: req.KeysOnly})
+	if err != nil {
+		return KVReadWalk{}, err
+	}
+	out := KVReadWalk{Keys: kv, Reached: w.Reached, Truncated: w.Truncated}
+	if w.Truncated {
+		out.Cap = store.KVWalkCap
+	}
+	return out, nil
 }
 
 // pageLen is the length a get asked for, bounded by GetDefault: a caller
@@ -538,6 +584,12 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 // KVRead reads the session's notes.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
 	out := []store.KV{}
+	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+}
+
+// KVReadWalk reads the session's notes with follow 2 or more: the keys and what the walk reached past them.
+func (c *Client) KVReadWalk(ctx context.Context, r KVReadRequest) (KVReadWalk, error) {
+	var out KVReadWalk
 	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
 }
 
