@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -329,8 +330,10 @@ func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
 	}
 	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5,"context":"what we look for","rerank":true,"limit":2}`)
 	var w KVReadWalk
+	// the read's moment ages each score (the notes are milliseconds old: a factor a hair under 1), and rank_why says so
 	if err := json.Unmarshal([]byte(body), &w); err != nil || w.RankedBy != search.RankedByRerank || len(w.Reached) != 2 || w.Reached[0].Key != "fact/c" ||
-		*w.Reached[0].Score != 1 || w.Reached[1].Key != "fact/b" || len(w.Keys) != 1 || len(w.RankWhy) != 1 || !strings.HasPrefix(w.RankWhy[0], "embed: ") {
+		math.Abs(*w.Reached[0].Score-1) > 1e-6 || w.Reached[1].Key != "fact/b" || len(w.Keys) != 1 || len(w.RankWhy) != 2 || !strings.HasPrefix(w.RankWhy[0], "embed: ") ||
+		!strings.HasPrefix(w.RankWhy[1], "fresh: ") {
 		t.Fatalf("%v %s", err, body)
 	}
 	if models.embeds != 1 || models.reranks != 1 {
