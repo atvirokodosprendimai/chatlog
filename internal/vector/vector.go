@@ -53,8 +53,8 @@ func OpenRead(dir string) (*Index, error) {
 		return nil, fmt.Errorf("no vectors at %s (the server writes them as it embeds): %w", dir, err)
 	}
 	db, err := chromem.NewPersistentDB(dir, false)
-	if err != nil {
-		return nil, err
+	if err != nil { // chromem loads every file; one the server was replacing just then fails the whole load
+		return nil, fmt.Errorf("reading the vectors at %s: %w (if the server was writing one just then, run it again)", dir, err)
 	}
 	c := db.GetCollection("exchanges", noEmbed)
 	if c == nil {
@@ -115,7 +115,7 @@ func Nearest(in NearestIn) []Hit {
 		return nil
 	}
 	q := in.Query
-	hits := make([]Hit, 0, in.K+1)
+	hits := make([]Hit, 0, min(in.K, len(in.Among))+1) // a huge K costs no more than the vectors there are
 	for _, c := range in.Among {
 		if len(c.Unit) != len(q) {
 			continue

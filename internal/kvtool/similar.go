@@ -17,19 +17,23 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
-// SimilarPrefixes are the notes --similar links when none are named: autolink's, less the state that goes old.
-var SimilarPrefixes = slices.DeleteFunc(slices.Clone(DefaultPrefixes), func(p string) bool { return p == "now/" || p == "waits/" })
+// SimilarNever are the notes never picked as a neighbour, nor linked by default: state of a moment, not knowledge.
+var SimilarNever = []string{"now/", "waits/", "todo/"}
 
-// similarNever are the notes never picked as a neighbour: state of a moment, not knowledge.
-var similarNever = []string{"now/", "waits/", "todo/"}
+// SimilarPrefixes are the notes --similar links when none are named: autolink's, less SimilarNever.
+var SimilarPrefixes = slices.DeleteFunc(slices.Clone(DefaultPrefixes), func(p string) bool { return slices.Contains(SimilarNever, p) })
+
+// The defaults of --similar: a note with fewer links than SimilarMinLinks gets its SimilarK nearest.
+const (
+	SimilarMinLinks = 5
+	SimilarK        = 3
+)
 
 const (
-	similarMinLinks = 5
-	similarK        = 3
-	similarChunk    = 256 // notes looked at between two progress checks, side by side in Workers lanes
-	similarShown    = 30  // pairs a dry run prints
-	similarHeadCut  = 120 // characters of each head a dry run prints
-	edgesChunk      = 400 // keys per edge read: each is bound twice, far under SQLite's limit
+	similarChunk   = 256 // notes looked at between two progress checks, side by side in Workers lanes
+	similarShown   = 30  // pairs a dry run prints
+	similarHeadCut = 120 // characters of each head a dry run prints
+	edgesChunk     = 400 // keys per edge read: each is bound twice, far under SQLite's limit
 )
 
 // Vectors is the port to the stored head vectors: the vector of each rid that has one. *vector.Index is the real one.
@@ -77,8 +81,16 @@ type candidate struct {
 func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	var out SimilarOut
 	prog := newProgress(in.Progress, in.Now)
-	prefixes := cmpOr(in.Prefixes, SimilarPrefixes)
-	minLinks, k := cmpInt(in.MinLinks, similarMinLinks), cmpInt(in.K, similarK)
+	prefixes, minLinks, k := in.Prefixes, in.MinLinks, in.K
+	if len(prefixes) == 0 {
+		prefixes = SimilarPrefixes
+	}
+	if minLinks <= 0 {
+		minLinks = SimilarMinLinks
+	}
+	if k <= 0 {
+		k = SimilarK
+	}
 	heads, err := in.Store.KVHeads(ctx, in.Project, "")
 	if err != nil {
 		return out, err
@@ -94,13 +106,16 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 		return out, err
 	}
 	prog.say("read %d vectors", len(raw))
+	if len(raw) == 0 && len(heads) > 0 { // an empty or unreadable index would read as every note waiting for a vector
+		return out, fmt.Errorf("none of the %d notes has a stored vector: is the server embedding them (chatlog status)?", len(heads))
+	}
 	unit := map[int64][]float32{}
 	var targets []vector.Vec
 	var subjects []store.KVHead
 	for _, h := range heads {
 		if u := vector.Unit(raw[h.Rid]); u != nil {
 			unit[h.Rid] = u
-			if !hasPrefix(h.Key, similarNever) {
+			if !hasPrefix(h.Key, SimilarNever) {
 				targets = append(targets, vector.Vec{ID: h.Rid, Unit: u})
 			}
 		}
@@ -160,7 +175,7 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 			out.Links = append(out.Links, store.Link{S: c.s, P: "see_also", O: c.o})
 		}
 	}
-	fmt.Fprintf(in.Out, "keys %d, under %d links %d, no_vector %d, candidate edges %d (score >= %.2f: %d), pairs found from both ends %d\n",
+	fmt.Fprintf(in.Out, "keys %d, with fewer than %d links: %d, no_vector %d, candidate edges %d (score >= %.2f: %d), pairs found from both ends %d\n",
 		out.Keys, minLinks, out.Under, out.NoVector, out.Candidates, in.MinScore, len(out.Links), out.Both)
 	if in.Dry {
 		printSimilar(in.Out, k, cands, heads)
@@ -201,7 +216,7 @@ func printSimilar(w io.Writer, k int, cands []candidate, heads []store.KVHead) {
 	fmt.Fprintf(w, "scores of the top %d per key, before --min-score:\n", k)
 	bins := map[int]int{}
 	for _, c := range cands {
-		bins[int(math.Floor(float64(c.score)*20+1e-6))]++
+		bins[int(math.Floor(float64(c.score)*20))]++ // no rounding up: a bin holds only what --min-score at its floor writes
 	}
 	keys := make([]int, 0, len(bins))
 	for b := range bins {
@@ -250,20 +265,6 @@ func cut(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
-}
-
-func cmpOr(a, b []string) []string {
-	if len(a) == 0 {
-		return b
-	}
-	return a
-}
-
-func cmpInt(a, b int) int {
-	if a <= 0 {
-		return b
-	}
-	return a
 }
 
 // lanes runs f(0) .. f(n-1) in workers goroutines (1 when fewer), lane w taking w, w+workers, ...; it returns when all

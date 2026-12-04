@@ -168,7 +168,7 @@ func kvFresh(key string, age time.Duration) float64 {
 }
 
 // freshen scales each score of list by its key's freshness as of now and sorts list again (byScore, stable); a key with no
-// time in times keeps its score. Pure.
+// time in times keeps its score.
 func freshen(list []store.Reached, times map[string]time.Time, now time.Time) {
 	if times == nil {
 		return

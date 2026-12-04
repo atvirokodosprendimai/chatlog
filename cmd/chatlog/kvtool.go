@@ -38,17 +38,18 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			"and the command then exits non-zero. An edge already there changes nothing.\n\n"+
 			"--similar links by meaning instead: each note under the prefixes (default %v) with fewer than --min-links links\n"+
 			"(out and in) gets (note see_also neighbour) to its --k nearest notes by the head vectors the server already stored\n"+
-			"(no embedder call), with cosine >= --min-score. A neighbour is never the note itself, a now/ waits/ todo/ note, or\n"+
+			"(no embedder call), with cosine >= --min-score. A neighbour is never the note itself, a %v note, or\n"+
 			"one already linked to it either way; a pair is written once; a note with no vector yet is counted as no_vector.\n"+
+			"The link counts are those before the run: run it again and a note still under --min-links gets its next nearest.\n"+
 			"Run it with --dry first: it prints the scores in steps of 0.05 and the first 30 pairs with both heads, to pick\n"+
 			"--min-score from; a write without --min-score is refused.",
-			kvtool.DefaultPrefixes, kvtool.LinkBatch, kvtool.SimilarPrefixes),
+			kvtool.DefaultPrefixes, kvtool.LinkBatch, kvtool.SimilarPrefixes, kvtool.SimilarNever),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 15 edges (with --similar: the scores and the first 30 pairs); write nothing"},
 			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
 			&cli.BoolFlag{Name: "similar", Usage: "link each under-linked note to its nearest notes by the stored head vectors"},
-			&cli.IntFlag{Name: "min-links", Value: 5, Usage: "with --similar: a note with fewer links than this is linked"},
-			&cli.IntFlag{Name: "k", Value: 3, Usage: "with --similar: neighbours per note"},
+			&cli.IntFlag{Name: "min-links", Value: kvtool.SimilarMinLinks, Usage: "with --similar: a note with fewer links than this is linked"},
+			&cli.IntFlag{Name: "k", Value: kvtool.SimilarK, Usage: "with --similar: neighbours per note"},
 			&cli.FloatFlag{Name: "min-score", Usage: "with --similar: the least cosine a neighbour has; required to write"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -64,7 +65,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 					return fmt.Errorf("--min-links: 1 or more")
 				case cmd.Int("k") < 1:
 					return fmt.Errorf("--k: 1 or more")
-				case cmd.Float("min-score") < -1 || cmd.Float("min-score") > 1:
+				case !(cmd.Float("min-score") >= -1 && cmd.Float("min-score") <= 1): // NaN too
 					return fmt.Errorf("--min-score is a cosine, -1 to 1")
 				case !cmd.IsSet("min-score") && !cmd.Bool("dry"):
 					return fmt.Errorf("--similar writes only with --min-score: run it with --dry first and pick the score from what it prints")

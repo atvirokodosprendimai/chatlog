@@ -316,21 +316,30 @@ func TestKVRankFreshnessDemotesByAge(t *testing.T) {
 	}
 }
 
-// A rank with a clock names the freshness in rank_why and, the notes being of one age, keeps their order; without one
-// (as every read without Now) nothing changes and rank_why does not name it.
+// A rank with a clock names the freshness in rank_why and, the notes being of one age, keeps their order, each fact/ score
+// x 1/(1 + 10/180) at 10 days; without one (as every read without Now) nothing changes and rank_why does not name it; the
+// reranked head is demoted too; with nothing reached there is nothing to age and nothing said.
 func TestKVRankFreshnessIsNamedAndNeedsTheClock(t *testing.T) {
 	s, _, reached := rankFixture(t)
+	kv, err := s.Store.KVRead(context.Background(), "p", []string{"fact/fruit"}, nil, time.Time{})
+	if err != nil || len(kv) != 1 {
+		t.Fatal(kv, err)
+	}
+	later, f := kv[0].Time.Add(10*24*time.Hour), 1/(1+10.0/180)
 	want := []string{"fact/fruit", "fact/fruit2", "fact/other", "fact/vehicle"}
-	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Now: time.Now().Add(10 * 24 * time.Hour)})
-	if !slices.Equal(keys, want) || !slices.Contains(out.Why, kvFreshWhy) || *out.Reached[0].Score >= 1 {
-		t.Fatalf("with a clock: %q %q %v", keys, out.Why, *out.Reached[0].Score)
+	keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple", Now: later})
+	if !slices.Equal(keys, want) || !slices.Contains(out.Why, kvFreshWhy) || math.Abs(*out.Reached[0].Score-f) > 1e-6 {
+		t.Fatalf("with a clock: %q %q %v, want %v", keys, out.Why, *out.Reached[0].Score, f)
 	}
 	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple"})
 	if !slices.Equal(keys, want) || slices.ContainsFunc(out.Why, func(w string) bool { return strings.HasPrefix(w, "fresh:") }) || math.Abs(*out.Reached[0].Score-1) > 1e-6 {
 		t.Fatalf("without a clock: %q %q", keys, out.Why)
 	}
-	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true, Now: time.Now().Add(10 * 24 * time.Hour)})
-	if keys[0] != "fact/vehicle" || out.RankedBy != RankedByRerank || *out.Reached[0].Score >= 0.9 {
+	keys, out = rank(t, s, KVRankIn{Reached: reached, Context: "apple", Rerank: true, Now: later})
+	if keys[0] != "fact/vehicle" || out.RankedBy != RankedByRerank || math.Abs(*out.Reached[0].Score-float64(float32(0.9))*f) > 1e-6 {
 		t.Fatalf("the reranked head ages too: %q by %s, %v", keys, out.RankedBy, *out.Reached[0].Score)
+	}
+	if _, out := rank(t, s, KVRankIn{Context: "apple", Now: later}); slices.ContainsFunc(out.Why, func(w string) bool { return strings.HasPrefix(w, "fresh:") }) {
+		t.Fatalf("nothing reached: %q", out.Why)
 	}
 }
