@@ -30,6 +30,15 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - superseded keys marked `superseded_by` on a walk and ranked below the current ones (note 3); test sockets in testenv.SockDir with a guard (the macOS CI red on e089154).
 - Not done here: no install, no live MCP call against the running server (clients see the new text after a reconnect).
 
+## Branch task/kvsim (2026-12-04, not pushed; on base/main-57c4058)
+- `chatlog kv autolink --similar`: under-linked notes linked to their nearest by the stored head vectors, no model call;
+  `--dry` prints the score histogram and 30 pairs to pick `--min-score` from (a write needs it). Design and numbers:
+  kv-autolink.md.
+- autolink no longer calls store.Projects (per-project scans of the exchanges, >600 s on the laptop store): AllAliases,
+  72 ms on a 5300-key generated store; progress to stderr every 3 s.
+- kv_read rank: freshness (score x 1/(1 + age_days/30), rule/ fact/ tool/ /180), before the superseded partition (kv-walk.md).
+- Not done here: no run against the laptop store; main runs `--dry` there, picks the score, then writes.
+
 ## Branch task/absorb (2026-11-29, not pushed)
 Moves session mechanics that lived beside chatlog as scripts into chatlog; everything new is off until a note or the
 config turns it on. `chatlog install` writes the same settings.json as before (the gates live inside the hook events it

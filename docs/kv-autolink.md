@@ -1,0 +1,39 @@
+# kv autolink: links from what a value names, and --similar by the stored vectors
+
+Up: index.md
+
+## What it does (task/kvsim, 2026-12-04)
+- `chatlog kv autolink [--dry] [PREFIX...]`: each note's value is read for an existing key, `chat:<id>` and `<alias>@<sha>`;
+  each becomes (k see_also o), a value starting SUPERSEDED makes (o supersedes k). Batches of 200; a refused batch is
+  reported, the rest go, the exit is non-zero. Unchanged by this branch except speed and progress.
+- `chatlog kv autolink --similar [--min-links 5] [--k 3] [--min-score S] [--dry] [PREFIX...]`: each live note under the
+  prefixes (default autolink's, less now/ waits/ todo/) with fewer than --min-links live edges (out + in) gets (note
+  see_also neighbour) to its --k nearest notes by the cosine of the head vectors the server already stored (kv-vectors,
+  "key: value" of each key's last row). No embedder call. A neighbour is never the note itself, a now/ waits/ todo/ note,
+  or one already linked either way; a pair is written once (by the note first in key order); a note whose last row has no
+  vector yet is counted `no_vector`; an index with no vector of any note is an error.
+- `--dry` prints `keys N, with fewer than N links: M, no_vector X, candidate edges C (score >= S: E), pairs found from both
+  ends B`, the candidates' scores in 0.05 steps (floor, so a bin holds what `--min-score` at its floor writes) and the first
+  30 pairs with both heads cut to 120 characters. A write without `--min-score` is refused; NaN and values outside -1..1 too.
+- The link counts are those before the run: a rerun gives a note still under --min-links its next nearest.
+
+## How it works
+pipe: store.KVHeads (each live key in the project's scope with its last rid, one query) + store.KVEdges (one query per 400
+keys) + vector.OpenRead/Get (the kv-vectors chromem dir, read only, never created) -> kvtool.Similar (pure: vector.Unit,
+vector.Nearest top-K per note, lanes side by side, one merge in key order) -> KVLink in batches of 200 (writeLinks, shared
+with autolink). kvtool reads the store only through the `Notes` port (KVRead, KVHeads, KVEdges, KVLink, AllAliases).
+Progress: a line to stderr at most every 3 s, by the clock passed in (a fake in tests).
+
+## Measured (dc-ocr1, generated store: 5300 keys x3 rows, 4000 edges, 101 projects, 20k exchanges of 8 KB)
+- autolink --dry: 11.1 s, of which store.Projects 11.05 s (two counts per project, a scan of the exchanges each: no index on
+  exchanges.pkey; the laptop store is gigabytes, so >600 s there). Autolink needed only the aliases: store.AllAliases (one
+  query) -> 72 ms.
+- --similar --dry, 1024-d vectors, 5300 notes: 31.4 s (every candidate sorted per note) -> 12.0 s (top-K kept, Skip asked
+  only of what would enter) -> 1.84 s (8 lanes).
+- Tests bound the store calls, not wall time: 3000 generated notes, autolink 2 calls, --similar 1 + ceil(n/400).
+
+## Not here
+- `chatlog project ls` still uses Projects (the counts are its output): slow on a big store until exchanges.pkey has an index.
+- The CLI loads the whole kv-vectors dir into memory (chromem loads every file; older rows keep their vectors).
+- A chromem file the server replaces while the CLI loads it fails the load (an error names the dir and says run again).
+- No live run against the laptop store from here (main runs --dry there and picks --min-score).
