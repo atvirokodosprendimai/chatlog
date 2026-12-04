@@ -62,6 +62,7 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog wake [--dump DIR] | load FILE       the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
   chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
   chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
+  chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
   chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
 Reading a search result:
