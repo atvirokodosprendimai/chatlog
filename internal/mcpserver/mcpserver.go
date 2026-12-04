@@ -126,7 +126,7 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 	})
 	s.AddTool(mcp.NewTool("kv_read",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("The session's own notes: one short line per key, a pointer (chat:<id>, file:line, sha, URL), never the payload. Read many in one call: each named key and every key under a prefix (\"\" is all), its last value, sorted by key. Each key has `age`; `stale: true` is a past expires_at, or a now/, waits/, task/, todo/ or promise/ key over 12h (fact/, rule/ never): the state then: check, rewrite or delete. A long note shows `has_body`; its text comes with full 1. More in the parameters and `chatlog instructions`."),
+		mcp.WithDescription("The session's own notes: one short line per key, a pointer (chat:<id>, file:line, sha, URL), never the payload. Read many in one call: each named key and every key under a prefix (\"\" is all), its last value, sorted by key. Each key has `age`; `stale: true` is a past expires_at, or a now/, waits/, task/, todo/ or promise/ key over 12h (fact/, known/, rule/, tool/ never): the state then: check, rewrite or delete. A long note shows `has_body`; its text comes with full 1. More in the parameters and `chatlog instructions`."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("keys", mcp.WithStringItems(), mcp.Description("exact keys")),
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
@@ -136,12 +136,12 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
 		mcp.WithString("context", mcp.Description("ranks the reached keys (follow 2+) by fit: score, ranked_by")),
-		mcp.WithNumber("rerank", mcp.Description("1: the reranker orders the best 50 (needs context)")),
-		mcp.WithNumber("limit", mcp.Description("ranked keys returned, default 20")),
+		mcp.WithBoolean("rerank", mcp.Description(fmt.Sprintf("true: the reranker orders the best %d (needs context)", search.KVRerankPool))),
+		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("ranked keys returned, default %d", search.KVRankLimit))),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at")),
 		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all)")),
 		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one)")),
-		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value")),
+		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value, the cheap look")),
 		mcp.WithString("changed_since", mcp.Description("RFC3339 or a span back (1h, 7d): only keys written or deleted since; deleted ones need with_deleted 1")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvReadRequest(r, here.Key)
@@ -212,12 +212,34 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 // kvWriteArgs are the arguments kv_write knows; any other is named in the refusal.
 var kvWriteArgs = []string{"project", "set", "del", "expires", "if_absent", "if_value", "body"}
 
+// whole reads a JSON number (a float64 from a client, an int from a Go caller) that holds a whole value.
+func whole(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), n == float64(int(n))
+	}
+	return 0, false
+}
+
 // kvReadRequest reads kv_read's arguments; a follow that is not a whole depth in range is refused here, before it is
 // converted, so 2.5 is not read as 2.
 func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error) {
 	follow := r.GetFloat("follow", 0)
 	if err := api.CheckFollow(follow); err != nil {
 		return api.KVReadRequest{}, err
+	}
+	// the rank's arguments are new: a wrong type is refused, never read as "no context" (a plain walk) or the default limit
+	args := r.GetArguments()
+	for name, ok := range map[string]func(any) bool{
+		"context": func(v any) bool { _, s := v.(string); return s },
+		"rerank":  func(v any) bool { _, b := v.(bool); n, w := whole(v); return b || (w && (n == 0 || n == 1)) },
+		"limit":   func(v any) bool { _, w := whole(v); return w },
+	} {
+		if v, has := args[name]; has && !ok(v) {
+			return api.KVReadRequest{}, fmt.Errorf("kv_read: %s %v: context is a string, rerank true or false, limit a whole number", name, v)
+		}
 	}
 	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
 		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1,
