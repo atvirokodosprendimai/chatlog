@@ -5,6 +5,15 @@ Up: index.md
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
 ## 2026-12-04 two plan hunks off by one past their anchor (task/kvfollow)
+## 2026-12-04 the same insert point a third time: a new function put between a doc comment and its func (task/kvfollow note 2)
+- Who felt it: nobody; seen on the read after the write, moved back with a `from=` move before any commit.
+- Cause: "insert before kvReadRequest" was written as insert-after the line before `func`, which is the comment's last line;
+  vet and gofmt pass, since a comment above the wrong function is still valid Go. Third hit of the class of the entry below.
+- Rule: to put a new function before another, insert after the blank line ABOVE that function's doc comment, and read the
+  three lines around the point after the write. Third time = it belongs in a tool: a check that a `// Name ...` doc comment
+  sits directly above `func Name` would refuse it (proposed, not built: go vet does not check it).
+- Where it lives: note only.
+
 - Who felt it: nobody; gofmt/vet failed at once and both were fixed before a commit.
 - Cause: an insert-after line taken as "the line before the comment" landed inside a doc comment, and a replace range ended
   one line before the `func` line it meant to include, so the body's own `func` line made a duplicate. The anchor checks
