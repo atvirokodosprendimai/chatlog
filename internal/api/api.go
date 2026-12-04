@@ -448,13 +448,15 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 
 // KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
 // walk met past them, each once at its shortest depth with its head and the edge that reached it. Truncated says the cap
-// (Cap) stopped the walk. With a context Reached is ranked, each with a score, and RankedBy says what ranked it.
+// (Cap) stopped the walk. With a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why
+// a way was passed over (the embedder's or reranker's error), so a fallback is never silent.
 type KVReadWalk struct {
 	Keys      []store.KV      `json:"keys"`
 	Reached   []store.Reached `json:"reached"`
 	Truncated bool            `json:"truncated,omitempty"`
 	Cap       int             `json:"cap,omitempty"`
 	RankedBy  string          `json:"ranked_by,omitempty"`
+	RankWhy   []string        `json:"rank_why,omitempty"`
 }
 
 // kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
@@ -487,7 +489,7 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if err != nil {
 		return KVReadWalk{}, err
 	}
-	out.Reached, out.RankedBy = r.Reached, r.RankedBy
+	out.Reached, out.RankedBy, out.RankWhy = r.Reached, r.RankedBy, r.Why
 	return out, nil
 }
 
@@ -629,12 +631,16 @@ func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error
 }
 
 // KVReadWalk reads the session's notes with follow 2 or more: the keys and what the walk reached past them. A server
-// older than the walk refuses it as "follow is 0 or 1": the error then says to restart the server with this binary.
+// older than the walk refuses it as "follow is 0 or 1", and one older than the rank ignores a context and answers no
+// ranked_by: in both cases the error says to restart the server with this binary.
 func (c *Client) KVReadWalk(ctx context.Context, r KVReadRequest) (KVReadWalk, error) {
 	var out KVReadWalk
 	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)
-	if err != nil && strings.Contains(err.Error(), "follow is 0 or 1") {
+	switch {
+	case err != nil && strings.Contains(err.Error(), "follow is 0 or 1"):
 		err = fmt.Errorf("%w (the chatlog server is older than this client and takes no depth: restart it with the new binary)", err)
+	case err == nil && r.Context != "" && out.RankedBy == "":
+		err = errors.New("the chatlog server is older than this client and ranks nothing by a context: restart it with the new binary")
 	}
 	return out, err
 }

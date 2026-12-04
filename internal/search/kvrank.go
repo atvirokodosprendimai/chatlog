@@ -6,6 +6,9 @@ package search
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -36,8 +39,10 @@ const (
 	KVRankLimit = 20
 	// kvRankEmbedWait bounds the one embed call: past it the words rank instead (an OS wait, so wall time).
 	kvRankEmbedWait = 3 * time.Second
-	// kvRerankPool is how many of the best the reranker judges.
-	kvRerankPool = 50
+	// KVRerankPool is how many of the best the reranker judges: 50, the owner's number for a recall. chat_search judges 6
+	// because a reranker sharing a GPU with the embedder took 11-20 s for 10 texts; on such a host this rerank may run out
+	// rerankWait, and the answer then says so (ranked_by embed or fts, why: rerank ...).
+	KVRerankPool = 50
 	// kvRankFTSFetch is how many word matches the fallback reads; a reached key outside them scores 0.
 	kvRankFTSFetch = 5000
 )
@@ -53,10 +58,12 @@ type KVRankIn struct {
 	WithDeleted bool
 }
 
-// KVRankOut is the ranked list, each item with its Score, and what ranked it.
+// KVRankOut is the ranked list, each item with its Score, and what ranked it. Why says why a way was passed over (the
+// embedder's or the reranker's error), so a fallback is never silent.
 type KVRankOut struct {
 	Reached  []store.Reached
 	RankedBy string
+	Why      []string
 }
 
 // models is the rank's port: the fake a test set, else the configured client, else none.
@@ -77,10 +84,20 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 	if in.Limit <= 0 {
 		in.Limit = KVRankLimit
 	}
-	out := KVRankOut{Reached: slices.Clone(in.Reached), RankedBy: RankedByNone}
-	score, by := s.kvScoreByMeaning(ctx, in)
-	if score == nil {
-		score, by = s.kvScoreByWords(ctx, in)
+	out := KVRankOut{Reached: slices.Clone(in.Reached)}
+	score, err := s.kvScoreByMeaning(ctx, in)
+	by := RankedByEmbed
+	if err == nil && !scoresAny(score, in.Reached) {
+		err = errors.New("no reached key has a vector yet")
+	}
+	if err != nil {
+		out.Why = append(out.Why, "embed: "+err.Error())
+		if score, err = s.kvScoreByWords(ctx, in); err != nil {
+			out.Why = append(out.Why, "fts: "+err.Error())
+			score, by = map[string]float64{}, RankedByNone
+		} else {
+			by = RankedByFTS
+		}
 	}
 	out.RankedBy = by
 	for i := range out.Reached {
@@ -89,7 +106,9 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 	}
 	slices.SortStableFunc(out.Reached, byScore)
 	if in.Rerank {
-		if s.kvRerank(ctx, in.Context, out.Reached[:min(kvRerankPool, len(out.Reached))]) {
+		if err := s.kvRerank(ctx, in.Context, out.Reached[:min(KVRerankPool, len(out.Reached))]); err != nil {
+			out.Why = append(out.Why, "rerank: "+err.Error())
+		} else {
 			out.RankedBy = RankedByRerank
 		}
 	}
@@ -102,22 +121,30 @@ func byScore(a, b store.Reached) int {
 	return cmp.Or(cmp.Compare(*b.Score, *a.Score), cmp.Compare(a.Depth, b.Depth))
 }
 
-// kvScoreByMeaning is the cosine of the context to each reached key's last value; nil when the embedder or the index is not
-// there, fails or does not answer within kvRankEmbedWait. A key whose last value has no vector yet scores 0.
-func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string]float64, string) {
+// scoresAny says whether any reached key got a score: an index with no vector of them ranks nothing.
+func scoresAny(score map[string]float64, reached []store.Reached) bool {
+	return slices.ContainsFunc(reached, func(r store.Reached) bool { _, ok := score[r.Key]; return ok })
+}
+
+// kvScoreByMeaning is the cosine of the context to each reached key's last value; an error when the embedder or the index
+// is not there, fails or does not answer within kvRankEmbedWait. A key whose last value has no vector yet has no score.
+func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string]float64, error) {
 	m := s.models()
 	if m == nil || s.KVVec == nil {
-		return nil, ""
+		return nil, errors.New("no embedder or vector index configured")
 	}
 	ectx, cancel := context.WithTimeout(ctx, kvRankEmbedWait)
 	defer cancel()
 	vecs, err := m.Embed(ectx, []string{in.Context})
-	if err != nil || len(vecs) != 1 {
-		return nil, ""
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) != 1 {
+		return nil, fmt.Errorf("%d vectors for one context", len(vecs))
 	}
 	hits, err := s.KVVec.Query(ctx, vecs[0], s.KVVec.Count())
 	if err != nil {
-		return nil, ""
+		return nil, err
 	}
 	rids := make([]int64, len(hits))
 	for i, h := range hits {
@@ -125,46 +152,64 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 	}
 	live, err := s.Store.KVLatestWith(ctx, in.Project, rids, "", in.WithDeleted)
 	if err != nil {
-		return nil, ""
+		return nil, err
 	}
-	score := map[string]float64{}
+	sc := newScores()
 	for _, h := range hits {
 		if e, ok := live[h.ID]; ok {
-			putScore(score, e, float64(h.Score))
+			sc.put(e, float64(h.Score))
 		}
 	}
-	return score, RankedByEmbed
+	return sc.v, nil
 }
 
-// kvScoreByWords is the bm25 of the context's words in each reached key and head (0 for no match); RankedByNone with no
-// scores when the index fails too.
-func (s *Service) kvScoreByWords(ctx context.Context, in KVRankIn) (map[string]float64, string) {
+// kvScoreByWords is the bm25 of the context's words in each reached key and head (no score for no match).
+func (s *Service) kvScoreByWords(ctx context.Context, in KVRankIn) (map[string]float64, error) {
 	found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: in.Context, Limit: kvRankFTSFetch, WithDeleted: in.WithDeleted})
 	if err != nil {
-		return map[string]float64{}, RankedByNone
+		return nil, err
 	}
-	score := map[string]float64{}
+	sc := newScores()
 	for _, f := range found {
-		putScore(score, f.KV, f.Score)
+		sc.put(f.KV, f.Score)
 	}
-	return score, RankedByFTS
+	return sc.v, nil
 }
 
-// putScore files a note's score under the names the walk can give it: its key, and for a global note also global/<key>
-// (a link object written so). A project's own note wins over a global one of the same key in the read, so one score per name.
-func putScore(score map[string]float64, e store.KV, v float64) {
-	score[e.Key] = v
-	if e.Project == store.GlobalProject {
-		score[store.GlobalPrefix+e.Key] = v
+// scores files each note's score under the names the walk can give it: its key, and for a global note also global/<key>
+// (a link object written so). A project's own note wins its key over a global note of the same key, whatever the order;
+// a score that is not a finite number is dropped (JSON cannot carry it).
+type scores struct {
+	v   map[string]float64
+	own map[string]bool
+}
+
+func newScores() scores { return scores{v: map[string]float64{}, own: map[string]bool{}} }
+
+func (s scores) put(e store.KV, v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
+	if e.Project != store.GlobalProject {
+		s.v[e.Key], s.own[e.Key] = v, true
+		return
+	}
+	s.v[store.GlobalPrefix+e.Key] = v
+	if !s.own[e.Key] {
+		s.v[e.Key] = v
 	}
 }
 
 // kvRerank asks the reranker to judge "key: head" of each of head against the context and orders head by its score (equal
-// scores: the shorter depth); false, and head untouched, when it is not there, fails or does not answer within rerankWait.
-func (s *Service) kvRerank(ctx context.Context, query string, head []store.Reached) bool {
+// scores: the shorter depth); an error, and head untouched, when it is not there, fails, gives a score that is not a finite
+// number or does not answer within rerankWait.
+func (s *Service) kvRerank(ctx context.Context, query string, head []store.Reached) error {
 	m := s.models()
-	if m == nil || len(head) == 0 {
-		return false
+	if m == nil {
+		return errors.New("no reranker configured")
+	}
+	if len(head) == 0 {
+		return nil
 	}
 	texts := make([]string, len(head))
 	for i, r := range head {
@@ -173,13 +218,21 @@ func (s *Service) kvRerank(ctx context.Context, query string, head []store.Reach
 	rctx, cancel := context.WithTimeout(ctx, rerankWait)
 	defer cancel()
 	got, err := m.Rerank(rctx, query, texts)
-	if err != nil || len(got) != len(head) {
-		return false
+	if err != nil {
+		return err
+	}
+	if len(got) != len(head) {
+		return fmt.Errorf("%d scores for %d texts", len(got), len(head))
+	}
+	for _, g := range got {
+		if v := float64(g); math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("a score that is not a finite number")
+		}
 	}
 	for i := range head {
 		v := float64(got[i])
 		head[i].Score = &v
 	}
 	slices.SortStableFunc(head, byScore)
-	return true
+	return nil
 }
