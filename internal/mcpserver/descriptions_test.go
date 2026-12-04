@@ -56,7 +56,7 @@ func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 	tools := newServer(nil, "test").ListTools()
 	rules := map[string][]string{
 		"kv_read": {"under a prefix", "as they stood then", "`age`", "stale: true", "12h", "expires_at", "deleted keys", "kv_link edges", "linked to it",
-			"no value", "written or deleted since", "has_body", "its text comes with full 1"},
+			"no value", "written or deleted since", "has_body", "its text comes with full 1", "depth 0..10, 5 recommended", "shortest depth", "no body", "truncated"},
 		"kv_write": {"one transaction", "200 bytes", "500", "5 segments", "expires", "soft", "if_absent", "if_value", "same transaction", "and project",
 			"body {key: text}", "8 KiB", "head", "drops it"},
 		"kv_search":   {"by meaning", "the head (the set value)", "has_body", "with_deleted 1", "30 s"},
