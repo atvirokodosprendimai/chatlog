@@ -100,6 +100,25 @@ func (s *Store) ResolveProject(ctx context.Context, name string) (string, error)
 	return name, nil
 }
 
+// AllAliases lists every project's aliases in one read: what a reader of the notes needs to know an alias@<sha> by,
+// without Projects' per-project counts (each a scan of the exchanges, minutes on a store of gigabytes).
+func (s *Store) AllAliases(ctx context.Context) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT alias FROM project_alias ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // Aliases lists a key's aliases, the first given first.
 func (s *Store) Aliases(ctx context.Context, key string) ([]string, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT alias FROM project_alias WHERE key = ? ORDER BY rowid`, key)

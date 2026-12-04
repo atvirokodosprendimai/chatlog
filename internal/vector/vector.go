@@ -109,24 +109,55 @@ type NearestIn struct {
 }
 
 // Nearest returns, by cosine high to low and ties by id, at most K of Among; one of another length is near nothing.
-// Pure: the same in gives the same out.
+// It keeps only the K best so far, and asks Skip only of one that would enter them. Pure: the same in gives the same out.
 func Nearest(in NearestIn) []Hit {
 	if in.K <= 0 || len(in.Query) == 0 {
 		return nil
 	}
-	var hits []Hit
+	q := in.Query
+	hits := make([]Hit, 0, in.K+1)
 	for _, c := range in.Among {
-		if len(c.Unit) != len(in.Query) || (in.Skip != nil && in.Skip(c.ID)) {
+		if len(c.Unit) != len(q) {
 			continue
 		}
-		var dot float32
-		for i, f := range in.Query {
-			dot += f * c.Unit[i]
+		h := Hit{ID: c.ID, Score: dot(q, c.Unit)}
+		if len(hits) == in.K && !before(h, hits[len(hits)-1]) {
+			continue
 		}
-		hits = append(hits, Hit{ID: c.ID, Score: dot})
+		if in.Skip != nil && in.Skip(c.ID) {
+			continue
+		}
+		i, _ := slices.BinarySearchFunc(hits, h, func(a, b Hit) int {
+			if before(a, b) {
+				return -1
+			}
+			return 1
+		})
+		hits = slices.Insert(hits, i, h)[:min(len(hits)+1, in.K)]
 	}
-	slices.SortFunc(hits, func(a, b Hit) int { return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ID, b.ID)) })
-	return hits[:min(in.K, len(hits))]
+	return hits
+}
+
+// before says a ranks above b: a higher score, or the same score and a lower id.
+func before(a, b Hit) bool {
+	return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ID, b.ID)) < 0
+}
+
+// dot is the dot product of two vectors of one length, four at a time.
+func dot(a, b []float32) float32 {
+	b = b[:len(a)]
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+4 <= len(a); i += 4 {
+		s0 += a[i] * b[i]
+		s1 += a[i+1] * b[i+1]
+		s2 += a[i+2] * b[i+2]
+		s3 += a[i+3] * b[i+3]
+	}
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return (s0 + s1) + (s2 + s3)
 }
 
 // Add stores or replaces one vector. The only content is the id: chromem refuses neither, and no text is duplicated on disk.

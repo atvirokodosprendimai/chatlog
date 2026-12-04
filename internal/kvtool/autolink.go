@@ -92,15 +92,28 @@ func commitRef(aliases []string) *regexp.Regexp {
 	return regexp.MustCompile(`\b(` + strings.Join(al, "|") + `)@[0-9a-f]{7,40}`)
 }
 
+// Notes is the port to the store this package reads and writes, and all it may ask: every read is one bulk call (or one
+// per chunk of keys), so a run's calls do not grow with the projects or the exchanges. *store.Store is the real one.
+type Notes interface {
+	KVRead(ctx context.Context, project string, keys, prefixes []string, at time.Time) ([]store.KV, error)
+	KVHeads(ctx context.Context, project, prefix string) ([]store.KVHead, error)
+	KVEdges(ctx context.Context, project string, keys []string, at time.Time) (out, in map[string][]store.Edge, err error)
+	KVLink(ctx context.Context, project string, add, del []store.Link) error
+	AllAliases(ctx context.Context) ([]string, error)
+}
+
 // AutolinkIn is one run: the notes of Project under Prefixes (DefaultPrefixes when none), and where the report goes.
-// Dry prints the first 15 edges and writes nothing; Batch is the edges per write (LinkBatch when 0).
+// Dry prints the first 15 edges and writes nothing; Batch is the edges per write (LinkBatch when 0). Progress, when set,
+// gets a line at most every ProgressEvery as Now tells time, so a long run is never silent.
 type AutolinkIn struct {
-	Store    *store.Store
+	Store    Notes
 	Project  string
 	Prefixes []string
 	Dry      bool
 	Batch    int
 	Out      io.Writer
+	Progress io.Writer
+	Now      func() time.Time
 }
 
 // AutolinkOut is what was found and how many batches were refused.
@@ -113,6 +126,7 @@ type AutolinkOut struct {
 // nothing. A refused batch is reported and the next one is tried.
 func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	var out AutolinkOut
+	prog := newProgress(in.Progress, in.Now)
 	prefixes := in.Prefixes
 	if len(prefixes) == 0 {
 		prefixes = DefaultPrefixes
@@ -121,16 +135,14 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	if err != nil {
 		return out, err
 	}
-	projects, err := in.Store.Projects(ctx)
+	prog.say("read %d notes", len(notes))
+	aliases, err := in.Store.AllAliases(ctx)
 	if err != nil {
 		return out, err
 	}
-	var aliases []string
-	for _, p := range projects {
-		aliases = append(aliases, p.Aliases...)
-	}
 	out.Found = Find(FindIn{Notes: notes, Aliases: aliases})
 	links := out.Found.Links
+	prog.say("found %d edges", len(links))
 	fmt.Fprintf(in.Out, "keys %d, edges found %d (supersedes %d, see_also %d)\n", out.Found.Keys, len(links), out.Found.Supersedes, out.Found.SeeAlso)
 	if in.Dry {
 		for _, l := range links[:min(15, len(links))] {
@@ -138,6 +150,37 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 		}
 		return out, nil
 	}
-	out.Failed = writeLinks(ctx, in.Store, in.Project, links, in.Batch, in.Out)
+	out.Failed = writeLinks(ctx, in.Store, in.Project, links, in.Batch, in.Out, prog)
 	return out, nil
+}
+
+// ProgressEvery is the least time between two progress lines.
+const ProgressEvery = 3 * time.Second
+
+// progress writes a line to w when ProgressEvery has passed since the last one (or the start), as now tells time; with
+// no w or no clock it says nothing.
+type progress struct {
+	w     io.Writer
+	now   func() time.Time
+	start time.Time
+	last  time.Time
+}
+
+func newProgress(w io.Writer, now func() time.Time) *progress {
+	p := &progress{w: w, now: now}
+	if w != nil && now != nil {
+		p.start = now()
+		p.last = p.start
+	}
+	return p
+}
+
+func (p *progress) say(format string, args ...any) {
+	if p.w == nil || p.now == nil {
+		return
+	}
+	if t := p.now(); t.Sub(p.last) >= ProgressEvery {
+		p.last = t
+		fmt.Fprintf(p.w, "autolink: %s (%s)\n", fmt.Sprintf(format, args...), t.Sub(p.start).Round(time.Second))
+	}
 }

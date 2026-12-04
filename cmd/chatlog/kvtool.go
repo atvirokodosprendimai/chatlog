@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -25,11 +26,11 @@ func kvCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name:     "kv",
 		Usage:    "keep the notes in order: autolink turns references inside values into links, sweep soft-deletes stale notes",
-		Commands: []*cli.Command{kvAutolinkCmd(), kvSweepCmd(now)},
+		Commands: []*cli.Command{kvAutolinkCmd(now), kvSweepCmd(now)},
 	}
 }
 
-func kvAutolinkCmd() *cli.Command {
+func kvAutolinkCmd(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "autolink", ArgsUsage: "[PREFIX...]",
 		Usage: "link each note to what its value names: an existing key, chat:<id>, <alias>@<sha>; SUPERSEDED... makes (o supersedes k), else (k see_also o)",
@@ -83,19 +84,25 @@ func kvAutolinkCmd() *cli.Command {
 				p = project.Resolve(cwd, st).Key
 			}
 			failed := 0
+			progress := cmd.Root().ErrWriter // a line every few seconds, so a long run is never silent
+			if progress == nil {
+				progress = os.Stderr
+			}
 			if similar {
 				vecs, err := vector.OpenRead(filepath.Join(dataDir(cmd), "kv-vectors"))
 				if err != nil {
 					return err
 				}
 				out, err := kvtool.Similar(ctx, kvtool.SimilarIn{Store: st, Vectors: vecs, Project: p, Prefixes: cmd.Args().Slice(),
-					MinLinks: int(cmd.Int("min-links")), K: int(cmd.Int("k")), MinScore: cmd.Float("min-score"), Dry: cmd.Bool("dry"), Out: cmd.Root().Writer})
+					MinLinks: int(cmd.Int("min-links")), K: int(cmd.Int("k")), MinScore: cmd.Float("min-score"), Dry: cmd.Bool("dry"),
+					Out: cmd.Root().Writer, Progress: progress, Now: now, Workers: runtime.NumCPU()})
 				if err != nil {
 					return err
 				}
 				failed = out.Failed
 			} else {
-				out, err := kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"), Out: cmd.Root().Writer})
+				out, err := kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"),
+					Out: cmd.Root().Writer, Progress: progress, Now: now})
 				if err != nil {
 					return err
 				}

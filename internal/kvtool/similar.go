@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -25,6 +26,7 @@ var similarNever = []string{"now/", "waits/", "todo/"}
 const (
 	similarMinLinks = 5
 	similarK        = 3
+	similarChunk    = 256 // notes looked at between two progress checks, side by side in Workers lanes
 	similarShown    = 30  // pairs a dry run prints
 	similarHeadCut  = 120 // characters of each head a dry run prints
 	edgesChunk      = 400 // keys per edge read: each is bound twice, far under SQLite's limit
@@ -38,8 +40,9 @@ type Vectors interface {
 // SimilarIn is one run of autolink --similar: the notes of Project under Prefixes (SimilarPrefixes when none) with fewer
 // than MinLinks links (5 when 0) each get an edge to their K nearest notes (3 when 0) whose cosine is at least MinScore.
 // Dry prints the counts, the scores and the first pairs, and writes nothing; Batch is the edges per write (LinkBatch when 0).
+// Progress and Now are as in AutolinkIn.
 type SimilarIn struct {
-	Store    *store.Store
+	Store    Notes
 	Vectors  Vectors
 	Project  string
 	Prefixes []string
@@ -49,6 +52,9 @@ type SimilarIn struct {
 	Dry      bool
 	Batch    int
 	Out      io.Writer
+	Progress io.Writer
+	Workers  int // lanes for the nearest-neighbour look, 1 when 0: the caller knows the CPUs
+	Now      func() time.Time
 }
 
 // SimilarOut counts the run: Keys under the prefixes, Under of them below MinLinks, NoVector of those with no vector yet,
@@ -70,6 +76,7 @@ type candidate struct {
 // counts are those before the run, so the run's own edges change nothing of whom it picks.
 func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	var out SimilarOut
+	prog := newProgress(in.Progress, in.Now)
 	prefixes := cmpOr(in.Prefixes, SimilarPrefixes)
 	minLinks, k := cmpInt(in.MinLinks, similarMinLinks), cmpInt(in.K, similarK)
 	heads, err := in.Store.KVHeads(ctx, in.Project, "")
@@ -81,10 +88,12 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	for i, h := range heads {
 		rids[i], keyOf[h.Rid] = h.Rid, h.Key
 	}
+	prog.say("read %d notes", len(heads))
 	raw, err := in.Vectors.Get(ctx, rids)
 	if err != nil {
 		return out, err
 	}
+	prog.say("read %d vectors", len(raw))
 	unit := map[int64][]float32{}
 	var targets []vector.Vec
 	var subjects []store.KVHead
@@ -104,22 +113,37 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	if err != nil {
 		return out, err
 	}
-	var cands []candidate
-	seen := map[[2]string]bool{}
-	for _, h := range subjects {
+	prog.say("read the links of %d notes", len(subjects))
+	// who is looked at: under MinLinks and with a vector; then their nearest, side by side, each lane writing only its own
+	// slots; then one pass in key order that keeps each pair once, so the result does not depend on the lanes
+	var look []int
+	for i, h := range subjects {
 		if len(linked[h.Key]) >= minLinks {
 			continue
 		}
 		out.Under++
-		u, ok := unit[h.Rid]
-		if !ok {
+		if _, ok := unit[h.Rid]; !ok {
 			out.NoVector++
 			continue
 		}
-		near := vector.Nearest(vector.NearestIn{Query: u, Among: targets, K: k, Skip: func(id int64) bool {
-			return id == h.Rid || keyOf[id] == h.Key || slices.Contains(linked[h.Key], keyOf[id])
-		}})
-		for _, n := range near {
+		look = append(look, i)
+	}
+	near := make([][]vector.Hit, len(look))
+	for from := 0; from < len(look); from += similarChunk {
+		prog.say("looked at %d of %d notes", from, len(look))
+		to := min(from+similarChunk, len(look))
+		lanes(to-from, in.Workers, func(j int) {
+			h := subjects[look[from+j]]
+			near[from+j] = vector.Nearest(vector.NearestIn{Query: unit[h.Rid], Among: targets, K: k, Skip: func(id int64) bool {
+				return id == h.Rid || keyOf[id] == h.Key || slices.Contains(linked[h.Key], keyOf[id])
+			}})
+		})
+	}
+	var cands []candidate
+	seen := map[[2]string]bool{}
+	for j, i := range look {
+		h := subjects[i]
+		for _, n := range near[j] {
 			o := keyOf[n.ID]
 			pair := [2]string{min(h.Key, o), max(h.Key, o)}
 			if seen[pair] {
@@ -142,13 +166,13 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 		printSimilar(in.Out, k, cands, heads)
 		return out, nil
 	}
-	out.Failed = writeLinks(ctx, in.Store, in.Project, out.Links, in.Batch, in.Out)
+	out.Failed = writeLinks(ctx, in.Store, in.Project, out.Links, in.Batch, in.Out, prog)
 	return out, nil
 }
 
 // neighbours returns, for each subject, the keys and pointers its live edges reach, out and in: their number is its
 // link count, and a key among them is already linked to it either way.
-func neighbours(ctx context.Context, st *store.Store, project string, subjects []store.KVHead) (map[string][]string, error) {
+func neighbours(ctx context.Context, st Notes, project string, subjects []store.KVHead) (map[string][]string, error) {
 	out := map[string][]string{}
 	for i := 0; i < len(subjects); i += edgesChunk {
 		var keys []string
@@ -198,12 +222,13 @@ func printSimilar(w io.Writer, k int, cands []candidate, heads []store.KVHead) {
 
 // writeLinks writes links in batches of size (LinkBatch when 0), one report line per batch; a refused batch is reported
 // and the next one is tried. It returns how many were refused.
-func writeLinks(ctx context.Context, st *store.Store, project string, links []store.Link, size int, w io.Writer) int {
+func writeLinks(ctx context.Context, st Notes, project string, links []store.Link, size int, w io.Writer, prog *progress) int {
 	if size <= 0 {
 		size = LinkBatch
 	}
 	failed := 0
 	for i := 0; i < len(links); i += size {
+		prog.say("wrote %d of %d edges", i, len(links))
 		batch := links[i:min(i+size, len(links))]
 		if err := st.KVLink(ctx, project, batch, nil); err != nil {
 			fmt.Fprintf(w, "batch %d: %v\n", i/size+1, err)
@@ -239,4 +264,21 @@ func cmpInt(a, b int) int {
 		return b
 	}
 	return a
+}
+
+// lanes runs f(0) .. f(n-1) in workers goroutines (1 when fewer), lane w taking w, w+workers, ...; it returns when all
+// are done. f must write only what its index owns.
+func lanes(n, workers int, f func(i int)) {
+	workers = max(1, min(workers, n))
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := w; i < n; i += workers {
+				f(i)
+			}
+		}()
+	}
+	wg.Wait()
 }
