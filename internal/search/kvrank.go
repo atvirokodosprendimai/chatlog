@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -150,14 +151,16 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 	for i, h := range hits {
 		rids[i] = h.ID
 	}
-	live, err := s.Store.KVLatestWith(ctx, in.Project, rids, "", in.WithDeleted)
-	if err != nil {
-		return nil, err
-	}
 	sc := newScores()
-	for _, h := range hits {
-		if e, ok := live[h.ID]; ok {
-			sc.put(e, float64(h.Score))
+	for _, scope := range rankScopes(in) {
+		live, err := s.Store.KVLatestWith(ctx, scope, rids, "", in.WithDeleted)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hits {
+			if e, ok := live[h.ID]; ok {
+				sc.put(e, float64(h.Score))
+			}
 		}
 	}
 	return sc.v, nil
@@ -165,15 +168,28 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 
 // kvScoreByWords is the bm25 of the context's words in each reached key and head (no score for no match).
 func (s *Service) kvScoreByWords(ctx context.Context, in KVRankIn) (map[string]float64, error) {
-	found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: in.Context, Limit: kvRankFTSFetch, WithDeleted: in.WithDeleted})
-	if err != nil {
-		return nil, err
-	}
 	sc := newScores()
-	for _, f := range found {
-		sc.put(f.KV, f.Score)
+	for _, scope := range rankScopes(in) {
+		found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: scope, Query: in.Context, Limit: kvRankFTSFetch, WithDeleted: in.WithDeleted})
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			sc.put(f.KV, f.Score)
+		}
 	}
 	return sc.v, nil
+}
+
+// rankScopes are the scopes a rank reads its notes in: the read's project, whose own note of a key hides a global note of
+// the same key, and the global notes alone too when the walk reached a key written global/<key>, so that note scores as
+// itself. The project's scope comes first: its own notes claim their keys before a global note can.
+func rankScopes(in KVRankIn) []string {
+	scopes := []string{in.Project}
+	if in.Project != store.GlobalProject && slices.ContainsFunc(in.Reached, func(r store.Reached) bool { return strings.HasPrefix(r.Key, store.GlobalPrefix) }) {
+		scopes = append(scopes, store.GlobalProject)
+	}
+	return scopes
 }
 
 // scores files each note's score under the names the walk can give it: its key, and for a global note also global/<key>

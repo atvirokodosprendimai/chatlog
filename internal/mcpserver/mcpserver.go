@@ -136,12 +136,12 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
 		mcp.WithString("context", mcp.Description("ranks the reached keys (follow 2+) by fit: score, ranked_by")),
-		mcp.WithBoolean("rerank", mcp.Description(fmt.Sprintf("true: the reranker orders the best %d (needs context)", search.KVRerankPool))),
+		mcp.WithBoolean("rerank", mcp.Description(fmt.Sprintf("true: reranker orders best %d (needs context)", search.KVRerankPool))),
 		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("ranked keys returned, default %d", search.KVRankLimit))),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at")),
 		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all)")),
 		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one)")),
-		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value, the cheap look")),
+		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value")),
 		mcp.WithString("changed_since", mcp.Description("RFC3339 or a span back (1h, 7d): only keys written or deleted since; deleted ones need with_deleted 1")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvReadRequest(r, here.Key)
