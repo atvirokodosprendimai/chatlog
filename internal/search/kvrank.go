@@ -106,15 +106,32 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 		out.Reached[i].Score = &v
 	}
 	slices.SortStableFunc(out.Reached, byScore)
+	demoted := demoteSuperseded(out.Reached)
 	if in.Rerank {
 		if err := s.kvRerank(ctx, in.Context, out.Reached[:min(KVRerankPool, len(out.Reached))]); err != nil {
 			out.Why = append(out.Why, "rerank: "+err.Error())
 		} else {
 			out.RankedBy = RankedByRerank
+			demoteSuperseded(out.Reached)
 		}
+	}
+	if demoted > 0 {
+		out.Why = append(out.Why, fmt.Sprintf("superseded: %d ranked below the current keys", demoted))
 	}
 	out.Reached = out.Reached[:min(in.Limit, len(out.Reached))]
 	return out, nil
+}
+
+// demoteSuperseded moves every superseded key after every current one, keeping the order within each, and says how many
+// it put below: an old key never outranks the key that replaced it, whatever its score.
+func demoteSuperseded(list []store.Reached) int {
+	old := func(r store.Reached) int { return min(len(r.SupersededBy), 1) }
+	slices.SortStableFunc(list, func(a, b store.Reached) int { return cmp.Compare(old(a), old(b)) })
+	n := 0
+	for _, r := range list {
+		n += old(r)
+	}
+	return n
 }
 
 // byScore puts the higher score first, then the shorter depth; a stable sort keeps the walk's order after that.
