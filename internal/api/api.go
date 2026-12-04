@@ -58,6 +58,8 @@ type KVReadRequest struct {
 	KeysOnly bool `json:"keys_only,omitempty"`
 	// ChangedSince keeps only the keys whose last row, a write or a delete, is at or after it: RFC3339 or a span back from now.
 	ChangedSince string `json:"changed_since,omitempty"`
+	// Inverse also names each in-edge as read from the key's own side (supersedes as superseded_by); a walk always does.
+	Inverse bool `json:"inverse,omitempty"`
 }
 
 // KVWriteRequest sets and deletes keys in one transaction.
@@ -353,12 +355,15 @@ func unknownFields(body []byte, v any) []string {
 	return out
 }
 
+// FollowRecommended is the depth a recall walk is told to use.
+const FollowRecommended = 5
+
 // CheckFollow refuses a follow that is not a whole depth 0..store.KVWalkMaxDepth, naming the range and the recommended depth;
 // the MCP server, whose numbers arrive as floats, asks it before it converts.
 func CheckFollow(f float64) error {
 	if f < 0 || f > store.KVWalkMaxDepth || f != float64(int(f)) {
 		return fmt.Errorf("%w: follow is a depth 0..%d (%d recommended), got %v: 0 no edges, 1 each key's edges, 2 or more also walks the links that far and returns each key met with its head",
-			store.ErrRefused, store.KVWalkMaxDepth, store.KVWalkDepth, f)
+			store.ErrRefused, store.KVWalkMaxDepth, FollowRecommended, f)
 	}
 	return nil
 }
@@ -419,12 +424,18 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	}
 	for i := range kv {
 		kv[i].Out, kv[i].In = out[kv[i].Key], in[kv[i].Key]
+		if req.Inverse || req.Follow >= 2 {
+			for j := range kv[i].In {
+				kv[i].In[j].Inverse = store.KVInverse[kv[i].In[j].P]
+			}
+		}
 	}
 	return kv, nil
 }
 
-// KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns, Reached the keys the walk met past them,
-// each once at its shortest depth with its head and the edge that reached it. Truncated says Cap stopped the walk.
+// KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
+// walk met past them, each once at its shortest depth with its head and the edge that reached it. Truncated says the cap
+// (Cap) stopped the walk.
 type KVReadWalk struct {
 	Keys      []store.KV      `json:"keys"`
 	Reached   []store.Reached `json:"reached"`
@@ -432,8 +443,12 @@ type KVReadWalk struct {
 	Cap       int             `json:"cap,omitempty"`
 }
 
-// kvReadWalk is kvRead whose keys start a walk of req.Follow levels.
+// kvReadWalk is kvRead whose keys start a walk of req.Follow levels. Both read one moment: now, when the request names none,
+// so a write between them cannot show in the walk and not in the keys.
 func kvReadWalk(ctx context.Context, st *store.Store, req KVReadRequest, at time.Time) (KVReadWalk, error) {
+	if at.IsZero() {
+		at = time.Now()
+	}
 	kv, err := kvRead(ctx, st, req, at)
 	if err != nil {
 		return KVReadWalk{}, err
@@ -581,16 +596,24 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return out, c.do(ctx, http.MethodGet, "/status", nil, &out)
 }
 
-// KVRead reads the session's notes.
+// KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
+	if r.Follow >= 2 {
+		return nil, fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
+	}
 	out := []store.KV{}
 	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
 }
 
-// KVReadWalk reads the session's notes with follow 2 or more: the keys and what the walk reached past them.
+// KVReadWalk reads the session's notes with follow 2 or more: the keys and what the walk reached past them. A server
+// older than the walk refuses it as "follow is 0 or 1": the error then says to restart the server with this binary.
 func (c *Client) KVReadWalk(ctx context.Context, r KVReadRequest) (KVReadWalk, error) {
 	var out KVReadWalk
-	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+	if err != nil && strings.Contains(err.Error(), "follow is 0 or 1") {
+		err = fmt.Errorf("%w (the chatlog server is older than this client and takes no depth: restart it with the new binary)", err)
+	}
+	return out, err
 }
 
 // KVWrite writes the session's notes.
