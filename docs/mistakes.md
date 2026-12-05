@@ -4,6 +4,13 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-05 a test compared a struct's printed form and went red when main added a field (task/wakerecent rebase)
+- Who felt it: nobody outside the branch; TestReadRecentHas... failed after the rebase onto b984e9b.
+- Cause: the test checked edges with fmt.Sprint(a.Out) == "[{ applies_to repo/x}]"; kvfollow added store.Edge.Inverse, so
+  the printed form changed while the data stayed right.
+- Rule: a test compares the fields it means, never the %v form of a struct another package owns.
+- Where it lives: note only (fixed in 9efcfec).
+
 ## 2026-12-04 kv autolink took minutes for a list of aliases (task/kvsim, found by main on the laptop store)
 - Who felt it: main; `chatlog kv autolink --dry` over 7 prefixes did not end in 120 s nor 600 s (context canceled), so
   the linking of ~3000 notes waited on it.
