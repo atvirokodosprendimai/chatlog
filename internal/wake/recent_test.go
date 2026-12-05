@@ -72,7 +72,7 @@ func TestReadRecentHasTheProjectsTheGlobalAndTheDeletedKeysWithTheirEdges(t *tes
 	if !r.On || r.Err != "" || len(r.Notes) != 4 || a.Body != "the long text" || gone.DeletedAt == nil || gone.Value != "was open" || g.Value != "a global rule" {
 		t.Fatalf("project, global and deleted keys, bodies whole: %+v", r)
 	}
-	if fmt.Sprint(a.Out) != "[{ applies_to repo/x}]" || fmt.Sprint(a.In) != "[{known/k see_also }]" {
+	if len(a.Out) != 1 || a.Out[0].P != "applies_to" || a.Out[0].O != "repo/x" || len(a.In) != 1 || a.In[0].S != "known/k" || a.In[0].P != "see_also" {
 		t.Fatalf("edges out and in: %+v %+v", a.Out, a.In)
 	}
 	if r := ReadRecent(ctx, RecentIn{Store: st, Project: "p", Minutes: 20, Now: last.Add(21 * time.Minute)}); !r.On || len(r.Notes) != 0 {
