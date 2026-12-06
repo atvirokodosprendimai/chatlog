@@ -232,6 +232,38 @@ type KVPlan struct {
 // KVWritePlan applies a plan in one transaction: after checking the entries and the conditions, all of it or nothing.
 // It returns a warning for each value longer than KVSoft, and for each key whose body this write drops.
 func (s *Store) KVWritePlan(ctx context.Context, p KVPlan) ([]string, error) {
+	out, err := s.KVWriteOut(ctx, p)
+	return out.Warnings, err
+}
+
+// KVWriteResult is what one write did: its warnings, and the set keys whose value changed.
+type KVWriteResult struct {
+	Warnings []string
+	// Changed are the set keys, as the caller wrote them, that had no live value in their scope before this write or a
+	// different one: a key rewritten with the value it holds is not in it. Sorted.
+	Changed []KVChanged
+}
+
+// KVChanged is one set key whose value this write changed: the key as written, the key as stored (no global/), and
+// whether it landed in the global notes.
+type KVChanged struct {
+	Key, Stored string
+	Global      bool
+}
+
+// KVWriteOut is KVWritePlan that also says which keys changed; the check runs in the write's own transaction, so two
+// writers of one value cannot both see it as new.
+func (s *Store) KVWriteOut(ctx context.Context, p KVPlan) (KVWriteResult, error) {
+	var changed []KVChanged
+	warn, err := s.kvWrite(ctx, p, &changed)
+	if err != nil {
+		return KVWriteResult{}, err
+	}
+	return KVWriteResult{Warnings: warn, Changed: changed}, nil
+}
+
+// kvWrite is the write itself; it appends to changed each set key whose value it changes, in key order.
+func (s *Store) kvWrite(ctx context.Context, p KVPlan, changed *[]KVChanged) ([]string, error) {
 	set, del := p.Set, p.Del
 	if len(set)+len(del) == 0 {
 		return nil, refuse("nothing to write")
@@ -331,6 +363,15 @@ func (s *Store) KVWritePlan(ctx context.Context, p KVPlan) ([]string, error) {
 	now := time.Now().UTC().Format(kvStamp)
 	for _, k := range keys {
 		col, stored := scoped(project, k)
+		var old string
+		var gone int
+		err := tx.QueryRowContext(ctx, `SELECT value, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&old, &gone)
+		switch {
+		case errors.Is(err, sql.ErrNoRows), err == nil && (gone != 0 || old != set[k]):
+			*changed = append(*changed, KVChanged{Key: k, Stored: stored, Global: col == ""})
+		case err != nil:
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, expires, body) VALUES(?,?,?,0,?,?,?)`, stored, set[k], now, col, exp[k], p.Body[k]); err != nil {
 			return nil, err
 		}

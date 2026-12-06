@@ -145,6 +145,10 @@ type Event struct {
 	Key     string    `json:"key"`
 	Item    string    `json:"item,omitempty"`
 	At      time.Time `json:"at"`
+	// Kind and Islands are set on a knowledge line only (package knowpush, prefix "knowledge"): the kind of note, and the
+	// islands it belongs to (none: every session).
+	Kind    string   `json:"kind,omitempty"`
+	Islands []string `json:"islands,omitempty"`
 }
 
 // Notifier is the one port an event leaves by. FileNotifier is the real one, Recorder the fake.

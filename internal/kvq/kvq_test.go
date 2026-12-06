@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -257,7 +258,7 @@ func TestPushEmitsExactlyOneEvent(t *testing.T) {
 	r.do(t, Request{Op: "claim", Prefix: "ev", Who: "w"})
 	got := r.rec.Events()
 	want := Event{Project: "p", Prefix: "ev", Seq: 1, Key: "ev/000001", Item: "a", At: r.clock.t}
-	if len(got) != 1 || got[0] != want {
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("one push, one event (a refused push and a claim send none): %+v", got)
 	}
 }

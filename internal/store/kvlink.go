@@ -180,6 +180,34 @@ func linkScope(project string, l Link) (col string, stored Link) {
 // An added link's subject must be a live key in the link's scope (the project's, or the global notes), so an edge never
 // hangs from nothing; a delete needs only the shape. A subject under global/ makes a global link.
 func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) error {
+	_, err := s.KVLinkOut(ctx, project, add, del)
+	return err
+}
+
+// KVLinkResult is what one link call did: New are the added links that were not live in their scope before it, as the
+// caller wrote them, with Global set when the link landed in the global notes.
+type KVLinkResult struct {
+	New []KVNewLink
+}
+
+// KVNewLink is one added link that is new: as written, its subject as stored (no global/), and its scope.
+type KVNewLink struct {
+	Link
+	Stored string
+	Global bool
+}
+
+// KVLinkOut is KVLink that also says which added links are new; the check runs in the link's own transaction.
+func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) (KVLinkResult, error) {
+	var out KVLinkResult
+	err := s.kvLink(ctx, project, add, del, &out.New)
+	if err != nil {
+		return KVLinkResult{}, err
+	}
+	return out, nil
+}
+
+func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fresh *[]KVNewLink) error {
 	if len(add)+len(del) == 0 {
 		return refuse("nothing to link")
 	}
@@ -215,6 +243,16 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 	for i, ls := range [][]Link{add, del} {
 		for _, l := range ls {
 			col, st := linkScope(project, l)
+			if i == 0 {
+				var gone int
+				err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`, st.S, st.P, st.O, col).Scan(&gone)
+				switch {
+				case errors.Is(err, sql.ErrNoRows), err == nil && gone != 0:
+					*fresh = append(*fresh, KVNewLink{Link: l, Stored: st.S, Global: col == ""})
+				case err != nil:
+					return err
+				}
+			}
 			if i == 0 && st.By == "" { // an add that does not say who keeps what the live edge says: unknown never erases a known by
 				if st.By, err = liveBy(ctx, tx, col, st); err != nil {
 					return err

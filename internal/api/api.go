@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
@@ -130,9 +131,10 @@ type KVLinkRequest struct {
 // KVLinkResponse says how many links were added and deleted, and Stated how many of the added carried a by: a server
 // from before by leaves it out, so a client that sent a by can tell its by was dropped.
 type KVLinkResponse struct {
-	Added   int `json:"added"`
-	Deleted int `json:"deleted"`
-	Stated  int `json:"stated,omitempty"`
+	Added    int      `json:"added"`
+	Deleted  int      `json:"deleted"`
+	Stated   int      `json:"stated,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // KVWriteResponse says how many keys were written and which values are past the soft limit.
@@ -209,8 +211,29 @@ type ServeIn struct {
 	Svc    *search.Service
 	Status func(context.Context) (Status, error)
 	Hermes func() []string
-	// Notify takes one event per kv_queue push (nil: none is sent); the server passes a kvq.FileNotifier.
+	// Notify takes one event per kv_queue push and one per new piece of global knowledge a kv write or link makes
+	// (package knowpush); nil: none is sent. The server passes a kvq.FileNotifier.
 	Notify kvq.Notifier
+}
+
+// pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
+// solved_by edge) that package knowpush classifies as knowledge. The write is already committed: a failure is a warning
+// in the answer, never the write's error.
+func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, keys []string, heads map[string]string) []string {
+	if notify == nil || len(keys) == 0 {
+		return nil
+	}
+	events, err := knowpush.Collect(ctx, knowpush.CollectIn{Store: st, Keys: keys, Heads: heads, At: time.Now().UTC()})
+	if err != nil {
+		return []string{"written; the knowledge event was not sent: " + err.Error()}
+	}
+	var warn []string
+	for _, e := range events {
+		if err := notify.Notify(e); err != nil {
+			warn = append(warn, "written; the knowledge event of "+e.Key+" was not sent: "+err.Error())
+		}
+	}
+	return warn
 }
 
 // Serve is Handler with every part named.
@@ -305,9 +328,20 @@ func Serve(in ServeIn) http.Handler {
 			}
 			warn = append(warn, fmt.Sprintf("field %q is not known to this server and was ignored; a later release refuses it", f))
 		}
-		w2, err := svc.Store.KVWritePlan(r.Context(), store.KVPlan{Project: requestProject(r.Context(), svc.Store, req.Project, req.Cwd),
+		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: requestProject(r.Context(), svc.Store, req.Project, req.Cwd),
 			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body})
-		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del), Warnings: append(warn, w2...)}, err)
+		warn = append(warn, res.Warnings...)
+		if err == nil {
+			var keys []string
+			heads := map[string]string{}
+			for _, c := range res.Changed {
+				if c.Global {
+					keys, heads[c.Stored] = append(keys, c.Stored), req.Set[c.Key]
+				}
+			}
+			warn = append(warn, pushKnowledge(r.Context(), svc.Store, in.Notify, keys, heads)...)
+		}
+		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del), Warnings: warn}, err)
 	})
 	mux.HandleFunc("POST /kv/link", func(w http.ResponseWriter, r *http.Request) {
 		var req KVLinkRequest
@@ -315,8 +349,19 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		err := svc.Store.KVLink(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
-		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req)}, err)
+		res, err := svc.Store.KVLinkOut(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
+		var warn []string
+		if err == nil {
+			// a new solved_by makes its problem knowledge, and its solution: both are read back and classified
+			var keys []string
+			for _, l := range res.New {
+				if l.Global && store.KVRelation(l.P) == store.KVSolvedBy {
+					keys = append(keys, l.Stored, strings.TrimPrefix(l.O, store.GlobalPrefix))
+				}
+			}
+			warn = pushKnowledge(r.Context(), svc.Store, in.Notify, keys, nil)
+		}
+		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req), Warnings: warn}, err)
 	})
 	mux.HandleFunc("POST /kv/search", func(w http.ResponseWriter, r *http.Request) {
 		var req KVSearchRequest

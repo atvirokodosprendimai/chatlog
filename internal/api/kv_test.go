@@ -739,7 +739,7 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 	}
 	c := serve(Handler(&search.Service{Store: st}, nil))
 	req := KVLinkRequest{Project: "p", Add: []store.Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}, {S: "rule/b", P: "see_also", O: "chat:1"}}}
-	if out, err := c.KVLink(ctx, req); err != nil || out != (KVLinkResponse{Added: 2, Stated: 1}) {
+	if out, err := c.KVLink(ctx, req); err != nil || !reflect.DeepEqual(out, KVLinkResponse{Added: 2, Stated: 1}) {
 		t.Fatalf("this server: %+v %v", out, err)
 	}
 	old := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -753,7 +753,7 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 		t.Fatalf("no by sent, nothing to drop: %v", err)
 	}
 	// a delete's by is not kept, so it is not counted: a new server answers stated 0 and the client takes it
-	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "m"}}}); err != nil || out != (KVLinkResponse{Deleted: 1}) {
+	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "m"}}}); err != nil || !reflect.DeepEqual(out, KVLinkResponse{Deleted: 1}) {
 		t.Fatalf("a delete with by: %+v %v", out, err)
 	}
 }
