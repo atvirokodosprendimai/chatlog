@@ -79,4 +79,24 @@ negative is refused) caps the printed notes: one past it is named with `kv_read 
 it comes at the next match. Other linked keys (`sit/`, `legend/`, ...) stay names. An older chatlog reads `config.json`
 strictly and refuses a key it does not know: set `karma_bytes` only once every chatlog reading that file knows it.
 
+**New global knowledge at each prompt** (piece `knowledge`, task/kpush 2026-12-07): a session without a channel (`claude -p`
+fleet agents; docs/channel.md says what knowledge is and how the server writes it) hears each new piece of global knowledge
+once, at its next prompt, after the other prompt parts:
+```
+new global knowledge since your start:
+knowledge: <key> - <head>
+...                      (at most 10 lines, each key once, the first wins)
+and N more: kv_read changed_since <RFC3339 UTC at of the first line printed>
+```
+- The lines are the server's knowledge lines in `<data dir>/queue-events.jsonl`, through the channel's own translator
+  (`channel.Translate` with the knowledge filter): an island's line only when the project's wake follows its node.
+- Cursor: `<data dir>/know-cursor/<session_id>`, a byte offset into the events file, written whole (temp file + rename).
+  SessionStart with none sets it to the file's end (nothing from before the start); a resume or compaction keeps it; a
+  prompt with none (the hook installed mid-session) sets it and prints nothing; SessionEnd removes it. It moves only past
+  finished lines and only after the text is made; a failure prints nothing, keeps it, and goes to `hooks.log`. A session id
+  of other characters than letters, digits and `-` (or past 128) has no cursor: nothing is printed for it.
+- Switch `CHATLOG_KNOW_HOOK`: `auto` (or unset) is on only when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (claude -p says
+  `sdk-cli`; an interactive session says `cli` and hears the same lines through its channel); `on` (1, true, yes) on;
+  `off` (0, false, no) off; another word is off with a `hooks.log` line at each call. `hooks.off: ["knowledge"]` turns it
+  off too, but an older chatlog refuses a `config.json` naming a piece it does not know: use the variable while one runs.
 **The project of a hook**: the rules a hook reads (`hook/`, `sit/`, `lib/`) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.
