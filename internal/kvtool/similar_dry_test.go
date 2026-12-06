@@ -78,3 +78,24 @@ func TestSimilarDryClustersJoinAChainAndSplitBelowMinScore(t *testing.T) {
 		t.Fatalf("rule/d joined below --min-score:\n%s", w.String())
 	}
 }
+
+// 31 disjoint pairs plus one low pair joining rule/k00 to rule/y00 (rank 32, below the 30 shown): the cluster it makes
+// counts (3 keys, first), the 2-key clusters follow by their max score, and only 30 clusters print without --all.
+func TestSimilarDryClustersUseEveryPairAndCapAt30(t *testing.T) {
+	var cands []candidate
+	keys := []string{"rule/y00"}
+	for i := range 31 {
+		s, o := fmt.Sprintf("rule/k%02d", i), fmt.Sprintf("rule/z%02d", i)
+		cands, keys = append(cands, candidate{s, o, float32(0.5 + 0.01*float64(i))}), append(keys, s, o)
+	}
+	cands = append(cands, candidate{"rule/k00", "rule/y00", 0.49})
+	var capped, all bytes.Buffer
+	printSimilar(&capped, dryView{k: 3, clusters: true}, cands, dryHeads(keys...))
+	printSimilar(&all, dryView{k: 3, clusters: true, all: true}, cands, dryHeads(keys...))
+	heads := regexp.MustCompile(`(?m)^cluster \d+: .*$`)
+	c, a := heads.FindAllString(capped.String(), -1), heads.FindAllString(all.String(), -1)
+	if len(c) != 30 || len(a) != 31 || c[0] != "cluster 1: 3 keys, scores 0.500..0.490" || c[1] != "cluster 2: 2 keys, scores 0.800..0.800" ||
+		!strings.Contains(capped.String(), "clusters of the pairs above: 31\n") {
+		t.Fatalf("capped %d all %d: %q\n%s", len(c), len(a), c[:min(3, len(c))], capped.String())
+	}
+}
