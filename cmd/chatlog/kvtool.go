@@ -33,13 +33,14 @@ func kvCmdWith(now func() time.Time) *cli.Command {
 func kvAutolinkCmd(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "autolink", ArgsUsage: "[PREFIX...]",
-		Usage: "link each note to what its value names (keys, supersedes wording, kartojasi classes, chat:<id>, <alias>@<sha>) and to its family; --undo takes a run back; --dangling lists edges to missing keys",
-		Description: fmt.Sprintf("Default prefixes: %v. The rules (docs/kv-autolink.md): a named existing key gives (k see_also o); a value that\n"+
+		Usage: "link each note to what its value names (keys, supersedes wording, kartojasi classes, chat:<id>, <alias>@<sha>, path.ext:N, URLs) and to its family, every edge by=src; --undo takes a run back; --dangling lists edges to missing keys",
+		Description: fmt.Sprintf("Default prefixes: %v. The rules (docs/kv-linkgen.md): a named existing key gives (k see_also o); a value that\n"+
 			"starts SUPERSEDED gives (o supersedes k); 'supersedes X' or 'replaces X' gives (k supersedes X), 'superseded by X' gives\n"+
 			"(X supersedes k); a 'kartojasi' value links the keys it names to each other; chat:<id> gives (k decided_by chat:<id>);\n"+
 			"<alias>@<sha> gives (k see_also it); keys of one folder with one stem and a date or time suffix (-1122, -2026-11-21) are a\n"+
-			"family: each older one gets (k see_also newest). Never an edge to %v, to itself, to a key not read, or for a pair\n"+
-			"already linked either way; one edge per pair, the strongest. A second run finds nothing new.\n"+
+			"family: each older one gets (k see_also newest); a file line path.ext:N[-M] and an http(s) URL give (k see_also it).\n"+
+			"Every edge it writes says by=src (read from a pointer); --similar edges say by=me. Never an edge to %v, to itself, to a\n"+
+			"key not read, or for a pair already linked either way; one edge per pair, the strongest. A second run finds nothing new.\n"+
 			"All new edges go in one transaction (all or nothing; a refusal exits non-zero); --undo-file FILE keeps them as JSON\n"+
 			"lines, written before the edges, and --undo FILE deletes exactly those, in one transaction. A run expects to be the\n"+
 			"only writer of links while it runs.\n\n"+
@@ -55,8 +56,8 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			"--min-score from; a write without --min-score is refused.",
 			kvtool.DefaultPrefixes, kvtool.NeverTarget, kvtool.SimilarPrefixes, kvtool.SimilarNever),
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 15 edges (with --similar: the scores and the first 30 pairs); write nothing"},
-			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 15"},
+			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 20 edges (with --similar: the scores and the first 30 pairs); write nothing"},
+			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 20"},
 			&cli.StringFlag{Name: "undo-file", Usage: "write each new edge to this new file as a JSON line {s,p,o,rule}, for --undo; refused when the file exists"},
 			&cli.StringFlag{Name: "undo", Usage: "delete exactly the edges an earlier run wrote to this undo file, in one transaction (with --dry: count them)"},
 			&cli.BoolFlag{Name: "dangling", Usage: "print a plan: each edge with an end that is no live key and its fix (repoint or delete); writes nothing"},

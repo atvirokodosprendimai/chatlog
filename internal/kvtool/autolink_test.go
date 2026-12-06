@@ -141,7 +141,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatalf("dry: %+v %v", out, err)
 	}
 	head := "keys 2, edges found 2 (supersedes 1, decided_by 1, see_also 0), already linked 0\n" +
-		"rule named: 1\nrule wording: 0\nrule kartojasi: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\n"
+		"rule named: 1\nrule wording: 0\nrule kartojasi: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n"
 	if want := head + "rule/a\tsupersedes\tfact/b\tnamed\nfact/b\tdecided_by\tchat:5\tchat\n"; dry.String() != want {
 		t.Fatalf("dry:\n%q\nwant\n%q", dry.String(), want)
 	}

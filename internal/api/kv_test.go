@@ -719,7 +719,9 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 	if out, err := c.KVLink(ctx, req); err != nil || out != (KVLinkResponse{Added: 2, Stated: 1}) {
 		t.Fatalf("this server: %+v %v", out, err)
 	}
-	old := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"added":2,"deleted":0}`)) /* a fake server: its write error is the test client's to see */ }))
+	old := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"added":2,"deleted":0}`)) /* a fake server: its write error is the test client's to see */
+	}))
 	if _, err := old.KVLink(ctx, req); err == nil || !strings.Contains(err.Error(), "dropped by on 1") {
 		t.Fatalf("an older server: %v", err)
 	}
