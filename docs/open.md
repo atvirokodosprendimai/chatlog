@@ -20,6 +20,18 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+
+## Branch task/linktypes (2026-12-06, not pushed; on base/main-3954f86)
+- kv_link kinds `problem_of` (inverse has_problem: a problem -> its situation) and `solved_by` (inverse solves: a problem
+  -> its solution); `fixed_by` stays, read as the same relation (store.KVRelation), inverse still `fixes`, no edge rewritten.
+- One list `store.KVPredicateTable` {name, inverse, meaning}: KVPredicates and KVInverse derived; the MCP enum and kv_link
+  text (with each meaning and the few-and-exact advice), `chatlog kv link --help` and the seed take it; instructions,
+  skill.md, playbook.md, kv-walk.md are hand text checked by two tests. Solution first: follow 1 out-edges and the walk's
+  level order. Design: kv-walk.md (Problem and solution).
+- Compat: follow 1 out-edge ORDER changes for a key with fixed_by beside affects/blocked_by/decided_by (same edges, same bytes
+  each). The repo has no CHANGELOG; this section is the change note. Not done here: no install, no live MCP call (clients see
+  the new kv_link text and enum after a server restart and /mcp); the kv legend (sit LINKS line, hook/check/rule/06) lives in
+  the live store, not the repo: main updates it.
 ## Branch task/chatq (2026-12-06, not pushed; on base/main-9500d9a)
 - `kv_queue` (MCP, one tool, op field), `POST /kv/queue`, `chatlog q <op>`: a kv prefix as an append-only log; queue/task list
   (claim atomic by if_value, retried on store.ErrCondition) and pub/sub (cursor keys `<prefix>/cursor-<name>`). Design: kv-queue.md.
