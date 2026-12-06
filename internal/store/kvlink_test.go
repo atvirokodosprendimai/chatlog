@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,6 +103,16 @@ func TestKVLinkProblemOfAndSolvedBy(t *testing.T) {
 		if KVInverse[p] != inv {
 			t.Fatalf("%s reads back as %q, want %q", p, KVInverse[p], inv)
 		}
+	}
+	for p, rel := range map[string]string{"fixed_by": "solved_by", "solved_by": "solved_by", "problem_of": "problem_of", "affects": "affects"} {
+		if KVRelation(p) != rel {
+			t.Fatalf("%s is the relation %q, want %q", p, KVRelation(p), rel)
+		}
+	}
+	// a kind not on the list is still refused, and the refusal names the new ones
+	err = s.KVLink(ctx, "p", []Link{{S: "lesson/p", P: "solution_of", O: "rule/r"}}, nil)
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "problem_of") || !strings.Contains(err.Error(), "solved_by") {
+		t.Fatalf("solution_of: %v", err)
 	}
 }
 

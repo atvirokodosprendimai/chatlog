@@ -192,7 +192,7 @@ func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
-		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also"}
+		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also", "problem_of": "has_problem", "solved_by": "solves"}
 	if len(want) != len(store.KVPredicates) {
 		t.Fatalf("a predicate without its inverse: %v", store.KVPredicates)
 	}
@@ -222,6 +222,26 @@ func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 	}
 	if _, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/o"],"follow":1}`); strings.Contains(body, `"inverse"`) {
 		t.Fatalf("follow 1 without inverse carries none: %s", body)
+	}
+}
+
+// An edge written with fixed_by before solved_by existed reads as it did: the same bytes on follow 1 (out from the
+// problem, in at the fix with its inverse fixes), never rewritten as solved_by or solves. The want strings are the
+// shape the base (chatlog 3954f86) gives: store.Edge and its JSON are not changed here.
+func TestKVReadOldFixedByEdgeReadsAsBefore(t *testing.T) {
+	srv, st := server(t)
+	ctx := context.Background()
+	st.KVWrite(ctx, "p", map[string]string{"known/k": "K", "rule/r": "R"}, nil)
+	if err := st.KVLink(ctx, "p", []store.Link{{S: "known/k", P: "fixed_by", O: "rule/r"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for req, want := range map[string]string{
+		`{"project":"p","keys":["known/k"],"follow":1}`:               `"out":[{"p":"fixed_by","o":"rule/r"}]`,
+		`{"project":"p","keys":["rule/r"],"follow":1,"inverse":true}`: `"in":[{"s":"known/k","p":"fixed_by","inverse":"fixes"}]`,
+	} {
+		if _, body := post(t, srv, "/kv/read", req); !strings.Contains(body, want) || strings.Contains(body, "solve") {
+			t.Fatalf("%s: want %s, nothing solved: %s", req, want, body)
+		}
 	}
 }
 

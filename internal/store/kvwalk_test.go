@@ -165,3 +165,22 @@ func TestKVWalkObjectsReturnsPointersNotDeletedKeys(t *testing.T) {
 		t.Fatalf("a pointer counts in the cap: %+v", out)
 	}
 }
+
+// From a problem the walk reaches its solution first, by solved_by or by the older fixed_by (the same relation), before
+// the problem's other neighbours, whatever their predicates' spelling; the rest keep the (p, o) order.
+func TestKVWalkReachesAProblemsSolutionFirst(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	seed(t, s, map[string]string{"lesson/p": "P", "known/q": "Q", "fact/a": "A", "sit/x": "X", "rule/s": "S", "rule/t": "T"})
+	if err := s.KVLink(ctx, "p", []Link{{S: "lesson/p", P: "affects", O: "fact/a"}, {S: "lesson/p", P: "problem_of", O: "sit/x"},
+		{S: "lesson/p", P: "solved_by", O: "rule/s"}, {S: "known/q", P: "applies_to", O: "fact/a"}, {S: "known/q", P: "fixed_by", O: "rule/t"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"rule/s 2 lesson/p>solved_by>rule/s~solves S", "fact/a 2 lesson/p>affects>fact/a~affected_by A", "sit/x 2 lesson/p>problem_of>sit/x~has_problem X"}
+	if got := walked(walk(t, s, KVWalkIn{Start: []string{"lesson/p"}, Depth: 2})); !slices.Equal(got, want) {
+		t.Fatalf("solved_by first:\n%q\nwant\n%q", got, want)
+	}
+	want = []string{"rule/t 2 known/q>fixed_by>rule/t~fixes T", "fact/a 2 known/q>applies_to>fact/a~applied_by A"}
+	if got := walked(walk(t, s, KVWalkIn{Start: []string{"known/q"}, Depth: 2})); !slices.Equal(got, want) {
+		t.Fatalf("fixed_by first, its inverse still fixes:\n%q\nwant\n%q", got, want)
+	}
+}
