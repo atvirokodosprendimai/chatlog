@@ -42,6 +42,10 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   sees an older server that dropped it. Design: kv-link-by.md.
 - `chatlog kv autolink` is the source-edge generator: every edge it writes says by=src; new rules R7 file lines and R8
   URLs; `--similar` writes by=me; `--dry` shows 20 edges.
+- `--dry --from` the live store's export of 2026-12-06 02:59 (dc-ocr2:~/fix/linkgen-scratch/kv-after.json, 5505 keys):
+  default prefixes 3937 keys, 505 new source edges (file 487, url 18; the R1-R6 edges were already written), 381 pairs
+  already linked; every prefix: 799 (file 652, url 23, named 89, kartojasi 22, chat 12, family 1). File extensions met:
+  go sh yml md ts jq sql rs js json tsx py mjs, no false file.
 - Not done here: no install, no live run. The edges written before keep by unknown (a run skips linked pairs); marking the
   2026-12-06 source edges by=src from their undo file is main's step if wanted.
 
