@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,15 +54,16 @@ func TestKVAutolinkCommand(t *testing.T) {
 		t.Fatalf("dry, the default prefixes: %v\n%q", err, out)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "rule/", "fact/b"); err != nil ||
-		out != "keys 2, edges found 1 (supersedes 0, decided_by 0, see_also 1), already linked 0\n"+rules(1, 0)+"batch 1: ok\n" {
+		out != "keys 2, edges found 1 (supersedes 0, decided_by 0, see_also 1), already linked 0\n"+rules(1, 0)+"write: ok, 1 edges\n" {
 		t.Fatalf("named prefixes: %v\n%q", err, out)
 	}
-	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "fact/c"); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "fact/c"); err != nil || !strings.HasSuffix(out, "write: ok, 1 edges\n") {
 		t.Fatalf("a SUPERSEDED note that names a pointer links (it was refused on every run before):\n%v %s", err, out)
 	}
 }
 
-// A run with --undo-file, then --undo of that file, leaves the edges as they were; --dangling prints, --apply writes.
+// A run with --undo-file, then --undo of that file, leaves the edges as they were; --dangling prints a plan, --apply
+// writes it; each step's edges are read back from the store.
 func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 	ctx := context.Background()
 	dir, st := ownStore(t)
@@ -71,38 +74,78 @@ func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
+	edges := func() []store.Edge {
+		t.Helper()
+		s, err := store.Open(filepath.Join(dir, "chatlog.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		o, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o["rule/a"]
+	}
+	hand := []store.Edge{{P: "applies_to", O: "rule/gone"}, {P: "see_also", O: "global/fact/b"}}
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"--undo", "x", "--dangling"}, "one at a time"},
-		{[]string{"--apply"}, "--apply goes with --dangling"},
+		{[]string{"--apply", "x", "--dangling"}, "one at a time"},
 		{[]string{"--all"}, "--all goes with --dry"},
-		{[]string{"--dangling", "--batch", "3"}, "go with the plain autolink run"},
+		{[]string{"--dangling", "--undo-file", filepath.Join(dir, "u")}, "goes with the plain autolink run"},
 		{[]string{"--dry", "--undo-file", filepath.Join(dir, "u")}, "--dry writes nothing"},
-		{[]string{"--batch", "-1"}, "--batch: 0"},
+		{[]string{"--apply", "x", "--dry"}, "--dry writes nothing"},
+		{[]string{"--undo", ""}, "name a file"},
+		{[]string{"--undo-file", ""}, "names a file"},
 		{[]string{"--dangling", "rule/"}, "take no prefixes"},
+		{[]string{"--from", "x"}, "with --dry or --dangling"},
 	} {
 		if _, err := runOwn(t, dir, kvCmd(), append([]string{"kv", "autolink", "--project", "p"}, c.args...)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: %v, want %q", c.args, err, c.want)
 		}
 	}
+	if got := edges(); !slices.Equal(got, hand) {
+		t.Fatalf("a refused command changed the edges: %v", got)
+	}
 	undo := filepath.Join(dir, "undo.ndjson")
-	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err != nil || !strings.HasSuffix(out, "write: ok, 1 edges\n") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := edges(); len(got) != 3 || !slices.Contains(got, store.Edge{P: "see_also", O: "fact/b"}) {
+		t.Fatalf("the run's edge did not land: %v", got)
 	}
 	if _, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err == nil || !strings.Contains(err.Error(), "exists") {
 		t.Fatalf("an undo file is never written over: %v", err)
 	}
+	nothing := filepath.Join(dir, "nothing.ndjson")
+	if _, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", nothing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(nothing); !os.IsNotExist(err) {
+		t.Fatalf("a run that wrote nothing left an undo file: %v", err)
+	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo", undo); err != nil || out != "deleted 1 edges\n" {
 		t.Fatalf("undo: %v %q", err, out)
 	}
+	if got := edges(); !slices.Equal(got, hand) {
+		t.Fatalf("after undo: %v", got)
+	}
 	out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--dangling")
-	if err != nil || out != "dangling 2: repoint 1, delete 1\ndelete\trule/a\tapplies_to\trule/gone\t\t\nrepoint\trule/a\tsee_also\tglobal/fact/b\trule/a\tfact/b\n" {
+	if err != nil || out != "dangling 2: repoint 1, delete 1\ndelete\trule/a\tapplies_to\trule/gone\t\t\tgone\nrepoint\trule/a\tsee_also\tglobal/fact/b\trule/a\tfact/b\tglobal\n" {
 		t.Fatalf("dangling: %v %q", err, out)
 	}
-	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--dangling", "--apply"); err != nil || !strings.HasSuffix(out, "applied: 2 deleted, 1 added\n") {
+	plan := filepath.Join(dir, "plan.tsv")
+	if err := os.WriteFile(plan, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--apply", plan); err != nil || out != "applied: 2 deleted, 1 added\n" {
 		t.Fatalf("apply: %v %q", err, out)
+	}
+	if got := edges(); !slices.Equal(got, []store.Edge{{P: "see_also", O: "fact/b"}}) {
+		t.Fatalf("after apply: %v", got)
 	}
 }
 

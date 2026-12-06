@@ -4,11 +4,11 @@
 package kvtool
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +16,8 @@ import (
 )
 
 // keyShapeRE is an object that reads as a key (prefix/name), not a pointer: chat:<id>, alias@sha, file:line and URLs all
-// hold a character it has no room for.
+// hold a character it has no room for. A path such as docs/x.md has that shape too: an object is taken for a key only
+// when its first segment is the first segment of a live key (or it is global/ and the rest is).
 var keyShapeRE = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
 
 // The fixes a dangling edge gets.
@@ -25,12 +26,21 @@ const (
 	FixDelete  = "delete"
 )
 
+// The reasons a fix names: the gone end was written global/X and X is live; the gone end's family has a live member;
+// nothing found.
+const (
+	WhyGlobal = "global"
+	WhyFamily = "family"
+	WhyGone   = "gone"
+)
+
 // DanglingFix is one edge with an end that is no live key, and what to do with it: repoint (New is the edge with that end
-// on a live key), or delete.
+// on a live key), or delete; Why says how the fix was found.
 type DanglingFix struct {
 	store.Link
 	Fix string
 	New store.Link
+	Why string
 }
 
 // DangleIn is the live keys, each with the rid of its last row (a larger rid is a newer write), and the edges to judge.
@@ -40,12 +50,14 @@ type DangleIn struct {
 }
 
 // Dangle returns, in the order of the edges and once each, the edges whose subject is no live key or whose object reads
-// as a key and is no live key, each with its fix: a missing global/X whose X is live is repointed to X; a missing key
-// whose family (stemOf) has a live member is repointed to the newest of them; anything else is deleted. A repoint that
-// would point under NeverTarget or at the other end itself is a delete.
+// as a key (keyShapeRE, under a live key's first segment) and is no live key, each with its fix: a missing global/X
+// whose X is live is repointed to X; a missing key whose family (stemOf) has a live member is repointed to the newest of
+// them; anything else is deleted. A repoint that would point under NeverTarget or at the other end itself is a delete.
 func Dangle(in DangleIn) []DanglingFix {
 	newest := map[string]string{}
+	firsts := map[string]bool{}
 	for k, rid := range in.Live {
+		firsts[strings.SplitN(k, "/", 2)[0]] = true
 		if hasPrefix(k, familyNever) {
 			continue
 		}
@@ -55,43 +67,51 @@ func Dangle(in DangleIn) []DanglingFix {
 		}
 	}
 	live := func(k string) bool { _, ok := in.Live[k]; return ok }
-	to := func(k string) string {
+	keyLike := func(o string) bool {
+		o = strings.TrimPrefix(o, store.GlobalPrefix)
+		return keyShapeRE.MatchString(o) && firsts[strings.SplitN(o, "/", 2)[0]]
+	}
+	to := func(k string) (string, string) {
 		if g, ok := strings.CutPrefix(k, store.GlobalPrefix); ok && live(g) {
-			return g
+			return g, WhyGlobal
 		}
-		return newest[stemOf(k)]
+		if n := newest[stemOf(k)]; n != "" {
+			return n, WhyFamily
+		}
+		return "", WhyGone
 	}
 	var out []DanglingFix
 	seen := map[store.Link]bool{}
 	for _, l := range in.Edges {
 		sGone := !live(l.S)
-		oGone := keyShapeRE.MatchString(l.O) && !live(l.O)
+		oGone := keyLike(l.O) && !live(l.O)
 		if seen[l] || !(sGone || oGone) {
 			continue
 		}
 		seen[l] = true
-		f := DanglingFix{Link: l, Fix: FixDelete}
-		s, o := l.S, l.O
+		f := DanglingFix{Link: l, Fix: FixDelete, Why: WhyGone}
+		s, o, why := l.S, l.O, WhyGone
 		if sGone {
-			s = to(l.S)
+			s, why = to(l.S)
 		}
 		if oGone {
-			o = to(l.O)
+			var w string
+			if o, w = to(l.O); why == WhyGone || !sGone {
+				why = w
+			}
 		}
 		if s != "" && o != "" && s != o && !hasPrefix(o, NeverTarget) {
-			f.Fix, f.New = FixRepoint, store.Link{S: s, P: l.P, O: o}
+			f.Fix, f.New, f.Why = FixRepoint, store.Link{S: s, P: l.P, O: o}, why
 		}
 		out = append(out, f)
 	}
 	return out
 }
 
-// DanglingIn is one look at the edges of Project: Apply writes the fixes (delete every dangling edge, add each repointed
-// one) in one KVLink call; without it the fixes are only printed.
+// DanglingIn is one look at the edges of Project; the fixes are printed, never written (ApplyDangling writes a plan).
 type DanglingIn struct {
 	Store   Notes
 	Project string
-	Apply   bool
 	Out     io.Writer
 }
 
@@ -101,8 +121,9 @@ type DanglingOut struct {
 	Repoint, Deleted int
 }
 
-// Dangling reads the live keys (one KVHeads) and their edges out and in (KVEdges per edgesChunk keys), prints each
-// dangling edge with its fix, and with Apply writes them.
+// Dangling reads the live keys (one KVHeads) and their edges out and in (KVEdges per edgesChunk keys) and prints each
+// dangling edge with its fix as a plan: a head line, then fix, s, p, o, new s, new o, why, tab-separated. An edge with no
+// live end at all is not read (no walk from a live key reaches it). The plan, filtered by hand, is what ApplyDangling takes.
 func Dangling(ctx context.Context, in DanglingIn) (DanglingOut, error) {
 	var out DanglingOut
 	heads, err := in.Store.KVHeads(ctx, in.Project, "")
@@ -132,27 +153,71 @@ func Dangling(ctx context.Context, in DanglingIn) (DanglingOut, error) {
 		}
 	}
 	out.Fixes = Dangle(dl)
-	var add, del []store.Link
 	for _, f := range out.Fixes {
-		del = append(del, f.Link)
-		if f.Fix != FixRepoint {
+		if f.Fix == FixRepoint {
+			out.Repoint++
+		} else {
 			out.Deleted++
-			continue
 		}
-		out.Repoint++
-		add = append(add, f.New)
 	}
 	fmt.Fprintf(in.Out, "dangling %d: repoint %d, delete %d\n", len(out.Fixes), out.Repoint, out.Deleted)
 	for _, f := range out.Fixes {
-		fmt.Fprintf(in.Out, "%s\t%s\t%s\t%s\t%s\t%s\n", f.Fix, f.S, f.P, f.O, f.New.S, f.New.O)
+		fmt.Fprintf(in.Out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f.Fix, f.S, f.P, f.O, f.New.S, f.New.O, f.Why)
 	}
-	if !in.Apply || len(out.Fixes) == 0 {
+	return out, nil
+}
+
+// ApplyDanglingIn is a plan Dangling printed (its lines filtered or cut by hand) to write into Project.
+type ApplyDanglingIn struct {
+	Store   Notes
+	Project string
+	Plan    io.Reader
+	Out     io.Writer
+}
+
+// ApplyDanglingOut is how many edges the plan deleted and added.
+type ApplyDanglingOut struct {
+	Deleted, Added int
+}
+
+// ApplyDangling writes a plan in one KVLink call: each line deletes its edge (s, p, o), a repoint line also adds (new s,
+// p, new o). The head line and blank lines are skipped; any other line that is not such a fix refuses the whole plan,
+// naming its line, and nothing is written.
+func ApplyDangling(ctx context.Context, in ApplyDanglingIn) (ApplyDanglingOut, error) {
+	var out ApplyDanglingOut
+	var add, del []store.Link
+	sc := bufio.NewScanner(in.Plan)
+	sc.Buffer(make([]byte, 0, 4096), undoLineMax)
+	for n := 1; sc.Scan(); n++ {
+		line := sc.Text()
+		if line == "" || strings.HasPrefix(line, "dangling ") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		bad := len(f) < 6 || f[1] == "" || f[2] == "" || f[3] == ""
+		switch {
+		case bad:
+		case f[0] == FixDelete:
+			del = append(del, store.Link{S: f[1], P: f[2], O: f[3]})
+			continue
+		case f[0] == FixRepoint && f[4] != "" && f[5] != "":
+			del = append(del, store.Link{S: f[1], P: f[2], O: f[3]})
+			add = append(add, store.Link{S: f[4], P: f[2], O: f[5]})
+			continue
+		}
+		return out, fmt.Errorf("plan line %d is not a fix (fix, s, p, o, new s, new o, tab-separated): %q", n, line)
+	}
+	if err := sc.Err(); err != nil {
+		return out, err
+	}
+	if len(del) == 0 {
+		fmt.Fprintln(in.Out, "nothing to apply")
 		return out, nil
 	}
-	add = slices.DeleteFunc(add, func(l store.Link) bool { return slices.Contains(del, l) }) // a repoint onto an edge being deleted
 	if err := in.Store.KVLink(ctx, in.Project, add, del); err != nil {
 		return out, err
 	}
+	out.Deleted, out.Added = len(del), len(add)
 	fmt.Fprintf(in.Out, "applied: %d deleted, %d added\n", len(del), len(add))
 	return out, nil
 }
