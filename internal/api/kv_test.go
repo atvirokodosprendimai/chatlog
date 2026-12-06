@@ -309,7 +309,7 @@ func (c *countModels) Rerank(_ context.Context, _ string, texts []string) ([]flo
 }
 
 // context ranks the walk: each reached key gets a score and the answer says what ranked; without a context no model is
-// asked and the answer is the plain walk. rerank and limit need a context, a context needs a walk.
+// asked and the answer is the plain walk. rerank needs a context, a context needs a walk (limit alone: kvlimit_test.go).
 func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
@@ -339,7 +339,7 @@ func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
 	if models.embeds != 1 || models.reranks != 1 {
 		t.Fatalf("one embed, one rerank: %+v", models)
 	}
-	for bad, why := range map[string]string{`"follow":5,"rerank":true`: "give context too", `"follow":5,"limit":3`: "give context too",
+	for bad, why := range map[string]string{`"follow":5,"rerank":true`: "give context too",
 		`"follow":1,"context":"x"`: "give follow 2 or more", `"follow":5,"context":"x","limit":-1`: "limit is 1 or more"} {
 		if code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],`+bad+`}`); code != 400 || !strings.Contains(body, why) {
 			t.Fatalf("%s: %d %s", bad, code, body)

@@ -138,7 +138,7 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
 		mcp.WithString("context", mcp.Description("ranks the reached keys (follow 2+) by fit: score, ranked_by")),
 		mcp.WithBoolean("rerank", mcp.Description(fmt.Sprintf("true: reranker orders best %d (needs context)", search.KVRerankPool))),
-		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("ranked keys returned, default %d", search.KVRankLimit))),
+		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("with context: ranked keys returned, default %d; without: the first N keys (follow 2+: reached), truncated and total say the cut", search.KVRankLimit))),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at")),
 		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all)")),
 		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one)")),
@@ -151,6 +151,9 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		}
 		if req.Follow >= 2 {
 			return jsonResult(c.KVReadWalk(ctx, req))
+		}
+		if req.Limit != 0 {
+			return jsonResult(c.KVReadPage(ctx, req))
 		}
 		return jsonResult(c.KVRead(ctx, req))
 	})

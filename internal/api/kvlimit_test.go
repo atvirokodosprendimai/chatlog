@@ -4,12 +4,61 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
+
+// the client sends a limit without a context to KVReadPage; against a server from before it (one that refuses it, and one
+// that ignores it and answers the plain array) the error says to restart the server; a walk that answers more reached
+// keys than the limit asked is such a server too.
+func TestClientSendsALimitToKVReadPage(t *testing.T) {
+	ctx := context.Background()
+	if _, err := NewClient(filepath.Join(testenv.SockDir(t), "none.sock")).KVRead(ctx, KVReadRequest{Project: "p", Prefixes: []string{""}, Limit: 3}); err == nil || !strings.Contains(err.Error(), "KVReadPage") {
+		t.Fatalf("KVRead limit 3: %v", err)
+	}
+	serve := func(name string, h http.HandlerFunc) *Client {
+		sock := filepath.Join(testenv.SockDir(t), name)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs := &http.Server{Handler: h}
+		go hs.Serve(ln)
+		t.Cleanup(func() { hs.Close() })
+		return NewClient(sock)
+	}
+	refuses := serve("refuses.sock", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "refused: rerank and limit rank a walk by a context: give context too", http.StatusBadRequest)
+	})
+	ignores := serve("ignores.sock", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`[{"key":"a"},{"key":"b"}]`)) })
+	walker := serve("walker.sock", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"keys":[],"reached":[{"key":"a"},{"key":"b"}]}`))
+	})
+	page := KVReadRequest{Project: "p", Prefixes: []string{""}, Limit: 1}
+	walk := KVReadRequest{Project: "p", Keys: []string{"a"}, Follow: 5, Limit: 1}
+	for name, err := range map[string]error{
+		"page, refused": func() error { _, err := refuses.KVReadPage(ctx, page); return err }(),
+		"page, ignored": func() error { _, err := ignores.KVReadPage(ctx, page); return err }(),
+		"walk, refused": func() error { _, err := refuses.KVReadWalk(ctx, walk); return err }(),
+		"walk, ignored": func() error { _, err := walker.KVReadWalk(ctx, walk); return err }(),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "restart it with the new binary") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	walk.Limit = 2 // the walker's answer fits: no error
+	if _, err := walker.KVReadWalk(ctx, walk); err != nil {
+		t.Fatalf("a walk within the limit: %v", err)
+	}
+}
 
 // limit without a context caps the plain read: the first N keys in key order, and the answer says it cut and how many
 // there were, so nothing is lost silently. A limit the answer fits in cuts nothing; no limit is the plain array as before.
