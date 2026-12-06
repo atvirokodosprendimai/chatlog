@@ -6,7 +6,7 @@ The project's own memory and its design notes: one file a topic, headers here. H
 
 ## Index
 
-- open.md | session | 2026-12-07 | ttl=3 | ptr=open.md | where work stopped: open PRs and issues (PR #4 review verdict), local branches not on main (absorb, hermesingest, their join chatjoin, kvfollow, kvsim, linkgen, chatby, linktypes, wake2l with how main moves the teisoraos wake keys), what is installed, Next; open first in a new session size=184
+- open.md | session | 2026-12-07 | ttl=3 | ptr=open.md | where work stopped: open PRs and issues (PR #4 review verdict), local branches not on main (absorb, hermesingest, their join chatjoin, kvfollow, kvsim, linkgen, chatby, linktypes, wake2l with how main moves a project's wake keys into its own layer), what is installed, Next; open first in a new session size=184
 - mistakes.md | session | 2026-12-07 | ttl=3 | ptr=mistakes.md | what went wrong, why, the rule and where it lives now; read before a step of the same kind size=298
 - playbook.md | code | 2026-12-06 | ttl=3 | ptr=playbook.md | day-to-day use: the rule every session carries, what goes where, how notes are written (recall walks the graph: kv_read follow=5), how a session wakes; docs_test.go checks README and INSTALL point here and that every link kind is named size=213
 - hooks.md | code | 2026-12-03 | ttl=3 | ptr=hooks.md | what `chatlog install` wires into Claude Code settings.json: one command per event and what each prints, the gate piece, karma's linked notes printed whole (KarmaKey, hooks.karma_bytes) size=82

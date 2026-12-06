@@ -14,6 +14,14 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
   `@@` lines back before applying it.
 - Where it lives: note only (this entry); the kv class known/mrw-sub-is-sed.
 
+## 2026-12-07 the project's name in docs again: TestNoForbiddenWord red at the final run (task/wake2l)
+- Who felt it: nobody outside the branch; the final `go test ./...` caught docs/wake.md:36 and two open.md lines.
+- Cause: I wrote a LOADED example and the move steps with the owner's real project name; I did not recall
+  lesson/chatlog-forbidden-word-1125 before writing docs (kartojasi 2).
+- Rule: examples and steps in this repo name a neutral project (webshop); before a docs write, run the root package tests
+  (`go test .`) as soon as the docs change, not only at the end.
+- Where it lives: TestNoForbiddenWord (the check refuses it); this entry.
+
 ## 2026-12-06 a bool flag for the channel switch: CHATLOG_CHANNEL=off stopped `chatlog mcp` (task/chanemit)
 - Who felt it: nobody (a review agent asked, the built binary showed it: exit 1, "parse error"); a user who wrote off
   would have lost every MCP tool, not only the channel.

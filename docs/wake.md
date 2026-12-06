@@ -33,7 +33,7 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
   `IGNORED`. A file both layers list is read once, in the global layer, and named `ALSO GLOBAL` in the project's.
 - **sections and LOADED**: the outline and the dump write `== GLOBAL: ...` then the global layer, `== PROJECT <name>: ...`
   then the project's (`none` when it lists nothing of its own). The LOADED line counts each layer:
-  `LOADED global: files=4/4 lines=102 kv rule=36 | project teisoraos: files=1/1 lines=40 kv lib=34 off=1; skipped: ...`
+  `LOADED global: files=4/4 lines=102 kv rule=36 | project webshop: files=1/1 lines=40 kv lib=34 off=1; skipped: ...`
   (`project <name>: none` with no project keys; `off=N`, `ignored=N` after the project's counts; a dump's `recent= runs=
   chat=` after one more ` | `). Nothing in chatlog parses it; `chatlog wake done` takes it, and the one-layer line of an
   older binary (`LOADED files=...; skipped: ...`) as well.

@@ -55,8 +55,8 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   keys (its specifics); a project value `off` skips the global entry of its name for that project. Dump and outline:
   `== GLOBAL` / `== PROJECT <name>`; LOADED `global: ... | project <name>: ...`; `chatlog wake done` takes it and the
   one-layer line. `chatlog wake load --layer project FILE` (or a `layer project` line, `off KIND/N` lines). Design: wake.md.
-- Not done here: no install. Moving the teisoraos specifics is main's step after the install, from the teisoraos checkout
-  (so the project resolves to its own key): `chatlog wake load --layer project --dry-run teisoraos-wake.txt` (a file with
+- Not done here: no install. Moving one project's specifics out of the global list is main's step after the install, from
+  that project's checkout (so it resolves to its own key): `chatlog wake load --layer project --dry-run project-wake.txt` (a file with
   `layer project` and the specific file/prefix/step lines), then without `--dry-run`; then `chatlog wake load --dry-run
   global-wake.txt` (the global list without them), then without; then `chatlog wake --dump DIR` there and in a second
   project, and read both `== PROJECT` sections and LOADED lines.
