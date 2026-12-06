@@ -25,8 +25,8 @@ func kvCmd() *cli.Command { return kvCmdWith(time.Now) }
 func kvCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name:     "kv",
-		Usage:    "keep the notes in order: autolink turns references inside values into links, sweep soft-deletes stale notes",
-		Commands: []*cli.Command{kvAutolinkCmd(now), kvSweepCmd(now)},
+		Usage:    "keep the notes in order: link writes one edge (with who stated it), autolink turns references inside values into links, sweep soft-deletes stale notes",
+		Commands: []*cli.Command{kvLinkCmd(), kvAutolinkCmd(now), kvSweepCmd(now)},
 	}
 }
 
