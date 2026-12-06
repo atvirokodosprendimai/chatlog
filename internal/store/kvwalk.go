@@ -34,20 +34,24 @@ type Via struct {
 
 // Reached is a key a walk met past depth 1: its head (the value, never the body), its shortest depth and the edge that
 // first reached it. A key written as a link object under global/ is named so, the way a read of it names it. Score is set
-// only when a read ranks the walk by a context (search.KVRank).
+// only when a read ranks the walk by a context (search.KVRank). Object is set, on a walk that asks for objects, when the
+// far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on.
 type Reached struct {
-	Key   string   `json:"key"`
-	Head  string   `json:"head,omitempty"`
-	Depth int      `json:"depth"`
-	Via   Via      `json:"via"`
-	Score *float64 `json:"score,omitempty"`
+	Key    string   `json:"key"`
+	Head   string   `json:"head,omitempty"`
+	Depth  int      `json:"depth"`
+	Via    Via      `json:"via"`
+	Score  *float64 `json:"score,omitempty"`
+	Object bool     `json:"object,omitempty"`
 	// SupersededBy names the keys whose live supersedes link points at this one: it is old, never quote it as current.
 	SupersededBy []string `json:"superseded_by,omitempty"`
 }
 
 // KVWalkIn starts a walk. Start is the depth-1 keys (they are never reached again); Depth is the deepest level, 2 or more
 // walks; Cap is the most keys returned, zero meaning KVWalkCap; At, zero for now, walks the edges and notes as they stood
-// then; WithDeleted also walks deleted keys; KeysOnly leaves the heads out.
+// then; WithDeleted also walks deleted keys; KeysOnly leaves the heads out; Objects also returns each far end that is no
+// key, as an Object, counted in the cap and never walked on (a deleted key is not an object: it is left out unless
+// WithDeleted).
 type KVWalkIn struct {
 	Project     string
 	Start       []string
@@ -56,6 +60,7 @@ type KVWalkIn struct {
 	At          time.Time
 	WithDeleted bool
 	KeysOnly    bool
+	Objects     bool
 	batch       int // keys per query, zero meaning kvWalkBatch; a test makes it small to see a level read in parts
 }
 
@@ -67,8 +72,8 @@ type KVWalkOut struct {
 }
 
 // KVWalk walks the links breadth first from in.Start to in.Depth. Every key appears once, at its shortest depth; a link's
-// far end that is not a key (a pointer: chat:<id>, repo@sha) or is deleted (unless WithDeleted) is neither returned nor
-// walked on.
+// far end that is not a key (a pointer: chat:<id>, repo@sha) is returned only when in.Objects asks, as an Object, and is
+// never walked on; a deleted one (unless WithDeleted) is neither returned nor walked on.
 func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	out := KVWalkOut{Reached: []Reached{}}
 	if in.Depth < 2 {
@@ -123,19 +128,23 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 		// Only the far ends that are keys are returned and walked on, read part by part until the cap.
 		var next []string
 		for part := range slices.Chunk(cand, in.batch) {
-			heads, err := s.walkHeads(ctx, project, part, in)
+			heads, dead, err := s.walkHeads(ctx, project, part, in)
 			if err != nil {
 				return out, err
 			}
 			for _, k := range part {
 				seen[k] = true
 				head, ok := heads[k]
-				if !ok {
+				if !ok && (!in.Objects || dead[k]) {
 					continue
 				}
 				if len(out.Reached) == in.Cap {
 					out.Truncated = true
 					return out, nil
+				}
+				if !ok { // a pointer: shown where it hangs, never walked on
+					out.Reached = append(out.Reached, Reached{Key: k, Depth: depth, Via: via[k], Object: true})
+					continue
 				}
 				if in.KeysOnly {
 					head = ""
@@ -173,9 +182,10 @@ func (s *Store) levelLinks(ctx context.Context, project string, frontier []strin
 }
 
 // walkHeads reads the heads of the names that are keys, by the name as asked: a read of global/x answers x, so the global
-// names are read apart and given their prefix back.
-func (s *Store) walkHeads(ctx context.Context, project string, names []string, in KVWalkIn) (map[string]string, error) {
-	heads := map[string]string{}
+// names are read apart and given their prefix back. dead is the names that are deleted keys, filled only on a walk that
+// asks for objects (it reads the deleted ones too, to tell a deleted key from a pointer) and not for deleted keys.
+func (s *Store) walkHeads(ctx context.Context, project string, names []string, in KVWalkIn) (heads map[string]string, dead map[string]bool, err error) {
+	heads, dead = map[string]string{}, map[string]bool{}
 	var plain, global []string
 	for _, k := range names {
 		if strings.HasPrefix(k, GlobalPrefix) {
@@ -191,13 +201,17 @@ func (s *Store) walkHeads(ctx context.Context, project string, names []string, i
 		if len(q.names) == 0 {
 			continue
 		}
-		kv, err := s.KVReadFull(ctx, project, q.names, nil, in.At, in.WithDeleted, false)
+		kv, err := s.KVReadFull(ctx, project, q.names, nil, in.At, in.WithDeleted || in.Objects, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, e := range kv {
+			if e.DeletedAt != nil && !in.WithDeleted {
+				dead[q.prefix+e.Key] = true
+				continue
+			}
 			heads[q.prefix+e.Key] = e.Value
 		}
 	}
-	return heads, nil
+	return heads, dead, nil
 }
