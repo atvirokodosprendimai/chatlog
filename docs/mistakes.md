@@ -4,6 +4,14 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 a bool flag for the channel switch: CHATLOG_CHANNEL=off stopped `chatlog mcp` (task/chanemit)
+- Who felt it: nobody (a review agent asked, the built binary showed it: exit 1, "parse error"); a user who wrote off
+  would have lost every MCP tool, not only the channel.
+- Cause: an urfave bool flag with an env source refuses any word strconv.ParseBool does not know, before the action runs.
+- Rule: a switch read from the environment is a word with a pure parser (on/off and their spellings); an unknown word turns
+  the feature off with a line on stderr and never stops the process that carries other tools.
+- Where it lives: mcpserver.ChannelSwitch and TestChannelSwitchReadsOnAndOffWords.
+
 ## 2026-12-06 a probe set CHATLOG_PROJECT for `chatlog q push`, which takes --project (task/chanemit)
 - Who felt it: nobody; my first end-to-end probe pushed all three items under the checkout's project, so only the global one
   came out and the run proved less than it said.
