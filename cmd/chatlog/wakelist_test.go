@@ -309,3 +309,50 @@ func TestTheHookAndTheCLIAgreeOnADirectoryReachedThroughALink(t *testing.T) {
 		t.Fatalf("the CLI in the real dir does not see what the hook armed through the link: %v\n%s", err, out)
 	}
 }
+
+// A follow line loaded from the list file walks in the plain outline and in the dump; --follow replaces its depth for the
+// run, 0 leaves no trace of it, and a depth out of range or the flag beside the digest flags is refused.
+func TestWakeFollowLineAndFlag(t *testing.T) {
+	h, d := wakeHome(t)
+	h.write("follow.txt", "prefix now/\nfollow now/ 2\n")
+	if out, err := h.chatlog(d, "", "wake", "load", h.path("follow.txt")); err != nil || !strings.Contains(out, "follow/01") {
+		t.Fatalf("load: %v\n%s", err, out)
+	}
+	st, err := store.Open(h.path("d/chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, key := context.Background(), project.Resolve(h.dir, st).Key
+	if _, err := st.KVWrite(ctx, key, map[string]string{"now/a": "A", "known/k": "K", "rule/r": "R"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.KVLink(ctx, key, []store.Link{{S: "now/a", P: "applies_to", O: "known/k"}, {S: "known/k", P: "see_also", O: "rule/r"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, c := range []struct {
+		args       []string
+		want, nope string
+	}{
+		{[]string{"wake"}, `follow now/ 2 hops (2 keys, 0 objects reached over kv_link, both ways): kv_read prefixes ["now/"] follow 3`, ""},
+		{[]string{"wake"}, "kv now=1 follow=2;", ""},
+		{[]string{"wake", "--follow", "1"}, "kv now=1 follow=1;", ""},
+		{[]string{"wake", "--follow", "0"}, "kv now=1;", "follow"},
+	} {
+		out, err := h.chatlog(d, "", c.args...)
+		if err != nil || !strings.Contains(out, c.want) || c.nope != "" && strings.Contains(out, c.nope) {
+			t.Errorf("%v: want %q, not %q: %v\n%s", c.args, c.want, c.nope, err, out)
+		}
+	}
+	if out, err := h.chatlog(d, "", "wake", "--dump", h.path("pages"), "--follow", "1"); err != nil || !strings.Contains(out, "kv now=1 follow=1 ") {
+		t.Fatalf("dump: %v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(h.path("pages/page-01.txt")); err != nil || !strings.Contains(string(b), "=== KV follow now/ (1 hops") || !strings.Contains(string(b), "known/k: K\n  hop 1: now/a applies_to known/k\n") {
+		t.Fatalf("the dump's follow section: %v\n%s", err, b)
+	}
+	for _, args := range [][]string{{"wake", "--follow", "10"}, {"wake", "--follow", "-1"}, {"wake", "--follow", "1", "--digest"}} {
+		if out, err := h.chatlog(d, "", args...); err == nil || !strings.Contains(out, "--follow N") {
+			t.Errorf("%v: refused: %v\n%s", args, err, out)
+		}
+	}
+}
