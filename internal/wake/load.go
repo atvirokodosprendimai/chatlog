@@ -20,8 +20,8 @@ import (
 // Note is a key a list file writes beside the list: the situation that arms the wake, say.
 type Note struct{ Key, Value string }
 
-// ParseListFile reads a list file, one entry a line: `file PATH`, `prefix P`, `step TEXT`, `note KEY VALUE`; blank lines and
-// lines starting with # are skipped. An error names the line, and the caller writes nothing.
+// ParseListFile reads a list file, one entry a line: `file PATH`, `prefix P`, `follow PREFIX DEPTH`, `step TEXT`,
+// `note KEY VALUE`; blank lines and lines starting with # are skipped. An error names the line, and the caller writes nothing.
 func ParseListFile(r io.Reader) (List, []Note, error) {
 	var l List
 	var notes []Note
@@ -45,6 +45,11 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 				return l, notes, fmt.Errorf("line %d: %v", n, err)
 			}
 			l.Prefixes = append(l.Prefixes, rest)
+		case KindFollow:
+			if _, _, err := ParseFollow(rest); err != nil {
+				return l, notes, fmt.Errorf("line %d: %v", n, err)
+			}
+			l.Follows = append(l.Follows, strings.Join(strings.Fields(rest), " "))
 		case KindStep:
 			l.Steps = append(l.Steps, rest)
 		case "note":
@@ -58,7 +63,7 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 			}
 			notes = append(notes, Note{key, strings.TrimSpace(val)})
 		default:
-			return l, notes, fmt.Errorf("line %d: %q: a line starts with file, prefix, step or note", n, verb)
+			return l, notes, fmt.Errorf("line %d: %q: a line starts with file, prefix, follow, step or note", n, verb)
 		}
 	}
 	return l, notes, sc.Err()
@@ -68,7 +73,7 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 // (more when a kind has more than 99) so the keys sort as the list reads.
 func (l List) Keys() map[string]string {
 	set := map[string]string{}
-	for kind, vals := range map[string][]string{KindFile: l.Files, KindPrefix: l.Prefixes, KindStep: l.Steps} {
+	for kind, vals := range map[string][]string{KindFile: l.Files, KindPrefix: l.Prefixes, KindStep: l.Steps, KindFollow: l.Follows} {
 		width := max(2, len(strconv.Itoa(len(vals))))
 		for i, v := range vals {
 			set[fmt.Sprintf("%s%s/%0*d", ListPrefix, kind, width, i+1)] = v

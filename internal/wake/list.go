@@ -27,7 +27,7 @@ import (
 )
 
 // The wake list (docs/wake.md) lives in the global notes: wake/file/<n> a path, wake/prefix/<n> a kv prefix, wake/step/<n>
-// a free line. Keys sort as text, so numbers are zero-padded.
+// a free line, wake/follow/<n> a prefix and a depth (follow.go). Keys sort as text, so numbers are zero-padded.
 const (
 	ListPrefix = store.GlobalPrefix + "wake/"
 	KindFile   = "file"
@@ -48,11 +48,11 @@ var pageName = regexp.MustCompile(`^page-\d+\.txt(\.tmp)?$`)
 
 // List is the wake list as the notes hold it, each kind in key order.
 type List struct {
-	Files, Prefixes, Steps []string
+	Files, Prefixes, Steps, Follows []string
 }
 
 // Empty says there is no list: `chatlog wake` then prints the digest, as it did before the list existed.
-func (l List) Empty() bool { return len(l.Files)+len(l.Prefixes)+len(l.Steps) == 0 }
+func (l List) Empty() bool { return len(l.Files)+len(l.Prefixes)+len(l.Steps)+len(l.Follows) == 0 }
 
 // ReadList reads the list from the global notes; a project's own wake/ keys are not part of it.
 func ReadList(ctx context.Context, st *store.Store) (List, error) {
@@ -75,6 +75,8 @@ func ReadList(ctx context.Context, st *store.Store) (List, error) {
 			l.Prefixes = append(l.Prefixes, v)
 		case KindStep:
 			l.Steps = append(l.Steps, v)
+		case KindFollow:
+			l.Follows = append(l.Follows, v)
 		}
 	}
 	return l, nil
@@ -174,16 +176,18 @@ func (p Prefix) headsOnly() string {
 type Report struct {
 	Files    []File
 	Prefixes []Prefix
+	Follows  []Follow // the follow lines that load something or are refused; one walked 0 hops is left out
 	Steps    []string
 }
 
-// BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, and the
-// time a prefix filter's age is measured from.
+// BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, the time a
+// prefix filter's age is measured from, and the depth that replaces every follow line's for this run (--follow).
 type BuildIn struct {
 	Project   string
 	List      List
 	Home, Pwd string
 	Now       time.Time
+	Follow    FollowOverride
 }
 
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
@@ -235,6 +239,15 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 			got.Notes = keepFresh(kvs, out, into, f, in.Now)
 		}
 		r.Prefixes = append(r.Prefixes, got)
+	}
+	for _, entry := range in.List.Follows {
+		f, err := readFollow(ctx, st, in.Project, entry, in.Follow)
+		if err != nil {
+			return r, fmt.Errorf("follow %q: %w", entry, err)
+		}
+		if f.on() || f.Refused != "" {
+			r.Follows = append(r.Follows, f)
+		}
 	}
 	r.Steps = in.List.Steps
 	return r, nil
@@ -331,8 +344,8 @@ func readBody(f *File, r io.Reader, limit int) {
 func kvName(p string) string { return strings.TrimSuffix(p, "/") }
 
 // Loaded is the line a session answers with, the counts of what the list holds: files read of listed, their lines, the
-// notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded), the files cut, and the
-// files skipped by name.
+// notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded), follow=N the keys the
+// follow lines printed (only when one is on), the files cut, and the files and entries skipped by name.
 func (r Report) Loaded() string {
 	read, lines, cut := 0, 0, 0
 	var skipped []string
@@ -363,6 +376,18 @@ func (r Report) Loaded() string {
 			n += " heads"
 		}
 		kvs = append(kvs, n)
+	}
+	follow, on := 0, false
+	for _, f := range r.Follows {
+		if f.Refused != "" {
+			skipped = append(skipped, "follow "+f.Prefix)
+			continue
+		}
+		keys, _ := f.counts()
+		follow, on = follow+keys, true
+	}
+	if on {
+		kvs = append(kvs, fmt.Sprintf("follow=%d", follow))
 	}
 	s := "none"
 	if len(skipped) > 0 {
@@ -409,6 +434,14 @@ func (r Report) Outline(groups ...string) string {
 			continue
 		}
 		fmt.Fprintf(&b, "  %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
+	}
+	for _, f := range r.Follows {
+		if f.Refused != "" {
+			fmt.Fprintf(&b, "  REFUSED follow %s (%s): fix the entry with chatlog wake load\n", f.Prefix, f.Refused)
+			continue
+		}
+		keys, objects := f.counts()
+		fmt.Fprintf(&b, "  follow %s %d hops (%d keys, %d objects reached over kv_link, both ways): %s\n", f.Prefix, f.Hops, keys, objects, f.call())
 	}
 	if len(r.Steps) > 0 {
 		b.WriteString("== STEPS:\n")
@@ -490,6 +523,9 @@ func (r Report) Content() string {
 				}
 			}
 		}
+	}
+	for _, f := range r.Follows {
+		b.WriteString(f.content())
 	}
 	for _, s := range r.Steps {
 		fmt.Fprintf(&b, "=== STEP %s\n", s)
