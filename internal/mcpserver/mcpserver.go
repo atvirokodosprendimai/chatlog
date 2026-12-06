@@ -17,6 +17,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
+	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
@@ -206,11 +207,97 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		}
 		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Add: add, Del: del}))
 	})
+	s.AddTool(mcp.NewTool("kv_queue",
+		mcp.WithDescription("A kv prefix as an append-only log with two readers: a queue that is a task list (claim takes an item atomically, two claimers never get the same one; done marks it and never deletes; ls counts open/claimed/done and progress k/N) and pub/sub (each subscriber reads after its own cursor, ack moves only that cursor). Items are plain notes <prefix>/<seq>, seq never reused, heads `[ ] item`, `[~] item | claimed by=..`, `[x] item | done ..`, so kv_read reads them too. Each push emits one event. archive soft-deletes a finished list (kv_read with_deleted 1 still reads it). Ops: "+kvq.Signatures()+". More: `chatlog q --help`."),
+		mcp.WithString("op", mcp.Required(), mcp.Description("the method"), mcp.Enum(kvqOps()...)),
+		mcp.WithString("project", mcp.Description(projDesc)),
+		mcp.WithString("prefix", mcp.Required(), mcp.Description("the list, e.g. agent/chatq")),
+		mcp.WithString("item", mcp.Description("push: one line, a pointer")),
+		mcp.WithString("body", mcp.Description("push: long text kept with the item")),
+		mcp.WithString("order", mcp.Description("claim: fifo (default) or lifo")),
+		mcp.WithString("who", mcp.Description("claim: who takes it; done: default the claimer")),
+		mcp.WithNumber("seq", mcp.Description("done, release, ack: the item")),
+		mcp.WithString("note", mcp.Description("done: one line")),
+		mcp.WithString("cursor", mcp.Description("read, ack: the subscriber's name")),
+		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("read: items, default %d", kvq.ReadDefault))),
+		mcp.WithBoolean("force", mcp.Description("archive while items are open")),
+	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		req, err := kvQueueRequest(r, here.Key)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		return jsonResult(c.KVQueue(ctx, req))
+	})
 	return s
 }
 
 // kvWriteArgs are the arguments kv_write knows; any other is named in the refusal.
 var kvWriteArgs = []string{"project", "set", "del", "expires", "if_absent", "if_value", "body"}
+
+// kvqOps are the op names of kv_queue, from the one table in kvq.
+func kvqOps() []string {
+	out := make([]string, len(kvq.Ops))
+	for i, o := range kvq.Ops {
+		out[i] = o.Name
+	}
+	return out
+}
+
+// kvQueueArgs are the arguments kv_queue knows; any other is refused, so a misspelt force or order never runs as its default.
+var kvQueueArgs = []string{"op", "project", "prefix", "item", "body", "order", "who", "seq", "note", "cursor", "limit", "force"}
+
+// kvQueueRequest reads kv_queue's arguments strictly: a wrong type or an unknown argument is a refusal.
+func kvQueueRequest(r mcp.CallToolRequest, here string) (kvq.Request, error) {
+	req := kvq.Request{Project: here}
+	for k, v := range r.GetArguments() {
+		if !slices.Contains(kvQueueArgs, k) {
+			return req, errors.New("kv_queue: unknown argument " + k + ": one of " + strings.Join(kvQueueArgs, ", "))
+		}
+		if v == nil {
+			continue
+		}
+		var ok bool
+		switch k {
+		case "seq", "limit":
+			var n int
+			n, ok = whole(v)
+			if k == "seq" {
+				req.Seq = n
+			} else {
+				req.Limit = n
+			}
+		case "force":
+			req.Force, ok = v.(bool)
+		default:
+			var s string
+			s, ok = v.(string)
+			switch k {
+			case "op":
+				req.Op = s
+			case "project":
+				req.Project = s
+			case "prefix":
+				req.Prefix = s
+			case "item":
+				req.Item = s
+			case "body":
+				req.Body = s
+			case "order":
+				req.Order = s
+			case "who":
+				req.Who = s
+			case "note":
+				req.Note = s
+			case "cursor":
+				req.Cursor = s
+			}
+		}
+		if !ok {
+			return req, fmt.Errorf("kv_queue: %s %v: seq and limit are whole numbers, force true or false, the rest strings", k, v)
+		}
+	}
+	return req, nil
+}
 
 // whole reads a JSON number (a float64 from a client, an int from a Go caller) that holds a whole value.
 func whole(v any) (int, bool) {
