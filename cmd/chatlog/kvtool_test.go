@@ -178,6 +178,8 @@ func TestKVAutolinkSimilarCommand(t *testing.T) {
 		{[]string{"--similar"}, "--similar writes only with --min-score"},
 		{[]string{"--similar", "--min-score", "NaN"}, "--min-score is a cosine"},
 		{[]string{"--similar", "--k", "0", "--dry"}, "--k: 1 or more"},
+		{[]string{"--clusters", "--dry"}, "--clusters goes with --similar"},
+		{[]string{"--similar", "--clusters", "--min-score", "0.5"}, "--clusters goes with --dry"},
 	} {
 		if _, err := runOwn(t, dir, kvCmd(), append([]string{"kv", "autolink", "--project", "p"}, c.args...)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: %v, want %q", c.args, err, c.want)
@@ -187,6 +189,10 @@ func TestKVAutolinkSimilarCommand(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "keys 3, with fewer than 5 links: 3, no_vector 0, candidate edges 2 (score >= 0.00: 2), pairs found from both ends 1\n") ||
 		!strings.Contains(out, "\trule/a\trule/b\n") {
 		t.Fatalf("dry: %v\n%s", err, out)
+	}
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--similar", "--dry", "--all", "--clusters", "--k", "1", "--min-score", "0.5"); err != nil ||
+		!strings.HasSuffix(out, "clusters of the pairs above: 1\ncluster 1: 2 keys, scores 0.994..0.994\n\trule/a: RULE a\n\trule/b: RULE b\n") {
+		t.Fatalf("dry clusters: %v\n%s", err, out)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--similar", "--k", "1", "--min-score", "0.5"); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
 		t.Fatalf("write: %v\n%s", err, out)
