@@ -77,10 +77,10 @@ func (e Export) KVEdges(_ context.Context, _ string, keys []string, _ time.Time)
 			continue
 		}
 		for _, x := range e.notes[i].Out {
-			out[k] = append(out[k], store.Edge{P: x.P, O: x.O})
+			out[k] = append(out[k], store.Edge{P: x.P, O: x.O, By: x.By})
 		}
 		for _, x := range e.notes[i].In {
-			in[k] = append(in[k], store.Edge{S: x.S, P: x.P})
+			in[k] = append(in[k], store.Edge{S: x.S, P: x.P, By: x.By})
 		}
 	}
 	return out, in, nil

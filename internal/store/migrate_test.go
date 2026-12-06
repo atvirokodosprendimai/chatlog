@@ -90,6 +90,10 @@ func TestMigrationKeepsOldRowsAndShowsThemToEveryProject(t *testing.T) {
 		if links, _ := s.KVLinkedTo(ctx, "a-project", "sit/x", time.Time{}); len(links) != 1 || links[0] != "rule/a" {
 			t.Fatalf("pass %d: the old link is global too: %v", pass, links)
 		}
+		// the old link has no author: it reads by unknown, and the column the migration added takes new ones
+		if out, _, err := s.KVEdges(ctx, "a-project", []string{"rule/a"}, time.Time{}); err != nil || len(out["rule/a"]) != 1 || out["rule/a"][0] != (Edge{P: "applies_to", O: "sit/x"}) {
+			t.Fatalf("pass %d: the old link after the migration: %+v %v", pass, out, err)
+		}
 		// the old exchanges have no key: they are found by their name, and the index came through
 		if items, _, err := s.Tail(ctx, "webshop", "", 0, 1000); err != nil || len(items) != 2 {
 			t.Fatalf("pass %d: tail by the old name: %d %v", pass, len(items), err)
