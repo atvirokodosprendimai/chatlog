@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
 // M, 2026-11-12: "description mcp endpointu nevirsyk 1500 chars". What does not fit goes to `chatlog instructions`.
@@ -31,7 +33,9 @@ func describe(t *testing.T, tool mcp.Tool) string {
 }
 
 func TestEveryToolsTextAndTheInstructionsFitIn1500Characters(t *testing.T) {
-	tools := newServer(nil, "test").ListTools()
+	// a fixed project: the default's name is part of every project parameter's text, and the directory a test runs in
+	// (a worktree named after its task) or CHATLOG_PROJECT must not decide whether the texts fit
+	tools := newServerFor(nil, "test", project.ID{Key: "path:/src/chatlog", Name: "chatlog"}).ListTools()
 	if len(tools) == 0 {
 		t.Fatal("no tools")
 	}
