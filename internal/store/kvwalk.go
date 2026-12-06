@@ -24,12 +24,13 @@ const (
 )
 
 // Via is the edge that first reached a key. Inverse is set when the reached key is the link's object: its own side reads
-// the predicate inverted (KVInverse), so "o superseded_by s", never "o supersedes s".
+// the predicate inverted (KVInverse), so "o superseded_by s", never "o supersedes s". By is the link's by, when it has one.
 type Via struct {
 	S       string `json:"s"`
 	P       string `json:"p"`
 	O       string `json:"o"`
 	Inverse string `json:"inverse,omitempty"`
+	By      string `json:"by,omitempty"`
 }
 
 // Reached is a key a walk met past depth 1: its head (the value, never the body), its shortest depth and the edge that
@@ -117,7 +118,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 				if _, ok := via[e.far]; ok {
 					continue
 				}
-				v := Via{S: l.S, P: l.P, O: l.O}
+				v := Via{S: l.S, P: l.P, O: l.O, By: l.By}
 				if e.object {
 					v.Inverse = KVInverse[l.P]
 				}

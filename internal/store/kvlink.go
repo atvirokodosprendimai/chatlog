@@ -59,20 +59,28 @@ func kvAge(d time.Duration) string {
 	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
-// Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL).
+// Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
+// (KVBy: m the owner, me the session, src a generator reading a pointer), empty when the writer did not say; it is not
+// part of the edge's identity: (s, p, o) is.
 type Link struct {
-	S string `json:"s"`
-	P string `json:"p"`
-	O string `json:"o"`
+	S  string `json:"s"`
+	P  string `json:"p"`
+	O  string `json:"o"`
+	By string `json:"by,omitempty"`
 }
 
+// KVBy is the closed list a link's by comes from, or empty: m (the owner said it), me (the session's own claim), src
+// (generated from a pointer in a value: chat:<id>, file:line, repo@sha, a URL, a key named).
+var KVBy = []string{"m", "me", "src"}
+
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
-// when the read asks, is p as read from this key's side (KVInverse).
+// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty.
 type Edge struct {
 	S       string `json:"s,omitempty"`
 	P       string `json:"p"`
 	O       string `json:"o,omitempty"`
 	Inverse string `json:"inverse,omitempty"`
+	By      string `json:"by,omitempty"`
 }
 
 func kvLinkShape(l Link) error {
@@ -83,6 +91,8 @@ func kvLinkShape(l Link) error {
 		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, kvObjectMax)
 	case strings.ContainsAny(l.O, " \t\r\n"):
 		return refuse("link %s %s %q: no spaces in the object", l.S, l.P, l.O)
+	case l.By != "" && !slices.Contains(KVBy, l.By):
+		return refuse("link %s %s %s: by %q is not one of %s (or left out)", l.S, l.P, l.O, l.By, strings.Join(KVBy, ", "))
 	}
 	return kvKey(l.S)
 }
@@ -111,7 +121,7 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 		}
 	}
 	for _, l := range del {
-		if slices.Contains(add, l) {
+		if slices.ContainsFunc(add, func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O }) {
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
 	}
@@ -132,7 +142,7 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 	for i, ls := range [][]Link{add, del} {
 		for _, l := range ls {
 			col, st := linkScope(project, l)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project) VALUES(?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by) VALUES(?,?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col, st.By); err != nil {
 				return err
 			}
 		}
@@ -161,6 +171,7 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 
 // liveLinks returns the links standing at at (zero is now) whose subject or object, as cond names it, is one of vals, in
 // the scope of project: its own and the global ones, the project's own row of a link winning (a deletion included); "*": all.
+// Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), a non-empty by wins.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
 	args := make([]any, 0, 2*len(vals)+2)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
@@ -181,7 +192,7 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 		args = append(args, at.UTC().Format(kvStamp))
 	}
 	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, project)
-		SELECT DISTINCT k.s, k.p, k.o FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o`, args...)
+		SELECT DISTINCT k.s, k.p, k.o, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.stated_by DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -189,8 +200,11 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	var out []Link
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.S, &l.P, &l.O); err != nil {
+		if err := rows.Scan(&l.S, &l.P, &l.O, &l.By); err != nil {
 			return nil, err
+		}
+		if n := len(out); n > 0 && out[n-1].S == l.S && out[n-1].P == l.P && out[n-1].O == l.O {
+			continue
 		}
 		out = append(out, l)
 	}
@@ -212,10 +226,10 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 	}
 	for _, l := range links {
 		if slices.Contains(keys, l.S) {
-			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O})
+			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O, By: l.By})
 		}
 		if slices.Contains(keys, l.O) {
-			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P})
+			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P, By: l.By})
 		}
 	}
 	return out, in, nil

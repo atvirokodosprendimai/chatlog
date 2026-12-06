@@ -11,13 +11,15 @@ import (
 
 // columns added after the first release: what an older file lacks. A row from before has the default: no project key on
 // an exchange (it is matched by its name), the global scope on a note and on a link (it is seen by every project, as it
-// was), and not archived on an exchange. Nothing is rewritten, so an older version of the file's rows read the same.
+// was), no author on a link (by unknown), and not archived on an exchange. Nothing is rewritten, so an older version of
+// the file's rows read the same; an older binary names its columns, so it writes and reads beside the new ones.
 var addedColumns = []struct{ table, col, ddl string }{
 	{"exchanges", "pkey", "TEXT NOT NULL DEFAULT ''"},
 	{"kv", "expires", "TEXT NOT NULL DEFAULT ''"},
 	{"kv", "body", "TEXT NOT NULL DEFAULT ''"},
 	{"kv", "project", "TEXT NOT NULL DEFAULT ''"},
 	{"kv_link", "project", "TEXT NOT NULL DEFAULT ''"},
+	{"kv_link", "stated_by", "TEXT NOT NULL DEFAULT ''"},
 	{"exchanges", "archived", "INTEGER NOT NULL DEFAULT 0"},
 }
 
