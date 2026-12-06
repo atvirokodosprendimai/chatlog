@@ -50,7 +50,7 @@ func TestWakeLoadSeedsTheListAndWakePrintsIt(t *testing.T) {
 		t.Fatalf("wake: %v\n%s", err, out)
 	}
 	for _, w := range []string{"     3  " + h.path("docs/a.md"), "MISSING " + h.path("nowhere.md"), "total lines: 3", "rule/ (0 notes)", "  call the skill adr-write",
-		"LOADED files=1/2 lines=3 kv rule=0 known=0; skipped: " + h.path("nowhere.md")} {
+		"LOADED global: files=1/2 lines=3 kv rule=0 known=0 | project ", ": none; skipped: " + h.path("nowhere.md")} {
 		if !strings.Contains(out, w) {
 			t.Errorf("%q missing from\n%s", w, out)
 		}
@@ -128,7 +128,7 @@ func TestWakeDumpWritesPagesAndSaysTheCounts(t *testing.T) {
 	if !strings.Contains(all.String(), "=== FILE "+h.path("docs/a.md")+" (3000 lines)") || !strings.Contains(all.String(), "=== MISSING "+h.path("nowhere.md")) {
 		t.Errorf("the content: %.300s", all.String())
 	}
-	for _, w := range []string{"LOADED files=1/2 lines=3000", "ONE turn", "parallel"} {
+	for _, w := range []string{"LOADED global: files=1/2 lines=3000", "ONE turn", "parallel"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("%q missing from\n%s", w, out)
 		}
@@ -220,22 +220,96 @@ func TestWakeDumpWithDigestFlagsIsRefused(t *testing.T) {
 	}
 }
 
-// Review (rv-compat): a wake/ key in a project's own notes is not read, and the run says so
-func TestAProjectScopedWakeKeyIsSaidIgnored(t *testing.T) {
+// A project's own wake/ keys are its layer now (they were said ignored before): a file key is read under the project's
+// section, and a key of no list kind is said IGNORED, so a typo is seen.
+func TestAProjectsOwnWakeKeysAreItsLayer(t *testing.T) {
 	h, d := wakeHome(t)
 	h.chatlog(d, "", "wake", "load", h.path("list.txt"))
+	h.write("docs/shop.md", "shop\n")
 	st, err := store.Open(h.path("d/chatlog.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := project.Resolve(h.dir, st).Key
-	if _, err := st.KVWrite(context.Background(), key, map[string]string{"wake/file/09": "/etc/hostname"}, nil); err != nil {
+	if _, err := st.KVWrite(context.Background(), key, map[string]string{"wake/file/09": h.path("docs/shop.md"), "wake/files/01": "a typo"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
 	out, err := h.chatlog(d, "", "wake")
-	if err != nil || !strings.Contains(out, "wake/file/09") || !strings.Contains(out, "not read") {
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	pi := strings.Index(out, "== PROJECT "+key)
+	for _, w := range []string{"     1  " + h.path("docs/shop.md"), "IGNORED wake/files/01", " ignored=1"} {
+		if i := strings.Index(out, w); pi < 0 || i < pi {
+			t.Errorf("%q missing from the project section of\n%s", w, out)
+		}
+	}
+	if strings.Contains(out, "not read") {
+		t.Errorf("the old note is gone:\n%s", out)
+	}
+}
+
+// A project layer loads after the global one: its own entries, an off that skips a global entry for this project only,
+// never a global key deleted; a wrong layer is refused; done takes the two-layer LOADED line and the one-layer one.
+func TestAProjectLayerLoadsBesideTheGlobalAndDoneTakesEitherLine(t *testing.T) {
+	h, d := wakeHome(t)
+	if out, err := h.chatlog(d, "", "wake", "load", h.path("list.txt")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	h.write("shop.txt", "# the shop's own\nlayer project\nstep run the shop tests\noff prefix/02\n")
+	out, err := h.chatlog(d, "", "wake", "load", h.path("shop.txt"))
+	if err != nil || !strings.Contains(out, "layer project") || !strings.Contains(out, "write wake/prefix/02") || strings.Contains(out, "delete") {
+		t.Fatalf("project load: %v\n%s", err, out)
+	}
+	for _, c := range []struct{ args, want string }{
+		{"--layer global " + h.path("shop.txt"), "the file's layer line says project"},
+		{"--project shop " + h.path("list.txt"), "the global layer has none"},
+	} {
+		if out, err := h.chatlog(d, "", append([]string{"wake", "load"}, strings.Fields(c.args)...)...); err == nil || !strings.Contains(out, c.want) {
+			t.Errorf("%s: %v\n%s", c.args, err, out)
+		}
+	}
+	h.write("off.txt", "step x\noff file/01\n")
+	if out, err := h.chatlog(d, "", "wake", "load", h.path("off.txt")); err == nil || !strings.Contains(out, "belongs to a project layer") {
+		t.Errorf("an off in a global file: %v\n%s", err, out)
+	}
+	out, err = h.chatlog(d, "", "wake")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	gi, pi := strings.Index(out, "== GLOBAL"), strings.Index(out, "== PROJECT ")
+	if gi < 0 || pi < gi || strings.Index(out, "  call the skill adr-write") > pi || strings.Index(out, "  run the shop tests") < pi {
+		t.Fatalf("global first, then the project's own:\n%s", out)
+	}
+	for _, w := range []string{"OFF wake/prefix/02 (known/)", "LOADED global: files=1/2 lines=3 kv rule=0 | project ", " off=1; skipped: "} {
+		if !strings.Contains(out, w) {
+			t.Errorf("%q missing from\n%s", w, out)
+		}
+	}
+	// the global list is whole: the project's off skipped known/ for this project, it deleted nothing
+	st, err := store.Open(h.path("d/chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvs, err := st.KVRead(context.Background(), "global", []string{"global/wake/prefix/02"}, nil, time.Time{})
+	st.Close()
+	if err != nil || len(kvs) != 1 || kvs[0].Value != "known/" {
+		t.Fatalf("the global entry is still there: %v %+v", err, kvs)
+	}
+	// done takes the two-layer line of this binary, and the one-layer line of an older one (two-release rule)
+	for i, line := range []string{"LOADED global: files=1/2 lines=3 kv rule=0 | project x: files=0/0 lines=0 kv  off=1; skipped: none", "LOADED files=1/2 lines=3 kv rule=0 known=0; skipped: none"} {
+		js := fmt.Sprintf(`{"session_id":"s%d","cwd":%q,"source":"compact"}`, i, h.dir)
+		if out, err := h.chatlog(d, js, "hook", "SessionStart"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		dir := h.path(fmt.Sprintf("dump%d", i))
+		if out, err := h.chatlog(d, "", "wake", "--dump", dir); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, line); err != nil || !strings.Contains(out, "wake cleared") || !strings.Contains(out, line) {
+			t.Errorf("done %q: %v\n%s", line, err, out)
+		}
 	}
 }
 
@@ -336,9 +410,9 @@ func TestWakeFollowLineAndFlag(t *testing.T) {
 		want, nope string
 	}{
 		{[]string{"wake"}, `follow now/ 2 hops (2 keys, 0 objects reached over kv_link, both ways): kv_read prefixes ["now/"] follow 3`, ""},
-		{[]string{"wake"}, "kv now=1 follow=2;", ""},
-		{[]string{"wake", "--follow", "1"}, "kv now=1 follow=1;", ""},
-		{[]string{"wake", "--follow", "0"}, "kv now=1;", "follow now/"},
+		{[]string{"wake"}, "kv now=1 follow=2 | project ", ""},
+		{[]string{"wake", "--follow", "1"}, "kv now=1 follow=1 | project ", ""},
+		{[]string{"wake", "--follow", "0"}, "kv now=1 | project ", "follow now/"},
 	} {
 		out, err := h.chatlog(d, "", c.args...)
 		if err != nil || !strings.Contains(out, c.want) || c.nope != "" && strings.Contains(out, c.nope) {

@@ -65,6 +65,11 @@ func TestTheListIsTheGlobalNotesByKindAndKey(t *testing.T) {
 	if l.Empty() {
 		t.Fatal("not empty")
 	}
+	// read for the project, its own key is the project layer's, not the global one's
+	layers, err = ReadList(context.Background(), ReadListIn{Store: st, Project: "webshop"})
+	if err != nil || strings.Join(layers.Project.Files, "|") != "/not/global" || strings.Join(layers.Global.Files, "|") != "~/a.md|~/b.md" {
+		t.Fatalf("%v %+v", err, layers)
+	}
 	if e, err := ReadList(context.Background(), ReadListIn{Store: listStore(t), Project: "webshop"}); err != nil || !e.Empty() {
 		t.Fatal("a store with no list has an empty one", err)
 	}

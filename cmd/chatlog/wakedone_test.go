@@ -124,6 +124,9 @@ func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: key, Layered: &l, Home: h.dir, Pwd: h.dir, Now: time.Now()})
+	if !strings.HasPrefix(all.String(), "== GLOBAL: the wake list every project shares\n") || !strings.Contains(all.String(), "\n== PROJECT "+key+": ") {
+		t.Fatalf("the pages are the two layers, global first:\n%.400s", all.String())
+	}
 	if err != nil || all.String() != rep.Content() {
 		t.Fatalf("%v: the pages are not the list's content:\n%q\nwant\n%q", err, all.String(), rep.Content())
 	}

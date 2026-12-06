@@ -151,13 +151,17 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
                            ARMS sit/<g> for the project (the hook writes sit/<g>/armed); from then every prompt (the user's, a cron tick)
                            carries a WAKE NOT DONE line and the situation until sit/<g>/done is written, value the LOADED line, later
                            than the arm; a second event arms it again. Without on/ keys a situation fires per match and is not sticky.
-  global/wake/file/<n>     a path to load whole (~, $HOME, $PWD expand; a missing file is printed MISSING); global/wake/prefix/<n> a kv prefix to
+  global/wake/file/<n>     the GLOBAL layer of the wake list, loaded first: a path to load whole (~, $HOME, $PWD expand; a missing file is printed
+                           MISSING); global/wake/prefix/<n> a kv prefix to
                            read with full 1, optionally with fresh=<age> linked=<prefixes> (only fresh or linked keys) and heads (each key's head,
                            no body: "examples/ heads", LOADED examples=N heads; read a body with kv_read full 1 before use); global/wake/step/<n>
                            a free line; global/wake/follow/<n> "PREFIX DEPTH": the notes kv_link relates to the keys under PREFIX, DEPTH
                            hops either way, heads only (LOADED follow=K; --follow N for one run, 0 off). chatlog wake prints the list with line counts and the LOADED
                            line to answer with; chatlog wake --dump DIR writes it into pages of at most 24000 bytes, read all in ONE parallel turn;
                            chatlog wake load FILE writes the list from a file (docs/wake.md). Without a list chatlog wake is the digest.
+  wake/<kind>/<n>          a project's own notes: the PROJECT layer, loaded after the global one (== GLOBAL, then == PROJECT <name>; LOADED global: ...
+                           | project <name>: ...); the same kinds; the value off skips the global entry of the same name for this project;
+                           chatlog wake load --layer project FILE (or a "layer project" line; "off KIND/N" lines) writes it
   hook/check/rule/<n>      "TOOLRX :: INRX :: message": a turn that made such a call is told message at the next prompt
   hook/check/change/<n>    a regex over Bash commands that counts as a state change (with no kv_write: a miss)
   hook/check/bare, hook/check/skip/<n>   answers that need no recall (comma list), prompt prefixes not audited

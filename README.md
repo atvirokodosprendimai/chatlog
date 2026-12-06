@@ -18,7 +18,7 @@ Licence: AGPL-3.0-only (see `LICENSE` and `NOTICE`). Copyright (C) 2026 Atviro k
 ## Index
 
 - AGENTS.md | session | 2026-11-25 | ttl=4 | ptr=AGENTS.md | how an agent organises and searches memory: chatlog (record + kv notes) vs a project's md tree, header lines, read and write rules
-- docs/index.md | session | 2026-12-06 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake, gates, kv queues and the MCP channel (channel.md); open first in a new session
+- docs/index.md | session | 2026-12-07 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks, wake (two layers: global thinking, then the project's own specifics), gates, kv queues and the MCP channel (channel.md); open first in a new session
 - packaging/hermes-plugin/chatlog/README.md | session | 2026-11-29 | ttl=4 | ptr=packaging/hermes-plugin/install.sh | chatlog as the memory of a Hermes profile, beside Claude Code on the same server and store: recall each turn, Hermes's own state.db read as exchanges (`chatlog install --hermes`), turn notes only without that
 
 ## Install
@@ -59,11 +59,14 @@ A container image exists for running the MCP server without installing anything:
 - **Wake** (`chatlog wake --kind compact|clear|start`): at session start the hook injects a bounded digest (24000 bytes
   by default): the rule above, your notes, the latest exchanges with their tool calls, and the exact calls that fetch
   more. A compaction gets the most, a `/clear` only the notes.
-- **Wake, whole** (`chatlog wake`, [docs/wake.md](docs/wake.md)): the wake list is four kinds of note in the global notes
+- **Wake, whole** (`chatlog wake`, [docs/wake.md](docs/wake.md)): the wake list has two layers, global first. The global
+  layer is four kinds of note in the global notes
   (`global/wake/file/<n>` a path, `global/wake/prefix/<n>` a kv prefix, `global/wake/step/<n>` a free line,
   `global/wake/follow/<n>` = `PREFIX DEPTH`: the notes kv_link relates to the keys under PREFIX, DEPTH hops either way,
   heads only, the walk of `kv_read follow`; `--follow N` for one run, 0 off), so every
-  project and every machine that shares the notes loads the same. A prefix entry `examples/ heads` loads each key's head
+  project and every machine that shares the notes loads the same thinking. The project layer is the same kinds in a
+  project's own notes (`wake/<kind>/<n>`), its specifics, loaded after (`== GLOBAL`, then `== PROJECT <name>`; a project
+  value `off` skips the global entry of its name; `chatlog wake load --layer project FILE` writes it). A prefix entry `examples/ heads` loads each key's head
   without its body (LOADED `examples=N heads`; a body is read with `kv_read full 1` before use), so a shelf of long bodies
   costs a few KB at wake. A situation with `sit/<g>/on/<n>` = `startup|compact|clear`
   is armed by that event and every later prompt, the user's or a cron tick, says `WAKE NOT DONE` until a `kv_write` of
@@ -226,7 +229,7 @@ cause and its consequence, not a list of faults: it is whatever you want to happ
     chatlog doctor                              check the install
     chatlog hook EVENT                          what the hooks run (stdin: the event's JSON)
     chatlog wake --kind compact|clear|start     the session-start digest
-    chatlog wake [--dump DIR] | load FILE       the wake list loaded whole (pages, LOADED counts) / written from a file
+    chatlog wake [--dump DIR] | load [--layer project] FILE   the wake list, global then project layer, loaded whole (pages, LOADED counts) / one layer written from a file
     chatlog seed [--dry-run]                    the starter notes, where absent
     chatlog ingest --all | FILE...              read existing transcripts once, from where each was left
     chatlog server [--once] [--idle D] [--stop] ingest, embed, serve the socket
