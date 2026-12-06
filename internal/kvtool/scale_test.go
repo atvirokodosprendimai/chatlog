@@ -90,8 +90,8 @@ func scaleFixture(t *testing.T) (*store.Store, fakeVectors) {
 	return s, vecs
 }
 
-// A run over a few thousand notes makes a fixed number of store calls: autolink one read of the notes and one of the
-// aliases; --similar one read of the heads and one edge read per 400 notes. Its progress goes to its own writer.
+// A run over a few thousand notes makes a fixed number of store calls: autolink one read of the notes, one of the aliases
+// and one edge read per 400 notes; --similar one read of the heads and one edge read per 400 notes. Its progress goes to its own writer.
 func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 	ctx := context.Background()
 	s, vecs := scaleFixture(t)
@@ -101,7 +101,7 @@ func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 	if err != nil || a.Found.Keys != scaleKeys || len(a.Found.Links) != scaleKeys {
 		t.Fatalf("%d keys %d links %v", a.Found.Keys, len(a.Found.Links), err)
 	}
-	if want := (map[string]int{"KVRead": 1, "AllAliases": 1}); fmt.Sprint(c.calls) != fmt.Sprint(want) {
+	if want := (map[string]int{"KVRead": 1, "AllAliases": 1, "KVEdges": (scaleKeys + edgesChunk - 1) / edgesChunk}); fmt.Sprint(c.calls) != fmt.Sprint(want) {
 		t.Fatalf("autolink calls %v, want %v", c.calls, want)
 	}
 	if want := "autolink: read 3000 notes (5s)\nautolink: found 3000 edges (10s)\n"; prog.String() != want {
