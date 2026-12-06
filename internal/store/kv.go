@@ -46,6 +46,7 @@ const (
 
 // ErrRefused marks a request the store will not take, as opposed to one it failed to carry out.
 var ErrRefused = errors.New("refused")
+
 // ErrCondition marks a write refused because an if_absent or if_value condition did not hold: a lost race, which a caller may
 // answer by reading again. It always comes wrapped together with ErrRefused, and the text stays "refused: condition not met, ...".
 var ErrCondition = errors.New("condition not met")
