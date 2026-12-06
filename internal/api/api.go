@@ -359,8 +359,9 @@ func Serve(in ServeIn) http.Handler {
 			return
 		}
 		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
-		// the event a push sends names the project by its key, as a reader of the events file compares it: a name the
-		// store cannot resolve is left as given, for the op to refuse as every kv call does
+		// the op runs with the project's key, so the event a push sends names it as a reader of the events file compares
+		// it; the store resolves the key again, to itself (no other row is touched). A name that does not resolve is left
+		// as given, for the op to refuse with the store's own words.
 		if key, err := svc.Store.ResolveProject(r.Context(), req.Project); err == nil {
 			req.Project = key
 		}
