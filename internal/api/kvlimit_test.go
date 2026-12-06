@@ -58,9 +58,17 @@ func TestClientSendsALimitToKVReadPage(t *testing.T) {
 	if _, err := walker.KVReadWalk(ctx, walk); err != nil {
 		t.Fatalf("a walk within the limit: %v", err)
 	}
-	// a walk or no limit sent to KVReadPage is refused before any request: the walk's reached would be lost in its shape
-	for _, r := range []KVReadRequest{walk, {Project: "p", Prefixes: []string{""}}} {
-		if _, err := ignores.KVReadPage(ctx, r); err == nil || !strings.Contains(err.Error(), "read it with KVRead") {
+	// a new server's page decodes whole
+	pager := serve("pager.sock", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"keys":[{"key":"a"}],"truncated":true,"total":2}`))
+	})
+	if got, err := pager.KVReadPage(ctx, page); err != nil || len(got.Keys) != 1 || got.Keys[0].Key != "a" || !got.Truncated || got.Total != 2 {
+		t.Fatalf("a page: %+v %v", got, err)
+	}
+	// a walk or no limit sent to KVReadPage is refused before any request (the walk's reached would be lost in its shape),
+	// each naming the method that reads it
+	for want, r := range map[string]KVReadRequest{"read it with KVReadWalk": walk, "the plain array: read it with KVRead": {Project: "p", Prefixes: []string{""}}} {
+		if _, err := pager.KVReadPage(ctx, r); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("KVReadPage %+v: %v", r, err)
 		}
 	}
@@ -91,6 +99,13 @@ func TestKVReadLimitWithoutContextCapsThePlainRead(t *testing.T) {
 	if code, body = post(t, srv, "/kv/read", `{"project":"p","prefixes":["fact/"],"limit":-1}`); code != 400 || !strings.Contains(body, "limit is 1 or more") {
 		t.Fatalf("limit -1: %d %s", code, body)
 	}
+	// a plain read has one list, so named keys are cut too (a walk never cuts them); with follow 1 each kept key has its edges
+	code, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/c","fact/a","fact/b"],"follow":1,"limit":1}`)
+	page = KVReadPage{}
+	if err := json.Unmarshal([]byte(body), &page); code != 200 || err != nil || len(page.Keys) != 1 || page.Keys[0].Key != "fact/a" ||
+		!page.Truncated || page.Total != 3 || len(page.Keys[0].Out) == 0 {
+		t.Fatalf("named keys, follow 1, limit 1: %d %v %s", code, err, body)
+	}
 }
 
 // a walk with a limit and no context cuts what it reached, in the walk's order, and says the count before the cut; the
@@ -100,15 +115,22 @@ func TestKVReadWalkLimitWithoutContextCutsReached(t *testing.T) {
 	walkFixture(t, st)
 	_, full := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5}`)
 	var all KVReadWalk
-	if err := json.Unmarshal([]byte(full), &all); err != nil || len(all.Reached) < 3 {
-		t.Fatalf("%v %s", err, full)
+	if err := json.Unmarshal([]byte(full), &all); err != nil || len(all.Reached) != 4 {
+		t.Fatalf("the fixture reaches fact/b..fact/e: %v %s", err, full)
 	}
 	code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5,"limit":2}`)
 	var w KVReadWalk
 	if err := json.Unmarshal([]byte(body), &w); code != 200 || err != nil || len(w.Keys) != 1 || len(w.Reached) != 2 ||
-		w.Reached[0].Key != all.Reached[0].Key || w.Reached[1].Key != all.Reached[1].Key || !w.Truncated || w.Total != len(all.Reached) ||
+		w.Reached[0].Key != all.Reached[0].Key || w.Reached[1].Key != all.Reached[1].Key || !w.Truncated || w.Total != 4 ||
 		w.Cap != 0 || w.RankedBy != "" {
 		t.Fatalf("walk limit 2: %d %v %s", code, err, body)
+	}
+	// a limit equal to what the walk reached cuts nothing: all four kept, no truncated, total 4
+	code, body = post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],"follow":5,"limit":4}`)
+	w = KVReadWalk{}
+	if err := json.Unmarshal([]byte(body), &w); code != 200 || err != nil || len(w.Reached) != 4 || w.Truncated || w.Total != 4 ||
+		strings.Contains(body, `"truncated"`) {
+		t.Fatalf("walk limit 4 of 4: %d %v %s", code, err, body)
 	}
 }
 

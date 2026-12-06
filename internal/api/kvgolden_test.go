@@ -18,8 +18,9 @@ import (
 )
 
 // the ranked path is not touched by the change: its answer, reduced to what does not depend on the wall clock (key,
-// depth, edge, score to 3 places, ranked_by, the ways passed over), is the one recorded on the base (chatlog af8e145).
-func TestKVReadContextAnswerIsTheBaseGolden(t *testing.T) {
+// depth, edge, score to 3 places, ranked_by, the ways passed over), is the one recorded on the base (chatlog af8e145),
+// and it carries no total (the base had none; total belongs to a limit without a context).
+func TestKVReadRankedAnswerIsPinned(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,7 @@ func TestKVReadContextAnswerIsTheBaseGolden(t *testing.T) {
 		`"follow":3,"context":"what we look for","limit":1,"keys_only":true`} {
 		code, body := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/a"],`+req+`}`)
 		var w KVReadWalk
-		if err := json.Unmarshal([]byte(body), &w); code != 200 || err != nil {
+		if err := json.Unmarshal([]byte(body), &w); code != 200 || err != nil || strings.Contains(body, `"total"`) {
 			t.Fatalf("%s: %d %v %s", req, code, err, body)
 		}
 		line := fmt.Sprintf("%s | ranked_by=%s truncated=%v cap=%d keys=", req, w.RankedBy, w.Truncated, w.Cap)
