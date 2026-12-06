@@ -114,6 +114,11 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - superseded keys marked `superseded_by` on a walk and ranked below the current ones (note 3); test sockets in testenv.SockDir with a guard (the macOS CI red on e089154).
 - Not done here: no install, no live MCP call against the running server (clients see the new text after a reconnect).
 
+## Branch task/simdump (2026-12-07, not pushed; on base/main-8440194)
+- `chatlog kv autolink --similar --dry`: lists the pairs at `--min-score` highest first (30, all with `--all`);
+  `--clusters` groups them into connected components. Next: main merges, installs, lists clusters on the live store for
+  the note dedup. Design: kv-autolink.md.
+
 ## Branch task/kvsim (2026-12-04, not pushed; on base/main-57c4058)
 - `chatlog kv autolink --similar`: under-linked notes linked to their nearest by the stored head vectors, no model call;
   `--dry` prints the score histogram and 30 pairs to pick `--min-score` from (a write needs it). Design and numbers:
