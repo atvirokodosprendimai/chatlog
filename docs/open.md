@@ -50,6 +50,17 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Not done here: no install, no live MCP call against the running server.
 
 
+## Branch task/wake2l (2026-12-07, not pushed; on base/main-ca742e5)
+- The wake list has two layers: global/wake/* (the thinking every project shares) first, then the project's own wake/*
+  keys (its specifics); a project value `off` skips the global entry of its name for that project. Dump and outline:
+  `== GLOBAL` / `== PROJECT <name>`; LOADED `global: ... | project <name>: ...`; `chatlog wake done` takes it and the
+  one-layer line. `chatlog wake load --layer project FILE` (or a `layer project` line, `off KIND/N` lines). Design: wake.md.
+- Not done here: no install. Moving the teisoraos specifics is main's step after the install, from the teisoraos checkout
+  (so the project resolves to its own key): `chatlog wake load --layer project --dry-run teisoraos-wake.txt` (a file with
+  `layer project` and the specific file/prefix/step lines), then without `--dry-run`; then `chatlog wake load --dry-run
+  global-wake.txt` (the global list without them), then without; then `chatlog wake --dump DIR` there and in a second
+  project, and read both `== PROJECT` sections and LOADED lines.
+
 ## Branch task/wakefollow (2026-12-06, not pushed; on base/main-9500d9a)
 - Wake list line `follow PREFIX DEPTH` (global/wake/follow/<n>) and `chatlog wake --follow N` (0 off): the dump and the
   outline show what kv_link relates to the keys under PREFIX, DEPTH hops both ways, heads only, through store.KVWalk with its
