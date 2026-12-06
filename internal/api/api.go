@@ -62,7 +62,9 @@ type KVReadRequest struct {
 	// Inverse also names each in-edge as read from the key's own side (supersedes as superseded_by); a walk always does.
 	Inverse bool `json:"inverse,omitempty"`
 	// Context ranks a walk's reached keys by how well each fits it (search.KVRank): each gets a score, the answer says what
-	// ranked (ranked_by). Rerank also asks the reranker; Limit cuts the ranked list (0: search.KVRankLimit). Both need Context.
+	// ranked (ranked_by). Rerank also asks the reranker and needs Context. Limit cuts the ranked list (0: search.KVRankLimit);
+	// without Context it caps the plain answer: the first Limit keys in key order (KVReadPage), or in a walk the first Limit
+	// reached keys in the walk's order, and the answer says truncated and total, so a cut is never silent.
 	Context string `json:"context,omitempty"`
 	Rerank  bool   `json:"rerank,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
@@ -235,6 +237,11 @@ func Serve(in ServeIn) http.Handler {
 		if req.Follow >= 2 {
 			walk, err := kvReadWalk(r.Context(), svc, req, at)
 			reply(w, walk, err)
+			return
+		}
+		if req.Limit != 0 {
+			page, err := kvReadPage(r.Context(), svc.Store, req, at)
+			reply(w, page, err)
 			return
 		}
 		kv, err := kvRead(r.Context(), svc.Store, req, at)
@@ -411,8 +418,8 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		return nil, err
 	}
 	switch {
-	case req.Context == "" && (req.Rerank || req.Limit != 0):
-		return nil, fmt.Errorf("%w: rerank and limit rank a walk by a context: give context too", store.ErrRefused)
+	case req.Context == "" && req.Rerank:
+		return nil, fmt.Errorf("%w: rerank orders keys by a context: give context too (limit alone needs none: it caps the plain answer)", store.ErrRefused)
 	case req.Context != "" && req.Follow < 2:
 		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
 	case req.Limit < 0:
@@ -466,15 +473,38 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	return kv, nil
 }
 
+// KVReadPage is a plain read (follow 0 or 1) that named a limit and no context: Keys are the first Limit keys in key order,
+// Total how many the read had before the cut, and Truncated says the cut dropped some.
+type KVReadPage struct {
+	Keys      []store.KV `json:"keys"`
+	Truncated bool       `json:"truncated,omitempty"`
+	Total     int        `json:"total"`
+}
+
+// kvReadPage is kvRead cut at req.Limit; a limit the answer fits in cuts nothing.
+func kvReadPage(ctx context.Context, st *store.Store, req KVReadRequest, at time.Time) (KVReadPage, error) {
+	kv, err := kvRead(ctx, st, req, at)
+	if err != nil {
+		return KVReadPage{}, err
+	}
+	out := KVReadPage{Keys: kv, Total: len(kv)}
+	if req.Limit > 0 && len(kv) > req.Limit {
+		out.Keys, out.Truncated = kv[:req.Limit], true
+	}
+	return out, nil
+}
+
 // KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
 // walk met past them, each once at its shortest depth with its head and the edge that reached it. Truncated says the cap
-// (Cap) stopped the walk. With a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why
-// a way was passed over (the embedder's or reranker's error), so a fallback is never silent.
+// (Cap) stopped the walk, or a limit without a context cut Reached: then Total is how many it reached before that cut. With
+// a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why a way was passed over (the
+// embedder's or reranker's error), so a fallback is never silent.
 type KVReadWalk struct {
 	Keys      []store.KV      `json:"keys"`
 	Reached   []store.Reached `json:"reached"`
 	Truncated bool            `json:"truncated,omitempty"`
 	Cap       int             `json:"cap,omitempty"`
+	Total     int             `json:"total,omitempty"`
 	RankedBy  string          `json:"ranked_by,omitempty"`
 	RankWhy   []string        `json:"rank_why,omitempty"`
 }
@@ -518,6 +548,12 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 		out.Cap = store.KVWalkCap
 	}
 	if req.Context == "" {
+		if req.Limit > 0 {
+			out.Total = len(out.Reached)
+			if len(out.Reached) > req.Limit {
+				out.Reached, out.Truncated = out.Reached[:req.Limit], true
+			}
+		}
 		return out, nil
 	}
 	r, err := svc.KVRank(ctx, search.KVRankIn{Project: req.Project, Reached: w.Reached, Context: req.Context, Rerank: req.Rerank, Limit: req.Limit,
@@ -657,26 +693,53 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return out, c.do(ctx, http.MethodGet, "/status", nil, &out)
 }
 
-// KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it.
+// KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
+// without a context: KVReadPage reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
 	if r.Follow >= 2 {
 		return nil, fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
+	}
+	if r.Limit != 0 {
+		return nil, fmt.Errorf("%w: limit %d answers {keys, truncated, total}: read it with KVReadPage", store.ErrRefused, r.Limit)
 	}
 	out := []store.KV{}
 	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
 }
 
+// KVReadPage reads the session's notes with follow 0 or 1 and a limit: the first Limit keys, the total and whether it cut.
+// A server older than this refuses a limit without a context, or ignores it and answers the plain array: the error says to
+// restart it.
+func (c *Client) KVReadPage(ctx context.Context, r KVReadRequest) (KVReadPage, error) {
+	var out KVReadPage
+	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+	if err != nil && (strings.Contains(err.Error(), oldLimitRefusal) || strings.Contains(err.Error(), "cannot unmarshal array")) {
+		err = fmt.Errorf("%w (%s)", err, oldLimitRestart)
+	}
+	return out, err
+}
+
+// oldLimitRefusal is how a server from before a limit without a context refused it; oldLimitRestart says what to do.
+const (
+	oldLimitRefusal = "rerank and limit rank a walk by a context"
+	oldLimitRestart = "the chatlog server is older than this client and refuses or ignores a limit without a context: restart it with the new binary"
+)
+
 // KVReadWalk reads the session's notes with follow 2 or more: the keys and what the walk reached past them. A server
-// older than the walk refuses it as "follow is 0 or 1", and one older than the rank ignores a context and answers no
-// ranked_by: in both cases the error says to restart the server with this binary.
+// older than the walk refuses it as "follow is 0 or 1", one older than the rank ignores a context and answers no
+// ranked_by, and one older than a limit without a context refuses it or answers more reached keys than the limit: in each
+// case the error says to restart the server with this binary.
 func (c *Client) KVReadWalk(ctx context.Context, r KVReadRequest) (KVReadWalk, error) {
 	var out KVReadWalk
 	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "follow is 0 or 1"):
 		err = fmt.Errorf("%w (the chatlog server is older than this client and takes no depth: restart it with the new binary)", err)
+	case err != nil && strings.Contains(err.Error(), oldLimitRefusal):
+		err = fmt.Errorf("%w (%s)", err, oldLimitRestart)
 	case err == nil && r.Context != "" && out.RankedBy == "":
 		err = errors.New("the chatlog server is older than this client and ranks nothing by a context: restart it with the new binary")
+	case err == nil && r.Context == "" && r.Limit > 0 && len(out.Reached) > r.Limit:
+		err = errors.New(oldLimitRestart)
 	}
 	return out, err
 }
