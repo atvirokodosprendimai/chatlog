@@ -166,3 +166,60 @@ func TestKVSupersededByNamesTheNewerKeys(t *testing.T) {
 		t.Fatalf("no names: %v %v", empty, err)
 	}
 }
+
+// Every edge says who stated it (docs/kv-link-by.md): by is kept with the row, returned on both ends and on a walk's via,
+// empty when the writer gave none (an older client, an older binary's row), refused when it is none of m, me, src.
+func TestKVLinkKeepsWhoStatedEachEdge(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	seed(t, s, map[string]string{"rule/a": "A", "rule/b": "B", "fact/c": "C"})
+	if err := s.KVLink(ctx, "p", []Link{
+		{S: "rule/a", P: "decided_by", O: "chat:61644", By: "m"},
+		{S: "rule/a", P: "see_also", O: "rule/b", By: "me"},
+		{S: "rule/a", P: "see_also", O: "brief.sh:104", By: "src"},
+		{S: "fact/c", P: "applies_to", O: "rule/b"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// as an older binary writes it: no by column named
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project) VALUES('rule/b', 'affects', 'fact/c', '2026-12-06T10:00:00.000000000Z', 0, 'p')`); err != nil {
+		t.Fatal(err)
+	}
+	out, in, err := s.KVEdges(ctx, "p", []string{"rule/a", "rule/b", "fact/c"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := []Edge{{P: "decided_by", O: "chat:61644", By: "m"}, {P: "see_also", O: "brief.sh:104", By: "src"}, {P: "see_also", O: "rule/b", By: "me"}}
+	if !slices.Equal(out["rule/a"], wantOut) {
+		t.Fatalf("out of rule/a: %+v", out["rule/a"])
+	}
+	if !slices.Equal(in["rule/b"], []Edge{{S: "fact/c", P: "applies_to"}, {S: "rule/a", P: "see_also", By: "me"}}) {
+		t.Fatalf("in of rule/b, the first with no by: %+v", in["rule/b"])
+	}
+	if !slices.Equal(out["rule/b"], []Edge{{P: "affects", O: "fact/c"}}) {
+		t.Fatalf("an older binary's row reads by empty: %+v", out["rule/b"])
+	}
+	// the same edge again with another by: the last row decides
+	if err := s.KVLink(ctx, "p", []Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	walk, err := s.KVWalk(ctx, KVWalkIn{Project: "p", Start: []string{"fact/c"}, Depth: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var via []Via
+	for _, r := range walk.Reached {
+		via = append(via, r.Via)
+	}
+	if !slices.Contains(via, Via{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}) || !slices.Contains(via, Via{S: "fact/c", P: "applies_to", O: "rule/b", Inverse: "applied_by"}) {
+		t.Fatalf("a walk's via carries the last by: %+v", via)
+	}
+	for name, l := range map[string]Link{"another word": {By: "owner"}, "upper case": {By: "M"}, "a space": {By: " m"}} {
+		l.S, l.P, l.O = "fact/c", "see_also", "rule/a"
+		if err := s.KVLink(ctx, "p", []Link{l}, nil); !errors.Is(err, ErrRefused) {
+			t.Fatalf("by %s (%q): %v", name, l.By, err)
+		}
+	}
+	if err := s.KVLink(ctx, "p", []Link{{S: "fact/c", P: "see_also", O: "rule/a", By: "me"}}, []Link{{S: "fact/c", P: "see_also", O: "rule/a", By: "src"}}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("one edge added and deleted at once, by apart: %v", err)
+	}
+}
