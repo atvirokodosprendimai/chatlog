@@ -53,7 +53,7 @@ func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	}
 }
 
-// One case per rule of docs/kv-autolink.md, and one per never: each gives exactly these edges.
+// One case per rule of docs/kv-linkgen.md, and one per never: each gives exactly these edges.
 func TestFindRules(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
@@ -155,7 +155,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatalf("one call, one transaction: %+v %v %v\n%s", out, err, c.calls, buf.String())
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "fact/b"}, time.Time{})
-	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "supersedes", O: "fact/b"}}) || !slices.Equal(o["fact/b"], []store.Edge{{P: "decided_by", O: "chat:5"}}) {
+	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "supersedes", O: "fact/b", By: "src"}}) || !slices.Equal(o["fact/b"], []store.Edge{{P: "decided_by", O: "chat:5", By: "src"}}) {
 		t.Fatalf("the edges did not land: %v %v", o, err)
 	}
 	if want := "{\"s\":\"rule/a\",\"p\":\"supersedes\",\"o\":\"fact/b\",\"rule\":\"named\"}\n{\"s\":\"fact/b\",\"p\":\"decided_by\",\"o\":\"chat:5\",\"rule\":\"chat\"}\n"; undo.String() != want {
@@ -328,10 +328,37 @@ func TestPointersReadOnlyWhatIsAPointer(t *testing.T) {
 		"[https://a.dev/b] {https://a.dev/c}|x":        {nil, {"https://a.dev/b", "https://a.dev/c"}},
 		"mail bob@b.co:5 or C:\\src\\kv.go:32":         {nil, nil},
 		"a.md:1 a.md:1, b.yml:2-3":                     {{"a.md:1", "b.yml:2-3"}, nil},
+		"https://x.dev/" + strings.Repeat("a", 256-len("https://x.dev/")) + " and https://y.dev/" + strings.Repeat("b", 257-len("https://y.dev/")): {nil, {"https://x.dev/" + strings.Repeat("a", 256-len("https://x.dev/"))}},
+		"http://a.dev,https://b.dev/x, http://c.dev": {nil, {"http://a.dev", "https://b.dev/x", "http://c.dev"}},
 	} {
 		files, urls := pointers(in)
 		if !slices.Equal(files, want[0]) || !slices.Equal(urls, want[1]) {
 			t.Errorf("%q: files %q urls %q, want %q %q", in, files, urls, want[0], want[1])
 		}
+	}
+}
+
+// An export keeps each edge's by (--from runs on what the store would answer), and --dry over it shows the first 20 edges.
+func TestExportKeepsByAndDryShowsTwenty(t *testing.T) {
+	var notes []string
+	for i := range 21 {
+		notes = append(notes, fmt.Sprintf(`{"key":"fact/n%02d","value":"at a.md:%d","time":"2026-12-06T10:00:00Z"}`, i, i+1))
+	}
+	notes = append(notes, `{"key":"rule/a","value":"A","time":"2026-12-06T10:00:00Z","out":[{"p":"see_also","o":"x.md:1","by":"src"}],"in":[{"s":"rule/b","p":"affects","by":"m"}]}`)
+	ex, err := ReadExport(strings.NewReader("[" + strings.Join(notes, ",") + "]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, in, err := ex.KVEdges(context.Background(), "", []string{"rule/a"}, time.Time{})
+	if err != nil || !slices.Equal(out["rule/a"], []store.Edge{{P: "see_also", O: "x.md:1", By: "src"}}) || !slices.Equal(in["rule/a"], []store.Edge{{S: "rule/b", P: "affects", By: "m"}}) {
+		t.Fatalf("%+v %+v %v", out, in, err)
+	}
+	var dry bytes.Buffer
+	if _, err := Autolink(context.Background(), AutolinkIn{Store: ex, Dry: true, Prefixes: []string{"fact/"}, Out: &dry}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(dry.String(), "\n"), "\n")
+	if len(lines) != 1+8+20 || !strings.HasPrefix(lines[0], "keys 21, edges found 21") || lines[len(lines)-1] != "fact/n19\tsee_also\ta.md:20\tfile" {
+		t.Fatalf("%d lines:\n%s", len(lines), dry.String())
 	}
 }

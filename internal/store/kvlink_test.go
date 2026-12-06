@@ -246,6 +246,14 @@ func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
 	if got, err = s.liveLinks(ctx, AllProjects, `s IN (%s)`, []string{"rule/a"}, time.Time{}); err != nil || len(got) != 1 || got[0].By != "src" {
 		t.Fatalf("the owner's row deleted, the source's next: %+v %v", got, err)
 	}
+	for _, c := range []struct{ project, want string }{{"p1", "me"}, {"p3", ""}} {
+		if err := s.KVLink(ctx, c.project, nil, []Link{{S: "rule/a", P: "decided_by", O: "chat:5"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err = s.liveLinks(ctx, AllProjects, `s IN (%s)`, []string{"rule/a"}, time.Time{}); err != nil || len(got) != 1 || got[0].By != c.want {
+			t.Fatalf("%s's row deleted: %+v %v, want by %q", c.project, got, err, c.want)
+		}
+	}
 }
 
 // An add that does not say who (an older client, a retry) keeps the by the live edge has: unknown never erases the
