@@ -118,11 +118,12 @@ func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := context.Background()
-	l, err := wake.ReadList(ctx, st)
+	key := project.Resolve(h.dir, st).Key
+	l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: key})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: project.Resolve(h.dir, st).Key, List: l, Home: h.dir, Pwd: h.dir, Now: time.Now()})
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: key, Layered: &l, Home: h.dir, Pwd: h.dir, Now: time.Now()})
 	if err != nil || all.String() != rep.Content() {
 		t.Fatalf("%v: the pages are not the list's content:\n%q\nwant\n%q", err, all.String(), rep.Content())
 	}

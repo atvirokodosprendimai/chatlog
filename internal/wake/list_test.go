@@ -54,7 +54,8 @@ func TestTheListIsTheGlobalNotesByKindAndKey(t *testing.T) {
 		"wake/file/02": "~/b.md", "wake/file/01": "~/a.md", "wake/prefix/1": "rule/", "wake/step/1": "call the skill x", "wake/other/1": "x",
 	}, nil)
 	put(t, st, "webshop", map[string]string{"wake/file/03": "/not/global"}, nil) // a project's own is not the shared list
-	l, err := ReadList(context.Background(), st)
+	layers, err := ReadList(context.Background(), ReadListIn{Store: st})
+	l := layers.Global
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestTheListIsTheGlobalNotesByKindAndKey(t *testing.T) {
 	if l.Empty() {
 		t.Fatal("not empty")
 	}
-	if e, err := ReadList(context.Background(), listStore(t)); err != nil || !e.Empty() {
+	if e, err := ReadList(context.Background(), ReadListIn{Store: listStore(t), Project: "webshop"}); err != nil || !e.Empty() {
 		t.Fatal("a store with no list has an empty one", err)
 	}
 }
@@ -413,7 +414,7 @@ func TestReplacePlanRefusesWhenAStaleKeyChangedMeanwhile(t *testing.T) {
 	if _, err := st.KVWritePlan(context.Background(), plan); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := ReadList(context.Background(), st); strings.Join(l.Steps, "|") != "new" {
+	if l, _ := ReadList(context.Background(), ReadListIn{Store: st}); strings.Join(l.Global.Steps, "|") != "new" {
 		t.Fatalf("%v", l)
 	}
 }
