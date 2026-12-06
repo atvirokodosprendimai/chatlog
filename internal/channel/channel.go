@@ -71,7 +71,8 @@ func Translate(in TranslateIn) TranslateOut {
 		return TranslateOut{Skip: "prefix " + e.Prefix + " is not listed"}
 	}
 	global := strings.HasPrefix(e.Prefix, store.GlobalPrefix) || e.Project == store.GlobalProject
-	if !global && !slices.Contains(in.Filter.Projects, e.Project) {
+	// an empty project names no project: a filter that holds "" (a resolver that answered nothing) never takes it
+	if !global && (e.Project == "" || !slices.Contains(in.Filter.Projects, e.Project)) {
 		return TranslateOut{Skip: "another project's event (" + e.Project + ")"}
 	}
 	item := e.Item
@@ -80,7 +81,7 @@ func Translate(in TranslateIn) TranslateOut {
 	}
 	seq := strconv.Itoa(e.Seq)
 	return TranslateOut{Send: true, Note: Notification{
-		Content: e.Prefix + " " + seq + " " + oneLine.Replace(item),
+		Content: oneLine.Replace(e.Prefix + " " + seq + " " + item),
 		Meta:    map[string]string{"prefix": e.Prefix, "seq": seq, "key": e.Key, "project": e.Project},
 	}}
 }

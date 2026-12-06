@@ -4,8 +4,12 @@
 package channel
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 )
 
 // Every row is one event line against one filter: what is sent, or that it is skipped. The filter is this session's:
@@ -37,7 +41,9 @@ func TestTranslateSendsOnlyThisProjectsAndGlobalEventsUnderAListedPrefix(t *test
 		{"another project", line("1111aaaa", "agent/x", "done"), f, false, "", nil},
 		{"another project's global event", line("1111aaaa", "global/core/teisoraos", "new 03"), f, true,
 			"global/core/teisoraos 7 new 03", meta("1111aaaa", "global/core/teisoraos")},
-		{"the global project", line("global", "global/core/x", "z"), f, true, "global/core/x 7 z", meta("global", "global/core/x")},
+		{"the global project, under a project prefix", line("global", "agent/x", "z"), f, true, "agent/x 7 z", meta("global", "agent/x")},
+		{"an empty project is no project", line("", "agent/x", "z"), Filter{Projects: []string{""}, Prefixes: []string{"agent/"}}, false, "", nil},
+		{"a prefix with a line break stays one line", line("095355b8", `agent/a\nb`, "x"), f, true, "agent/a b 7 x", meta("095355b8", "agent/a\nb")},
 		{"prefix not listed", line("095355b8", "test/q", "x"), f, false, "", nil},
 		{"prefix only shares letters", line("095355b8", "agentx/y", "x"), f, false, "", nil},
 		{"prefix listed without its slash", line("095355b8", "agent/x", "x"), Filter{Projects: f.Projects, Prefixes: []string{"agent"}}, true,
@@ -66,5 +72,18 @@ func TestTranslateSendsOnlyThisProjectsAndGlobalEventsUnderAListedPrefix(t *test
 		if out.Note.Content != c.content || !reflect.DeepEqual(out.Note.Meta, c.meta) {
 			t.Errorf("%s: got %q %v, want %q %v", c.name, out.Note.Content, out.Note.Meta, c.content, c.meta)
 		}
+	}
+}
+
+// The line Translate reads is the one kvq writes: a renamed JSON field there turns this red, not silent.
+func TestTranslateReadsTheLineKvqWrites(t *testing.T) {
+	line, err := json.Marshal(kvq.Event{Project: "095355b8", Prefix: "agent/x", Seq: 4, Key: "agent/x/000004", Item: "done y", At: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Translate(TranslateIn{Line: line, Filter: Filter{Projects: []string{"095355b8"}, Prefixes: []string{"agent/"}}})
+	want := map[string]string{"prefix": "agent/x", "seq": "4", "key": "agent/x/000004", "project": "095355b8"}
+	if !out.Send || out.Note.Content != "agent/x 4 done y" || !reflect.DeepEqual(out.Note.Meta, want) {
+		t.Fatalf("a kvq event line: %+v", out)
 	}
 }
