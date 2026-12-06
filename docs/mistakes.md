@@ -30,6 +30,27 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Rule: a reader of a prefix filters by its own scope; archive needs every reader done, not only every item.
 - Where it lives: TestAGlobalListAndAProjectListOfOneNameAreTwoLists, TestArchiveIsRefusedWhileACursorIsBehind (78f29f2).
 
+## 2026-12-06 status lines to the owner in Russian (task/linkgen)
+- Who felt it: the owner, reading the cockpit; main sent a note at 04:09 to rewrite PROGRESS in Lithuanian.
+- Cause: a few short status lines between steps came out in Russian while the code and notes were English; no check
+  looks at the language of a status line or a PROGRESS line.
+- Rule: every line meant for the owner (status, PROGRESS, report) is Lithuanian; code, commits and kv values English.
+- Where it lives: note only (the fleet brief says it; no check refuses it).
+
+## 2026-12-06 a stray `cat > /dev/null;` held an audit command 120 s (task/linkgen)
+- Who felt it: nobody outside the agent; the jq audit moved to the background and its first line said "Terminated cat".
+- Cause: a leftover `cat > /dev/null;` at the start of a compound command with no stdin waits until killed: the class of
+  known/stray-cat-stdin, already a hook warning (hook/check/rule/03) on the laptop, not on the fleet host.
+- Rule: never a `cat` without a file argument in a compound command.
+- Where it lives: note only here; the hook rule lives in the laptop's chatlog notes.
+
+## 2026-12-06 the rule tests were written after the code, not red first (task/linkgen)
+- Who felt it: nobody yet; the first run of TestFindRules was green, so no run showed that each case can fail.
+- Cause: the rules were small and written in one go; the red step was skipped.
+- Rule: a new rule gets its failing case before its code; where that was skipped, one mutant per selector shows the
+  test sees it (done here on pick, see open.md).
+- Where it lives: note only.
+
 ## 2026-12-05 a test compared a struct's printed form and went red when main added a field (task/wakerecent rebase)
 - Who felt it: nobody outside the branch; TestReadRecentHas... failed after the rebase onto b984e9b.
 - Cause: the test checked edges with fmt.Sprint(a.Out) == "[{ applies_to repo/x}]"; kvfollow added store.Edge.Inverse, so
