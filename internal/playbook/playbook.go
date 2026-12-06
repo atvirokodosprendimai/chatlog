@@ -9,6 +9,8 @@ package playbook
 import (
 	_ "embed"
 	"strings"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // Rule is the statement every session gets first, wherever chatlog speaks to it.
@@ -47,7 +49,7 @@ var Seed = []Note{
 	{"rule/stale", "RULE now/ and waits/ older than 12 h are marked stale: read the source again before saying them; rewrite now/ at each task end (seed " + SeedDate + ")"},
 	{"rule/value-format", "RULE a value = one line <=200 B: gist | pointer (chat:ID, file:line, repo@sha, URL) | date; the user's words quoted and dated, own claims marked claim (seed " + SeedDate + ")"},
 	{"tool/kv-write", "kv_write takes set: {\"key\": \"one line\"} and del: [keys]; there are no key=/value= arguments; one bad entry writes nothing (seed " + SeedDate + ")"},
-	{"tool/kv-link", "kv_link add [{s, p, o}] relates notes (p: affects blocked_by fixed_by decided_by applies_to supersedes see_also) instead of '-> X' inside a value (seed " + SeedDate + ")"},
+	{"tool/kv-link", "kv_link add [{s, p, o}] relates notes (p: " + strings.Join(store.KVPredicates, " ") + "), few and exact, not '-> X' in a value (seed " + SeedDate + ")"},
 	{"tool/recall", "recall: words said -> chat_search; own notes -> kv_read prefixes / kv_search; whole exchange -> chat_get id; the day before -> chat_tail back with next_before (seed " + SeedDate + ")"},
 	{"tool/wake", "after compaction/clear/start the hook injects a digest (chatlog wake --kind compact|clear|start): notes + recent turns with tool calls; fetch more with the calls it names (seed " + SeedDate + ")"},
 	{"legend/shelves", "kv prefixes: now/ state | waits/ on the user | task/open|done/ | rule/ the user's rules | known/ bugs, gaps | fact/ checked | tool/ how a tool is used | day/ thread/ (seed " + SeedDate + ")"},

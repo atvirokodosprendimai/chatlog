@@ -68,3 +68,22 @@ func TestKVLinkCommandCarriesBy(t *testing.T) {
 		t.Fatalf("after --del: %+v", out)
 	}
 }
+
+// `chatlog instructions` is hand text: it must name every link kind of store.KVPredicateTable and every inverse, and say
+// how to link (few and exact); `chatlog kv link --help` takes each kind's meaning from the table itself.
+func TestEveryPredicateIsNamedInTheInstructionsAndTheCommand(t *testing.T) {
+	desc := kvLinkCmd().Description
+	for _, p := range store.KVPredicateTable {
+		if !strings.Contains(instructions, p.Name) || !strings.Contains(instructions, p.Inverse) {
+			t.Errorf("instructions do not name %s or its inverse %s", p.Name, p.Inverse)
+		}
+		if !strings.Contains(desc, p.Name+" ("+p.Meaning+")") {
+			t.Errorf("kv link --help lacks %s with its meaning: %q", p.Name, desc)
+		}
+	}
+	for _, w := range []string{"Link few and exact", "problem_of + solved_by", "decided_by + applies_to", "2-3 links per note"} {
+		if !strings.Contains(instructions, w) || !strings.Contains(desc, w) {
+			t.Errorf("instructions or kv link --help lost %q", w)
+		}
+	}
+}

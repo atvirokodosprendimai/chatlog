@@ -23,6 +23,7 @@ func kvLinkCmd() *cli.Command {
 		Name: "link", ArgsUsage: "S P O",
 		Usage: fmt.Sprintf("add (or with --del delete) one edge S -P-> O, as the MCP tool kv_link; P one of %s; --by %s says who stated it",
 			strings.Join(store.KVPredicates, ", "), strings.Join(store.KVBy, "|")),
+		Description: "P, what it means:\n  " + store.KVPredicateHelp("\n  ") + "\n" + store.KVLinkAdvice,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "by", Usage: "who stated the edge: m (the owner said it), me (the session's claim), src (read from a pointer); left out: unknown"},
 			&cli.BoolFlag{Name: "del", Usage: "delete the edge (a tombstone: kv_read at still sees it as it stood)"},
