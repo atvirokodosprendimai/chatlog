@@ -729,4 +729,8 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 	if _, err := old.KVLink(ctx, req); err != nil {
 		t.Fatalf("no by sent, nothing to drop: %v", err)
 	}
+	// a delete's by is not kept, so it is not counted: a new server answers stated 0 and the client takes it
+	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "m"}}}); err != nil || out != (KVLinkResponse{Deleted: 1}) {
+		t.Fatalf("a delete with by: %+v %v", out, err)
+	}
 }

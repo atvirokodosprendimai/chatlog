@@ -92,8 +92,8 @@ type KVLinkRequest struct {
 	Del     []store.Link `json:"del,omitempty"`
 }
 
-// KVLinkResponse says how many links were added and deleted, and Stated how many of them carried a by: a server from
-// before by leaves it out, so a client that sent a by can tell its by was dropped.
+// KVLinkResponse says how many links were added and deleted, and Stated how many of the added carried a by: a server
+// from before by leaves it out, so a client that sent a by can tell its by was dropped.
 type KVLinkResponse struct {
 	Added   int `json:"added"`
 	Deleted int `json:"deleted"`
@@ -700,10 +700,10 @@ func (c *Client) KVLink(ctx context.Context, r KVLinkRequest) (KVLinkResponse, e
 	return out, nil
 }
 
-// stated counts the links of a request that say who stated them.
+// stated counts the added links of a request that say who stated them (a delete's by is not kept: it ends the edge).
 func stated(r KVLinkRequest) int {
 	n := 0
-	for _, l := range append(slices.Clone(r.Add), r.Del...) {
+	for _, l := range r.Add {
 		if l.By != "" {
 			n++
 		}

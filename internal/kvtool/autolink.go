@@ -70,7 +70,7 @@ var (
 	clauseEndRE     = regexp.MustCompile(`[,;.(]`)
 	repeatsRE       = regexp.MustCompile(`(?i)\bkartojasi\b`)
 	familySuffixRE  = regexp.MustCompile(`^(.+)-(?:[0-9]{4}[a-z]?|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
-	urlRefRE        = regexp.MustCompile("https?://[^\\s<>\"'`]+")
+	urlRefRE        = regexp.MustCompile("https?://[^\\s<>\"'`\\[\\]{}|\\\\^]+")
 	fileRefRE       = regexp.MustCompile(`[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]*:[0-9]+(?:-[0-9]+)?`)
 	predicateRank   = map[string]int{store.KVSupersedes: 0, PredDecidedBy: 1, PredSeeAlso: 2}
 	refTrailingCuts = ".,;:)"
@@ -275,19 +275,43 @@ func pointers(value string) (files, urls []string) {
 	}
 	rest := []byte(value)
 	for _, m := range urlRefRE.FindAllStringIndex(value, -1) {
-		keep(&urls, strings.TrimRight(value[m[0]:m[1]], refTrailingCuts))
+		if u := trimURL(value[m[0]:m[1]]); !strings.HasSuffix(u, "://") {
+			keep(&urls, u)
+		}
 		for i := m[0]; i < m[1]; i++ {
 			rest[i] = ' '
 		}
 	}
 	text := string(rest)
 	for _, m := range fileRefRE.FindAllStringIndex(text, -1) {
-		if m[0] > 0 && text[m[0]-1] == ':' && !strings.HasSuffix(text[:m[0]], "file:") {
-			continue
+		if m[0] > 0 {
+			switch text[m[0]-1] {
+			case '@', '\\': // a host of an address (bob@b.co:5), the tail of a Windows path: no file of ours
+				continue
+			case ':':
+				if !strings.HasSuffix(text[:m[0]], "file:") {
+					continue
+				}
+			}
 		}
 		keep(&files, text[m[0]:m[1]])
 	}
 	return files, urls
+}
+
+// trimURL cuts the punctuation a sentence puts after a URL (.,;:) and a closing bracket the URL did not open, so
+// .../Foo_(bar) keeps its own and (see https://x.dev/a) drops the sentence's.
+func trimURL(u string) string {
+	for {
+		switch {
+		case strings.HasSuffix(u, ")") && strings.Count(u, ")") > strings.Count(u, "("):
+			u = u[:len(u)-1]
+		case len(u) > 0 && strings.ContainsRune(".,;:", rune(u[len(u)-1])):
+			u = u[:len(u)-1]
+		default:
+			return u
+		}
+	}
 }
 
 // refKey is the key a reference in a value names, or "" when it names none: trailing punctuation cut, global/X read as X.
