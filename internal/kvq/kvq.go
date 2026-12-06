@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-// Package kvq uses a kv prefix as an append-only log with two kinds of reader: a queue (claim takes an item, done marks it,
-// so the prefix is a task list) and pub/sub (each subscriber reads from its own cursor). Every write goes through the store's
-// one kv writer with its conditions, so a lost race is a refused condition and the op reads again. Design: docs/kv-queue.md.
+// Package kvq uses a kv prefix as a log of notes, one per item: keys are only added (never reused, never deleted by an op
+// other than archive), each item's head is rewritten in place as its state moves. Two kinds of reader: a queue (claim takes
+// an item, done marks it, so the prefix is a task list) and pub/sub (each subscriber reads from its own cursor). Every write
+// goes through the store's one kv writer with its conditions, so a lost race is a refused condition and the op reads again.
+// Design: docs/kv-queue.md.
 package kvq
 
 import (
@@ -21,7 +23,7 @@ import (
 // The limits of one item, so its head (state, item, who, time, note) stays one line under store.KVHard.
 const (
 	ItemMax = 300
-	NoteMax = 120
+	NoteMax = 100
 	WhoMax  = 40
 	// Tries is how many times an op reads again after losing a race (a refused condition) before it gives up.
 	Tries = 8
@@ -272,7 +274,7 @@ func checkPrefix(p string) (string, error) {
 	p = strings.TrimSuffix(p, "/")
 	bare := strings.TrimPrefix(p, store.GlobalPrefix)
 	switch {
-	case bare == "":
+	case bare == "" || p == store.GlobalProject:
 		return "", refuse("prefix: name one, e.g. agent/chatq")
 	case strings.ContainsAny(p, " \t\r\n"):
 		return "", refuse("prefix %q: no spaces", p)
@@ -392,9 +394,11 @@ func (q *Queue) entries(ctx context.Context, project, prefix string, withDeleted
 	stored := strings.TrimPrefix(prefix, store.GlobalPrefix) + "/"
 	cursors = map[string]store.KV{}
 	seen := map[string]bool{}
+	// A project read also returns global rows (and the other way round); only rows of the prefix's own scope are this list's.
+	wantGlobal := strings.HasPrefix(prefix, store.GlobalPrefix) || project == store.GlobalProject
 	for _, e := range kv {
 		rest, ok := strings.CutPrefix(e.Key, stored)
-		if !ok || rest == "" || strings.Contains(rest, "/") || seen[rest] {
+		if !ok || rest == "" || strings.Contains(rest, "/") || seen[rest] || (e.Project == store.GlobalProject) != wantGlobal {
 			continue
 		}
 		seen[rest] = true
@@ -414,15 +418,18 @@ func (q *Queue) entries(ctx context.Context, project, prefix string, withDeleted
 	return items, cursors, nil
 }
 
-// seqOf reads a last segment made only of digits as a seq.
+// seqOf reads a last segment of 1 to 9 digits with a value of at least 1 as a seq (push starts at 1, so "00" is no item).
 func seqOf(s string) (int, bool) {
+	if s == "" || len(s) > 9 {
+		return 0, false
+	}
 	for _, c := range s {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
 	}
 	n, err := strconv.Atoi(s)
-	return n, err == nil
+	return n, err == nil && n >= 1
 }
 
 func live(items []Item) []Item {

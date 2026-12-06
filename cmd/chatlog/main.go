@@ -58,7 +58,7 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog search QUERY [--since] [--until] [--role user|assistant|any] [--repo] [--limit] [--json]
   chatlog status | events | export | forget
   chatlog import-aam FILE [--team] [--wing]... [--project-of wing=project]...   read another memory's SQLite file into the history as archived rows
-  chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link
+  chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link, kv_queue
   chatlog eval FILE                           score the retrieval variants
   chatlog wake [--dump DIR] [--follow N] | load FILE   the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
   chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole

@@ -16,7 +16,7 @@ import (
 
 // The socket's /kv/queue runs an op on the server's one store and sends the push event through the Notify it was given;
 // an unknown field is refused at once (a misspelt force must never archive as its default). No listener: ServeHTTP is called.
-func TestKVQueueOverTheSocketPushesNotifiesAndRefusesUnknownFields(t *testing.T) {
+func TestKVQueueRouteServesPushNotifiesAndRefusesUnknownFields(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
 		t.Fatal(err)

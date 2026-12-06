@@ -31,6 +31,12 @@ func TestQueueCLIFollowsTheOpTable(t *testing.T) {
 	if _, err = queueRequest(op("ack"), []string{"q", "c", "x"}); err == nil {
 		t.Fatal("seq must be a number")
 	}
+	if r, err = queueRequest(op("push"), []string{"q", "an item", "a body"}); err != nil || r.Item != "an item" || r.Body != "a body" {
+		t.Fatalf("push q item body: %+v %v", r, err)
+	}
+	if r, err = queueRequest(op("read"), []string{"q", "c", "7"}); err != nil || r.Cursor != "c" || r.Limit != 7 || r.Seq != 0 {
+		t.Fatalf("read q c 7 sets the limit, not the seq: %+v %v", r, err)
+	}
 	var names []string
 	for _, c := range queueCmd().Commands {
 		names = append(names, c.Name)
