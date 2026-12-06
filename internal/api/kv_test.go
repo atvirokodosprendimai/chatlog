@@ -695,6 +695,9 @@ func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Reached) != 2 || w.Reached[0].Via.By != "" || w.Reached[1].Via != (store.Via{S: "rule/a", P: "see_also", O: "rule/b", Inverse: "", By: "src"}) {
 		t.Fatalf("walk: %v %s", err, body)
 	}
+	if strings.Count(body, `"by"`) != 1 { // the via that reached rule/a; rule/c's own edges and the other via have none
+		t.Fatalf("an edge or via with no by carries no by field: %s", body)
+	}
 }
 
 // The server says how many links carried a by; a server from before by answers without it, and the client then says the

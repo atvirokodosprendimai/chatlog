@@ -40,8 +40,8 @@ const (
 // Who stated the edges this package writes (store.KVBy): autolink reads them from pointers in values, --similar only
 // guesses them by meaning, a claim of the session's own.
 const (
-	SourceBy  = "src"
-	SimilarBy = "me"
+	SourceBy  = store.BySource
+	SimilarBy = store.ByMe
 )
 
 // The predicates the rules write (store.KVSupersedes is the third).
@@ -71,13 +71,14 @@ var (
 	repeatsRE       = regexp.MustCompile(`(?i)\bkartojasi\b`)
 	familySuffixRE  = regexp.MustCompile(`^(.+)-(?:[0-9]{4}[a-z]?|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
 	urlRefRE        = regexp.MustCompile("https?://[^\\s<>\"'`\\[\\]{}|\\\\^]+")
+	urlListRE       = regexp.MustCompile(`,https?://`)
 	fileRefRE       = regexp.MustCompile(`[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]*:[0-9]+(?:-[0-9]+)?`)
 	predicateRank   = map[string]int{store.KVSupersedes: 0, PredDecidedBy: 1, PredSeeAlso: 2}
 	refTrailingCuts = ".,;:)"
 )
 
 // pointerMax is the longest object the store takes (a longer one would refuse the whole write): such a pointer is skipped.
-const pointerMax = 256
+const pointerMax = store.KVObjectMax
 
 // Pair is two ends of a link in key order: a pair is linked whatever the direction or the predicate.
 type Pair [2]string
@@ -114,7 +115,7 @@ type FindOut struct {
 	Already                        int
 }
 
-// Find applies the rules of docs/kv-autolink.md to each note: R1 named keys, R2 wording, R3 kartojasi, R4 chat:, R5
+// Find applies the rules of docs/kv-linkgen.md to each note: R1 named keys, R2 wording, R3 kartojasi, R4 chat:, R5
 // alias@sha, R6 families. An edge never points under NeverTarget, never to itself, never to a key not among the notes
 // (pointers chat: and alias@sha aside), and one pair gets one edge: an already linked pair none, and of the edges a run
 // makes for one pair the strongest (supersedes, decided_by, see_also; the first in note order among equals).
@@ -275,8 +276,10 @@ func pointers(value string) (files, urls []string) {
 	}
 	rest := []byte(value)
 	for _, m := range urlRefRE.FindAllStringIndex(value, -1) {
-		if u := trimURL(value[m[0]:m[1]]); !strings.HasSuffix(u, "://") {
-			keep(&urls, u)
+		for _, u := range splitURLList(value[m[0]:m[1]]) { // a list written a,b with no space is several URLs
+			if u = trimURL(u); strings.Contains(u, "://") && !strings.HasSuffix(u, "://") {
+				keep(&urls, u)
+			}
 		}
 		for i := m[0]; i < m[1]; i++ {
 			rest[i] = ' '
@@ -312,6 +315,17 @@ func trimURL(u string) string {
 			return u
 		}
 	}
+}
+
+// splitURLList cuts a run of URLs joined by commas (http://a,http://b) at each comma that starts another URL.
+func splitURLList(s string) []string {
+	var out []string
+	start := 0
+	for _, m := range urlListRE.FindAllStringIndex(s, -1) {
+		out = append(out, s[start:m[0]])
+		start = m[0] + 1
+	}
+	return append(out, s[start:])
 }
 
 // refKey is the key a reference in a value names, or "" when it names none: trailing punctuation cut, global/X read as X.

@@ -31,7 +31,8 @@ const KVSupersedes = "supersedes"
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
 	KVStaleAfter = 12 * time.Hour
-	kvObjectMax  = 256
+	// KVObjectMax is the longest link object in bytes: a longer one refuses the whole write.
+	KVObjectMax = 256
 )
 
 // kvLivePrefixes hold state and work that goes old (M 2026-11-09: tasks and todo may be stale, the knowledge base never);
@@ -69,9 +70,16 @@ type Link struct {
 	By string `json:"by,omitempty"`
 }
 
-// KVBy is the closed list a link's by comes from, or empty: m (the owner said it), me (the session's own claim), src
-// (generated from a pointer in a value: chat:<id>, file:line, repo@sha, a URL, a key named).
-var KVBy = []string{"m", "me", "src"}
+// Who stated a link: the owner (his word binds), a source pointer in a value (chat:<id>, file:line, repo@sha, a URL, a
+// key named: it holds until the source changes), or the session's own claim (it loses to both).
+const (
+	ByOwner  = "m"
+	BySource = "src"
+	ByMe     = "me"
+)
+
+// KVBy is the closed list a link's by comes from, or empty (unknown).
+var KVBy = []string{ByOwner, ByMe, BySource}
 
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
 // when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty.
@@ -87,8 +95,8 @@ func kvLinkShape(l Link) error {
 	switch {
 	case !slices.Contains(KVPredicates, l.P):
 		return refuse("link %s %s %s: predicate not one of %s", l.S, l.P, l.O, strings.Join(KVPredicates, ", "))
-	case l.O == "" || len(l.O) > kvObjectMax:
-		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, kvObjectMax)
+	case l.O == "" || len(l.O) > KVObjectMax:
+		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, KVObjectMax)
 	case strings.ContainsAny(l.O, " \t\r\n"):
 		return refuse("link %s %s %q: no spaces in the object", l.S, l.P, l.O)
 	case l.By != "" && !slices.Contains(KVBy, l.By):
@@ -243,7 +251,7 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 
 // byRank orders the by of rows of one (s, p, o) strongest first, as a recall weighs them: the owner's word binds, a source
 // holds until its sha changes, the session's claim loses to both; the plain string order (src > me > m) would not.
-const byRank = `CASE k.stated_by WHEN 'm' THEN 0 WHEN 'src' THEN 1 WHEN 'me' THEN 2 ELSE 3 END`
+const byRank = `CASE k.stated_by WHEN '` + ByOwner + `' THEN 0 WHEN '` + BySource + `' THEN 1 WHEN '` + ByMe + `' THEN 2 ELSE 3 END`
 
 // KVEdges returns, one hop, the edges out of and into each of keys as they stood at at (zero is now), in the scope of project.
 func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at time.Time) (out, in map[string][]Edge, err error) {
