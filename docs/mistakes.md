@@ -4,6 +4,15 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 the 1500-character cap test measured the checkout's directory name (task/linktypes)
+- Who felt it: nobody outside; the final `go test ./...` in ~/fix/linktypes was red on kv_read (1501). The same base
+  commit 3954f86 is green in a directory named `ltb` (1495) and red in one named `linktypes`: not this task's change.
+- Cause: newServer read os.Getwd (and CHATLOG_PROJECT through project.Resolve) directly; the project default's name is
+  part of every project parameter's text, so the test's answer hung on where it ran. An outside input with no port.
+- Rule: a test that measures text the server builds passes the project in (newServerFor); a user's long project name
+  still lengthens the real texts (kv_read sits at 1492 + the name's length): left for the owner, see open.md.
+- Where it lives: TestEveryToolsTextAndTheInstructionsFitIn1500Characters builds the server for a fixed project.
+
 ## 2026-12-06 a longer MCP parameter text and a new test socket helper, both red only at the final run (task/kvlimit)
 - Who felt it: nobody outside; the final `go test ./...` was red in mcpserver (kv_read's text 1590 characters, over the
   1500 cap) and testenv (four `serve("x.sock", ...)` lines whose path the guard cannot see built in testenv.SockDir).
