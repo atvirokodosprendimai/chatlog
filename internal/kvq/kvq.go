@@ -63,6 +63,15 @@ var Ops = []Op{
 	{"archive", "prefix [force]", "soft-delete every item and cursor (kv_read with_deleted 1 still reads them); refused while one is open or claimed unless force"},
 }
 
+// Signatures is the op table in one line, "push(prefix item [body]); claim(...)": the short form a tool text has room for.
+func Signatures() string {
+	s := make([]string, len(Ops))
+	for i, o := range Ops {
+		s[i] = o.Name + "(" + o.Args + ")"
+	}
+	return strings.Join(s, "; ")
+}
+
 // Store is what a queue needs of the notes: the read and the conditional write (store.Store has both).
 type Store interface {
 	KVReadFull(ctx context.Context, project string, keys, prefixes []string, at time.Time, withDeleted, full bool) ([]store.KV, error)
