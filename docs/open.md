@@ -35,6 +35,18 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Not done here: no install; the laptop's list gets `follow now/ 2` and `follow waits/ 2` from main after the merge, and the
   dump's growth is measured then.
 
+## Branch task/linkgen (2026-12-06, not pushed; on base/main-9500d9a)
+- `chatlog kv autolink` rules R1-R6 (named, wording supersedes with a negation guard, kartojasi classes in text order,
+  chat:<id> -> decided_by, alias@sha, families by stem and write time), one edge per pair, already linked pairs skipped,
+  one transaction; `--undo-file F` (written ahead, refused when F exists) and `--undo F`; `--dangling` prints a plan,
+  `--apply PLAN` writes a filtered plan; `--from FILE` runs --dry / --dangling on a kv_read export. Design: kv-linkgen.md.
+- Over the live export (5460 keys, 2026-12-06 02:00Z): 83 new source edges with the default prefixes (149 with all);
+  dangling 1001 (repoint 33 global/X, delete 968; 541 of them to deleted now/ keys). Nothing applied by this branch:
+  main runs `--apply PLAN` on the laptop after reading the plan.
+- One mutant on pick (`case linked[p]` off) killed by TestFindRules and the second-run test.
+- Meaning edges (Haiku per shard + a verifier) are written to the live store by the agent over the socket, with an
+  undo file in the --undo format (rule "me"); numbers in the agent's report, not here.
+
 ## Branch task/kvfollow (2026-12-04, not pushed)
 - `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
   once at its shortest depth with head, depth and via edge; capped at 500 (`truncated`). Design: kv-walk.md.
