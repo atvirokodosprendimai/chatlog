@@ -129,21 +129,23 @@ func (w Wake) check() error {
 
 // The pieces Hooks.Off may name.
 const (
-	PieceTime    = "time"    // the clock injected at each prompt and tool result
-	PieceTools   = "tools"   // a row per tool call
-	PieceIngest  = "ingest"  // the transcript pushed into the history at each turn's end
-	PieceRecall  = "recall"  // the recovery digest injected at session start
-	PieceNotes   = "notes"   // the always-on lines: every note under hook/prompt/, at each prompt
-	PieceCheck   = "check"   // the last turn audited at its end, what it missed printed at the next prompt
-	PieceContext = "context" // the context meter at each prompt
-	PiecePrompt  = "prompt"  // notes found by the prompt's words, and the situations they name
-	PieceKarma   = "karma"   // a tool call that fits a situation's signature brings the situation, before the call
+	PieceTime      = "time"      // the clock injected at each prompt and tool result
+	PieceTools     = "tools"     // a row per tool call
+	PieceIngest    = "ingest"    // the transcript pushed into the history at each turn's end
+	PieceRecall    = "recall"    // the recovery digest injected at session start
+	PieceNotes     = "notes"     // the always-on lines: every note under hook/prompt/, at each prompt
+	PieceCheck     = "check"     // the last turn audited at its end, what it missed printed at the next prompt
+	PieceContext   = "context"   // the context meter at each prompt
+	PiecePrompt    = "prompt"    // notes found by the prompt's words, and the situations they name
+	PieceKarma     = "karma"     // a tool call that fits a situation's signature brings the situation, before the call
+	PieceKnowledge = "knowledge" // new global knowledge since the session's start, at each prompt (sessions without a channel)
 )
 
 // Pieces lists them, for validation and messages.
 // Pieces lists them, for validation and messages. A new piece would make an older chatlog refuse a config.json that names
-// it, so a new mechanism is turned off by its own notes instead (the gates: hook/gate/<name> = off).
-var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext}
+// it, so a new mechanism is turned off by its own notes instead (the gates: hook/gate/<name> = off). knowledge is a piece
+// all the same: CHATLOG_KNOW_HOOK=off turns it off without config.json, so a rollback need not refuse the file.
+var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceKnowledge}
 
 // keys is what config.json may hold, for the message that refuses another key.
 const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, karma_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
