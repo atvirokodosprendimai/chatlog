@@ -672,3 +672,27 @@ func TestKVReadRankPutsTheCurrentKeyOfAChainFirst(t *testing.T) {
 		t.Fatalf("%v %s", err, body)
 	}
 }
+
+// by over HTTP: /kv/link takes {s,p,o,by}; a body without by (an older client) writes by unknown; /kv/read follow 1 and a
+// walk (follow 2) return by where it was given and no by field where not.
+func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
+	srv, st := server(t)
+	st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "A", "rule/b": "B", "rule/c": "C"}, nil)
+	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"rule/a","p":"see_also","o":"rule/b","by":"src"},{"s":"rule/b","p":"affects","o":"rule/c"}]}`); code != 200 {
+		t.Fatalf("link: %d %s", code, body)
+	}
+	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"rule/c","p":"see_also","o":"rule/a","by":"bot"}]}`); code != 400 || !strings.Contains(body, "by") {
+		t.Fatalf("a by outside m, me, src: %d %s", code, body)
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":1}`)
+	var got []store.KV
+	if err := json.Unmarshal([]byte(body), &got); err != nil || len(got) != 1 || len(got[0].In) != 1 || got[0].In[0] != (store.Edge{S: "rule/a", P: "see_also", By: "src"}) ||
+		len(got[0].Out) != 1 || got[0].Out[0] != (store.Edge{P: "affects", O: "rule/c"}) || strings.Count(body, `"by"`) != 1 {
+		t.Fatalf("follow 1: %v %s", err, body)
+	}
+	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/c"],"follow":3}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Reached) != 2 || w.Reached[0].Via.By != "" || w.Reached[1].Via != (store.Via{S: "rule/a", P: "see_also", O: "rule/b", Inverse: "", By: "src"}) {
+		t.Fatalf("walk: %v %s", err, body)
+	}
+}
