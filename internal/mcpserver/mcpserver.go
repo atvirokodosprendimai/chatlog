@@ -56,10 +56,16 @@ func Serve(c *api.Client, version string) error {
 	return server.ServeStdio(newServer(c, version))
 }
 
-// newServer is the server with its tools; split from Serve so a test can read what a client would be told.
+// newServer is the server with its tools, for the project of the directory it was started in (Claude Code starts the
+// server in the project's directory); split from Serve so a test can read what a client would be told.
 func newServer(c *api.Client, version string) *server.MCPServer {
-	cwd, _ := os.Getwd()              // Claude Code starts the server in the project's directory
-	here := project.Resolve(cwd, nil) // the one resolver: chat_tail's default and every kv call's
+	cwd, _ := os.Getwd()
+	return newServerFor(c, version, project.Resolve(cwd, nil)) // the one resolver: chat_tail's default and every kv call's
+}
+
+// newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
+// fixed one instead of the checkout's directory (and CHATLOG_PROJECT) it happens to run in.
+func newServerFor(c *api.Client, version string, here project.ID) *server.MCPServer {
 	projDesc := "default " + here.Name + ": this project's notes and the global ones (a key under global/ is global); another project: its alias, short sha ([526abcd]) or key; \"*\" reads all, never writes"
 	s := server.NewMCPServer("chatlog", version, server.WithInstructions(Core))
 	s.AddTool(mcp.NewTool("chat_search",
