@@ -47,14 +47,14 @@ const (
 	LIFO = "lifo"
 )
 
-// Op is one method on a prefix: its name, its arguments and what it does. Ops is the one table the MCP tool, the HTTP answer
-// and the CLI help are written from.
+// Op is one method on a prefix: its name, its arguments (the Request fields it reads, in order; [x] optional: the CLI takes
+// them as positional arguments) and what it does. Ops is the one table the MCP tool text and the CLI help are written from.
 type Op struct{ Name, Args, Does string }
 
 // Ops lists every method.
 var Ops = []Op{
 	{"push", "prefix item [body]", "append item as <prefix>/<seq> (seq never reused), emit one event; answers seq"},
-	{"claim", "prefix who [order fifo|lifo]", "take the oldest (fifo, default) or newest (lifo) open item atomically; empty when none"},
+	{"claim", "prefix who [order]", "take an open item atomically: order fifo (default) the oldest, lifo the newest; empty when none"},
 	{"done", "prefix seq [note] [who]", "mark the item done; it stays (history), never deleted"},
 	{"release", "prefix seq", "put a claimed item back to open"},
 	{"ls", "prefix", "the task list: items in seq order, open/claimed/done/other, progress done/total; archived when only deleted items remain"},
@@ -70,6 +70,60 @@ func Signatures() string {
 		s[i] = o.Name + "(" + o.Args + ")"
 	}
 	return strings.Join(s, "; ")
+}
+
+// ArgNames splits an op's Args into the field names, in order, and says how many come first and are required.
+func (o Op) ArgNames() (names []string, required int) {
+	for _, a := range strings.Fields(o.Args) {
+		name := strings.Trim(a, "[]")
+		if name == a {
+			required++
+		}
+		names = append(names, name)
+	}
+	return names, required
+}
+
+// SetArg sets the Request field an Args name stands for, from its text (the CLI's positional arguments).
+func (r *Request) SetArg(name, v string) error {
+	switch name {
+	case "prefix":
+		r.Prefix = v
+	case "item":
+		r.Item = v
+	case "body":
+		r.Body = v
+	case "order":
+		r.Order = v
+	case "who":
+		r.Who = v
+	case "note":
+		r.Note = v
+	case "cursor":
+		r.Cursor = v
+	case "seq", "limit":
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return refuse("%s %q: a whole number", name, v)
+		}
+		if name == "seq" {
+			r.Seq = n
+		} else {
+			r.Limit = n
+		}
+	case "force":
+		b, err := strconv.ParseBool(v)
+		if v == "force" {
+			b, err = true, nil
+		}
+		if err != nil {
+			return refuse("force %q: force, true or false", v)
+		}
+		r.Force = b
+	default:
+		return fmt.Errorf("argument %q names no Request field", name)
+	}
+	return nil
 }
 
 // Store is what a queue needs of the notes: the read and the conditional write (store.Store has both).
