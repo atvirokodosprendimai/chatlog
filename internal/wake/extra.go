@@ -344,7 +344,11 @@ func (in DumpIn) Loaded() string {
 		return s
 	}
 	head, skipped, _ := strings.Cut(s, "; skipped: ")
-	return head + " " + strings.Join(extra, " ") + "; skipped: " + skipped
+	sep := " "
+	if in.Report.Project != nil { // a part of its own, not the project layer's counts
+		sep = " | "
+	}
+	return head + sep + strings.Join(extra, " ") + "; skipped: " + skipped
 }
 
 // Manifest says what a dump holds, beside its pages.

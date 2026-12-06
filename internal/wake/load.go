@@ -68,6 +68,7 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 	}
 	return l, notes, sc.Err()
 }
+
 // Layer names, as a list file's `layer` line and `chatlog wake load --layer` say them.
 const (
 	LayerGlobal  = "global"
@@ -107,7 +108,7 @@ func ReadListFile(r io.Reader) (ListFile, error) {
 			rest.WriteString("\n")
 		case "off":
 			kind, num, ok := strings.Cut(arg, "/")
-			if !ok || num == "" || strings.ContainsAny(num, " \t/") || !slices.Contains([]string{KindFile, KindPrefix, KindStep, KindFollow}, kind) {
+			if !ok || num == "" || strings.ContainsAny(num, " \t/") || !isKind(kind) {
 				return f, fmt.Errorf("line %d: off takes the name of a global entry, KIND/N (file/03, prefix/10), not %q", n, arg)
 			}
 			f.Off = append(f.Off, arg)
@@ -138,7 +139,6 @@ func (f ListFile) LayerKeys(prefix string) (map[string]string, error) {
 	}
 	return set, nil
 }
-
 
 // Keys is the list as the global notes hold it: global/wake/<kind>/<NN>, numbered in order, zero-padded to two digits
 // (more when a kind has more than 99) so the keys sort as the list reads.
@@ -189,6 +189,9 @@ func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
 			k = store.GlobalPrefix + strings.TrimPrefix(e.Key, store.GlobalPrefix)
 		} else if e.Project == store.GlobalProject {
 			continue // a project's read returns the global list too: not this layer's to delete
+		}
+		if kind, _, _ := strings.Cut(entryName(k), "/"); !isKind(kind) {
+			continue // wake/core and other notes beside the list are not the list's to delete
 		}
 		if in.Set[k] == "" {
 			plan.Del = append(plan.Del, k)
