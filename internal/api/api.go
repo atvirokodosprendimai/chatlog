@@ -252,6 +252,12 @@ func Serve(in ServeIn) http.Handler {
 		st, err := status(r.Context())
 		reply(w, st, err)
 	})
+	mux.HandleFunc("GET /project", func(w http.ResponseWriter, r *http.Request) {
+		// a name (an alias, a short or whole sha) as the store resolves it: the key the push events name, so a reader of
+		// the events file started under an alias keeps to its own project
+		key, err := svc.Store.ResolveProject(r.Context(), r.URL.Query().Get("name"))
+		reply(w, ProjectOut{Key: key}, err)
+	})
 	mux.HandleFunc("POST /kv/read", func(w http.ResponseWriter, r *http.Request) {
 		var req KVReadRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -735,6 +741,20 @@ func (c *Client) Get(ctx context.Context, id int64, offset, length int) (Page, e
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	var out Status
 	return out, c.do(ctx, http.MethodGet, "/status", nil, &out)
+}
+
+// ProjectIn names a project as a caller knows it: an alias, a short or a whole sha.
+type ProjectIn struct{ Name string }
+
+// ProjectOut is the key the store resolved the name to.
+type ProjectOut struct {
+	Key string `json:"key"`
+}
+
+// Project resolves a project name to its key, with the store's one resolver.
+func (c *Client) Project(ctx context.Context, in ProjectIn) (ProjectOut, error) {
+	var out ProjectOut
+	return out, c.do(ctx, http.MethodGet, "/project?"+url.Values{"name": {in.Name}}.Encode(), nil, &out)
 }
 
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
