@@ -4,6 +4,35 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 by ranked by its string, so a generator's src read above the owner's m (task/chatby)
+- Who felt it: nobody (two review agents caught it before any run on a real store).
+- Cause: rows of one (s, p, o) from several projects were ordered `stated_by DESC` to pick one; the plain string order
+  is src > me > m, the opposite of the weight the field exists to carry.
+- Rule: a value that carries a weight is ordered by an explicit rank of its meaning, never by its spelling.
+- Where it lives: store byRank (m, src, me, unknown) and TestKVLinkAllProjectsReadsTheStrongestBy (every step of the rank).
+
+## 2026-12-06 a written edge gained a field and two older tests kept the old shape (task/chatby)
+- Who felt it: nobody; a review agent named both before the final run (similar_test, autolink's one-call test).
+- Cause: autolink and --similar began writing by, and only the new tests were changed; the tests that read the written
+  edges back were not searched for.
+- Rule: when what a writer stores changes, grep *_test.go for every read-back of that writer (KVEdges after Autolink,
+  Similar) and change them in the same commit (the class of the 2026-12-05 changed-text entry).
+- Where it lives: note only.
+
+## 2026-12-06 an insert-before on a closing brace put a function inside another; a lookahead in a Go regexp (task/chatby)
+- Who felt it: nobody; vet failed at once on the first, the second was seen on the read before any build.
+- Cause: (1) the plan said `254 insert-before` where 254 was wording's `}`: insert-before a closer lands inside the
+  block. (2) `,(?=https?://)` was written from habit: RE2 (Go's regexp) has no lookahead, so MustCompile panics at init.
+- Rule: a new function goes after the closer (`insert-after` the `}` line, read in the same turn); a split that needs
+  lookahead is a find-then-cut loop (splitURLList).
+- Where it lives: note only; mrw's balance advisory named the first.
+
+## 2026-12-06 a fixture URL held the word the words test forbids (task/chatby)
+- Who felt it: nobody; seen when docs_test/words_test were read for the docs step, before any run.
+- Cause: a test URL was copied from a real host name.
+- Rule: fixtures use example hosts (x.dev, example.com), never a real host of ours.
+- Where it lives: TestNoForbiddenWord (it would have failed the final run).
+
 ## 2026-12-06 a replace range ran past the lines read and dropped a call; an insert landed one line off (task/wakefollow)
 - Who felt it: nobody outside the branch. (1) A test-graph replace (lines 20-30) was written from a read of 20-27: line 30,
   the delete of known/gone, went with it, so the deleted-key cell tested a live key; seen in the diff before the run,
