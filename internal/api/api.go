@@ -707,9 +707,16 @@ func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error
 }
 
 // KVReadPage reads the session's notes with follow 0 or 1 and a limit: the first Limit keys, the total and whether it cut.
-// A server older than this refuses a limit without a context, or ignores it and answers the plain array: the error says to
-// restart it.
+// It refuses a follow of 2 or more (that answer, {keys, reached}, would decode here with reached lost: KVReadWalk reads it)
+// and a limit of 0 (the plain array: KVRead reads it). A server older than this refuses a limit without a context, or
+// ignores it and answers the plain array: the error says to restart it.
 func (c *Client) KVReadPage(ctx context.Context, r KVReadRequest) (KVReadPage, error) {
+	switch {
+	case r.Follow >= 2:
+		return KVReadPage{}, fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
+	case r.Limit == 0:
+		return KVReadPage{}, fmt.Errorf("%w: no limit answers the plain array: read it with KVRead", store.ErrRefused)
+	}
 	var out KVReadPage
 	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)
 	if err != nil && (strings.Contains(err.Error(), oldLimitRefusal) || strings.Contains(err.Error(), "cannot unmarshal array")) {

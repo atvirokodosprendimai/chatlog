@@ -58,6 +58,12 @@ func TestClientSendsALimitToKVReadPage(t *testing.T) {
 	if _, err := walker.KVReadWalk(ctx, walk); err != nil {
 		t.Fatalf("a walk within the limit: %v", err)
 	}
+	// a walk or no limit sent to KVReadPage is refused before any request: the walk's reached would be lost in its shape
+	for _, r := range []KVReadRequest{walk, {Project: "p", Prefixes: []string{""}}} {
+		if _, err := ignores.KVReadPage(ctx, r); err == nil || !strings.Contains(err.Error(), "read it with KVRead") {
+			t.Fatalf("KVReadPage %+v: %v", r, err)
+		}
+	}
 }
 
 // limit without a context caps the plain read: the first N keys in key order, and the answer says it cut and how many
