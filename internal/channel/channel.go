@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -28,13 +29,18 @@ const Method = "notifications/claude/channel"
 // Capability is the experimental capability a channel server declares at initialize; its value is always {}.
 const Capability = "claude/channel"
 
-// Filter is what this session wants: its own project's events and the global ones, under one of the prefixes.
+// Filter is what this session wants: its own project's events and the global ones, under one of the prefixes; and, when
+// Knowledge is on, the knowledge lines (package knowpush): every one that names no island, and an island's only when the
+// session's wake follows its node.
 type Filter struct {
 	// Projects are the names this session's project goes by: the key the server resolved and the name it was given
 	// (an alias), so a line written before the server resolved names still matches.
 	Projects []string
 	// Prefixes are queue prefixes; "agent/" takes agent/x and agent/x/y, never agentx.
 	Prefixes []string
+	// Knowledge takes the knowledge lines; Follows are the prefixes of the project's wake follow lines (island/etar_lt).
+	Knowledge bool
+	Follows   []string
 }
 
 // Notification is the params of one notifications/claude/channel: Content is the body of the <channel> tag, each Meta
@@ -69,6 +75,9 @@ func Translate(in TranslateIn) TranslateOut {
 	if e.Prefix == "" {
 		return TranslateOut{Skip: "the line names no prefix"}
 	}
+	if e.Prefix == knowpush.Prefix {
+		return knowledge(e, in.Filter)
+	}
 	if !slices.ContainsFunc(in.Filter.Prefixes, func(p string) bool { return under(e.Prefix, p) }) {
 		return TranslateOut{Skip: "prefix " + e.Prefix + " is not listed"}
 	}
@@ -85,6 +94,28 @@ func Translate(in TranslateIn) TranslateOut {
 	return TranslateOut{Send: true, Note: Notification{
 		Content: content(e.Prefix + " " + seq + " " + item),
 		Meta:    map[string]string{"prefix": attr(e.Prefix), "seq": seq, "key": attr(e.Key), "project": attr(e.Project)},
+	}}
+}
+
+// knowledge translates a knowledge line: "knowledge: <key> - <head>" with the key and the kind as meta.
+func knowledge(e event, f Filter) TranslateOut {
+	switch {
+	case !f.Knowledge:
+		return TranslateOut{Skip: "knowledge is off"}
+	case e.Project != store.GlobalProject:
+		return TranslateOut{Skip: "a knowledge line of a project (" + e.Project + "): only global notes are pushed"}
+	case e.Key == "":
+		return TranslateOut{Skip: "a knowledge line names no key"}
+	case len(e.Islands) > 0 && !slices.ContainsFunc(e.Islands, func(i string) bool { return knowpush.Followed(f.Follows, i) }):
+		return TranslateOut{Skip: "island knowledge (" + strings.Join(e.Islands, ", ") + ") this session's wake does not follow"}
+	}
+	item := e.Item
+	if item == "" {
+		item = knowpush.Line(e.Key, "")
+	}
+	return TranslateOut{Send: true, Note: Notification{
+		Content: content(item),
+		Meta:    map[string]string{"key": attr(e.Key), "kind": attr(e.Kind)},
 	}}
 }
 
@@ -131,11 +162,13 @@ func attr(s string) string {
 
 // event is one line of the events file as this package reads it (kvq writes it; an unknown field is ignored).
 type event struct {
-	Project string `json:"project"`
-	Prefix  string `json:"prefix"`
-	Seq     int    `json:"seq"`
-	Key     string `json:"key"`
-	Item    string `json:"item"`
+	Project string   `json:"project"`
+	Prefix  string   `json:"prefix"`
+	Seq     int      `json:"seq"`
+	Key     string   `json:"key"`
+	Item    string   `json:"item"`
+	Kind    string   `json:"kind"`
+	Islands []string `json:"islands"`
 }
 
 // under says whether prefix is p or below it, on a segment boundary; an empty p names nothing.

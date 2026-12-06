@@ -150,16 +150,31 @@ func ReadList(ctx context.Context, in ReadListIn) (Layered, error) {
 	if err != nil {
 		return Layered{}, err
 	}
-	global, _ := layerEntries(kvs, false) // the global notes' other wake/ keys (wake/core) sit beside the list by design
+	lin := LayerIn{Global: kvs}
+	if in.Project != "" && in.Project != store.GlobalProject {
+		lin.Project = in.Project
+		if lin.Own, err = in.Store.KVRead(ctx, in.Project, nil, []string{ProjectListPrefix}, time.Time{}); err != nil {
+			return Layered{}, err
+		}
+	}
+	return Layer(lin), nil
+}
+
+// LayerIn is what Layer reads: the global notes under global/wake/, and the project's read of wake/ (it may hold global
+// notes too: only the project's own count) with the project's name ("": the global layer only).
+type LayerIn struct {
+	Global, Own []store.KV
+	Project     string
+}
+
+// Layer is ReadList's pure step: the two layers from the notes read, with ReadList's rules (off, ignored).
+func Layer(in LayerIn) Layered {
+	global, _ := layerEntries(in.Global, false) // the global notes' other wake/ keys (wake/core) sit beside the list by design
 	var out Layered
 	off := map[string]bool{}
 	if in.Project != "" && in.Project != store.GlobalProject {
 		out.Name = in.Project
-		own, err := in.Store.KVRead(ctx, in.Project, nil, []string{ProjectListPrefix}, time.Time{})
-		if err != nil {
-			return Layered{}, err
-		}
-		entries, ignored := layerEntries(own, true)
+		entries, ignored := layerEntries(in.Own, true)
 		out.Ignored = ignored
 		for _, e := range entries {
 			if e.value == OffValue {
@@ -181,7 +196,19 @@ func ReadList(ctx context.Context, in ReadListIn) (Layered, error) {
 		out.Off = append(out.Off, Off{Name: name})
 	}
 	slices.SortFunc(out.Off, func(a, b Off) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out
+}
+
+// FollowPrefixes are the prefixes of both layers' follow lines that parse, global first: what this project's wake walks
+// from (an island node island/<name>, island/ for every island). A line that does not parse is left out.
+func (l Layered) FollowPrefixes() []string {
+	var out []string
+	for _, f := range append(slices.Clone(l.Global.Follows), l.Project.Follows...) {
+		if p, _, err := ParseFollow(f); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Expand makes a listed path: a leading ~ and the whole variables $HOME, ${HOME} are home, $PWD, ${PWD} the working

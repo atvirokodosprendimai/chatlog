@@ -104,6 +104,17 @@ func Islands(out []store.Edge) []string {
 	return names
 }
 
+// Followed says a session whose wake follows these prefixes (follow lines: island/etar_lt, island/ for all; a global/
+// spelling is the same) follows the island: the node island/<name> starts with one of them, as a follow line's prefix
+// takes the keys it starts. An empty prefix follows nothing.
+func Followed(follows []string, island string) bool {
+	node := IslandNode + island
+	return slices.ContainsFunc(follows, func(p string) bool {
+		p = strings.TrimPrefix(p, store.GlobalPrefix)
+		return p != "" && strings.HasPrefix(node, p)
+	})
+}
+
 // LineMax bounds a line's item in bytes, as a queue push bounds its item.
 const LineMax = 300
 
