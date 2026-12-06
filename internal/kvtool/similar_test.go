@@ -76,7 +76,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 	if out.Keys != 6 || out.Under != 5 || out.NoVector != 1 || out.Candidates != 5 || out.Both != 3 {
 		t.Fatalf("counts %+v\n%s", out, dry.String())
 	}
-	want := []store.Link{{S: "fact/d", P: "see_also", O: "rule/c"}, {S: "rule/a", P: "see_also", O: "rule/b"}, {S: "rule/b", P: "see_also", O: "rule/c"}}
+	want := []store.Link{{S: "fact/d", P: "see_also", O: "rule/c", By: "me"}, {S: "rule/a", P: "see_also", O: "rule/b", By: "me"}, {S: "rule/b", P: "see_also", O: "rule/c", By: "me"}}
 	if !slices.Equal(out.Links, want) {
 		t.Fatalf("links\n%v\nwant\n%v", out.Links, want)
 	}
@@ -95,7 +95,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 		t.Fatalf("%+v %v\n%s", out, err, buf.String())
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "rule/b", "fact/d"}, time.Time{})
-	edge := func(o string) []store.Edge { return []store.Edge{{P: "see_also", O: o}} }
+	edge := func(o string) []store.Edge { return []store.Edge{{P: "see_also", O: o, By: "me"}} }
 	if err != nil || !slices.Equal(o["rule/a"], edge("rule/b")) || !slices.Equal(o["rule/b"], edge("rule/c")) || !slices.Equal(o["fact/d"], edge("rule/c")) {
 		t.Fatalf("written: %v %v", o, err)
 	}

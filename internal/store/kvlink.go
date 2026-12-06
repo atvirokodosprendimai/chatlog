@@ -31,7 +31,8 @@ const KVSupersedes = "supersedes"
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
 	KVStaleAfter = 12 * time.Hour
-	kvObjectMax  = 256
+	// KVObjectMax is the longest link object in bytes: a longer one refuses the whole write.
+	KVObjectMax = 256
 )
 
 // kvLivePrefixes hold state and work that goes old (M 2026-11-09: tasks and todo may be stale, the knowledge base never);
@@ -59,30 +60,47 @@ func kvAge(d time.Duration) string {
 	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
-// Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL).
+// Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
+// (KVBy: m the owner, me the session, src a generator reading a pointer), empty when the writer did not say; it is not
+// part of the edge's identity: (s, p, o) is.
 type Link struct {
-	S string `json:"s"`
-	P string `json:"p"`
-	O string `json:"o"`
+	S  string `json:"s"`
+	P  string `json:"p"`
+	O  string `json:"o"`
+	By string `json:"by,omitempty"`
 }
 
+// Who stated a link: the owner (his word binds), a source pointer in a value (chat:<id>, file:line, repo@sha, a URL, a
+// key named: it holds until the source changes), or the session's own claim (it loses to both).
+const (
+	ByOwner  = "m"
+	BySource = "src"
+	ByMe     = "me"
+)
+
+// KVBy is the closed list a link's by comes from, or empty (unknown).
+var KVBy = []string{ByOwner, ByMe, BySource}
+
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
-// when the read asks, is p as read from this key's side (KVInverse).
+// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty.
 type Edge struct {
 	S       string `json:"s,omitempty"`
 	P       string `json:"p"`
 	O       string `json:"o,omitempty"`
 	Inverse string `json:"inverse,omitempty"`
+	By      string `json:"by,omitempty"`
 }
 
 func kvLinkShape(l Link) error {
 	switch {
 	case !slices.Contains(KVPredicates, l.P):
 		return refuse("link %s %s %s: predicate not one of %s", l.S, l.P, l.O, strings.Join(KVPredicates, ", "))
-	case l.O == "" || len(l.O) > kvObjectMax:
-		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, kvObjectMax)
+	case l.O == "" || len(l.O) > KVObjectMax:
+		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, KVObjectMax)
 	case strings.ContainsAny(l.O, " \t\r\n"):
 		return refuse("link %s %s %q: no spaces in the object", l.S, l.P, l.O)
+	case l.By != "" && !slices.Contains(KVBy, l.By):
+		return refuse("link %s %s %s: by %q is not one of %s (or left out)", l.S, l.P, l.O, l.By, strings.Join(KVBy, ", "))
 	}
 	return kvKey(l.S)
 }
@@ -111,7 +129,7 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 		}
 	}
 	for _, l := range del {
-		if slices.Contains(add, l) {
+		if slices.ContainsFunc(add, func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O }) {
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
 	}
@@ -132,12 +150,41 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 	for i, ls := range [][]Link{add, del} {
 		for _, l := range ls {
 			col, st := linkScope(project, l)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project) VALUES(?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col); err != nil {
+			if i == 0 && st.By == "" { // an add that does not say who keeps what the live edge says: unknown never erases a known by
+				if st.By, err = liveBy(ctx, tx, col, st); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by) VALUES(?,?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col, st.By); err != nil {
 				return err
 			}
 		}
 	}
 	return tx.Commit()
+}
+
+// liveBy is the by of the edge's last row in the scope col (or, for a project with no row of its own, the global scope)
+// when that row is live, else "" (no row, or a tombstone).
+func liveBy(ctx context.Context, tx *sql.Tx, col string, l Link) (string, error) {
+	scopes := []string{col}
+	if col != "" {
+		scopes = append(scopes, "") // a project reads a global edge where it has none of its own, as liveLinks does
+	}
+	for _, c := range scopes {
+		var by string
+		var deleted int
+		switch err := tx.QueryRowContext(ctx, `SELECT stated_by, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
+			l.S, l.P, l.O, c).Scan(&by, &deleted); {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return "", err
+		case deleted != 0:
+			return "", nil
+		}
+		return by, nil
+	}
+	return "", nil
 }
 
 // liveKey says whether key is live in the scope col: the column's own last row decides when it has one (a deletion
@@ -161,6 +208,8 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 
 // liveLinks returns the links standing at at (zero is now) whose subject or object, as cond names it, is one of vals, in
 // the scope of project: its own and the global ones, the project's own row of a link winning (a deletion included); "*": all.
+// Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
+// read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
 	args := make([]any, 0, 2*len(vals)+2)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
@@ -181,7 +230,7 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 		args = append(args, at.UTC().Format(kvStamp))
 	}
 	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, project)
-		SELECT DISTINCT k.s, k.p, k.o FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o`, args...)
+		SELECT DISTINCT k.s, k.p, k.o, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, `+byRank, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -189,13 +238,20 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	var out []Link
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.S, &l.P, &l.O); err != nil {
+		if err := rows.Scan(&l.S, &l.P, &l.O, &l.By); err != nil {
 			return nil, err
+		}
+		if n := len(out); n > 0 && out[n-1].S == l.S && out[n-1].P == l.P && out[n-1].O == l.O {
+			continue
 		}
 		out = append(out, l)
 	}
 	return out, rows.Err()
 }
+
+// byRank orders the by of rows of one (s, p, o) strongest first, as a recall weighs them: the owner's word binds, a source
+// holds until its sha changes, the session's claim loses to both; the plain string order (src > me > m) would not.
+const byRank = `CASE k.stated_by WHEN '` + ByOwner + `' THEN 0 WHEN '` + BySource + `' THEN 1 WHEN '` + ByMe + `' THEN 2 ELSE 3 END`
 
 // KVEdges returns, one hop, the edges out of and into each of keys as they stood at at (zero is now), in the scope of project.
 func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at time.Time) (out, in map[string][]Edge, err error) {
@@ -212,10 +268,10 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 	}
 	for _, l := range links {
 		if slices.Contains(keys, l.S) {
-			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O})
+			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O, By: l.By})
 		}
 		if slices.Contains(keys, l.O) {
-			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P})
+			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P, By: l.By})
 		}
 	}
 	return out, in, nil

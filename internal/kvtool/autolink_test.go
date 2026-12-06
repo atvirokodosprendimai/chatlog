@@ -53,7 +53,7 @@ func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	}
 }
 
-// One case per rule of docs/kv-autolink.md, and one per never: each gives exactly these edges.
+// One case per rule of docs/kv-linkgen.md, and one per never: each gives exactly these edges.
 func TestFindRules(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
@@ -141,7 +141,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatalf("dry: %+v %v", out, err)
 	}
 	head := "keys 2, edges found 2 (supersedes 1, decided_by 1, see_also 0), already linked 0\n" +
-		"rule named: 1\nrule wording: 0\nrule kartojasi: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\n"
+		"rule named: 1\nrule wording: 0\nrule kartojasi: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n"
 	if want := head + "rule/a\tsupersedes\tfact/b\tnamed\nfact/b\tdecided_by\tchat:5\tchat\n"; dry.String() != want {
 		t.Fatalf("dry:\n%q\nwant\n%q", dry.String(), want)
 	}
@@ -155,7 +155,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatalf("one call, one transaction: %+v %v %v\n%s", out, err, c.calls, buf.String())
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "fact/b"}, time.Time{})
-	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "supersedes", O: "fact/b"}}) || !slices.Equal(o["fact/b"], []store.Edge{{P: "decided_by", O: "chat:5"}}) {
+	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "supersedes", O: "fact/b", By: "src"}}) || !slices.Equal(o["fact/b"], []store.Edge{{P: "decided_by", O: "chat:5", By: "src"}}) {
 		t.Fatalf("the edges did not land: %v %v", o, err)
 	}
 	if want := "{\"s\":\"rule/a\",\"p\":\"supersedes\",\"o\":\"fact/b\",\"rule\":\"named\"}\n{\"s\":\"fact/b\",\"p\":\"decided_by\",\"o\":\"chat:5\",\"rule\":\"chat\"}\n"; undo.String() != want {
@@ -265,5 +265,100 @@ func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
 	o, in, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
 	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "see_also", O: "rule/x-1205"}}) || len(in["rule/a"]) != 0 {
 		t.Fatalf("after apply: out %v in %v %v", o, in, err)
+	}
+}
+
+// R7 file and R8 url: a path.ext:N (or :N-M) and an http(s) URL in a value each give (k see_also it); a file inside a URL
+// is the URL's, an IP:port, a time and a version are no files, a pointer over 256 bytes is skipped; file:path:N reads as
+// path:N, a repo's git:alias@sha:path:N is left to the commit rule.
+func TestFindReadsFileLinesAndURLs(t *testing.T) {
+	long := "https://example.com/" + strings.Repeat("x", 250)
+	got := Find(FindIn{Notes: []store.KV{
+		{Key: "rule/a", Value: "at ~/llmtools/brief.sh:104 and internal/store/kv.go:32-34, see https://os.example.dev/releases/a.md:5)."},
+		{Key: "tool/b", Value: "addr 10.73.188.66:8090 at 12:18, v0.0.31:2, chat:7; file:docs/x.md:3, git:eng@abc1234:kernel/q.go:9; " + long},
+		{Key: "fact/c", Value: "(https://gist.example/x?y=1&z=2), deployments/README.md:12."},
+	}})
+	l := func(s, p, o, rule string) Found { return Found{store.Link{S: s, P: p, O: o}, rule} }
+	want := []Found{
+		l("rule/a", "see_also", "~/llmtools/brief.sh:104", RuleFile),
+		l("rule/a", "see_also", "internal/store/kv.go:32-34", RuleFile),
+		l("rule/a", "see_also", "https://os.example.dev/releases/a.md:5", RuleURL),
+		l("tool/b", "decided_by", "chat:7", RuleChat),
+		l("tool/b", "see_also", "docs/x.md:3", RuleFile),
+		l("fact/c", "see_also", "deployments/README.md:12", RuleFile),
+		l("fact/c", "see_also", "https://gist.example/x?y=1&z=2", RuleURL),
+	}
+	if !slices.Equal(got.Links, want) {
+		t.Fatalf("links:\n%v\nwant\n%v", got.Links, want)
+	}
+	if got.ByRule[RuleFile] != 4 || got.ByRule[RuleURL] != 2 || got.SeeAlso != 6 {
+		t.Fatalf("counts: %+v", got)
+	}
+}
+
+// Every edge autolink writes says by=src (it was read from a pointer); a second run over the files and URLs finds them
+// linked and writes nothing.
+func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
+	ctx, s := context.Background(), openStore(t)
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b, chat:5, brief.sh:104, https://x.dev/a", "fact/b": "FACT"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}}); err != nil || out.Failed != 0 || len(out.Found.Links) != 4 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
+	want := []store.Edge{{P: "decided_by", O: "chat:5", By: "src"}, {P: "see_also", O: "brief.sh:104", By: "src"}, {P: "see_also", O: "fact/b", By: "src"},
+		{P: "see_also", O: "https://x.dev/a", By: "src"}}
+	if err != nil || !slices.Equal(o["rule/a"], want) {
+		t.Fatalf("%+v %v", o["rule/a"], err)
+	}
+	again, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}})
+	if err != nil || len(again.Found.Links) != 0 || again.Found.Already != 4 {
+		t.Fatalf("a second run: %+v %v", again.Found, err)
+	}
+}
+
+// What pointers does not take: a sentence's closing bracket and punctuation (a URL's own bracket stays), a bare scheme,
+// brackets and braces around a URL, an address's host:port, the tail of a Windows path.
+func TestPointersReadOnlyWhatIsAPointer(t *testing.T) {
+	for in, want := range map[string][2][]string{
+		"see https://en.wikipedia.org/wiki/Foo_(bar).": {nil, {"https://en.wikipedia.org/wiki/Foo_(bar)"}},
+		"(see https://x.dev/a), then":                  {nil, {"https://x.dev/a"}},
+		"see https://. or https://)":                   {nil, nil},
+		"[https://a.dev/b] {https://a.dev/c}|x":        {nil, {"https://a.dev/b", "https://a.dev/c"}},
+		"mail bob@b.co:5 or C:\\src\\kv.go:32":         {nil, nil},
+		"a.md:1 a.md:1, b.yml:2-3":                     {{"a.md:1", "b.yml:2-3"}, nil},
+		"https://x.dev/" + strings.Repeat("a", 256-len("https://x.dev/")) + " and https://y.dev/" + strings.Repeat("b", 257-len("https://y.dev/")): {nil, {"https://x.dev/" + strings.Repeat("a", 256-len("https://x.dev/"))}},
+		"http://a.dev,https://b.dev/x, http://c.dev": {nil, {"http://a.dev", "https://b.dev/x", "http://c.dev"}},
+	} {
+		files, urls := pointers(in)
+		if !slices.Equal(files, want[0]) || !slices.Equal(urls, want[1]) {
+			t.Errorf("%q: files %q urls %q, want %q %q", in, files, urls, want[0], want[1])
+		}
+	}
+}
+
+// An export keeps each edge's by (--from runs on what the store would answer), and --dry over it shows the first 20 edges.
+func TestExportKeepsByAndDryShowsTwenty(t *testing.T) {
+	var notes []string
+	for i := range 21 {
+		notes = append(notes, fmt.Sprintf(`{"key":"fact/n%02d","value":"at a.md:%d","time":"2026-12-06T10:00:00Z"}`, i, i+1))
+	}
+	notes = append(notes, `{"key":"rule/a","value":"A","time":"2026-12-06T10:00:00Z","out":[{"p":"see_also","o":"x.md:1","by":"src"}],"in":[{"s":"rule/b","p":"affects","by":"m"}]}`)
+	ex, err := ReadExport(strings.NewReader("[" + strings.Join(notes, ",") + "]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, in, err := ex.KVEdges(context.Background(), "", []string{"rule/a"}, time.Time{})
+	if err != nil || !slices.Equal(out["rule/a"], []store.Edge{{P: "see_also", O: "x.md:1", By: "src"}}) || !slices.Equal(in["rule/a"], []store.Edge{{S: "rule/b", P: "affects", By: "m"}}) {
+		t.Fatalf("%+v %+v %v", out, in, err)
+	}
+	var dry bytes.Buffer
+	if _, err := Autolink(context.Background(), AutolinkIn{Store: ex, Dry: true, Prefixes: []string{"fact/"}, Out: &dry}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(dry.String(), "\n"), "\n")
+	if len(lines) != 1+8+20 || !strings.HasPrefix(lines[0], "keys 21, edges found 21") || lines[len(lines)-1] != "fact/n19\tsee_also\ta.md:20\tfile" {
+		t.Fatalf("%d lines:\n%s", len(lines), dry.String())
 	}
 }

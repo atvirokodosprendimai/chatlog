@@ -92,10 +92,12 @@ type KVLinkRequest struct {
 	Del     []store.Link `json:"del,omitempty"`
 }
 
-// KVLinkResponse says how many links were added and deleted.
+// KVLinkResponse says how many links were added and deleted, and Stated how many of the added carried a by: a server
+// from before by leaves it out, so a client that sent a by can tell its by was dropped.
 type KVLinkResponse struct {
 	Added   int `json:"added"`
 	Deleted int `json:"deleted"`
+	Stated  int `json:"stated,omitempty"`
 }
 
 // KVWriteResponse says how many keys were written and which values are past the soft limit.
@@ -269,7 +271,7 @@ func Serve(in ServeIn) http.Handler {
 			return
 		}
 		err := svc.Store.KVLink(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
-		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del)}, err)
+		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req)}, err)
 	})
 	mux.HandleFunc("POST /kv/search", func(w http.ResponseWriter, r *http.Request) {
 		var req KVSearchRequest
@@ -685,10 +687,28 @@ func (c *Client) KVWrite(ctx context.Context, r KVWriteRequest) (KVWriteResponse
 	return out, c.do(ctx, http.MethodPost, "/kv/write", r, &out)
 }
 
-// KVLink adds and deletes links between the session's notes.
+// KVLink adds and deletes links between the session's notes. A server older than by writes the edges and drops their
+// by without a word: that is an error here, after the write, so the caller knows to restart the server and link again.
 func (c *Client) KVLink(ctx context.Context, r KVLinkRequest) (KVLinkResponse, error) {
 	var out KVLinkResponse
-	return out, c.do(ctx, http.MethodPost, "/kv/link", r, &out)
+	if err := c.do(ctx, http.MethodPost, "/kv/link", r, &out); err != nil {
+		return out, err
+	}
+	if n := stated(r); out.Stated != n {
+		return out, fmt.Errorf("the server wrote the edges but dropped by on %d of them: it is older than this client; restart `chatlog server` and link them again", n-out.Stated)
+	}
+	return out, nil
+}
+
+// stated counts the added links of a request that say who stated them (a delete's by is not kept: it ends the edge).
+func stated(r KVLinkRequest) int {
+	n := 0
+	for _, l := range r.Add {
+		if l.By != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // KVSearch finds the session's notes by meaning.

@@ -187,12 +187,13 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		return jsonResult(c.KVWrite(ctx, req))
 	})
 	link := map[string]any{"type": "object", "required": []string{"s", "p", "o"}, "properties": map[string]any{
-		"s": map[string]any{"type": "string", "description": "a key that exists"},
-		"p": map[string]any{"type": "string", "enum": store.KVPredicates},
-		"o": map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
+		"s":  map[string]any{"type": "string", "description": "a key that exists"},
+		"p":  map[string]any{"type": "string", "enum": store.KVPredicates},
+		"o":  map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
+		"by": map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
-		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+strings.Join(store.KVPredicates, ", ")+". Read them back with kv_read follow 1 (both directions) or linked_to."),
+		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+strings.Join(store.KVPredicates, ", ")+". by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("add", mcp.Description("edges to add"), mcp.Items(link)),
 		mcp.WithArray("del", mcp.Description("edges to delete"), mcp.Items(link)),
@@ -405,7 +406,7 @@ func stringList(r mcp.CallToolRequest, name string) ([]string, error) {
 	return out, nil
 }
 
-// links reads an array of {s, p, o} objects, as the client sent them.
+// links reads an array of {s, p, o, by} objects, as the client sent them; by may be left out (an older client).
 func links(v any) ([]store.Link, error) {
 	if v == nil {
 		return nil, nil

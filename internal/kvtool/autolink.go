@@ -33,6 +33,15 @@ const (
 	RuleChat    = "chat"      // chat:<id> is where it was decided
 	RuleCommit  = "commit"    // <alias>@<sha>
 	RuleFamily  = "family"    // the same stem with another date or time suffix
+	RuleFile    = "file"      // path.ext:N or path.ext:N-M
+	RuleURL     = "url"       // http:// or https://
+)
+
+// Who stated the edges this package writes (store.KVBy): autolink reads them from pointers in values, --similar only
+// guesses them by meaning, a claim of the session's own.
+const (
+	SourceBy  = store.BySource
+	SimilarBy = store.ByMe
 )
 
 // The predicates the rules write (store.KVSupersedes is the third).
@@ -61,9 +70,15 @@ var (
 	clauseEndRE     = regexp.MustCompile(`[,;.(]`)
 	repeatsRE       = regexp.MustCompile(`(?i)\bkartojasi\b`)
 	familySuffixRE  = regexp.MustCompile(`^(.+)-(?:[0-9]{4}[a-z]?|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
+	urlRefRE        = regexp.MustCompile("https?://[^\\s<>\"'`\\[\\]{}|\\\\^]+")
+	urlListRE       = regexp.MustCompile(`,https?://`)
+	fileRefRE       = regexp.MustCompile(`[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]*:[0-9]+(?:-[0-9]+)?`)
 	predicateRank   = map[string]int{store.KVSupersedes: 0, PredDecidedBy: 1, PredSeeAlso: 2}
 	refTrailingCuts = ".,;:)"
 )
+
+// pointerMax is the longest object the store takes (a longer one would refuse the whole write): such a pointer is skipped.
+const pointerMax = store.KVObjectMax
 
 // Pair is two ends of a link in key order: a pair is linked whatever the direction or the predicate.
 type Pair [2]string
@@ -100,7 +115,7 @@ type FindOut struct {
 	Already                        int
 }
 
-// Find applies the rules of docs/kv-autolink.md to each note: R1 named keys, R2 wording, R3 kartojasi, R4 chat:, R5
+// Find applies the rules of docs/kv-linkgen.md to each note: R1 named keys, R2 wording, R3 kartojasi, R4 chat:, R5
 // alias@sha, R6 families. An edge never points under NeverTarget, never to itself, never to a key not among the notes
 // (pointers chat: and alias@sha aside), and one pair gets one edge: an already linked pair none, and of the edges a run
 // makes for one pair the strongest (supersedes, decided_by, see_also; the first in note order among equals).
@@ -146,6 +161,13 @@ func Find(in FindIn) FindOut {
 			for _, o := range sortedUnique(commitRE.FindAllString(n.Value, -1)) {
 				add(n.Key, PredSeeAlso, o, RuleCommit)
 			}
+		}
+		files, urls := pointers(n.Value)
+		for _, o := range files {
+			add(n.Key, PredSeeAlso, o, RuleFile)
+		}
+		for _, o := range urls {
+			add(n.Key, PredSeeAlso, o, RuleURL)
 		}
 		if repeatsRE.MatchString(n.Value) {
 			class := inText[:min(repeatsMax, len(inText))]
@@ -239,6 +261,73 @@ func wording(value string, re *regexp.Regexp) []string {
 	return refs
 }
 
+// pointers returns the file lines (R7) and the URLs (R8) a value names, each once, in the order the value names them. A
+// URL is cut at a space, quote or angle bracket, its trailing .,;:) dropped; the URLs are blanked out before files are
+// read, so a path inside a URL stays the URL's. A file is path.ext:N or path.ext:N-M whose extension starts with a letter
+// (an IP:port, a time, a version are none); after a colon it is part of another pointer (git:alias@sha:path:N, left to
+// the commit rule) unless that colon ends `file:`, the legend's form. A pointer over pointerMax bytes is skipped.
+func pointers(value string) (files, urls []string) {
+	seen := map[string]bool{}
+	keep := func(list *[]string, p string) {
+		if len(p) <= pointerMax && !seen[p] {
+			seen[p] = true
+			*list = append(*list, p)
+		}
+	}
+	rest := []byte(value)
+	for _, m := range urlRefRE.FindAllStringIndex(value, -1) {
+		for _, u := range splitURLList(value[m[0]:m[1]]) { // a list written a,b with no space is several URLs
+			if u = trimURL(u); strings.Contains(u, "://") && !strings.HasSuffix(u, "://") {
+				keep(&urls, u)
+			}
+		}
+		for i := m[0]; i < m[1]; i++ {
+			rest[i] = ' '
+		}
+	}
+	text := string(rest)
+	for _, m := range fileRefRE.FindAllStringIndex(text, -1) {
+		if m[0] > 0 {
+			switch text[m[0]-1] {
+			case '@', '\\': // a host of an address (bob@b.co:5), the tail of a Windows path: no file of ours
+				continue
+			case ':':
+				if !strings.HasSuffix(text[:m[0]], "file:") {
+					continue
+				}
+			}
+		}
+		keep(&files, text[m[0]:m[1]])
+	}
+	return files, urls
+}
+
+// trimURL cuts the punctuation a sentence puts after a URL (.,;:) and a closing bracket the URL did not open, so
+// .../Foo_(bar) keeps its own and (see https://x.dev/a) drops the sentence's.
+func trimURL(u string) string {
+	for {
+		switch {
+		case strings.HasSuffix(u, ")") && strings.Count(u, ")") > strings.Count(u, "("):
+			u = u[:len(u)-1]
+		case len(u) > 0 && strings.ContainsRune(".,;:", rune(u[len(u)-1])):
+			u = u[:len(u)-1]
+		default:
+			return u
+		}
+	}
+}
+
+// splitURLList cuts a run of URLs joined by commas (http://a,http://b) at each comma that starts another URL.
+func splitURLList(s string) []string {
+	var out []string
+	start := 0
+	for _, m := range urlListRE.FindAllStringIndex(s, -1) {
+		out = append(out, s[start:m[0]])
+		start = m[0] + 1
+	}
+	return append(out, s[start:])
+}
+
 // refKey is the key a reference in a value names, or "" when it names none: trailing punctuation cut, global/X read as X.
 func refKey(r string, isKey func(string) bool) string {
 	r = strings.TrimRight(r, refTrailingCuts)
@@ -317,7 +406,7 @@ type Notes interface {
 }
 
 // AutolinkIn is one run: the notes of Project under Prefixes (DefaultPrefixes when none), and where the report goes.
-// Dry prints the counts and the first 15 edges (All: every edge) and writes nothing. Undo, when set, gets each new edge as
+// Dry prints the counts and the first 20 edges (All: every edge) and writes nothing. Undo, when set, gets each new edge as
 // a JSON line {s, p, o, rule} BEFORE the write (a crash between the two leaves a line for an edge not written, whose undo
 // is a harmless tombstone, never an edge without its line): what `Undo` takes back. Progress, when set, gets a line at
 // most every ProgressEvery as Now tells time, so a long run is never silent. A run assumes it is the one writer of links
@@ -367,13 +456,13 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	prog.say("found %d edges", len(found.Links))
 	fmt.Fprintf(in.Out, "keys %d, edges found %d (supersedes %d, decided_by %d, see_also %d), already linked %d\n",
 		found.Keys, len(found.Links), found.Supersedes, found.DecidedBy, found.SeeAlso, found.Already)
-	for _, r := range []string{RuleNamed, RuleWording, RuleRepeats, RuleChat, RuleCommit, RuleFamily} {
+	for _, r := range []string{RuleNamed, RuleWording, RuleRepeats, RuleChat, RuleCommit, RuleFamily, RuleFile, RuleURL} {
 		fmt.Fprintf(in.Out, "rule %s: %d\n", r, found.ByRule[r])
 	}
 	if in.Dry {
 		shown := found.Links
 		if !in.All {
-			shown = shown[:min(15, len(shown))]
+			shown = shown[:min(20, len(shown))]
 		}
 		for _, l := range shown {
 			fmt.Fprintf(in.Out, "%s\t%s\t%s\t%s\n", l.S, l.P, l.O, l.Rule)
@@ -414,10 +503,12 @@ func linkedPairs(ctx context.Context, st Notes, project string, notes []store.KV
 	return linked, nil
 }
 
+// plain is the edges a run writes, each by SourceBy: every rule reads them from what a value or a key name already says.
 func plain(fs []Found) []store.Link {
 	ls := make([]store.Link, len(fs))
 	for i, f := range fs {
 		ls[i] = f.Link
+		ls[i].By = SourceBy
 	}
 	return ls
 }

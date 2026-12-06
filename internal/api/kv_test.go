@@ -672,3 +672,68 @@ func TestKVReadRankPutsTheCurrentKeyOfAChainFirst(t *testing.T) {
 		t.Fatalf("%v %s", err, body)
 	}
 }
+
+// by over HTTP: /kv/link takes {s,p,o,by}; a body without by (an older client) writes by unknown; /kv/read follow 1 and a
+// walk (follow 2) return by where it was given and no by field where not.
+func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
+	srv, st := server(t)
+	st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "A", "rule/b": "B", "rule/c": "C"}, nil)
+	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"rule/a","p":"see_also","o":"rule/b","by":"src"},{"s":"rule/b","p":"affects","o":"rule/c"}]}`); code != 200 {
+		t.Fatalf("link: %d %s", code, body)
+	}
+	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"rule/c","p":"see_also","o":"rule/a","by":"bot"}]}`); code != 400 || !strings.Contains(body, "by") {
+		t.Fatalf("a by outside m, me, src: %d %s", code, body)
+	}
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["rule/b"],"follow":1}`)
+	var got []store.KV
+	if err := json.Unmarshal([]byte(body), &got); err != nil || len(got) != 1 || len(got[0].In) != 1 || got[0].In[0] != (store.Edge{S: "rule/a", P: "see_also", By: "src"}) ||
+		len(got[0].Out) != 1 || got[0].Out[0] != (store.Edge{P: "affects", O: "rule/c"}) || strings.Count(body, `"by"`) != 1 {
+		t.Fatalf("follow 1: %v %s", err, body)
+	}
+	_, body = post(t, srv, "/kv/read", `{"project":"p","keys":["rule/c"],"follow":3}`)
+	var w KVReadWalk
+	if err := json.Unmarshal([]byte(body), &w); err != nil || len(w.Reached) != 2 || w.Reached[0].Via.By != "" || w.Reached[1].Via != (store.Via{S: "rule/a", P: "see_also", O: "rule/b", Inverse: "", By: "src"}) {
+		t.Fatalf("walk: %v %s", err, body)
+	}
+	if strings.Count(body, `"by"`) != 1 { // the via that reached rule/a; rule/c's own edges and the other via have none
+		t.Fatalf("an edge or via with no by carries no by field: %s", body)
+	}
+}
+
+// The server says how many links carried a by; a server from before by answers without it, and the client then says the
+// by was dropped (the edges are written): never a silent unknown where the caller sent the owner's word.
+func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
+	ctx := context.Background()
+	_, st := server(t)
+	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil)
+	serve := func(h http.Handler) *Client {
+		sock := filepath.Join(testenv.SockDir(t), "s.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs := &http.Server{Handler: h}
+		go hs.Serve(ln)
+		t.Cleanup(func() { hs.Close() })
+		return NewClient(sock)
+	}
+	c := serve(Handler(&search.Service{Store: st}, nil))
+	req := KVLinkRequest{Project: "p", Add: []store.Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}, {S: "rule/b", P: "see_also", O: "chat:1"}}}
+	if out, err := c.KVLink(ctx, req); err != nil || out != (KVLinkResponse{Added: 2, Stated: 1}) {
+		t.Fatalf("this server: %+v %v", out, err)
+	}
+	old := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"added":2,"deleted":0}`)) /* a fake server: its write error is the test client's to see */
+	}))
+	if _, err := old.KVLink(ctx, req); err == nil || !strings.Contains(err.Error(), "dropped by on 1") {
+		t.Fatalf("an older server: %v", err)
+	}
+	req.Add[0].By = ""
+	if _, err := old.KVLink(ctx, req); err != nil {
+		t.Fatalf("no by sent, nothing to drop: %v", err)
+	}
+	// a delete's by is not kept, so it is not counted: a new server answers stated 0 and the client takes it
+	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "m"}}}); err != nil || out != (KVLinkResponse{Deleted: 1}) {
+		t.Fatalf("a delete with by: %+v %v", out, err)
+	}
+}
