@@ -4,6 +4,7 @@
 package kvtool
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -54,6 +55,8 @@ type SimilarIn struct {
 	K        int
 	MinScore float64
 	Dry      bool
+	All      bool // with Dry: list every pair at MinScore or above, not the 30 highest
+	Clusters bool // with Dry: also group the listed pairs into connected components
 	Batch    int
 	Out      io.Writer
 	Progress io.Writer
@@ -178,7 +181,7 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	fmt.Fprintf(in.Out, "keys %d, with fewer than %d links: %d, no_vector %d, candidate edges %d (score >= %.2f: %d), pairs found from both ends %d\n",
 		out.Keys, minLinks, out.Under, out.NoVector, out.Candidates, in.MinScore, len(out.Links), out.Both)
 	if in.Dry {
-		printSimilar(in.Out, k, cands, heads)
+		printSimilar(in.Out, dryView{k: k, minScore: in.MinScore, all: in.All, clusters: in.Clusters}, cands, heads)
 		return out, nil
 	}
 	out.Failed = writeLinks(ctx, in.Store, in.Project, out.Links, in.Batch, in.Out, prog)
@@ -210,10 +213,19 @@ func neighbours(ctx context.Context, st Notes, project string, subjects []store.
 	return out, nil
 }
 
-// printSimilar is a dry run's view for picking --min-score: the candidates' scores in steps of 0.05, high to low, then the
-// first pairs with both heads.
-func printSimilar(w io.Writer, k int, cands []candidate, heads []store.KVHead) {
-	fmt.Fprintf(w, "scores of the top %d per key, before --min-score:\n", k)
+// dryView is what a dry run prints: k for the histogram title, the pairs at minScore or above, every one when all
+// (else the similarShown highest), and with clusters their connected components.
+type dryView struct {
+	k             int
+	minScore      float64
+	all, clusters bool
+}
+
+// printSimilar is a dry run's view for picking --min-score and finding notes that say the same: the candidates'
+// scores in steps of 0.05, high to low, then the pairs at minScore or above, highest first, with both heads, then
+// (clusters) the groups those pairs join.
+func printSimilar(w io.Writer, v dryView, cands []candidate, heads []store.KVHead) {
+	fmt.Fprintf(w, "scores of the top %d per key, before --min-score:\n", v.k)
 	bins := map[int]int{}
 	for _, c := range cands {
 		bins[int(math.Floor(float64(c.score)*20))]++ // no rounding up: a bin holds only what --min-score at its floor writes
@@ -230,9 +242,100 @@ func printSimilar(w io.Writer, k int, cands []candidate, heads []store.KVHead) {
 	for _, h := range heads {
 		value[h.Key] = h.Value
 	}
-	for _, c := range cands[:min(similarShown, len(cands))] {
+	pairs := rankPairs(cands, v.minScore)
+	for _, c := range pairs[:shown(len(pairs), v.all)] {
 		fmt.Fprintf(w, "%.3f\t%s\t%s\n\t%s: %s\n\t%s: %s\n", c.score, c.s, c.o, c.s, cut(value[c.s], similarHeadCut), c.o, cut(value[c.o], similarHeadCut))
 	}
+	if !v.clusters {
+		return
+	}
+	groups := clusterPairs(pairs)
+	fmt.Fprintf(w, "clusters of the pairs above: %d\n", len(groups))
+	for i, g := range groups[:shown(len(groups), v.all)] {
+		fmt.Fprintf(w, "cluster %d: %d keys, scores %.3f..%.3f\n", i+1, len(g.keys), g.max, g.min)
+		for _, key := range g.keys {
+			fmt.Fprintf(w, "\t%s: %s\n", key, cut(value[key], similarHeadCut))
+		}
+	}
+}
+
+// shown is how many of n a dry run prints: all of them, or at most similarShown.
+func shown(n int, all bool) int {
+	if all {
+		return n
+	}
+	return min(n, similarShown)
+}
+
+// rankPairs returns the candidates whose score is at least minScore (the ones the header counts), highest score
+// first; equal scores by subject, then object, so the order never depends on how they were found.
+func rankPairs(cands []candidate, minScore float64) []candidate {
+	var out []candidate
+	for _, c := range cands {
+		if float64(c.score) >= minScore {
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, func(a, b candidate) int {
+		if a.score != b.score {
+			return cmp.Compare(b.score, a.score)
+		}
+		return cmp.Or(strings.Compare(a.s, b.s), strings.Compare(a.o, b.o))
+	})
+	return out
+}
+
+// cluster is one connected component of pairs: its keys in key order and the highest and lowest pair score inside.
+type cluster struct {
+	keys     []string
+	max, min float32
+}
+
+// clusterPairs joins the two keys of each pair (union-find) and returns the components: more keys first, then the
+// higher max score, then the first key.
+func clusterPairs(pairs []candidate) []cluster {
+	parent := map[string]string{}
+
+	root := func(k string) string {
+		for parent[k] != k {
+			parent[k] = parent[parent[k]] // path halving
+			k = parent[k]
+		}
+		return k
+	}
+	for _, p := range pairs {
+		for _, k := range []string{p.s, p.o} {
+			if _, ok := parent[k]; !ok {
+				parent[k] = k
+			}
+		}
+		if a, b := root(p.s), root(p.o); a != b {
+			parent[max(a, b)] = min(a, b)
+		}
+	}
+	byRoot := map[string]*cluster{}
+	for _, p := range pairs {
+		r := root(p.s)
+		g, ok := byRoot[r]
+		if !ok {
+			g = &cluster{max: p.score, min: p.score}
+			byRoot[r] = g
+		}
+		g.max, g.min = max(g.max, p.score), min(g.min, p.score)
+	}
+	for k := range parent {
+		g := byRoot[root(k)]
+		g.keys = append(g.keys, k)
+	}
+	out := make([]cluster, 0, len(byRoot))
+	for _, g := range byRoot {
+		slices.Sort(g.keys)
+		out = append(out, *g)
+	}
+	slices.SortFunc(out, func(a, b cluster) int {
+		return cmp.Or(cmp.Compare(len(b.keys), len(a.keys)), cmp.Compare(b.max, a.max), strings.Compare(a.keys[0], b.keys[0]))
+	})
+	return out
 }
 
 // writeLinks writes links in batches of size (LinkBatch when 0), one report line per batch; a refused batch is reported
