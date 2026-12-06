@@ -142,6 +142,7 @@ func TestTranslateSendsKnowledgeAndIslandKnowledgeOnlyToAFollower(t *testing.T) 
 		{"another island's: not to this follower", line("global", `"eurlex"`), follower, false},
 		{"one of its islands is followed", line("global", `"eurlex","etar_lt"`), follower, true},
 		{"the prefix list does not need it", line("global", ""), Filter{Knowledge: true}, true},
+		{"a knowledge line with no key", `{"project":"global","prefix":"knowledge","kind":"rule","item":"knowledge: x"}`, on, false},
 	} {
 		out := Translate(TranslateIn{Line: []byte(c.line), Filter: c.filter})
 		if out.Send != c.send {
@@ -158,5 +159,11 @@ func TestTranslateSendsKnowledgeAndIslandKnowledgeOnlyToAFollower(t *testing.T) 
 		if !reflect.DeepEqual(out.Note, want) {
 			t.Errorf("%s: %+v, want %+v", c.name, out.Note, want)
 		}
+	}
+	// a queue a user named knowledge has no kind: it stays a queue push, sent when its prefix is listed
+	queue := `{"project":"095355b8","prefix":"knowledge","seq":3,"key":"knowledge/000003","item":"x"}`
+	out := Translate(TranslateIn{Line: []byte(queue), Filter: Filter{Projects: on.Projects, Prefixes: []string{"knowledge"}, Knowledge: true}})
+	if !out.Send || out.Note.Content != "knowledge 3 x" || out.Note.Meta["seq"] != "3" {
+		t.Errorf("a queue named knowledge: %+v", out)
 	}
 }

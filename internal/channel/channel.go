@@ -75,7 +75,8 @@ func Translate(in TranslateIn) TranslateOut {
 	if e.Prefix == "" {
 		return TranslateOut{Skip: "the line names no prefix"}
 	}
-	if e.Prefix == knowpush.Prefix {
+	// a knowledge line carries its kind; a queue a user named "knowledge" has none and stays a queue push
+	if e.Prefix == knowpush.Prefix && e.Kind != "" {
 		return knowledge(e, in.Filter)
 	}
 	if !slices.ContainsFunc(in.Filter.Prefixes, func(p string) bool { return under(e.Prefix, p) }) {

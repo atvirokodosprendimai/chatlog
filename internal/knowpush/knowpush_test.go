@@ -63,6 +63,8 @@ func TestFollowedIsAFollowLinePrefixOfTheIslandNode(t *testing.T) {
 		{[]string{""}, "etar_lt", false},
 		{nil, "common", false},
 		{[]string{"island/common"}, "common", true},
+		// a follow line is a text prefix of keys, as the wake walks it: island/etar follows island/etar_lt too
+		{[]string{"island/etar"}, "etar_lt", true},
 	} {
 		if got := Followed(c.follows, c.island); got != c.want {
 			t.Errorf("Followed(%q, %q) = %v, want %v", c.follows, c.island, got, c.want)
@@ -77,5 +79,19 @@ func TestLineIsOneLineCutOnACharacter(t *testing.T) {
 	long := Line("rule/a", strings.Repeat("ą", 400))
 	if len(long) > LineMax || !utf8.ValidString(long) || !strings.HasSuffix(long, "…") {
 		t.Errorf("cut: %d bytes, valid %v: %q", len(long), utf8.ValidString(long), long)
+	}
+}
+
+func TestLinkCandidatesAreTheSolvedProblemAndItsSolution(t *testing.T) {
+	got := LinkCandidates([]NewLink{
+		{Global: true, P: "solved_by", S: "known/a", O: "tool/fix"},
+		{Global: true, P: "fixed_by", S: "fact/b", O: "global/rule/c"},
+		{Global: true, P: "solved_by", S: "rule/r", O: "tool/r"}, // the rule was knowledge when written: only the solution
+		{Global: true, P: "see_also", S: "known/d", O: "tool/d"},
+		{Global: false, P: "solved_by", S: "known/e", O: "tool/e"},
+	})
+	want := []string{"known/a", "tool/fix", "fact/b", "rule/c", "tool/r"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("candidates %q, want %q", got, want)
 	}
 }

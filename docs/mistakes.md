@@ -4,6 +4,16 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-07 mrw `--sub` on a plan's hunk header again: a function landed inside another (task/kpush)
+- Who felt it: nobody outside the branch; knowpush.Followed was inserted in the middle of Line, the build said so, one
+  `from=` move fixed it.
+- Cause: I retargeted a plan's `@@ ... 112 insert-after` header with `mrw write --grep ... --sub ...` on the plan file in
+  /tmp; mrw refused the path (outside its root), printed `incomplete`, and the next command in the chain applied the plan
+  with the old line number anyway. The entry below this one says exactly this rule (kartojasi 2).
+- Rule: a plan is written again whole (or its header fixed by a plan hunk) before it is applied, and the apply runs only
+  after the edit's own exit code is 0 (`rc=$?`, never `;`).
+- Where it lives: note only (this entry, the one below); kv lesson/mrw-sub-plan-header-kpush-0207.
+
 ## 2026-12-07 mrw `--sub` on a plan's hunk headers left their anchors inside a Go body (task/wake2l)
 - Who felt it: nobody outside the branch; list.go got three stray `Xanchor="..."` lines and lost the deletes they headed,
   the build said so, and the repair took four more writes.

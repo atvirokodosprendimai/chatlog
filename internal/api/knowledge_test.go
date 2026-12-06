@@ -77,9 +77,9 @@ func TestKVWriteAndLinkPushNewGlobalKnowledgeOnce(t *testing.T) {
 	link := func(ls ...store.Link) func() error {
 		return func() error { _, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Add: ls}); return err }
 	}
-	step("a global rule solved: sent", write(map[string]string{"global/rule/r1": "R1 head"}), "rule/r1 rule")
-	if e := rec.Events()[0]; e.Item != "knowledge: rule/r1 - R1 head" {
-		t.Errorf("the line: %q", e.Item)
+	step("a global rule: sent", write(map[string]string{"global/rule/r1": "R1 head"}), "rule/r1 rule")
+	if evs := rec.Events(); len(evs) == 0 || evs[0].Item != "knowledge: rule/r1 - R1 head" {
+		t.Fatalf("the line: %+v", evs)
 	}
 	step("the same value rewritten: not sent twice", write(map[string]string{"global/rule/r1": "R1 head"}))
 	step("a new value: sent again", write(map[string]string{"global/rule/r1": "R1 changed"}), "rule/r1 rule")
@@ -89,11 +89,20 @@ func TestKVWriteAndLinkPushNewGlobalKnowledgeOnce(t *testing.T) {
 	step("its solved_by: the problem and its solution are sent", link(store.Link{S: "global/known/k1", P: "solved_by", O: "tool/fix"}),
 		"known/k1 known", "tool/fix solution")
 	step("the same link again: not sent", link(store.Link{S: "global/known/k1", P: "solved_by", O: "tool/fix"}))
-	step("a project's solved_by: not sent", func() error {
-		if err := write(map[string]string{"known/pk": "project gap"})(); err != nil {
+	step("the link deleted and added again: sent again", func() error {
+		if _, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "global/known/k1", P: "solved_by", O: "tool/fix"}}}); err != nil {
 			return err
 		}
-		return link(store.Link{S: "known/pk", P: "solved_by", O: "chat:1"})()
+		return link(store.Link{S: "global/known/k1", P: "solved_by", O: "tool/fix"})()
+	}, "known/k1 known", "tool/fix solution")
+	step("a rule given a solution: only the solution, the rule was sent when written",
+		link(store.Link{S: "global/rule/r1", P: "solved_by", O: "global/tool/fix2"}))
+	step("its solution written after: sent as a solution", write(map[string]string{"global/tool/fix2": "fix two"}), "tool/fix2 solution")
+	step("a project's solved_by: not sent, though a global note of that name exists", func() error {
+		if err := write(map[string]string{"known/pk": "project gap", "global/known/pk": "global gap", "global/tool/pfix": "p fix"})(); err != nil {
+			return err
+		}
+		return link(store.Link{S: "known/pk", P: "solved_by", O: "tool/pfix"})()
 	})
 	step("an island's rule names its island", func() error {
 		if err := write(map[string]string{"global/rule/i1": "island rule"})(); err != nil {
