@@ -57,7 +57,9 @@ func knowLine(t *testing.T, key string, at time.Time, islands ...string) string 
 	return string(b) + "\n"
 }
 
-func (r *rig) know(key string, islands ...string) { r.appendEvents(knowLine(r.t, key, r.now, islands...)) }
+func (r *rig) know(key string, islands ...string) {
+	r.appendEvents(knowLine(r.t, key, r.now, islands...))
+}
 
 func shown(keys ...string) string {
 	s := KnowHeader
@@ -184,13 +186,10 @@ func TestKnowledgeSwitch(t *testing.T) {
 				t.Fatalf("start: %v", err)
 			}
 			r.know("rule/x")
-			r.know("rule/y") // a prompt that finds no cursor sets it and prints nothing: two prompts, the second reads
-			if _, err := r.run("UserPromptSubmit", `{"session_id":"s1","cwd":"/u/a","prompt":"x"}`); (err != nil) != c.wantErr {
-				t.Fatalf("prompt: %v", err)
-			}
+			r.know("rule/y")
 			got, err := r.run("UserPromptSubmit", `{"session_id":"s1","cwd":"/u/a","prompt":"x"}`)
-			if c.wantErr && (err == nil || !strings.Contains(err.Error(), `CHATLOG_KNOW_HOOK="maybe"`)) {
-				t.Fatalf("an unknown word is said in the log: %v", err)
+			if c.wantErr != (err != nil) || c.wantErr && !strings.Contains(err.Error(), `CHATLOG_KNOW_HOOK="maybe"`) {
+				t.Fatalf("only an unknown word is said in the log: %v", err)
 			}
 			if (got == shown("rule/x", "rule/y")) != c.want || (!c.want && got != "") {
 				t.Fatalf("got %q, printed want %v", got, c.want)
