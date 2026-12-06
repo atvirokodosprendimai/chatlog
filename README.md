@@ -102,7 +102,7 @@ Notes, beyond the above (`kv_read`, `kv_write`, `kv_search`, `chat_search`); the
 - **Conditions** (`kv_write if_absent: [keys]`, `if_value: {key: expected}`): checked in the write's own transaction; a refusal writes nothing and names each key with its value, time and the project it lives in. Claim a shared number: `if_absent: ["task/adr/7"]`.
 - **Long notes** (`kv_write body: {key: text}`, at most 8 KiB; the `set` value stays the head and is required): `kv_read` shows `has_body`, the text with `full: 1`; `kv_search` indexes the head only.
 - **By words** (`kv_search mode: fts`): the notes' keys and heads are also in a full-text index, so a lookup by words answers in milliseconds with no embedder, and a note is found as soon as it is written; the default, by meaning, is unchanged.
-- **Looking** (`kv_read keys_only: 1`, `changed_since: 1h|RFC3339`): key, age, bytes, stale without values; only the keys written or deleted since. Both combine with prefixes and `stale`.
+- **Looking** (`kv_read keys_only: 1`, `changed_since: 1h|RFC3339`): key, age, bytes, stale without values; only the keys written or deleted since. Both combine with prefixes and `stale`. `limit: N` (no `context`) caps the answer: `{keys, truncated, total}`, the first N keys in key order, so a cut is never silent.
 - `chat_search until` (exclusive, pairs with `since`) and `role: user|assistant|any` (a role matches by words in that role's text). The words, the invariants, the compat and the limits: [docs/kv-cas.md](docs/kv-cas.md).
 
 **How it is meant to be used** (stores, note keys, value format, tasks as steps, waking up): `docs/playbook.md`.

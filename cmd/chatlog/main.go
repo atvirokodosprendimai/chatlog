@@ -117,6 +117,8 @@ Notes in detail (kv_*):
            in rank_why, which also names each way passed over and why. The named keys stay on top. Without context no model is asked.
            A key a live supersedes link points at is marked superseded_by (walk keys and reached ones); a rank puts it below
            every current key and says how many in rank_why. Never quote a superseded key as current
+  limit    kv_read limit=N without context caps the plain read: {keys, truncated, total}, the first N keys in key order;
+           with follow 2+ the first N reached ones, total their count before the cut. rerank needs a context
   claim    kv_write if_absent ["<key>"] / if_value {"<key>": "<expected>"}: refused whole unless the key has no live value / holds that value;
            the refusal names each key with its value, time and project. Put a token in a claimed value: a retry is refused by its own row
   long     kv_write body {"<key>": "<text>"}, a long text (the limit is in the kv_write description), with its head in set (required);

@@ -37,9 +37,16 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   index; a key whose last value has no vector yet scores 0). fts = the bm25 of the context's words (the kv full-text index,
   first 5000 matches), when the embedder is off, fails or is slow. none = both failed: the walk's order, scores 0.
   `rerank` (needs context) sends "key: head" of the best 50 to the configured reranker (`reranker`, bounded 15 s, the same
-  client chat_search uses); on any error the order and `ranked_by` stay. `rerank` or `limit` without context, and `context`
-  below follow 2, are refused. No context: no model call (a test counts them). One function `search.(*Service).KVRank`
+  client chat_search uses); on any error the order and `ranked_by` stay. `rerank` without context, and `context` below
+  follow 2, are refused. No context: no model call (a test counts them). One function `search.(*Service).KVRank`
   behind a `search.Models` port: the real one is the configured `tei.Client`, tests pass a fake (no network).
+- `limit` without a context is a cap, never a refusal (2026-12-06, task/kvlimit: the owner's word that context is optional;
+  task/kvfollow had refused it, and agents using limit as a plain cap were refused again and again). follow 0 or 1:
+  `{keys, truncated?, total}`, the first `limit` keys in key order, `total` the count before the cut. follow 2+: `reached`
+  cut to its first `limit` in the walk's order, `truncated` and `total` added; the named keys are never cut. No limit:
+  both shapes as before. Client: `KVRead` refuses a limit naming `KVReadPage`; an older server's refusal, its plain array
+  or a walk longer than the limit is an error that says to restart the server. Tests: kvlimit_test.go (api, mcpserver);
+  kvgolden_test.go pins the ranked answer to the one recorded on af8e145 (fields that hang on the wall clock left out).
 - The rerank pool is 50 as asked; chat_search's own pool is 6 because a reranker sharing a GPU with the embedder took 11-20 s
   for 10 texts (search.go rerankPool): on such a host a rank's rerank may run out its 15 s and fall back to the embed order.
 - Review fixes (rank): an embed whose index holds no vector of any reached key falls back to the words; a project's own note
