@@ -18,9 +18,25 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
 - **reminder**: while armed, every UserPromptSubmit, whoever sent the prompt (the user, a cron tick), carries one short
   line that names the group, the command `chatlog wake --dump DIR` and the key to write; and the situation line
   (`sit/<g>` what | move, its linked rules) as for a prompt that matched.
-- **wake list**: in the global notes, `global/wake/file/<n>` a path (`~`, `$HOME`, `$PWD` expand; a file that is not there
-  is printed MISSING), `global/wake/prefix/<n>` a kv prefix to read with full 1, `global/wake/step/<n>` a free line
-  (a skill to call, chat_tail). Global, so every project and every machine that shares the notes has it.
+- **wake list**: two layers, read in this order. The **global layer**, in the global notes: `global/wake/file/<n>` a path
+  (`~`, `$HOME`, `$PWD` expand; a file that is not there is printed MISSING), `global/wake/prefix/<n>` a kv prefix to read
+  with full 1, `global/wake/step/<n>` a free line (a skill to call, chat_tail), `global/wake/follow/<n>` (below): the
+  thinking every project shares, so every project and every machine that shares the notes has it. Then the **project
+  layer**, in the project's own notes: `wake/file|prefix|step|follow/<n>`, the same kinds and the same numbering, that
+  project's specifics. Owner's decision 2026-12-07: the wakeup is global thinking for all, then the project's specifics.
+- **layer rules**: a project key with the name of a global one (`wake/step/01` beside `global/wake/step/01`) is an
+  addition: both load, the global first. A project key whose value is `off` (spaces around it do not count; `OFF` is a
+  value, not the switch) loads nothing and skips the global entry of its name for that project only: the dump says `OFF
+  wake/<kind>/<n> (<the global value>)` at the head of the project section, and `OFF ... but the global list has no entry
+  of that name` for an off that matches none. The match is by name, so renumbering the global list moves what an off skips:
+  read the OFF lines after a global load. A project key of no list kind (`wake/files/01`) loads nothing and is said
+  `IGNORED`. A file both layers list is read once, in the global layer, and named `ALSO GLOBAL` in the project's.
+- **sections and LOADED**: the outline and the dump write `== GLOBAL: ...` then the global layer, `== PROJECT <name>: ...`
+  then the project's (`none` when it lists nothing of its own). The LOADED line counts each layer:
+  `LOADED global: files=4/4 lines=102 kv rule=36 | project teisoraos: files=1/1 lines=40 kv lib=34 off=1; skipped: ...`
+  (`project <name>: none` with no project keys; `off=N`, `ignored=N` after the project's counts; a dump's `recent= runs=
+  chat=` after one more ` | `). Nothing in chatlog parses it; `chatlog wake done` takes it, and the one-layer line of an
+  older binary (`LOADED files=...; skipped: ...`) as well.
 - **prefix filter**: a prefix entry may carry `fresh=<age>` (a Go duration: `72h`, `90m`) and `linked=<prefix>,<prefix>`, as
   `known/ fresh=72h linked=now/,waits/`: then only a key written within the age, or linked either way (kv_link) to a key
   under one of those prefixes, is loaded; the dump and the outline say `N older keys not loaded (kv_search or a scout for
@@ -92,9 +108,15 @@ searchable, versioned) are the only place a new machine needs.
    names; `$HOMEDIR` is not `$HOME`); another `$NAME` is not expanded and so the file is MISSING. The LOADED line counts
    files read, lines, notes per prefix (a filtered one as loaded/total, `known=193/1283`), files cut, and names the
    skipped ones.
-9. `chatlog wake load FILE` replaces the list in one transaction; a file with no `file`, `prefix`, `follow` or `step` line is
-   refused unless `--clear`; the keys it deletes are deleted on the condition that they still hold what the load read, so a
-   key written meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys.
+9. `chatlog wake load FILE` replaces one layer in one transaction: the global one by default, the project's with
+   `--layer project` (the project of the current directory, or `--project NAME`) or a `layer project` line in the file (a
+   flag and a line that differ are refused; `--project` with the global layer is refused). A project file may hold
+   `off KIND/N` lines (`off file/06`): each writes `wake/KIND/N = off`; an off in a global file, or one the file's own
+   entries also number, is refused. A file with no `file`, `prefix`, `follow`, `step` or `off` line is refused unless
+   `--clear`; the keys it deletes are the layer's own list keys (never a global key from a project load, never a key of
+   another kind such as `wake/core`), each on the condition that it still holds what the load read, so a key written
+   meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys. A chatlog from before the
+   layers refuses a `layer` or `off` line and writes nothing; it ignores a project's own wake/ keys (and says so).
 
 ## The parts beside the list, and done
 

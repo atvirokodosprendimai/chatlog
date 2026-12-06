@@ -1,0 +1,35 @@
+--- Content
+== GLOBAL: the wake list every project shares
+=== MISSING /nowhere/shared.md
+=== KV rule/ (1 notes)
+rule/think: think in pipes
+=== STEP on demand: kv_search the nouns
+== PROJECT webshop: this project's own wake/ keys
+=== OFF wake/file/07: project webshop turns it off, but the global list has no entry of that name
+=== OFF wake/step/02 (the shared fleet step): project webshop turns it off (wake/step/02 = off)
+=== KV lesson/ (1 notes)
+lesson/cart: the cart lesson
+=== STEP run the shop tests
+--- Loaded
+LOADED global: files=0/1 lines=0 kv rule=1 | project webshop: files=0/0 lines=0 kv lesson=1 off=2; skipped: /nowhere/shared.md
+--- Outline
+== GLOBAL: the wake list every project shares
+== FILES: read each WHOLE (all pages)
+  MISSING /nowhere/shared.md
+   total lines: 0
+== KV: kv_read each prefix with full 1 (whole)
+  rule/ (1 notes)
+== STEPS:
+  on demand: kv_search the nouns
+== PROJECT webshop: this project's own wake/ keys
+  OFF wake/file/07: project webshop turns it off, but the global list has no entry of that name
+  OFF wake/step/02 (the shared fleet step): project webshop turns it off (wake/step/02 = off)
+== FILES: read each WHOLE (all pages)
+   total lines: 0
+== KV: kv_read each prefix with full 1 (whole)
+  lesson/ (1 notes)
+== STEPS:
+  run the shop tests
+== ANSWER with (the counts you really read, if they differ): LOADED global: files=0/1 lines=0 kv rule=1 | project webshop: files=0/0 lines=0 kv lesson=1 off=2; skipped: /nowhere/shared.md
+== THEN: kv_write sit/醒/done = "<that LOADED line>"; that ends the reminder
+== FASTER: chatlog wake --dump DIR writes all of the above into pages of at most 24000 bytes: read every page in ONE turn, in parallel
