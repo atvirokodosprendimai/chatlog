@@ -69,9 +69,10 @@ func (f Follow) counts() (keys, objects int) {
 	return keys, objects
 }
 
-// call is the kv_read that walks the same, for a session that wants more (a cut walk, the bodies).
+// call is the kv_read that walks the same, for a session that wants more (a cut walk, the bodies); the prefix is quoted,
+// so one with a quote in it still reads as one argument.
 func (f Follow) call() string {
-	return fmt.Sprintf(`kv_read prefixes ["%s"] follow %d`, f.Prefix, f.Hops+1)
+	return fmt.Sprintf(`kv_read prefixes [%q] follow %d`, f.Prefix, f.Hops+1)
 }
 
 // readFollow reads one follow entry: the live keys under its prefix are the walk's start (a global one by both its names,
