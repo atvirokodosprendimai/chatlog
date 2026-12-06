@@ -142,12 +142,33 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 	for i, ls := range [][]Link{add, del} {
 		for _, l := range ls {
 			col, st := linkScope(project, l)
+			if i == 0 && st.By == "" { // an add that does not say who keeps what the live edge says: unknown never erases a known by
+				if st.By, err = liveBy(ctx, tx, col, st); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by) VALUES(?,?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col, st.By); err != nil {
 				return err
 			}
 		}
 	}
 	return tx.Commit()
+}
+
+// liveBy is the by of the edge's last row in the scope col when that row is live, else "" (no row, or a tombstone).
+func liveBy(ctx context.Context, tx *sql.Tx, col string, l Link) (string, error) {
+	var by string
+	var deleted int
+	switch err := tx.QueryRowContext(ctx, `SELECT stated_by, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
+		l.S, l.P, l.O, col).Scan(&by, &deleted); {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", err
+	case deleted != 0:
+		return "", nil
+	}
+	return by, nil
 }
 
 // liveKey says whether key is live in the scope col: the column's own last row decides when it has one (a deletion

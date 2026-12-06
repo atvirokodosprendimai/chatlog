@@ -247,3 +247,48 @@ func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
 		t.Fatalf("the owner's row deleted, the source's next: %+v %v", got, err)
 	}
 }
+
+// An add that does not say who (an older client, a retry) keeps the by the live edge has: unknown never erases the
+// owner's word; an add that says another by replaces it; after a delete the edge starts over unknown.
+func TestKVLinkWithoutByKeepsTheKnownBy(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	seed(t, s, map[string]string{"rule/a": "A"})
+	l := Link{S: "rule/a", P: "decided_by", O: "chat:5"}
+	by := func() string {
+		t.Helper()
+		out, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out["rule/a"]) == 0 {
+			return "none"
+		}
+		return out["rule/a"][0].By
+	}
+	for _, step := range []struct {
+		add, del bool
+		by, want string
+	}{
+		{add: true, by: "m", want: "m"},
+		{add: true, by: "", want: "m"},
+		{add: true, by: "me", want: "me"},
+		{add: true, by: "", want: "me"},
+		{del: true, want: "none"},
+		{add: true, by: "", want: ""},
+	} {
+		w := l
+		w.By = step.by
+		var err error
+		if step.add {
+			err = s.KVLink(ctx, "p", []Link{w}, nil)
+		} else {
+			err = s.KVLink(ctx, "p", nil, []Link{w})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := by(); got != step.want {
+			t.Fatalf("after %+v: by %q, want %q", step, got, step.want)
+		}
+	}
+}
