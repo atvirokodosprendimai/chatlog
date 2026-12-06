@@ -70,6 +70,39 @@ type KVReadRequest struct {
 	Limit   int    `json:"limit,omitempty"`
 }
 
+// The shapes a kv_read answers, by its request (Shape): the walk {keys, reached} (KVReadWalk), the page {keys, truncated,
+// total} (KVReadPage), or the plain array of keys.
+const (
+	ShapeWalk  = "walk"
+	ShapePage  = "page"
+	ShapePlain = "plain"
+)
+
+// Shape names the answer a request gets: a walk when Follow is 2 or more, else a page when Limit is not 0 (a negative
+// one is refused by the read), else the plain array. The server, the MCP tool and the client all route by it.
+func (r KVReadRequest) Shape() string {
+	switch {
+	case r.Follow >= 2:
+		return ShapeWalk
+	case r.Limit != 0:
+		return ShapePage
+	}
+	return ShapePlain
+}
+
+// readsWith refuses a request whose answer is not the shape a client method reads, naming the method that reads it.
+func readsWith(r KVReadRequest, want string) error {
+	switch got := r.Shape(); {
+	case got == want:
+		return nil
+	case got == ShapeWalk:
+		return fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
+	case got == ShapePage:
+		return fmt.Errorf("%w: limit %d answers {keys, truncated, total}: read it with KVReadPage", store.ErrRefused, r.Limit)
+	}
+	return fmt.Errorf("%w: no limit answers the plain array: read it with KVRead", store.ErrRefused)
+}
+
 // KVWriteRequest sets and deletes keys in one transaction.
 type KVWriteRequest struct {
 	Project string            `json:"project"`
@@ -234,18 +267,17 @@ func Serve(in ServeIn) http.Handler {
 			}
 		}
 		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
-		if req.Follow >= 2 {
+		switch req.Shape() {
+		case ShapeWalk:
 			walk, err := kvReadWalk(r.Context(), svc, req, at)
 			reply(w, walk, err)
-			return
-		}
-		if req.Limit != 0 {
+		case ShapePage:
 			page, err := kvReadPage(r.Context(), svc.Store, req, at)
 			reply(w, page, err)
-			return
+		default:
+			kv, err := kvRead(r.Context(), svc.Store, req, at)
+			reply(w, kv, err)
 		}
-		kv, err := kvRead(r.Context(), svc.Store, req, at)
-		reply(w, kv, err)
 	})
 	mux.HandleFunc("POST /kv/write", func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, kvWriteMax))
@@ -487,11 +519,18 @@ func kvReadPage(ctx context.Context, st *store.Store, req KVReadRequest, at time
 	if err != nil {
 		return KVReadPage{}, err
 	}
-	out := KVReadPage{Keys: kv, Total: len(kv)}
-	if req.Limit > 0 && len(kv) > req.Limit {
-		out.Keys, out.Truncated = kv[:req.Limit], true
-	}
+	out := KVReadPage{Total: len(kv)}
+	out.Keys, out.Truncated = cutAt(kv, req.Limit)
 	return out, nil
+}
+
+// cutAt keeps the first limit items when there are more and says it cut; a limit of 0 or less, or one the items fit in,
+// keeps them all. The plain read's page and a context-less walk cut by it.
+func cutAt[T any](xs []T, limit int) ([]T, bool) {
+	if limit > 0 && len(xs) > limit {
+		return xs[:limit], true
+	}
+	return xs, false
 }
 
 // KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
@@ -550,9 +589,9 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if req.Context == "" {
 		if req.Limit > 0 {
 			out.Total = len(out.Reached)
-			if len(out.Reached) > req.Limit {
-				out.Reached, out.Truncated = out.Reached[:req.Limit], true
-			}
+			var cut bool
+			out.Reached, cut = cutAt(out.Reached, req.Limit)
+			out.Truncated = out.Truncated || cut
 		}
 		return out, nil
 	}
@@ -696,11 +735,8 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
 // without a context: KVReadPage reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
-	if r.Follow >= 2 {
-		return nil, fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
-	}
-	if r.Limit != 0 {
-		return nil, fmt.Errorf("%w: limit %d answers {keys, truncated, total}: read it with KVReadPage", store.ErrRefused, r.Limit)
+	if err := readsWith(r, ShapePlain); err != nil {
+		return nil, err
 	}
 	out := []store.KV{}
 	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
@@ -711,11 +747,8 @@ func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error
 // and a limit of 0 (the plain array: KVRead reads it). A server older than this refuses a limit without a context, or
 // ignores it and answers the plain array: the error says to restart it.
 func (c *Client) KVReadPage(ctx context.Context, r KVReadRequest) (KVReadPage, error) {
-	switch {
-	case r.Follow >= 2:
-		return KVReadPage{}, fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
-	case r.Limit == 0:
-		return KVReadPage{}, fmt.Errorf("%w: no limit answers the plain array: read it with KVRead", store.ErrRefused)
+	if err := readsWith(r, ShapePage); err != nil {
+		return KVReadPage{}, err
 	}
 	var out KVReadPage
 	err := c.do(ctx, http.MethodPost, "/kv/read", r, &out)

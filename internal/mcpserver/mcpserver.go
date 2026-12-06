@@ -149,10 +149,10 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 		if err != nil {
 			return jsonResult(nil, err)
 		}
-		if req.Follow >= 2 {
+		switch req.Shape() {
+		case api.ShapeWalk:
 			return jsonResult(c.KVReadWalk(ctx, req))
-		}
-		if req.Limit != 0 {
+		case api.ShapePage:
 			return jsonResult(c.KVReadPage(ctx, req))
 		}
 		return jsonResult(c.KVRead(ctx, req))
