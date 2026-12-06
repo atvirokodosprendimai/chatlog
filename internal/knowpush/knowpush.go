@@ -26,11 +26,8 @@ import (
 // prefix list does not hold it, skips the line.
 const Prefix = "knowledge"
 
-// IslandNode is the prefix of an island's node key; IslandCommon is the node every island shares.
-const (
-	IslandNode   = "island/"
-	IslandCommon = "common"
-)
+// IslandNode is the prefix of an island's node key (island/common is one more node, followed as any other).
+const IslandNode = "island/"
 
 // The kinds a knowledge line carries in its meta.
 const (
@@ -145,16 +142,39 @@ type Store interface {
 }
 
 // CollectIn is one write's candidates: global keys as stored (no global/) whose value changed or that gained a solved_by
-// edge, the heads already known (a written value; the others are read), and the time the events carry.
+// edge, and the time the events carry.
 type CollectIn struct {
 	Store Store
 	Keys  []string
-	Heads map[string]string
 	At    time.Time
 }
 
-// Collect reads the candidates' edges and missing heads once and returns the knowledge events, in key order. A key that
-// is no longer live (deleted in between) is skipped.
+// NewLink is one link a kv_link added that was not live before: its predicate, subject (as stored, no global/), object
+// (as written), and whether it landed in the global notes.
+type NewLink struct {
+	Global  bool
+	P, S, O string
+}
+
+// LinkCandidates are the notes a link call may have made knowledge: for each new global solved_by (or fixed_by), its
+// subject when that is a known/ or fact/ (a rule or lesson was knowledge already, when written) and its object (the
+// solution; Collect skips it when it names no global note).
+func LinkCandidates(links []NewLink) []string {
+	var keys []string
+	for _, l := range links {
+		if !l.Global || store.KVRelation(l.P) != store.KVSolvedBy {
+			continue
+		}
+		if first, _, _ := strings.Cut(l.S, "/"); first == KindKnown || first == KindFact {
+			keys = append(keys, l.S)
+		}
+		keys = append(keys, strings.TrimPrefix(l.O, store.GlobalPrefix))
+	}
+	return keys
+}
+
+// Collect reads the candidates' edges and heads once and returns the knowledge events, in key order. A key that is not
+// a live global note now (deleted in between, or a pointer such as chat:1) is skipped.
 func Collect(ctx context.Context, in CollectIn) ([]kvq.Event, error) {
 	keys := slices.Compact(slices.Sorted(slices.Values(in.Keys)))
 	if len(keys) == 0 {
@@ -169,24 +189,18 @@ func Collect(ctx context.Context, in CollectIn) ([]kvq.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	heads := map[string]string{}
-	var unread []string
-	for _, k := range keys {
-		if h, ok := in.Heads[k]; ok {
-			heads[k] = h
-		} else {
-			unread = append(unread, k)
-		}
+	global := make([]string, len(keys))
+	for i, k := range keys {
+		global[i] = store.GlobalPrefix + k // read the global notes only: a project's note of the same name is not this one
 	}
-	if len(unread) > 0 {
-		kvs, err := in.Store.KVRead(ctx, store.GlobalProject, unread, nil, time.Time{})
-		if err != nil {
-			return nil, err
-		}
-		for _, kv := range kvs {
-			if kv.Project == store.GlobalProject {
-				heads[strings.TrimPrefix(kv.Key, store.GlobalPrefix)] = kv.Value
-			}
+	kvs, err := in.Store.KVRead(ctx, store.GlobalProject, global, nil, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	heads := map[string]string{}
+	for _, kv := range kvs {
+		if kv.Project == store.GlobalProject {
+			heads[strings.TrimPrefix(kv.Key, store.GlobalPrefix)] = kv.Value
 		}
 	}
 	var events []kvq.Event

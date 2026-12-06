@@ -49,7 +49,7 @@ func ChannelSwitch(v string) (on bool, warn string) {
 
 // KnowledgeSwitch reads the --channel-knowledge / CHATLOG_CHANNEL_KNOWLEDGE word as ChannelSwitch reads its own.
 func KnowledgeSwitch(v string) (on bool, warn string) {
-	return switchWord("the channel's knowledge lines", "--channel-knowledge / CHATLOG_CHANNEL_KNOWLEDGE", v)
+	return switchWord("knowledge in the channel", "--channel-knowledge / CHATLOG_CHANNEL_KNOWLEDGE", v)
 }
 
 // switchWord is the one parser of an on/off word: what, the thing switched; flag, where the word came from.

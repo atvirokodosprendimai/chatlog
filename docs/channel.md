@@ -34,9 +34,34 @@ follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel
   by a read deadline at a fixed past instant.
 - Ports: File (OSFile / memFile), Watcher (inotify / a channel), Send (mcp-go / a channel); Translate is pure.
 
+## Knowledge lines (internal/knowpush, task/kpush, 2026-12-07)
+A new piece of global knowledge reaches every live session, not only the next wake (owner, 12-07: above all a solution).
+- pipe: kv_write / kv_link (server, the one writer) -> the store says in the write's own transaction which set keys changed
+  (`KVWriteOut`: no live row, or another value) and which added links are new (`KVLinkOut`) -> `knowpush.Collect` reads
+  their edges and heads once -> `Classify` (pure) -> one line per note on the same `queue-events.jsonl` ->
+  `channel.Translate` in each `chatlog mcp` (and the prompt hook, docs/hooks.md) -> one channel event.
+- Knowledge = a GLOBAL note that is `rule/*` or `lesson/*`; `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge
+  out; or any note a `solved_by` edge points at (kind `solution`). A project's note never; a note rewritten with the value
+  it holds never (no second event); a link added again never.
+- When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem and, when it
+  is a global note, its solution. A `known/` written first and linked after is sent at the link.
+- The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",
+  "islands":["webshop"],"at":...}`; the head's first line, at most 300 bytes. An older `chatlog mcp` skips it (its
+  prefix list does not hold `knowledge`).
+- The event: content `knowledge: <key> - <head>`, meta `key` and `kind`. Read the note with `kv_read keys [<key>]`.
+- Islands: a note with `applies_to island/<name>` (or `global/island/<name>`, `island/common`) is that island's: it goes
+  only to sessions whose project's wake follows the node, i.e. a follow line (`global/wake/follow/<n>` or the project's
+  `wake/follow/<n>`, `PREFIX DEPTH`, after the project's `off` keys) whose prefix the node `island/<name>` starts with
+  (`island/` follows every island). Every other knowledge line goes to every session.
+- The follow lines are read once through the server at the start (asked again at each turn until the server answers, like
+  the project key; until then no island's line is sent). A follow line changed mid-session counts from the next session.
+- An island link added after the note was sent does not send it again: the first line went to every session.
+
 ## Knobs
 - `chatlog mcp --channel off` or `CHATLOG_CHANNEL=off` (also 0, false, no): off (no capability, no watcher). Default on.
   Another word is off with one stderr line: a word the server cannot read never stops the MCP server and its tools.
+- `--channel-knowledge off` or `CHATLOG_CHANNEL_KNOWLEDGE=off` (same words, same rule for another word): no knowledge lines.
+  Default on. `--channel off` turns them off too.
 - `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
 

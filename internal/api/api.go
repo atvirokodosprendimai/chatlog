@@ -219,11 +219,11 @@ type ServeIn struct {
 // pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
 // solved_by edge) that package knowpush classifies as knowledge. The write is already committed: a failure is a warning
 // in the answer, never the write's error.
-func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, keys []string, heads map[string]string) []string {
+func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, keys []string) []string {
 	if notify == nil || len(keys) == 0 {
 		return nil
 	}
-	events, err := knowpush.Collect(ctx, knowpush.CollectIn{Store: st, Keys: keys, Heads: heads, At: time.Now().UTC()})
+	events, err := knowpush.Collect(ctx, knowpush.CollectIn{Store: st, Keys: keys, At: time.Now().UTC()})
 	if err != nil {
 		return []string{"written; the knowledge event was not sent: " + err.Error()}
 	}
@@ -333,13 +333,13 @@ func Serve(in ServeIn) http.Handler {
 		warn = append(warn, res.Warnings...)
 		if err == nil {
 			var keys []string
-			heads := map[string]string{}
 			for _, c := range res.Changed {
 				if c.Global {
-					keys, heads[c.Stored] = append(keys, c.Stored), req.Set[c.Key]
+					keys = append(keys, c.Stored)
 				}
 			}
-			warn = append(warn, pushKnowledge(r.Context(), svc.Store, in.Notify, keys, heads)...)
+			// the write is committed: a client gone now must not drop the events
+			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
 		}
 		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del), Warnings: warn}, err)
 	})
@@ -352,14 +352,11 @@ func Serve(in ServeIn) http.Handler {
 		res, err := svc.Store.KVLinkOut(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
 		var warn []string
 		if err == nil {
-			// a new solved_by makes its problem knowledge, and its solution: both are read back and classified
-			var keys []string
+			var fresh []knowpush.NewLink
 			for _, l := range res.New {
-				if l.Global && store.KVRelation(l.P) == store.KVSolvedBy {
-					keys = append(keys, l.Stored, strings.TrimPrefix(l.O, store.GlobalPrefix))
-				}
+				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O})
 			}
-			warn = pushKnowledge(r.Context(), svc.Store, in.Notify, keys, nil)
+			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, knowpush.LinkCandidates(fresh))
 		}
 		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req), Warnings: warn}, err)
 	})
