@@ -35,7 +35,7 @@ reads two more pointer kinds. `--similar` edges (nearest by meaning, no pointer)
   another pointer (`git:alias@sha:path:N`, left to the commit rule), unless the colon ends `file:` (the legend's form);
   after `@` (bob@b.co:5) or `\` (the tail of a Windows path) it is none. A Windows path with `/` is dropped too.
 - R8 url: `http://` or `https://` up to a space, quote, angle bracket or one of `[]{}|\^`; trailing `.,;:` cut and a
-  `)` the URL did not open (so `.../Foo_(bar)` keeps its own); a bare scheme is none. Gives (k see_also URL).
+  `)` the URL did not open (so `.../Foo_(bar)` keeps its own); a bare scheme is none; `http://a,http://b` is two. Gives (k see_also URL).
 - A pointer longer than 256 bytes (the store's object bound) is skipped, so one long URL cannot refuse the whole write.
 - chat:<id> keeps decided_by (R4) on every prefix, as the live store already holds it; see_also is the default of the new
   kinds. A second run finds nothing new: a pointer that is already an object of the key's edge is a linked pair.
