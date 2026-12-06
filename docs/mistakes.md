@@ -4,6 +4,16 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-07 mrw `--sub` on a plan's hunk headers left their anchors inside a Go body (task/wake2l)
+- Who felt it: nobody outside the branch; list.go got three stray `Xanchor="..."` lines and lost the deletes they headed,
+  the build said so, and the repair took four more writes.
+- Cause: to make a refused plan say `delete`, I ran `mrw write --grep '^@@ ... replace ' --sub 'X'` on the plan file:
+  `--sub` replaces only the matched text, not the line, so each header became body text of the hunk before it. The same
+  class as the earlier `--sub` notes (it is a sed, not a line edit).
+- Rule: a plan file is edited by a plan hunk over its own lines (or written again whole), never by `--sub`; read the plan's
+  `@@` lines back before applying it.
+- Where it lives: note only (this entry); the kv class known/mrw-sub-is-sed.
+
 ## 2026-12-06 a bool flag for the channel switch: CHATLOG_CHANNEL=off stopped `chatlog mcp` (task/chanemit)
 - Who felt it: nobody (a review agent asked, the built binary showed it: exit 1, "parse error"); a user who wrote off
   would have lost every MCP tool, not only the channel.
