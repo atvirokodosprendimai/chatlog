@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -26,9 +27,9 @@ func evLine(project, prefix string, seq int) string {
 	return fmt.Sprintf(`{"project":%q,"prefix":%q,"seq":%d,"key":"%s/%06d","item":"step %d","at":"2026-12-06T21:00:00Z"}`+"\n", project, prefix, seq, prefix, seq, seq)
 }
 
-// Run sends nothing pushed before it started, nothing before the client is ready, then each wanted line once, by the
-// key the server resolved this project to; another project's line is not sent; it ends with its context.
-func TestRunSendsOnlyNewWantedLinesAfterReady(t *testing.T) {
+// Run sends nothing pushed before it started, then each wanted line once, by the key the server resolved this project
+// to; another project's line is not sent; it ends with its context.
+func TestRunSendsOnlyNewWantedLines(t *testing.T) {
 	file := newMemFile(evLine("KEY", "agent/x", 1))
 	wake := make(chan struct{})
 	ready := make(chan struct{})
@@ -61,34 +62,62 @@ func TestRunSendsOnlyNewWantedLinesAfterReady(t *testing.T) {
 	}
 }
 
-// A failed send is logged and the loop goes on; an unknown project key is logged and the given names still match.
-func TestRunLogsASendErrorAndGoesOn(t *testing.T) {
+// Before Ready, Run takes its start and reads nothing more: the file's length is asked once, and a context that ends
+// before the client is ready ends Run with nothing sent.
+func TestRunReadsNothingBeforeReady(t *testing.T) {
+	file := newMemFile("")
+	sent := make(chan Notification, 10)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, RunIn{File: file, Watch: chanWatcher{make(chan struct{})}, Ready: make(chan struct{}),
+			Filter: Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}},
+			Send:   func(n Notification) error { sent <- n; return nil }})
+	}()
+	<-file.sized
+	file.append(evLine("KEY", "agent/x", 1))
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run ends with its context: %v", err)
+	}
+	if n := file.calls(); n != 1 || len(sent) != 0 {
+		t.Fatalf("before Ready: one Size (the start), nothing sent; got %d Size calls, %d sent", n, len(sent))
+	}
+}
+
+// A failed send is logged and the loop goes on. A project key the server cannot give yet is logged once and asked
+// again at the next turn; until it answers, the given names still match, and after it the key matches too.
+func TestRunLogsASendErrorAndAsksForTheKeyAgain(t *testing.T) {
 	file := newMemFile("")
 	wake := make(chan struct{})
-	ready := make(chan struct{})
-	close(ready)
 	logs := make(chan string, 10)
 	calls := make(chan Notification, 10)
+	asked := 0
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
-		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Ready: ready, Log: func(s string) { logs <- s },
-			Filter:   Filter{Projects: []string{"alias"}, Prefixes: []string{"agent/"}},
-			Projects: func(context.Context) ([]string, error) { return nil, errors.New("server down") },
-			Send:     func(n Notification) error { calls <- n; return errors.New("stdout closed") }})
+		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
+			Filter: Filter{Projects: []string{"alias"}, Prefixes: []string{"agent/"}},
+			Projects: func(context.Context) ([]string, error) {
+				if asked++; asked == 1 {
+					return nil, errors.New("server down")
+				}
+				return []string{"KEY"}, nil
+			},
+			Send: func(n Notification) error { calls <- n; return errors.New("stdout closed") }})
 	}()
 	<-file.sized
-	if l := <-logs; l == "" {
-		t.Fatal("the unknown key is logged")
+	if l := <-logs; !strings.Contains(l, "server down") {
+		t.Fatalf("the unknown key is logged: %q", l)
 	}
-	file.append(evLine("alias", "agent/x", 1) + evLine("alias", "agent/x", 2))
+	file.append(evLine("alias", "agent/x", 1) + evLine("KEY", "agent/x", 2))
 	wake <- struct{}{}
-	for i := 1; i <= 2; i++ {
-		if n := <-calls; n.Meta["seq"] != fmt.Sprint(i) {
-			t.Fatalf("send %d: %+v", i, n)
+	for i, project := range []string{"alias", "KEY"} {
+		if n := <-calls; n.Meta["seq"] != fmt.Sprint(i+1) || n.Meta["project"] != project {
+			t.Fatalf("send %d: %+v", i+1, n)
 		}
-		if l := <-logs; l == "" {
-			t.Fatal("a failed send is logged")
+		if l := <-logs; !strings.Contains(l, "stdout closed") {
+			t.Fatalf("a failed send is logged: %q", l)
 		}
 	}
 }

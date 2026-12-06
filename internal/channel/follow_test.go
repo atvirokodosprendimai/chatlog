@@ -10,11 +10,12 @@ import (
 	"testing"
 )
 
-// memFile is the fake File: bytes in memory a test appends to or replaces. sized is closed at the first Size, so a test
-// knows the emitter has taken its start.
+// memFile is the fake File: bytes in memory a test appends to or replaces. sized is closed at the first Size, after
+// its length was taken, so a test knows the emitter has its start; sizes counts the calls.
 type memFile struct {
 	mu    sync.Mutex
 	data  []byte
+	sizes int
 	sized chan struct{}
 	once  sync.Once
 }
@@ -22,10 +23,20 @@ type memFile struct {
 func newMemFile(s string) *memFile { return &memFile{data: []byte(s), sized: make(chan struct{})} }
 
 func (m *memFile) Size() (int64, error) {
+	n := func() int64 {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.sizes++
+		return int64(len(m.data))
+	}()
 	m.once.Do(func() { close(m.sized) })
+	return n, nil
+}
+
+func (m *memFile) calls() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return int64(len(m.data)), nil
+	return m.sizes
 }
 
 func (m *memFile) ReadFrom(off int64, max int) ([]byte, error) {
@@ -94,5 +105,23 @@ func TestFollowerReadsABigAppendInBoundedParts(t *testing.T) {
 	out, err = f.Lines(file)
 	if err != nil || len(out.Lines) != 1 || string(out.Lines[0]) != "tail" || out.More {
 		t.Fatalf("the rest: %q more %v %v", out.Lines, out.More, err)
+	}
+}
+
+// A line that grows past ReadMax without a newline is dropped and counted; the lines after it are read.
+func TestFollowerDropsAnUnfinishedLinePastReadMax(t *testing.T) {
+	file := newMemFile("")
+	f := NewFollower(0)
+	file.append(strings.Repeat("x", ReadMax))
+	if out, err := f.Lines(file); err != nil || out.Dropped != 0 {
+		t.Fatalf("ReadMax bytes are kept: %+v %v", out.Dropped, err)
+	}
+	file.append("y")
+	if out, err := f.Lines(file); err != nil || out.Dropped != ReadMax+1 {
+		t.Fatalf("one byte past is dropped: %d %v", out.Dropped, err)
+	}
+	file.append("rest\nnext\n")
+	if got := lines(t, f, file); got != "rest|next" {
+		t.Fatalf("the lines after it: %q", got)
 	}
 }

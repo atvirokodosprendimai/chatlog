@@ -31,10 +31,13 @@ type Follower struct {
 // NewFollower starts at off: the file's length when the session started, so only what is pushed after it is sent.
 func NewFollower(off int64) *Follower { return &Follower{off: off} }
 
-// LinesOut is what one read found: the finished lines, and More when the read stopped at ReadMax with more to read.
+// LinesOut is what one read found: the finished lines, More when the read stopped at ReadMax with more to read, and
+// Dropped, the bytes of an unfinished line thrown away because it grew past ReadMax without a newline (no push writes
+// such a line; the rest of it, when its newline comes, is read as a line that is not an event and skipped).
 type LinesOut struct {
-	Lines [][]byte
-	More  bool
+	Lines   [][]byte
+	More    bool
+	Dropped int
 }
 
 // Lines reads what was appended since the last call and returns the finished lines; an unfinished last line waits for
@@ -57,14 +60,15 @@ func (f *Follower) Lines(file File) (LinesOut, error) {
 	f.off += int64(len(data))
 	buf := append(f.partial, data...)
 	end := bytes.LastIndexByte(buf, '\n')
-	if end < 0 {
-		f.partial = buf
-		return LinesOut{More: f.off < size}, nil
-	}
-	f.partial = bytes.Clone(buf[end+1:])
 	var out LinesOut
-	for line := range bytes.SplitSeq(buf[:end], []byte{'\n'}) {
-		out.Lines = append(out.Lines, line)
+	if end >= 0 {
+		for line := range bytes.SplitSeq(buf[:end], []byte{'\n'}) {
+			out.Lines = append(out.Lines, line)
+		}
+	}
+	f.partial = bytes.Clone(buf[end+1:]) // end is -1 without a newline: all of buf
+	if len(f.partial) > ReadMax {
+		out.Dropped, f.partial = len(f.partial), nil
 	}
 	out.More = f.off < size
 	return out, nil

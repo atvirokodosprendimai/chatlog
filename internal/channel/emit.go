@@ -5,6 +5,8 @@ package channel
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -14,11 +16,12 @@ type RunIn struct {
 	Watch Watcher
 	// Send writes one notification to the session (the MCP server's stdout); an error is logged, the loop goes on.
 	Send func(Notification) error
-	// Filter is this session's; Projects, when set, adds the names it returns to Filter.Projects once Ready is closed
-	// (the key the server resolves this project to: an error there leaves the filter as given).
+	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
+	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out
+	// of the filter for the session's life.
 	Filter   Filter
 	Projects func(context.Context) ([]string, error)
-	// Ready is closed when the client has finished initializing; nothing is sent before it.
+	// Ready is closed when the client has finished initializing; nothing is read or sent before it. nil: at once.
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
 	Log func(string)
@@ -36,25 +39,35 @@ func Run(ctx context.Context, in RunIn) error {
 		return err
 	}
 	follow := NewFollower(start)
-	select {
-	case <-in.Ready:
-	case <-ctx.Done():
-		return ctx.Err()
+	if in.Ready != nil {
+		select {
+		case <-in.Ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	filter := in.Filter
-	if in.Projects != nil {
-		names, err := in.Projects(ctx)
-		if err != nil {
-			log("channel: this project's key is not known (" + err.Error() + "): only events naming " + strings.Join(filter.Projects, ", ") + " are sent")
-		}
-		filter.Projects = append(append([]string(nil), filter.Projects...), names...)
-	}
+	resolve, said := in.Projects, false
 	for {
+		if resolve != nil {
+			names, err := resolve(ctx)
+			switch {
+			case err == nil:
+				filter.Projects = append(slices.Clone(filter.Projects), names...)
+				resolve = nil
+			case !said:
+				log("channel: this project's key is not known yet (" + err.Error() + "; an older chatlog server has no /project: restart it); until it is, only events naming " + strings.Join(filter.Projects, ", ") + " are sent")
+				said = true
+			}
+		}
 		for more := true; more; {
 			got, err := follow.Lines(in.File)
 			if err != nil {
 				log("channel: read: " + err.Error())
 				break
+			}
+			if got.Dropped > 0 {
+				log("channel: dropped " + strconv.Itoa(got.Dropped) + " bytes of a line with no newline")
 			}
 			for _, line := range got.Lines {
 				out := Translate(TranslateIn{Line: line, Filter: filter})
