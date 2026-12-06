@@ -538,6 +538,8 @@ func mcpCmd() *cli.Command {
 				Usage: "on: declare claude/channel and send this project's and the global kv_queue pushes under --channel-prefixes as channel events (a session started with --dangerously-load-development-channels server:chatlog starts a turn on each); off (or 0, false, no): not; another word: off, said on stderr"},
 			&cli.StringSliceFlag{Name: "channel-prefixes", Value: []string{"agent/", "global/core/"}, Sources: cli.EnvVars("CHATLOG_CHANNEL_PREFIXES"),
 				Usage: "the queue prefixes the channel sends, comma separated"},
+			&cli.StringFlag{Name: "channel-knowledge", Value: "on", Sources: cli.EnvVars("CHATLOG_CHANNEL_KNOWLEDGE"),
+				Usage: "on: the channel also sends each new piece of global knowledge (a rule/ or lesson/, a known/ or fact/ with a solved_by edge, a solution) as one line \"knowledge: <key> - <head>\"; an island's (applies_to island/<name>) only when this project's wake follows its node; off (or 0, false, no): not; another word: off, said on stderr"},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			c := api.NewClient(socketPath(cmd))
@@ -550,7 +552,11 @@ func mcpCmd() *cli.Command {
 			if warn != "" {
 				fmt.Fprintln(os.Stderr, warn)
 			}
-			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: on,
+			know, warn := mcpserver.KnowledgeSwitch(cmd.String("channel-knowledge"))
+			if warn != "" {
+				fmt.Fprintln(os.Stderr, warn)
+			}
+			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: on, Knowledge: know,
 				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes")}})
 		},
 	}
