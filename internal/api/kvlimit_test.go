@@ -24,8 +24,8 @@ func TestClientSendsALimitToKVReadPage(t *testing.T) {
 	if _, err := NewClient(filepath.Join(testenv.SockDir(t), "none.sock")).KVRead(ctx, KVReadRequest{Project: "p", Prefixes: []string{""}, Limit: 3}); err == nil || !strings.Contains(err.Error(), "KVReadPage") {
 		t.Fatalf("KVRead limit 3: %v", err)
 	}
-	serve := func(name string, h http.HandlerFunc) *Client {
-		sock := filepath.Join(testenv.SockDir(t), name)
+	dir := testenv.SockDir(t)
+	serve := func(sock string, h http.HandlerFunc) *Client {
 		ln, err := net.Listen("unix", sock)
 		if err != nil {
 			t.Fatal(err)
@@ -35,11 +35,11 @@ func TestClientSendsALimitToKVReadPage(t *testing.T) {
 		t.Cleanup(func() { hs.Close() })
 		return NewClient(sock)
 	}
-	refuses := serve("refuses.sock", func(w http.ResponseWriter, _ *http.Request) {
+	refuses := serve(filepath.Join(dir, "refuses.sock"), func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "refused: rerank and limit rank a walk by a context: give context too", http.StatusBadRequest)
 	})
-	ignores := serve("ignores.sock", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`[{"key":"a"},{"key":"b"}]`)) })
-	walker := serve("walker.sock", func(w http.ResponseWriter, _ *http.Request) {
+	ignores := serve(filepath.Join(dir, "ignores.sock"), func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`[{"key":"a"},{"key":"b"}]`)) })
+	walker := serve(filepath.Join(dir, "walker.sock"), func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"keys":[],"reached":[{"key":"a"},{"key":"b"}]}`))
 	})
 	page := KVReadRequest{Project: "p", Prefixes: []string{""}, Limit: 1}
@@ -59,7 +59,7 @@ func TestClientSendsALimitToKVReadPage(t *testing.T) {
 		t.Fatalf("a walk within the limit: %v", err)
 	}
 	// a new server's page decodes whole
-	pager := serve("pager.sock", func(w http.ResponseWriter, _ *http.Request) {
+	pager := serve(filepath.Join(dir, "pager.sock"), func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"keys":[{"key":"a"}],"truncated":true,"total":2}`))
 	})
 	if got, err := pager.KVReadPage(ctx, page); err != nil || len(got.Keys) != 1 || got.Keys[0].Key != "a" || !got.Truncated || got.Total != 2 {
