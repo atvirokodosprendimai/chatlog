@@ -69,11 +69,13 @@ const ProjectListPrefix = "wake/"
 type Off struct{ Name, Value string }
 
 // Layered is the wake list in its two layers, global first. Name is the project whose own keys make the Project layer,
-// "" when only the global layer was read. Off lists the global entries the project turns off, in name order.
+// "" when only the global layer was read. Off lists the global entries the project turns off, in name order; Ignored
+// the project's own wake/ keys that are no list kind (a typo such as wake/files/01), so the dump can say them.
 type Layered struct {
 	Global, Project List
 	Name            string
 	Off             []Off
+	Ignored         []string
 }
 
 // Empty says neither layer has an entry.
@@ -89,24 +91,41 @@ type ReadListIn struct {
 // listEntry is one key of a layer: its name under wake/ (kind/n), its kind and its value.
 type listEntry struct{ name, kind, value string }
 
-// layerEntries reads the entries of one layer: each key's name under wake/, its kind and its trimmed value; a key of
-// another kind (wake/core, say) and an empty value are not entries. ownOnly keeps only the keys the project itself
-// holds (a project's read also returns the global notes).
-func layerEntries(kvs []store.KV, ownOnly bool) []listEntry {
-	var out []listEntry
+// isKind says k is a kind of list entry.
+func isKind(k string) bool {
+	switch k {
+	case KindFile, KindPrefix, KindStep, KindFollow:
+		return true
+	}
+	return false
+}
+
+// entryName is a list key's name under wake/ (kind/n), whichever layer holds it.
+func entryName(key string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(key, store.GlobalPrefix), ProjectListPrefix)
+}
+
+// layerEntries reads the entries of one layer: each key's name under wake/, its kind and its trimmed value; an empty
+// value is no entry, and a key of another kind (wake/core, say) is none either: its name is in ignored. ownOnly keeps
+// only the keys the project itself holds (a project's read also returns the global notes).
+func layerEntries(kvs []store.KV, ownOnly bool) (out []listEntry, ignored []string) {
 	for _, e := range kvs {
 		if ownOnly && e.Project == store.GlobalProject {
 			continue
 		}
-		name := strings.TrimPrefix(strings.TrimPrefix(e.Key, store.GlobalPrefix), ProjectListPrefix)
+		name := entryName(e.Key)
 		kind, _, _ := strings.Cut(name, "/")
 		v := strings.TrimSpace(e.Value)
-		if v == "" || !slices.Contains([]string{KindFile, KindPrefix, KindStep, KindFollow}, kind) {
+		switch {
+		case v == "":
+			continue
+		case !isKind(kind):
+			ignored = append(ignored, name)
 			continue
 		}
 		out = append(out, listEntry{name, kind, v})
 	}
-	return out
+	return out, ignored
 }
 
 // add puts an entry's value under its kind.
@@ -131,7 +150,7 @@ func ReadList(ctx context.Context, in ReadListIn) (Layered, error) {
 	if err != nil {
 		return Layered{}, err
 	}
-	global := layerEntries(kvs, false)
+	global, _ := layerEntries(kvs, false) // the global notes' other wake/ keys (wake/core) sit beside the list by design
 	var out Layered
 	off := map[string]bool{}
 	if in.Project != "" && in.Project != store.GlobalProject {
@@ -140,7 +159,9 @@ func ReadList(ctx context.Context, in ReadListIn) (Layered, error) {
 		if err != nil {
 			return Layered{}, err
 		}
-		for _, e := range layerEntries(own, true) {
+		entries, ignored := layerEntries(own, true)
+		out.Ignored = ignored
+		for _, e := range entries {
 			if e.value == OffValue {
 				off[e.name] = true
 				continue
@@ -206,7 +227,8 @@ func varAt(s string) (string, int) {
 	return s[:n], n
 }
 
-// File is one listed file as read.
+// File is one listed file as read. A Shared one is a file the global layer listed too: read once, there, and only named
+// in the project layer.
 type File struct {
 	Path    string
 	Lines   int
@@ -216,6 +238,7 @@ type File struct {
 	Over    bool   // the files before it already took TotalMax
 	Refused string // why a file that is there is not read: outside the home and the project, or a secret by name
 	Err     string // a read that failed
+	Shared  bool
 	Content string
 }
 
@@ -264,6 +287,7 @@ type Report struct {
 	Project  *Report
 	Name     string
 	Off      []Off
+	Ignored  []string
 }
 
 // BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, the time a
@@ -278,14 +302,16 @@ type BuildIn struct {
 	Follow    FollowOverride
 }
 
-// layerBuilder reads the layers of one wake: the files seen and the bytes used are counted across the layers, so a file both
-// layers list is read once (in the global layer) and TotalMax bounds the two together.
+// layerBuilder reads the layers of one wake: the files seen (each with the number of the layer that listed it first)
+// and the bytes used are counted across the layers, so a file both layers list is read once (in the global layer, the
+// project's naming it as shared) and TotalMax bounds the two together. n is the layer being read, from 1.
 type layerBuilder struct {
 	st    *store.Store
 	in    BuildIn
 	roots []string
-	seen  map[string]bool
+	seen  map[string]int
 	used  int
+	n     int
 }
 
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
@@ -294,7 +320,7 @@ type layerBuilder struct {
 // name. A file that is not there is a line in the report, never an error; a prefix entry whose filter does not parse is.
 // With in.Layered the global layer is read first, then the project's, into Report.Project.
 func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
-	b := &layerBuilder{st: st, in: in, roots: realRoots(in.Home, in.Pwd), seen: map[string]bool{}}
+	b := &layerBuilder{st: st, in: in, roots: realRoots(in.Home, in.Pwd), seen: map[string]int{}, n: 1}
 	if in.Layered == nil {
 		return b.layer(ctx, in.List)
 	}
@@ -302,8 +328,9 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	if err != nil {
 		return r, err
 	}
+	b.n = 2
 	p, err := b.layer(ctx, in.Layered.Project)
-	r.Project, r.Name, r.Off = &p, in.Layered.Name, in.Layered.Off
+	r.Project, r.Name, r.Off, r.Ignored = &p, in.Layered.Name, in.Layered.Off, in.Layered.Ignored
 	return r, err
 }
 
@@ -316,16 +343,21 @@ func (b *layerBuilder) layer(ctx context.Context, l List) (Report, error) {
 		p := filepath.Clean(Expand(raw, home, pwd))
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
-			if !b.seen[p] {
-				b.seen[p] = true
+			if b.seen[p] == 0 {
+				b.seen[p] = b.n
 				r.Files = append(r.Files, File{Path: p, Missing: true})
+			} else if b.seen[p] < b.n {
+				r.Files = append(r.Files, File{Path: p, Shared: true})
 			}
 			continue
 		}
-		if b.seen[real] {
+		if b.seen[real] != 0 {
+			if b.seen[real] < b.n {
+				r.Files = append(r.Files, File{Path: p, Shared: true})
+			}
 			continue
 		}
-		b.seen[real] = true
+		b.seen[real] = b.n
 		f := readFile(p, real, b.roots, TotalMax-b.used)
 		b.used += len(f.Content)
 		r.Files = append(r.Files, f)
@@ -472,6 +504,9 @@ func (r Report) Loaded() string {
 		if len(r.Off) > 0 {
 			pc += fmt.Sprintf(" off=%d", len(r.Off))
 		}
+		if len(r.Ignored) > 0 {
+			pc += fmt.Sprintf(" ignored=%d", len(r.Ignored))
+		}
 		c = "global: " + c + " | project " + r.projectName() + ": " + pc
 	}
 	s := "none"
@@ -496,9 +531,13 @@ func (r Report) projectName() string {
 
 // counts is one layer's part of the LOADED line, without the skipped list, and the entries it skipped.
 func (r Report) counts() (string, []string) {
-	read, lines, cut := 0, 0, 0
+	read, listed, lines, cut := 0, 0, 0, 0
 	var skipped []string
 	for _, f := range r.Files {
+		if f.Shared { // counted in the global layer
+			continue
+		}
+		listed++
 		if f.skipped() {
 			skipped = append(skipped, f.Path)
 			continue
@@ -542,7 +581,7 @@ func (r Report) counts() (string, []string) {
 	if cut > 0 {
 		c = fmt.Sprintf("; cut=%d", cut)
 	}
-	return fmt.Sprintf("files=%d/%d lines=%d kv %s%s", read, len(r.Files), lines, strings.Join(kvs, " "), c), skipped
+	return fmt.Sprintf("files=%d/%d lines=%d kv %s%s", read, listed, lines, strings.Join(kvs, " "), c), skipped
 }
 
 // layerHeads are the section lines of a two-layer outline and dump.
@@ -561,6 +600,9 @@ func (r Report) offLines(lead string) string {
 			continue
 		}
 		fmt.Fprintf(&b, "%sOFF %s%s (%s): project %s turns it off (%s%s = %s)\n", lead, ProjectListPrefix, o.Name, o.Value, r.projectName(), ProjectListPrefix, o.Name, OffValue)
+	}
+	for _, name := range r.Ignored {
+		fmt.Fprintf(&b, "%sIGNORED %s%s: not a list kind (file, prefix, step, follow), so it loads nothing\n", lead, ProjectListPrefix, name)
 	}
 	return b.String()
 }
@@ -602,6 +644,8 @@ func (r Report) outlineBody(b *strings.Builder) {
 			fmt.Fprintf(b, "  REFUSED %s (%s)\n", f.Path, f.Refused)
 		case f.Err != "":
 			fmt.Fprintf(b, "  READ ERROR %s (%s)\n", f.Path, f.Err)
+		case f.Shared:
+			fmt.Fprintf(b, "  ALSO GLOBAL %s (read once, in the global layer)\n", f.Path)
 		case f.Over:
 			fmt.Fprintf(b, "  OVER BUDGET %s (the files before it took %d bytes)\n", f.Path, TotalMax)
 		default:
@@ -694,6 +738,9 @@ func (r Report) contentBody() string {
 			continue
 		case f.Err != "":
 			fmt.Fprintf(&b, "=== READ ERROR %s (%s)\n", f.Path, f.Err)
+			continue
+		case f.Shared:
+			fmt.Fprintf(&b, "=== ALSO GLOBAL %s (read once, in the global layer above)\n", f.Path)
 			continue
 		case f.Over:
 			fmt.Fprintf(&b, "=== OVER BUDGET %s (the files before it took %d bytes)\n", f.Path, TotalMax)

@@ -284,13 +284,18 @@ func wakeLoadCmd() *cli.Command {
 			if layer == wake.LayerProject {
 				proj = cmd.String("project")
 				if proj == "" {
-					cwd, _ := os.Getwd()
+					cwd, err := os.Getwd()
+					if err != nil {
+						return fmt.Errorf("--layer project: the current directory: %w; name the project with --project", err)
+					}
 					proj = project.Resolve(cwd, st).Key
 				}
 				if proj == "" || proj == store.GlobalProject {
 					return fmt.Errorf("--layer project: no project here (the current directory resolves to none); name one with --project")
 				}
 				prefix = wake.ProjectListPrefix
+			} else if cmd.IsSet("project") {
+				return fmt.Errorf("--project names the project of a project layer; the global layer has none: drop it, or add --layer project")
 			} else if len(lf.Off) > 0 {
 				return fmt.Errorf("off %s: an off line turns a global entry off for one project, so it belongs to a project layer (--layer project)", lf.Off[0])
 			}
