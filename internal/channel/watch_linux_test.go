@@ -14,8 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The real watcher wakes when the file is made or written, and ends with its context. Events queued before Wait are
-// kept by the kernel, so no wall time is needed: the write happens first, Wait returns at once.
+// The real watcher wakes when the file is made or written, and ends with the watcher's context. Events queued before
+// Wait are kept by the kernel, so no wall time is needed: the write happens first, Wait returns at once. Which records
+// wake it is TestNamesReadsInotifyRecords.
 func TestInotifyWatcherWakesOnTheFileAndEndsWithTheContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue-events.jsonl")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -32,6 +33,26 @@ func TestInotifyWatcherWakesOnTheFileAndEndsWithTheContext(t *testing.T) {
 	cancel()
 	if err := w.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a Wait after the context ended: %v", err)
+	}
+}
+
+// A Wait ends with its own context too, though the watcher's lives on; the next Wait with a live context still wakes.
+func TestInotifyWaitEndsWithItsOwnContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue-events.jsonl")
+	w, err := Watch(WatchIn{Ctx: t.Context(), Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := w.Wait(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a Wait whose context ended: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Wait(t.Context()); err != nil {
+		t.Fatalf("the next Wait wakes on the file: %v", err)
 	}
 }
 
