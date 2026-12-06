@@ -44,8 +44,12 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   dangling 1001 (repoint 33 global/X, delete 968; 541 of them to deleted now/ keys). Nothing applied by this branch:
   main runs `--apply PLAN` on the laptop after reading the plan.
 - One mutant on pick (`case linked[p]` off) killed by TestFindRules and the second-run test.
-- Meaning edges (Haiku per shard + a verifier) are written to the live store by the agent over the socket, with an
-  undo file in the --undo format (rule "me"); numbers in the agent's report, not here.
+- Written to the live store over the socket (2026-12-06 02:10-03:05Z, the agent, not this branch's code): 5375 meaning
+  edges (tf-idf candidates -> a Haiku per shard proposes -> a second Haiku verifies, ~95% kept) + 55 source edges of
+  the rules above, 14+1 transactions; 8 model `supersedes` read as partial were turned to see_also. One undo file of
+  5438 lines in the --undo form: dc-ocr2:~/fix/linkgen-scratch/written/all-undo.ndjson (`chatlog kv autolink --undo F`).
+- rule/ fact/ lesson/ known/ task/ tool/ notes under 5 links: 2395 -> 869; with none: 502 -> 6. Dangling is printed
+  only (1005: repoint 34 global/X, delete 971, of them ~540 to deleted now/ keys): main applies a filtered plan.
 
 ## Branch task/kvfollow (2026-12-04, not pushed)
 - `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
