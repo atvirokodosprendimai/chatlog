@@ -134,9 +134,10 @@ type Store interface {
 	KVWritePlan(ctx context.Context, p store.KVPlan) ([]string, error)
 }
 
-// Event says that something new is under a prefix: one per successful push. Project is the key the server resolved the
-// pusher's project name to (an alias and the root sha of one repository give the same key), so a reader can keep to its
-// own project; Item is the pushed line, so a reader can show it without a read back.
+// Event says that something new is under a prefix: one per successful push. Project is the request's project as the
+// queue was given it; the server's /kv/queue resolves it to the key first (an alias and the root sha of one repository
+// give the same key), so a reader of the events file can keep to its own project. Item is the pushed line, so a reader
+// can show it without a read back.
 type Event struct {
 	Project string    `json:"project"`
 	Prefix  string    `json:"prefix"`
