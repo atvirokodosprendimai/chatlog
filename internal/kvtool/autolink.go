@@ -21,8 +21,8 @@ import (
 // DefaultPrefixes are the notes autolink reads when none are named.
 var DefaultPrefixes = []string{"rule/", "known/", "lesson/", "fact/", "tool/", "lib/", "now/", "waits/", "task/", "sit/", "legend/"}
 
-// LinkBatch is how many edges go into one KVLink call when a batch size is asked for (--similar's default): one bad edge
-// refuses its whole batch, and only that one. Autolink writes all its edges in one call unless told otherwise.
+// LinkBatch is how many edges --similar puts into one KVLink call: one bad edge refuses its whole batch, and only that one.
+// Autolink writes all its edges in one call, one transaction.
 const LinkBatch = 200
 
 // The rules that make an edge, named in the report and in the undo file.
@@ -33,6 +33,12 @@ const (
 	RuleChat    = "chat"      // chat:<id> is where it was decided
 	RuleCommit  = "commit"    // <alias>@<sha>
 	RuleFamily  = "family"    // the same stem with another date or time suffix
+)
+
+// The predicates the rules write (store.KVSupersedes is the third).
+const (
+	PredSeeAlso   = "see_also"
+	PredDecidedBy = "decided_by"
 )
 
 // NeverTarget are the notes no generated edge points to: state of a moment goes stale, a link to it outlives it.
@@ -51,9 +57,11 @@ var (
 	chatRefRE       = regexp.MustCompile(`chat:[0-9]+`)
 	supersedesRE    = regexp.MustCompile(`(?i)\b(?:supersedes|replaces)\s+(` + keyRefRE.String() + `)`)
 	supersededByRE  = regexp.MustCompile(`(?i)\bsuperseded\s+by\s+(` + keyRefRE.String() + `)`)
+	negationRE      = regexp.MustCompile(`(?i)\b(?:not|never|no longer|reverted|undone|ne|nebe)\b`)
+	clauseEndRE     = regexp.MustCompile(`[,;.(]`)
 	repeatsRE       = regexp.MustCompile(`(?i)\bkartojasi\b`)
 	familySuffixRE  = regexp.MustCompile(`^(.+)-(?:[0-9]{4}[a-z]?|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
-	predicateRank   = map[string]int{store.KVSupersedes: 0, "decided_by": 1, "see_also": 2}
+	predicateRank   = map[string]int{store.KVSupersedes: 0, PredDecidedBy: 1, PredSeeAlso: 2}
 	refTrailingCuts = ".,;:)"
 )
 
@@ -109,41 +117,41 @@ func Find(in FindIn) FindOut {
 		cands = append(cands, Found{Link: store.Link{S: s, P: p, O: o}, Rule: rule})
 	}
 	for _, n := range in.Notes {
-		named := namedKeys(n, isKey)
+		named, inText := namedKeys(n, isKey)
 		superseded := strings.HasPrefix(n.Value, "SUPERSEDED") || strings.HasPrefix(n.Value, "superseded")
 		if superseded {
 			for _, o := range named {
 				add(o, store.KVSupersedes, n.Key, RuleNamed)
 			}
 		}
-		for _, m := range supersedesRE.FindAllStringSubmatch(n.Value, -1) {
-			if o := refKey(m[1], isKey); o != "" {
+		for _, m := range wording(n.Value, supersedesRE) {
+			if o := refKey(m, isKey); o != "" {
 				add(n.Key, store.KVSupersedes, o, RuleWording)
 			}
 		}
-		for _, m := range supersededByRE.FindAllStringSubmatch(n.Value, -1) {
-			if s := refKey(m[1], isKey); s != "" {
+		for _, m := range wording(n.Value, supersededByRE) {
+			if s := refKey(m, isKey); s != "" {
 				add(s, store.KVSupersedes, n.Key, RuleWording)
 			}
 		}
 		for _, o := range sortedUnique(chatRefRE.FindAllString(n.Value, -1)) {
-			add(n.Key, "decided_by", o, RuleChat)
+			add(n.Key, PredDecidedBy, o, RuleChat)
 		}
 		if !superseded {
 			for _, o := range named {
-				add(n.Key, "see_also", o, RuleNamed)
+				add(n.Key, PredSeeAlso, o, RuleNamed)
 			}
 		}
 		if commitRE != nil {
 			for _, o := range sortedUnique(commitRE.FindAllString(n.Value, -1)) {
-				add(n.Key, "see_also", o, RuleCommit)
+				add(n.Key, PredSeeAlso, o, RuleCommit)
 			}
 		}
 		if repeatsRE.MatchString(n.Value) {
-			class := named[:min(repeatsMax, len(named))]
+			class := inText[:min(repeatsMax, len(inText))]
 			for i, a := range class {
 				for _, b := range class[i+1:] {
-					add(a, "see_also", b, RuleRepeats)
+					add(a, PredSeeAlso, b, RuleRepeats)
 				}
 			}
 		}
@@ -151,7 +159,7 @@ func Find(in FindIn) FindOut {
 	for _, f := range families(in.Notes) {
 		newest := f[len(f)-1]
 		for _, m := range f[:len(f)-1] {
-			add(m, "see_also", newest, RuleFamily)
+			add(m, PredSeeAlso, newest, RuleFamily)
 		}
 	}
 	keep := pick(cands, in.Linked, &out.Already)
@@ -164,7 +172,7 @@ func Find(in FindIn) FindOut {
 		switch c.P {
 		case store.KVSupersedes:
 			out.Supersedes++
-		case "decided_by":
+		case PredDecidedBy:
 			out.DecidedBy++
 		default:
 			out.SeeAlso++
@@ -173,8 +181,8 @@ func Find(in FindIn) FindOut {
 	return out
 }
 
-// pick says which candidates are written: none under NeverTarget or to itself, none for a pair already linked (counted in
-// already), and for each pair the strongest predicate, the first in candidate order among equals.
+// pick says which candidates are written: none under NeverTarget or to itself, none for a pair already linked (each such
+// pair counted once in already), and for each pair the strongest predicate, the first in candidate order among equals.
 func pick(cands []Found, linked map[Pair]bool, already *int) []bool {
 	order := make([]int, len(cands))
 	for i := range order {
@@ -190,9 +198,11 @@ func pick(cands []Found, linked map[Pair]bool, already *int) []bool {
 		}
 		p := PairOf(l.S, l.O)
 		switch {
+		case made[p]:
 		case linked[p]:
+			made[p] = true
 			*already++
-		case !made[p]:
+		default:
 			made[p] = true
 			keep[i] = true
 		}
@@ -200,15 +210,33 @@ func pick(cands []Found, linked map[Pair]bool, already *int) []bool {
 	return keep
 }
 
-// namedKeys returns, sorted, the existing keys a note's value names, itself left out; global/X names the global key X.
-func namedKeys(n store.KV, isKey func(string) bool) []string {
-	var named []string
+// namedKeys returns the existing keys a note's value names, itself left out (global/X names the global key X): sorted,
+// and once each in the order the value names them.
+func namedKeys(n store.KV, isKey func(string) bool) (sorted, inText []string) {
+	seen := map[string]bool{}
 	for _, r := range keyRefRE.FindAllString(n.Value, -1) {
-		if o := refKey(r, isKey); o != "" && o != n.Key {
-			named = append(named, o)
+		if o := refKey(r, isKey); o != "" && o != n.Key && !seen[o] {
+			seen[o] = true
+			inText = append(inText, o)
 		}
 	}
-	return sortedUnique(named)
+	return sortedUnique(slices.Clone(inText)), inText
+}
+
+// wording returns the reference each match of re in value captures, but not one whose clause (the text back to the last
+// comma, semicolon, period or bracket) says not, never, no longer, reverted, undone, ne or nebe before it.
+func wording(value string, re *regexp.Regexp) []string {
+	var refs []string
+	for _, m := range re.FindAllStringSubmatchIndex(value, -1) {
+		clause := value[:m[0]]
+		if ends := clauseEndRE.FindAllStringIndex(clause, -1); len(ends) > 0 {
+			clause = clause[ends[len(ends)-1][1]:]
+		}
+		if !negationRE.MatchString(clause) {
+			refs = append(refs, value[m[2]:m[3]])
+		}
+	}
+	return refs
 }
 
 // refKey is the key a reference in a value names, or "" when it names none: trailing punctuation cut, global/X read as X.
@@ -289,31 +317,31 @@ type Notes interface {
 }
 
 // AutolinkIn is one run: the notes of Project under Prefixes (DefaultPrefixes when none), and where the report goes.
-// Dry prints the counts and the first 15 edges (All: every edge) and writes nothing. Batch is the edges per write; 0
-// writes all of them in one call, one transaction. Undo, when set and the write went through, gets each written edge as
-// a JSON line {s, p, o, rule}: what `Undo` takes back. Progress, when set, gets a line at most every ProgressEvery as Now
-// tells time, so a long run is never silent.
+// Dry prints the counts and the first 15 edges (All: every edge) and writes nothing. Undo, when set, gets each new edge as
+// a JSON line {s, p, o, rule} BEFORE the write (a crash between the two leaves a line for an edge not written, whose undo
+// is a harmless tombstone, never an edge without its line): what `Undo` takes back. Progress, when set, gets a line at
+// most every ProgressEvery as Now tells time, so a long run is never silent. A run assumes it is the one writer of links
+// while it runs (between its read of the linked pairs and its write).
 type AutolinkIn struct {
 	Store    Notes
 	Project  string
 	Prefixes []string
 	Dry      bool
 	All      bool
-	Batch    int
 	Undo     io.Writer
 	Out      io.Writer
 	Progress io.Writer
 	Now      func() time.Time
 }
 
-// AutolinkOut is what was found and how many batches were refused.
+// AutolinkOut is what was found, and 1 in Failed when the store refused the write (then nothing was written).
 type AutolinkOut struct {
 	Found  FindOut
 	Failed int
 }
 
 // Autolink reads the notes and the pairs already linked among them, finds the new edges their values name and writes
-// them. A refused batch is reported and the next one is tried; nothing of a refused batch goes to Undo.
+// them in one KVLink call: one transaction, all or nothing.
 func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	var out AutolinkOut
 	prog := newProgress(in.Progress, in.Now)
@@ -352,23 +380,18 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 		}
 		return out, nil
 	}
-	size := in.Batch
-	if size <= 0 {
-		size = max(1, len(found.Links))
+	if len(found.Links) == 0 {
+		return out, nil
 	}
-	for i := 0; i < len(found.Links); i += size {
-		batch := found.Links[i:min(i+size, len(found.Links))]
-		prog.say("wrote %d of %d edges", i, len(found.Links))
-		if err := in.Store.KVLink(ctx, in.Project, plain(batch), nil); err != nil {
-			fmt.Fprintf(in.Out, "batch %d: %v\n", i/size+1, err)
-			out.Failed++
-			continue
-		}
-		fmt.Fprintf(in.Out, "batch %d: ok\n", i/size+1)
-		if err := writeUndo(in.Undo, batch); err != nil {
-			return out, fmt.Errorf("the edges of batch %d are written but the undo file is not: %w", i/size+1, err)
-		}
+	if err := writeUndo(in.Undo, found.Links); err != nil {
+		return out, fmt.Errorf("the undo file cannot be written, so nothing was linked: %w", err)
 	}
+	if err := in.Store.KVLink(ctx, in.Project, plain(found.Links), nil); err != nil {
+		fmt.Fprintf(in.Out, "write: %v\n", err)
+		out.Failed = 1
+		return out, nil
+	}
+	fmt.Fprintf(in.Out, "write: ok, %d edges\n", len(found.Links))
 	return out, nil
 }
 

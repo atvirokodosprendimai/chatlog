@@ -90,8 +90,9 @@ func scaleFixture(t *testing.T) (*store.Store, fakeVectors) {
 	return s, vecs
 }
 
-// A run over a few thousand notes makes a fixed number of store calls: autolink one read of the notes, one of the aliases
-// and one edge read per 400 notes; --similar one read of the heads and one edge read per 400 notes. Its progress goes to its own writer.
+// A run over a few thousand notes makes store calls that grow only by the chunk: autolink one read of the notes, one of
+// the aliases and one edge read per 400 notes; --similar one read of the heads and one edge read per 400 notes. Its
+// progress goes to its own writer.
 func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 	ctx := context.Background()
 	s, vecs := scaleFixture(t)

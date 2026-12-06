@@ -6,6 +6,7 @@ package kvtool
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,6 +88,16 @@ func TestFindRules(t *testing.T) {
 		{"the strongest edge of a pair wins across notes", []store.KV{{Key: "rule/m", Value: "see rule/n"}, {Key: "rule/n", Value: "SUPERSEDED by rule/m"}},
 			nil, []Found{l("rule/m", "supersedes", "rule/n", RuleNamed)}, 0},
 		{"a key not among the notes is no target", []store.KV{{Key: "rule/o", Value: "see rule/nowhere and itself rule/o"}}, nil, nil, 0},
+		{"a self edge is never written", []store.KV{{Key: "rule/s", Value: "replaces rule/s"}}, nil, nil, 0},
+		{"a negated wording links but supersedes nothing", []store.KV{{Key: "rule/p1", Value: "no longer supersedes rule/p2"}, {Key: "rule/p2", Value: "x"},
+			{Key: "rule/p3", Value: "x; not superseded by rule/p4"}, {Key: "rule/p4", Value: "y"}},
+			nil, []Found{l("rule/p1", "see_also", "rule/p2", RuleNamed), l("rule/p3", "see_also", "rule/p4", RuleNamed)}, 0},
+		{"waits/ and todo/ are no families", []store.KV{{Key: "waits/x-1201", Value: "a", Time: at(0)}, {Key: "waits/x-1202", Value: "b", Time: at(1)},
+			{Key: "todo/y-1201", Value: "a", Time: at(0)}, {Key: "todo/y-1202", Value: "b", Time: at(1)}}, nil, nil, 0},
+		{"a letter suffix and a date suffix join the family", []store.KV{{Key: "lesson/q-2026-11-21", Value: "c", Time: at(2)},
+			{Key: "lesson/q-1130b", Value: "b", Time: at(1)}, {Key: "lesson/q", Value: "a", Time: at(0)}},
+			nil, []Found{l("lesson/q", "see_also", "lesson/q-2026-11-21", RuleFamily), l("lesson/q-1130b", "see_also", "lesson/q-2026-11-21", RuleFamily)}, 0},
+		{"chat: to an already linked pair gets nothing", []store.KV{{Key: "rule/d", Value: "chat:7"}}, []Pair{PairOf("rule/d", "chat:7")}, nil, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			linked := map[Pair]bool{}
@@ -98,6 +109,25 @@ func TestFindRules(t *testing.T) {
 				t.Fatalf("got %v (already %d)\nwant %v (already %d)", got.Links, got.Already, c.want, c.already)
 			}
 		})
+	}
+
+	// a stem of more than familyMax keys is a word, not a family
+	var many []store.KV
+	for i := range familyMax + 1 {
+		many = append(many, store.KV{Key: fmt.Sprintf("known/w-12%02d", i+1), Value: "w", Time: at(i)})
+	}
+	if got := Find(FindIn{Notes: many}); len(got.Links) != 0 {
+		t.Fatalf("%d members made a family: %v", len(many), got.Links)
+	}
+	// kartojasi takes the first repeatsMax keys in the order the value names them
+	notes := []store.KV{{Key: "lesson/k7", Value: "kartojasi 7: lesson/z lesson/y lesson/x lesson/w lesson/v lesson/u lesson/t"}}
+	for _, k := range []string{"t", "u", "v", "w", "x", "y", "z"} {
+		notes = append(notes, store.KV{Key: "lesson/" + k, Value: k})
+	}
+	got := Find(FindIn{Notes: notes})
+	if got.ByRule[RuleRepeats] != 15 || got.ByRule[RuleNamed] != 7 || !slices.Contains(got.Links, l("lesson/z", "see_also", "lesson/y", RuleRepeats)) ||
+		slices.ContainsFunc(got.Links, func(f Found) bool { return f.Rule == RuleRepeats && (f.S == "lesson/t" || f.O == "lesson/t") }) {
+		t.Fatalf("kartojasi class: %v", got.Links)
 	}
 }
 
@@ -121,7 +151,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 	c := &countingNotes{Store: s, calls: map[string]int{}}
 	var buf, undo bytes.Buffer
 	out, err := Autolink(ctx, AutolinkIn{Store: c, Project: "p", Out: &buf, Undo: &undo})
-	if err != nil || out.Failed != 0 || out.Found.Keys != 2 || c.calls["KVLink"] != 1 || !strings.HasSuffix(buf.String(), "batch 1: ok\n") {
+	if err != nil || out.Failed != 0 || out.Found.Keys != 2 || c.calls["KVLink"] != 1 || !strings.HasSuffix(buf.String(), "write: ok, 2 edges\n") {
 		t.Fatalf("one call, one transaction: %+v %v %v\n%s", out, err, c.calls, buf.String())
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a", "fact/b"}, time.Time{})
@@ -132,7 +162,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatalf("undo file:\n%s\nwant\n%s", undo.String(), want)
 	}
 	again, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}})
-	if err != nil || len(again.Found.Links) != 0 || again.Found.Already != 3 {
+	if err != nil || len(again.Found.Links) != 0 || again.Found.Already != 2 { // pairs, not candidates: rule/a-fact/b was found twice
 		t.Fatalf("a second run: %+v %v", again.Found, err)
 	}
 }
@@ -158,8 +188,18 @@ func TestUndoDeletesOnlyTheRunsEdges(t *testing.T) {
 	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "applies_to", O: "chat:1"}}) {
 		t.Fatalf("after undo: %v %v", o, err)
 	}
-	if _, err := Undo(ctx, UndoIn{Store: s, Project: "p", From: strings.NewReader("{\"s\":\"rule/a\"}\n"), Out: &out}); err == nil || !strings.Contains(err.Error(), "line 1") {
-		t.Fatalf("a line that is no edge: %v", err)
+	for _, bad := range []string{`{"p":"see_also","o":"x"}`, `{"s":"rule/a","o":"x"}`, `{"s":"rule/a","p":"see_also"}`, `not json`} {
+		if _, err := Undo(ctx, UndoIn{Store: s, Project: "p", From: strings.NewReader("\n" + bad + "\n"), Out: &out}); err == nil || !strings.Contains(err.Error(), "line 2") {
+			t.Fatalf("%s is no edge: %v", bad, err)
+		}
+	}
+	out.Reset()
+	if u, err := Undo(ctx, UndoIn{Store: s, Project: "p", From: strings.NewReader(undo.String()), Dry: true, Out: &out}); err != nil || u.Edges != 1 || out.String() != "would delete 1 edges\n" {
+		t.Fatalf("dry: %+v %v %q", u, err, out.String())
+	}
+	out.Reset()
+	if u, err := Undo(ctx, UndoIn{Store: s, Project: "p", From: strings.NewReader("\n"), Out: &out}); err != nil || u.Edges != 0 || out.String() != "nothing to undo\n" {
+		t.Fatalf("empty: %+v %v %q", u, err, out.String())
 	}
 }
 
@@ -172,24 +212,29 @@ func TestDangleProposesRepointOrDelete(t *testing.T) {
 		e("rule/a", "see_also", "rule/gone"),
 		e("rule/gone2", "affects", "rule/a"),
 		e("rule/a", "see_also", "chat:9"),
+		e("rule/a", "see_also", "docs/x.md"), // a path, not a key: no live key starts with docs/
 		e("rule/a", "see_also", "now/n-1"),
 		e("rule/a", "see_also", "rule/x-1130"),
 		e("rule/x-1205", "see_also", "rule/x-1100"),
+		e("rule/a", "see_also", "global/now/n"),
+		e("rule/x-1130", "see_also", "rule/a"),
 	}})
 	want := []DanglingFix{
-		{e("rule/a", "see_also", "rule/x-1130"), FixRepoint, e("rule/a", "see_also", "rule/x-1205")},
-		{e("rule/a", "see_also", "global/rule/h"), FixRepoint, e("rule/a", "see_also", "rule/h")},
-		{e("rule/a", "see_also", "rule/gone"), FixDelete, store.Link{}},
-		{e("rule/gone2", "affects", "rule/a"), FixDelete, store.Link{}},
-		{e("rule/a", "see_also", "now/n-1"), FixDelete, store.Link{}},
-		{e("rule/x-1205", "see_also", "rule/x-1100"), FixDelete, store.Link{}}, // the newest of its family is itself
+		{e("rule/a", "see_also", "rule/x-1130"), FixRepoint, e("rule/a", "see_also", "rule/x-1205"), WhyFamily},
+		{e("rule/a", "see_also", "global/rule/h"), FixRepoint, e("rule/a", "see_also", "rule/h"), WhyGlobal},
+		{e("rule/a", "see_also", "rule/gone"), FixDelete, store.Link{}, WhyGone},
+		{e("rule/gone2", "affects", "rule/a"), FixDelete, store.Link{}, WhyGone},
+		{e("rule/a", "see_also", "now/n-1"), FixDelete, store.Link{}, WhyGone},
+		{e("rule/x-1205", "see_also", "rule/x-1100"), FixDelete, store.Link{}, WhyGone}, // the newest of its family is itself
+		{e("rule/a", "see_also", "global/now/n"), FixDelete, store.Link{}, WhyGone},     // never repointed into now/
+		{e("rule/x-1130", "see_also", "rule/a"), FixRepoint, e("rule/x-1205", "see_also", "rule/a"), WhyFamily},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got\n%v\nwant\n%v", got, want)
 	}
 }
 
-func TestDanglingPrintsAndAppliesOnlyWhenAsked(t *testing.T) {
+func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
 	ctx, s := context.Background(), openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "a", "rule/x-1205": "x", "rule/old": "o"}, nil); err != nil {
 		t.Fatal(err)
@@ -201,16 +246,21 @@ func TestDanglingPrintsAndAppliesOnlyWhenAsked(t *testing.T) {
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"rule/old"}); err != nil {
 		t.Fatal(err)
 	}
-	var dry bytes.Buffer
-	d, err := Dangling(ctx, DanglingIn{Store: s, Project: "p", Out: &dry})
-	if err != nil || d.Repoint != 1 || d.Deleted != 2 || !strings.HasPrefix(dry.String(), "dangling 3: repoint 1, delete 2\n") {
-		t.Fatalf("%+v %v\n%s", d, err, dry.String())
+	var plan bytes.Buffer
+	d, err := Dangling(ctx, DanglingIn{Store: s, Project: "p", Out: &plan})
+	if err != nil || d.Repoint != 1 || d.Deleted != 2 || !strings.HasPrefix(plan.String(), "dangling 3: repoint 1, delete 2\n") {
+		t.Fatalf("%+v %v\n%s", d, err, plan.String())
 	}
 	if o, _, _ := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{}); len(o["rule/a"]) != 2 {
-		t.Fatalf("a look without apply changed the edges: %v", o)
+		t.Fatalf("printing the plan changed the edges: %v", o)
 	}
-	if _, err := Dangling(ctx, DanglingIn{Store: s, Project: "p", Apply: true, Out: &bytes.Buffer{}}); err != nil {
-		t.Fatal(err)
+	if _, err := ApplyDangling(ctx, ApplyDanglingIn{Store: s, Project: "p", Plan: strings.NewReader("repoint\trule/a\tsee_also\n"), Out: &bytes.Buffer{}}); err == nil || !strings.Contains(err.Error(), "plan line 1") {
+		t.Fatalf("a short line: %v", err)
+	}
+	var out bytes.Buffer
+	a, err := ApplyDangling(ctx, ApplyDanglingIn{Store: s, Project: "p", Plan: &plan, Out: &out})
+	if err != nil || a.Deleted != 3 || a.Added != 1 || out.String() != "applied: 3 deleted, 1 added\n" {
+		t.Fatalf("%+v %v %q", a, err, out.String())
 	}
 	o, in, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
 	if err != nil || !slices.Equal(o["rule/a"], []store.Edge{{P: "see_also", O: "rule/x-1205"}}) || len(in["rule/a"]) != 0 {
