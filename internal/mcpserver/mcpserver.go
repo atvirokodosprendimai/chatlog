@@ -51,10 +51,6 @@ How to use chatlog (rules):
   8. kv_* act on this project's notes and global/; project= names another (alias, short sha, key; * all).
 `
 
-// Serve runs until stdin closes.
-func Serve(c *api.Client, version string) error {
-	return server.ServeStdio(newServer(c, version))
-}
 
 // newServer is the server with its tools, for the project of the directory it was started in (Claude Code starts the
 // server in the project's directory); split from Serve so a test can read what a client would be told.
