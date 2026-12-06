@@ -1,0 +1,56 @@
+# chatlog mcp as a Claude Code channel (2026-12-06)
+Up: index.md
+
+A session started with `claude --dangerously-load-development-channels server:chatlog` starts a turn by itself when a
+fleet agent pushes `agent/<name>` (done, blocked) or someone pushes a `global/core/` request: no waiter script, no poll.
+
+## The pipe
+`kv_queue push` (MCP, `POST /kv/queue`, `chatlog q push`) -> the server's one writer commits the item -> FileNotifier appends
+one line `{project, prefix, seq, key, item, at}` to `<data-dir>/queue-events.jsonl` -> every `chatlog mcp` (one per session)
+follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel` on its stdout -> Claude Code shows
+`<channel source="chatlog" prefix=.. seq=.. key=.. project=..>prefix seq item</channel>` and, when idle, starts a turn.
+
+## The contract (Claude Code channels reference, read 2026-12-06)
+- At initialize the server declares `capabilities.experimental["claude/channel"] = {}` (only with the channel on).
+- An event is `notifications/claude/channel` with `params.content` (the tag's body) and `params.meta` (each entry an attribute;
+  keys letters, digits and underscores only). Claude Code acknowledges nothing; events that arrive while it is busy are
+  delivered together at the next turn. Channels work in interactive sessions only; under `claude -p` the flag is ignored.
+- No instructions line: `mcpserver.Core` is at 1497 of the 1500-character cap; the tag's attributes carry the meaning.
+
+## What is sent (internal/channel/channel.go, table test channel_test.go)
+- The line's prefix is under one of `--channel-prefixes` (default `agent/,global/core/`; `agent/` takes `agent` and `agent/x`,
+  never `agentx`), and the line is this session's: its project is one of the session's names (the key the server resolves
+  it to via `GET /project`, and the name it was given), or the prefix starts `global/`, or the project is `global`.
+- content = `<prefix> <seq> <item>` on one line (the key when an older line has no item); meta = prefix, seq, key, project.
+- A push's event names the project by its key since this branch: the `/kv/queue` handler resolves the name before the op
+  (fleet agents run with an alias in CHATLOG_PROJECT, the main session by its root commit: one project, two spellings).
+
+## The loop (internal/channel/emit.go, follow.go, watch_linux.go)
+- Order: make the inotify watcher, take the file's length (start: nothing pushed before the session is sent), wait for the
+  client's `notifications/initialized`, ask the server for this project's key (again at each turn until it answers, logged
+  once), then read the finished lines, translate, send, and wait on the watcher.
+- The watcher is inotify on the data dir with a non-blocking fd parked in the Go runtime poller: no thread, no poll; only
+  records naming the file wake it (an overflow or a cut record too). Its context ends it; a Wait ends with its own context
+  by a read deadline at a fixed past instant.
+- Ports: File (OSFile / memFile), Watcher (inotify / a channel), Send (mcp-go / a channel); Translate is pure.
+
+## Knobs
+- `chatlog mcp --channel=false` or `CHATLOG_CHANNEL=0`: off (no capability, no watcher). Default on.
+- `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
+- Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
+
+## Known limits
+- mcp-go queues 100 notifications for its stdout writer and drops past that, silently: a burst that large is read from the
+  queue itself (kv_queue read) anyway.
+- Pushes made while no session runs are not replayed; a session's wake reads the queues (kv_queue read with its cursor).
+- A file replaced by a longer one is read from the old offset (nothing rotates it today; a shorter one is read from 0).
+  A read error waits for the next push to be retried. A line past 1 MiB without a newline is dropped and logged.
+- Every write in the data dir (the sqlite WAL) wakes the inotify read once; only a record naming the file costs a stat.
+- An item is shown to the model as written: anyone who can push to this user's server (the same user's processes) can put
+  a line in front of the session; the same holds for every kv note it reads.
+
+## How it was proven (2026-12-06, dc-ocr1)
+- Tests: channel (Translate table, kvq round trip, Follower, Run with fakes, real inotify), mcpserver (the stdio server over
+  pipes: initialize declares the capability, a push after initialized comes out as one notification; off declares nothing).
+- Real binaries: `chatlog server` + `chatlog project alias KEY teis` + `chatlog mcp` (CHATLOG_PROJECT=KEY) +
+  `chatlog q push --project teis|other ...`: the alias push came out by key, another project's did not, a global one did.
