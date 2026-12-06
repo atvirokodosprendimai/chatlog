@@ -423,7 +423,7 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	case req.Context != "" && req.Follow < 2:
 		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
 	case req.Limit < 0:
-		return nil, fmt.Errorf("%w: limit is 1 or more (default %d)", store.ErrRefused, search.KVRankLimit)
+		return nil, fmt.Errorf("%w: limit is 1 or more (with context: default %d ranked keys; without: leave it out to read every key)", store.ErrRefused, search.KVRankLimit)
 	}
 	if req.Stale != 0 && req.Stale != 1 {
 		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
