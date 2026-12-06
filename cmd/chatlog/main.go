@@ -530,8 +530,8 @@ func mcpCmd() *cli.Command {
 	return &cli.Command{
 		Name: "mcp", Usage: "stdio MCP server; talks only to the socket, and starts the server when nothing answers on it (CHATLOG_AUTOSTART=0: never); a Claude Code channel too (--channel)",
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "channel", Value: true, Sources: cli.EnvVars("CHATLOG_CHANNEL"),
-				Usage: "declare claude/channel and send this project's and the global kv_queue pushes under --channel-prefixes as channel events (a session started with --dangerously-load-development-channels server:chatlog starts a turn on each); false or CHATLOG_CHANNEL=0: off"},
+			&cli.StringFlag{Name: "channel", Value: "on", Sources: cli.EnvVars("CHATLOG_CHANNEL"),
+				Usage: "on: declare claude/channel and send this project's and the global kv_queue pushes under --channel-prefixes as channel events (a session started with --dangerously-load-development-channels server:chatlog starts a turn on each); off (or 0, false, no): not; another word: off, said on stderr"},
 			&cli.StringSliceFlag{Name: "channel-prefixes", Value: []string{"agent/", "global/core/"}, Sources: cli.EnvVars("CHATLOG_CHANNEL_PREFIXES"),
 				Usage: "the queue prefixes the channel sends, comma separated"},
 		},
@@ -542,7 +542,11 @@ func mcpCmd() *cli.Command {
 				// the server exits after --idle; a session left open longer starts it again at its next call
 				c.Revive = func() { startServer(cmd) }
 			}
-			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: cmd.Bool("channel"),
+			on, warn := mcpserver.ChannelSwitch(cmd.String("channel"))
+			if warn != "" {
+				fmt.Fprintln(os.Stderr, warn)
+			}
+			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: on,
 				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes")}})
 		},
 	}

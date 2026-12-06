@@ -108,7 +108,8 @@ func TestFollowerReadsABigAppendInBoundedParts(t *testing.T) {
 	}
 }
 
-// A line that grows past ReadMax without a newline is dropped and counted; the lines after it are read.
+// A line that grows past ReadMax without a newline is dropped and counted; the tail of it, when its newline comes, is
+// read as a line of its own (Translate skips it: not JSON), and the lines after it are read as before.
 func TestFollowerDropsAnUnfinishedLinePastReadMax(t *testing.T) {
 	file := newMemFile("")
 	f := NewFollower(0)
@@ -122,6 +123,6 @@ func TestFollowerDropsAnUnfinishedLinePastReadMax(t *testing.T) {
 	}
 	file.append("rest\nnext\n")
 	if got := lines(t, f, file); got != "rest|next" {
-		t.Fatalf("the lines after it: %q", got)
+		t.Fatalf("the dropped line's tail, then the next line: %q", got)
 	}
 }

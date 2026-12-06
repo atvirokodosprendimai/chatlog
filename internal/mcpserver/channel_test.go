@@ -7,9 +7,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
@@ -28,6 +33,19 @@ func (w wakeWatcher) Wait(ctx context.Context) error {
 	}
 }
 
+// sizedFile is the real events file, telling the test when the emitter took its start (its first Size).
+type sizedFile struct {
+	channel.OSFile
+	once  sync.Once
+	sized chan struct{}
+}
+
+func (s *sizedFile) Size() (int64, error) {
+	n, err := s.OSFile.Size()
+	s.once.Do(func() { close(s.sized) })
+	return n, err
+}
+
 // The stdio server, as Claude Code drives it: initialize declares claude/channel; after notifications/initialized a
 // push appended to the events file comes out on stdout as one notifications/claude/channel with the item and its meta;
 // another project's push does not. The events file is a real file in a temp dir; the watcher is the fake.
@@ -42,10 +60,11 @@ func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
+	file := &sizedFile{OSFile: channel.OSFile{Path: events}, sized: make(chan struct{})}
 	go func() {
 		done <- serve(ctx, stdioIn{Server: newServerFor(nil, "test", project.ID{Key: "KEY", Name: "x"}), Stdin: inR, Stdout: outW,
 			Log: func(s string) { t.Log(s) },
-			Channel: &channel.RunIn{File: channel.OSFile{Path: events}, Watch: wake,
+			Channel: &channel.RunIn{File: file, Watch: wake,
 				Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/", "global/core/"}}}})
 	}()
 	out := bufio.NewScanner(outR)
@@ -73,6 +92,7 @@ func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 		t.Fatalf("initialize declares experimental claude/channel: %v", init)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	<-file.sized // the emitter took its start: what is appended now is new
 	f, err := os.OpenFile(events, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +123,8 @@ func TestNoChannelDeclaresNoCapability(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	srv := newServerFor(nil, "test", project.ID{Key: "KEY", Name: "x"})
-	go func() { _ = serve(ctx, stdioIn{Server: srv, Stdin: inR, Stdout: outW, Log: func(string) {}}) }()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, stdioIn{Server: srv, Stdin: inR, Stdout: outW, Log: func(string) {}}) }()
 	go func() {
 		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`+"\n")
 	}()
@@ -120,4 +141,46 @@ func TestNoChannelDeclaresNoCapability(t *testing.T) {
 		t.Fatalf("no channel, no experimental capability: %v", caps)
 	}
 	inW.Close()
+	if err := <-done; err != nil { // joined: mcp-go's stdio session is one package value, the next test's serve must not overlap
+		t.Fatalf("serve: %v", err)
+	}
+}
+
+// The --channel / CHATLOG_CHANNEL word: a word the server cannot read turns the channel off with a warning and never
+// stops the MCP server (a bool flag refused "off" and the whole server exited).
+func TestChannelSwitchReadsOnAndOffWords(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "on": true, "1": true, "TRUE": true, "yes": true, "off": false, "0": false, "false": false, " No ": false} {
+		if on, warn := ChannelSwitch(v); on != want || warn != "" {
+			t.Errorf("%q: on %v warn %q, want on %v and no warning", v, on, warn, want)
+		}
+	}
+	if on, warn := ChannelSwitch("maybe"); on || !strings.Contains(warn, `"maybe"`) {
+		t.Errorf("an unknown word: on %v warn %q, want off with a warning naming it", on, warn)
+	}
+}
+
+// channelFor: off makes nothing; on makes the ports with this session's project and prefixes; a watcher that cannot
+// be made (here: the data dir does not exist) is an error, and Serve then runs without the channel.
+func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
+	here := project.ID{Key: "KEY", Name: "x"}
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Here: here}); ch != nil || err != nil {
+		t.Fatalf("off: %v %v", ch, err)
+	}
+	dir := t.TempDir()
+	on := ChannelIn{On: true, EventsPath: filepath.Join(dir, "queue-events.jsonl"), Prefixes: []string{"agent/"}}
+	ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here})
+	if runtime.GOOS != "linux" {
+		if !errors.Is(err, channel.ErrUnsupported) || ch != nil {
+			t.Fatalf("no inotify here: %v %v", ch, err)
+		}
+		return
+	}
+	if err != nil || ch == nil || ch.Watch == nil || ch.Projects == nil ||
+		!slices.Equal(ch.Filter.Projects, []string{"KEY"}) || !slices.Equal(ch.Filter.Prefixes, []string{"agent/"}) {
+		t.Fatalf("on: %+v %v", ch, err)
+	}
+	on.EventsPath = filepath.Join(dir, "no-such-dir", "queue-events.jsonl")
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here}); ch != nil || err == nil {
+		t.Fatalf("a data dir that does not exist: %v %v", ch, err)
+	}
 }
