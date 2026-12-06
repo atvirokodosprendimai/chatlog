@@ -343,15 +343,16 @@ func head(it Item) string {
 // (an older todo/ note, "[x] step") is done all the same. A head with no marker is StateOther, its whole text the item.
 func parseHead(v string) Item {
 	it := Item{Head: v}
-	marker, rest, _ := strings.Cut(v, " ")
-	switch marker {
-	case "[ ]":
-		it.State, it.Item = StateOpen, rest
+	// The marker holds a space itself ("[ ]"), so it is matched as a prefix with the space after it, never cut at a space.
+	var rest string
+	switch {
+	case strings.HasPrefix(v, "[ ] "):
+		it.State, it.Item = StateOpen, v[4:]
 		return it
-	case "[~]":
-		it.State = StateClaimed
-	case "[x]":
-		it.State = StateDone
+	case strings.HasPrefix(v, "[~] "):
+		it.State, rest = StateClaimed, v[4:]
+	case strings.HasPrefix(v, "[x] "):
+		it.State, rest = StateDone, v[4:]
 	default:
 		it.State, it.Item = StateOther, v
 		return it
