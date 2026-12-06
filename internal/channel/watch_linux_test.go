@@ -37,6 +37,7 @@ func TestInotifyWatcherWakesOnTheFileAndEndsWithTheContext(t *testing.T) {
 }
 
 // A Wait ends with its own context too, though the watcher's lives on; the next Wait with a live context still wakes.
+// No clock is used, so a Wait that ignored its context would hang here until go test's -timeout, not fail at once.
 func TestInotifyWaitEndsWithItsOwnContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue-events.jsonl")
 	w, err := Watch(WatchIn{Ctx: t.Context(), Path: path})

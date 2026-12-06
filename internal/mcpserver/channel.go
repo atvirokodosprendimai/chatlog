@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -34,6 +36,18 @@ type ServeIn struct {
 	Channel ChannelIn
 }
 
+// ChannelSwitch reads the --channel / CHATLOG_CHANNEL word: on, 1, true, yes or empty is on; off, 0, false, no is off. Any
+// other word is off with a warning: a word the server cannot read must never stop the MCP server and its tools.
+func ChannelSwitch(v string) (on bool, warn string) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "on", "1", "true", "yes":
+		return true, ""
+	case "off", "0", "false", "no":
+		return false, ""
+	}
+	return false, "chatlog mcp: the channel is off: --channel / CHATLOG_CHANNEL " + strconv.Quote(v) + " is not on or off"
+}
+
 // Serve runs until stdin closes, SIGTERM or SIGINT. With the channel on, the session's own project's and the global
 // queue pushes under the wanted prefixes are sent to Claude Code as notifications/claude/channel events.
 func Serve(in ServeIn) error {
@@ -43,21 +57,39 @@ func Serve(in ServeIn) error {
 	here := project.Resolve(cwd, nil) // the one resolver: chat_tail's default, every kv call's, and the channel's filter
 	st := stdioIn{Server: newServerFor(in.Client, in.Version, here), Stdin: os.Stdin, Stdout: os.Stdout,
 		Log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
-	if in.Channel.On {
-		// the watcher is made before the emitter takes the file's length, so nothing appended in between is missed
-		w, err := channel.Watch(channel.WatchIn{Ctx: ctx, Path: in.Channel.EventsPath})
-		if err != nil {
-			st.Log("chatlog mcp: the channel is off: " + err.Error())
-		} else {
-			st.Channel = &channel.RunIn{File: channel.OSFile{Path: in.Channel.EventsPath}, Watch: w,
-				Filter: channel.Filter{Projects: []string{here.Key}, Prefixes: in.Channel.Prefixes},
-				Projects: func(ctx context.Context) ([]string, error) {
-					out, err := in.Client.Project(ctx, api.ProjectIn{Name: here.Key})
-					return []string{out.Key}, err
-				}}
-		}
+	ch, err := channelFor(channelForIn{Ctx: ctx, Channel: in.Channel, Here: here, Client: in.Client})
+	if err != nil {
+		st.Log("chatlog mcp: the channel is off: " + err.Error())
 	}
+	st.Channel = ch
 	return serve(ctx, st)
+}
+
+// channelForIn is what the emitter is made from: the switch and its file, this session's project, the server to ask.
+type channelForIn struct {
+	Ctx     context.Context
+	Channel ChannelIn
+	Here    project.ID
+	Client  *api.Client
+}
+
+// channelFor makes the emitter's ports, or nil when the channel is off. The watcher is made first, before the emitter
+// takes the file's length, so nothing appended in between is missed; a watcher that cannot be made (no inotify on this
+// system, no data dir) is the error, and the server runs without the channel.
+func channelFor(in channelForIn) (*channel.RunIn, error) {
+	if !in.Channel.On {
+		return nil, nil
+	}
+	w, err := channel.Watch(channel.WatchIn{Ctx: in.Ctx, Path: in.Channel.EventsPath})
+	if err != nil {
+		return nil, err
+	}
+	return &channel.RunIn{File: channel.OSFile{Path: in.Channel.EventsPath}, Watch: w,
+		Filter: channel.Filter{Projects: []string{in.Here.Key}, Prefixes: in.Channel.Prefixes},
+		Projects: func(ctx context.Context) ([]string, error) {
+			out, err := in.Client.Project(ctx, api.ProjectIn{Name: in.Here.Key})
+			return []string{out.Key}, err
+		}}, nil
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.
