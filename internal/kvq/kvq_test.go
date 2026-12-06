@@ -2,8 +2,10 @@ package kvq
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -258,9 +260,68 @@ func TestPushEmitsExactlyOneEvent(t *testing.T) {
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("one push, one event (a refused push and a claim send none): %+v", got)
 	}
+}
+
+func TestAFailedNotifyKeepsThePushAndWarns(t *testing.T) {
+	r := newRig(t)
 	r.rec.Err = errors.New("port down")
-	if a := r.do(t, Request{Op: "push", Prefix: "ev", Item: "b"}); a.Seq != 2 || len(a.Warnings) != 1 || !strings.Contains(a.Warnings[0], "port down") {
+	if a := r.do(t, Request{Op: "push", Prefix: "ev", Item: "b"}); a.Seq != 1 || len(a.Warnings) != 1 || !strings.Contains(a.Warnings[0], "port down") {
 		t.Fatalf("a failed notify keeps the push and warns: %+v", a)
+	}
+	if h := r.heads(t, "ev/"); h["ev/000001"] != "[ ] b" {
+		t.Fatalf("the item is stored: %v", h)
+	}
+}
+
+func TestFileNotifierAppendsOneLinePerEvent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), EventsFile)
+	f := &FileNotifier{Path: path}
+	at := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	for seq := 1; seq <= 2; seq++ {
+		if err := f.Notify(Event{Project: "p", Prefix: "ev", Seq: seq, Key: fmt.Sprintf("ev/%06d", seq), At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("two events, two lines: %q", raw)
+	}
+	var e Event
+	if err := json.Unmarshal([]byte(lines[1]), &e); err != nil || e.Seq != 2 || e.Key != "ev/000002" || !e.At.Equal(at) {
+		t.Fatalf("a line reads back as its event: %+v %v", e, err)
+	}
+}
+
+func TestAnOpGivesUpAfterLosingTheRaceTriesTimes(t *testing.T) {
+	r := newRig(t)
+	rivals := 0
+	r.q.beforeWrite = func() { // a rival takes the seq this push read, every time
+		rivals++
+		if _, err := r.st.KVWrite(r.ctx, "p", map[string]string{fmt.Sprintf("race/%06d", rivals): "[ ] rival"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.refused(t, Request{Op: "push", Prefix: "race", Item: "mine"}, "lost the race 8 times")
+	if rivals != Tries {
+		t.Fatalf("it read again %d times, want %d", rivals, Tries)
+	}
+}
+
+func TestAGlobalListAndAProjectListOfOneNameAreTwoLists(t *testing.T) {
+	r := newRig(t)
+	r.push(t, "global/jobs", "g1", "g2")
+	if a := r.do(t, Request{Op: "push", Prefix: "jobs", Item: "p1"}); a.Seq != 1 {
+		t.Fatalf("the project list does not count the global one's seqs: %+v", a)
+	}
+	if a := r.do(t, Request{Op: "ls", Prefix: "jobs"}); a.Counts.Total != 1 || a.Items[0].Item != "p1" {
+		t.Fatalf("ls of the project list shows only its items: %+v", a)
+	}
+	if a := r.do(t, Request{Op: "ls", Prefix: "global/jobs"}); a.Counts.Total != 2 {
+		t.Fatalf("ls of the global list shows only its items: %+v", a)
 	}
 }
 
@@ -288,8 +349,8 @@ func TestAnOldShapePrefixStillReadsWithKVRead(t *testing.T) {
 		t.Fatalf("kv_read reads the old notes unchanged: %v", got)
 	}
 	a := r.do(t, Request{Op: "ls", Prefix: "todo/x"})
-	if c := a.Counts; c.Done != 1 || c.Open != 1 || c.Other != 1 || c.Progress != "1/3" {
-		t.Fatalf("ls reads an old todo list: the head is other, [x] done, [ ] open: %+v", c)
+	if c := a.Counts; c.Done != 1 || c.Open != 1 || c.Other != 0 || c.Progress != "1/2" {
+		t.Fatalf("ls reads an old todo list: the 00 head is no item (seqs start at 1), [x] done, [ ] open: %+v", c)
 	}
 }
 
@@ -315,7 +376,7 @@ func TestArchiveIsRefusedWhileAnItemIsOpen(t *testing.T) {
 	r := newRig(t)
 	r.push(t, "agent/x", "a", "b")
 	r.do(t, Request{Op: "claim", Prefix: "agent/x", Who: "x"})
-	r.refused(t, Request{Op: "archive", Prefix: "agent/x"}, "2 item(s) not done (1 claimed, 2 open)")
+	r.refused(t, Request{Op: "archive", Prefix: "agent/x"}, "not done (1 claimed, 2 open)")
 	if a := r.do(t, Request{Op: "ls", Prefix: "agent/x"}); a.Archived || a.Counts.Total != 2 {
 		t.Fatalf("a refused archive deletes nothing: %+v", a)
 	}
@@ -324,10 +385,23 @@ func TestArchiveIsRefusedWhileAnItemIsOpen(t *testing.T) {
 	}
 }
 
-func TestArchiveAfterAllDoneIsReadableWithDeleted(t *testing.T) {
+func TestArchiveIsRefusedWhileACursorIsBehind(t *testing.T) {
 	r := newRig(t)
 	r.push(t, "agent/x", "a", "b")
 	r.do(t, Request{Op: "ack", Prefix: "agent/x", Cursor: "cockpit", Seq: 1})
+	r.do(t, Request{Op: "done", Prefix: "agent/x", Seq: 1})
+	r.do(t, Request{Op: "done", Prefix: "agent/x", Seq: 2})
+	r.refused(t, Request{Op: "archive", Prefix: "agent/x"}, "cursor cockpit behind")
+	r.do(t, Request{Op: "ack", Prefix: "agent/x", Cursor: "cockpit", Seq: 2})
+	if a := r.do(t, Request{Op: "archive", Prefix: "agent/x"}); a.Deleted != 3 {
+		t.Fatalf("once the cursor has read everything, the list archives: %+v", a)
+	}
+}
+
+func TestArchiveAfterAllDoneIsReadableWithDeleted(t *testing.T) {
+	r := newRig(t)
+	r.push(t, "agent/x", "a", "b")
+	r.do(t, Request{Op: "ack", Prefix: "agent/x", Cursor: "cockpit", Seq: 2})
 	r.do(t, Request{Op: "done", Prefix: "agent/x", Seq: 1})
 	r.do(t, Request{Op: "done", Prefix: "agent/x", Seq: 2})
 	if a := r.do(t, Request{Op: "archive", Prefix: "agent/x"}); a.Deleted != 3 || !a.Archived {
@@ -371,6 +445,9 @@ func TestBadRequestsAreRefused(t *testing.T) {
 		{Request{Op: "pop", Prefix: "q"}, `op "pop"`},
 		{Request{Op: "ls", Prefix: ""}, "prefix: name one"},
 		{Request{Op: "ls", Prefix: "a/b/c/d/e"}, "at most 4 segments"},
+		{Request{Op: "ls", Prefix: "global"}, "prefix: name one"},
+		{Request{Op: "push", Prefix: "q", Item: strings.Repeat("x", ItemMax+1)}, "item:"},
+		{Request{Op: "done", Prefix: "q", Seq: 1, Note: strings.Repeat("n", NoteMax+1)}, "note:"},
 		{Request{Op: "push", Prefix: "q"}, "item: required"},
 		{Request{Op: "claim", Prefix: "q"}, "who: required"},
 		{Request{Op: "claim", Prefix: "q", Who: "two words"}, "one word"},

@@ -6,6 +6,8 @@ package kvq
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -253,8 +255,9 @@ func (q *Queue) ack(ctx context.Context, r Request) (Answer, error) {
 	return Answer{}, refuse("ack %s %s: lost the race %d times in a row; try again", r.Prefix, r.Cursor, Tries)
 }
 
-// archive soft-deletes every live item and cursor in one write, each item guarded by if_value on the head read, so an item
-// claimed meanwhile makes the archive read again. Refused while an item is open or claimed, unless force.
+// archive soft-deletes every live item and cursor in one write, each guarded by if_value on the head read, so an item claimed
+// or a cursor acked meanwhile makes the archive read again. Refused while an item is open or claimed, or a cursor has not
+// reached the last item (a subscriber would lose what it has not read), unless force.
 func (q *Queue) archive(ctx context.Context, r Request) (Answer, error) {
 	for try := 0; try < Tries; try++ {
 		items, cursors, err := q.entries(ctx, r.Project, r.Prefix, false, false)
@@ -273,11 +276,21 @@ func (q *Queue) archive(ctx context.Context, r Request) (Answer, error) {
 			plan.Del = append(plan.Del, it.Key)
 			plan.IfValue[it.Key] = it.Head
 		}
-		if len(busy) > 0 && !r.Force {
-			return Answer{}, refuse("%s: %d item(s) not done (%s): finish them, or archive with force", r.Prefix, len(busy), strings.Join(busy, ", "))
+		last := 0
+		if len(items) > 0 {
+			last = items[len(items)-1].Seq
 		}
-		for name := range cursors {
-			plan.Del = append(plan.Del, r.Prefix+"/"+cursorPre+name)
+		for _, name := range slices.Sorted(maps.Keys(cursors)) {
+			c := cursors[name]
+			if at, err := cursorSeq(c.Value); err != nil || at < last {
+				busy = append(busy, "cursor "+name+" behind")
+			}
+			key := r.Prefix + "/" + cursorPre + name
+			plan.Del = append(plan.Del, key)
+			plan.IfValue[key] = c.Value
+		}
+		if len(busy) > 0 && !r.Force {
+			return Answer{}, refuse("%s: %d item(s) or cursor(s) not done (%s): finish them, or archive with force", r.Prefix, len(busy), strings.Join(busy, ", "))
 		}
 		q.race()
 		warn, err := q.Store.KVWritePlan(ctx, plan)

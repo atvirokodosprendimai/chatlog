@@ -128,7 +128,8 @@ const (
 // A server from before /info answers 404: a client then assumes semantic kv search only and no Hermes ingest.
 type Info struct {
 	KVSearchModes []string `json:"kv_search_modes"`
-	Hermes        []string `json:"hermes"` // absolute paths of the Hermes state.db files the server ingests
+	Hermes        []string `json:"hermes"`   // absolute paths of the Hermes state.db files the server ingests
+	KVQueue       bool     `json:"kv_queue"` // POST /kv/queue is served; absent (false) from an older server
 }
 
 // ArchiveRequest archives a row or, with archived false, restores it: that row only, and a why that says what was checked.
@@ -180,7 +181,7 @@ func Serve(in ServeIn) http.Handler {
 	svc, status := in.Svc, in.Status
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
-		info := Info{KVSearchModes: []string{KVModeSemantic, KVModeFTS}, Hermes: []string{}}
+		info := Info{KVSearchModes: []string{KVModeSemantic, KVModeFTS}, Hermes: []string{}, KVQueue: true}
 		if in.Hermes != nil {
 			info.Hermes = append(info.Hermes, in.Hermes()...)
 		}
@@ -711,7 +712,12 @@ func (c *Client) Archive(ctx context.Context, r ArchiveRequest) (store.Restored,
 // KVQueue runs one op of a kv prefix used as a queue, task list and pub/sub log (docs/kv-queue.md).
 func (c *Client) KVQueue(ctx context.Context, r kvq.Request) (kvq.Answer, error) {
 	var out kvq.Answer
-	return out, c.do(ctx, http.MethodPost, "/kv/queue", r, &out)
+	err := c.do(ctx, http.MethodPost, "/kv/queue", r, &out)
+	if err != nil && strings.HasPrefix(err.Error(), "404 page not found") {
+		// a server from before kv_queue: say what to do instead of the bare 404
+		return out, fmt.Errorf("the chatlog server has no kv_queue (an older binary): restart `chatlog server` with this one (%w)", err)
+	}
+	return out, err
 }
 
 // Tail fetches one page of a project's latest exchanges of one origin ("" is the user's own session).
