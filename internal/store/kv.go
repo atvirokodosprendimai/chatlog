@@ -46,6 +46,9 @@ const (
 
 // ErrRefused marks a request the store will not take, as opposed to one it failed to carry out.
 var ErrRefused = errors.New("refused")
+// ErrCondition marks a write refused because an if_absent or if_value condition did not hold: a lost race, which a caller may
+// answer by reading again. It always comes wrapped together with ErrRefused, and the text stays "refused: condition not met, ...".
+var ErrCondition = errors.New("condition not met")
 
 // KV is one key's last value. Age and Stale are set by KVRead; Out and In only when the read follows edges.
 // ExpiresAt is the time the writer said the note goes old (optional, any key). DeletedAt is set only on a read with
@@ -392,7 +395,7 @@ func (s *Store) kvConditions(ctx context.Context, tx *sql.Tx, project string, p 
 		}
 	}
 	if len(fails) > 0 {
-		return refuse("condition not met, nothing written: %s", strings.Join(fails, "; "))
+		return fmt.Errorf("%w: %w, nothing written: %s", ErrRefused, ErrCondition, strings.Join(fails, "; "))
 	}
 	return nil
 }
