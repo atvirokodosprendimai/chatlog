@@ -80,6 +80,31 @@ func TestKVLinkRefusesTheWholeWriteOnOneBadLink(t *testing.T) {
 	}
 }
 
+// A problem (lesson/, known/) points to the situation it belongs to (problem_of) and, once solved, to its solution
+// (solved_by), so a recall that meets the problem again is one hop from the fix; from the problem the solution comes
+// first, and each reads backwards by its own name (has_problem, solves). fixed_by stays and keeps its inverse fixes.
+func TestKVLinkProblemOfAndSolvedBy(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	seed(t, s, map[string]string{"lesson/p": "a mistake", "rule/r": "the rule that refuses it", "sit/x": "the situation"})
+	if err := s.KVLink(ctx, "p", []Link{
+		{S: "lesson/p", P: "affects", O: "tool/a"},
+		{S: "lesson/p", P: "problem_of", O: "sit/x"},
+		{S: "lesson/p", P: "see_also", O: "known/b"},
+		{S: "lesson/p", P: "solved_by", O: "rule/r"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := s.KVEdges(ctx, "p", []string{"lesson/p"}, time.Time{})
+	if err != nil || len(out["lesson/p"]) != 4 || out["lesson/p"][0] != (Edge{P: "solved_by", O: "rule/r"}) {
+		t.Fatalf("the solution first from the problem: %+v %v", out, err)
+	}
+	for p, inv := range map[string]string{"problem_of": "has_problem", "solved_by": "solves", "fixed_by": "fixes"} {
+		if KVInverse[p] != inv {
+			t.Fatalf("%s reads back as %q, want %q", p, KVInverse[p], inv)
+		}
+	}
+}
+
 func TestKVLinkedToNamesTheSubjectsOfAnObject(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	seed(t, s, map[string]string{"now/jur/api": "x", "waits/m/dns": "y", "fact/other": "z"})
