@@ -13,6 +13,9 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Rule: a plan is written again whole (or its header fixed by a plan hunk) before it is applied, and the apply runs only
   after the edit's own exit code is 0 (`rc=$?`, never `;`).
 - Where it lives: note only (this entry, the one below); kv lesson/mrw-sub-plan-header-kpush-0207.
+- Again in the same task: `--grep 'ptr=open.md \| where .*size=184$' --sub 'size=186'` on docs/index.md replaced the whole
+  matched span, so the header line lost its pointer and hint; restored from git by a plan hunk. A `--sub` is only safe when
+  the grep matches exactly the text to replace (`--grep 'size=184'`), never a wider pattern that locates the line.
 
 ## 2026-12-07 mrw `--sub` on a plan's hunk headers left their anchors inside a Go body (task/wake2l)
 - Who felt it: nobody outside the branch; list.go got three stray `Xanchor="..."` lines and lost the deletes they headed,

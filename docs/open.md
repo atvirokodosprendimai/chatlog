@@ -182,3 +182,5 @@ TestReleaseBinaryAcceptsWhatThisInstallWrote (now writes wake.json).
 5. task/absorb: merge, install the binary, turn on per machine what the scripts did (the gates' on notes, the wake
    section, `hook/score/marks`, `hook/digest/clear/<n>`, the `sit/<g>/recall` notes), then drop those hook lines.
 6. task/chatjoin (task/absorb + task/hermesingest joined): test on the laptop against the live Hermes and chatlog; then merge.
+7. task/kpush (knowledge push: kv write/link -> knowledge line -> channel and prompt hook, docs/channel.md, docs/hooks.md):
+   main verifies in a live session (two sessions, a global rule written in one, the other's channel or prompt shows it), then merges.
