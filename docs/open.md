@@ -20,6 +20,13 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/chatq (2026-12-06, not pushed; on base/main-9500d9a)
+- `kv_queue` (MCP, one tool, op field), `POST /kv/queue`, `chatlog q <op>`: a kv prefix as an append-only log; queue/task list
+  (claim atomic by if_value, retried on store.ErrCondition) and pub/sub (cursor keys `<prefix>/cursor-<name>`). Design: kv-queue.md.
+- Every push writes one line to `<data-dir>/queue-events.jsonl` (kvq.FileNotifier); delivery to sessions (socket) is not built.
+- todo/ task/ on/ waits/ not migrated; brief.sh and fleet-tick unchanged (agent progress as `agent/<name>` shown only in a test).
+- Not done here: no install, no live MCP call against the running server.
+
 
 ## Branch task/wakefollow (2026-12-06, not pushed; on base/main-9500d9a)
 - Wake list line `follow PREFIX DEPTH` (global/wake/follow/<n>) and `chatlog wake --follow N` (0 off): the dump and the
