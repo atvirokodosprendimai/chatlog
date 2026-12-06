@@ -15,7 +15,7 @@ import (
 // Every row is one event line against one filter: what is sent, or that it is skipped. The filter is this session's:
 // its project by key and alias, and the default prefixes.
 func TestTranslateSendsOnlyThisProjectsAndGlobalEventsUnderAListedPrefix(t *testing.T) {
-	f := Filter{Projects: []string{"095355b8", "teisoraos"}, Prefixes: []string{"agent/", "global/core/"}}
+	f := Filter{Projects: []string{"095355b8", "webshop"}, Prefixes: []string{"agent/", "global/core/"}}
 	line := func(project, prefix, item string) string {
 		s := `{"project":"` + project + `","prefix":"` + prefix + `","seq":7,"key":"` + prefix + `/000007","at":"2026-12-06T21:00:00Z"`
 		if item != "" {
@@ -36,11 +36,11 @@ func TestTranslateSendsOnlyThisProjectsAndGlobalEventsUnderAListedPrefix(t *test
 	}{
 		{"own project by key", line("095355b8", "agent/chanemit", "done chat task/chanemit abc1234"), f, true,
 			"agent/chanemit 7 done chat task/chanemit abc1234", meta("095355b8", "agent/chanemit")},
-		{"own project by alias (a line from before names were resolved)", line("teisoraos", "agent/x", "blocked y"), f, true,
-			"agent/x 7 blocked y", meta("teisoraos", "agent/x")},
+		{"own project by alias (a line from before names were resolved)", line("webshop", "agent/x", "blocked y"), f, true,
+			"agent/x 7 blocked y", meta("webshop", "agent/x")},
 		{"another project", line("1111aaaa", "agent/x", "done"), f, false, "", nil},
-		{"another project's global event", line("1111aaaa", "global/core/teisoraos", "new 03"), f, true,
-			"global/core/teisoraos 7 new 03", meta("1111aaaa", "global/core/teisoraos")},
+		{"another project's global event", line("1111aaaa", "global/core/webshop", "new 03"), f, true,
+			"global/core/webshop 7 new 03", meta("1111aaaa", "global/core/webshop")},
 		{"the global project, under a project prefix", line("global", "agent/x", "z"), f, true, "agent/x 7 z", meta("global", "agent/x")},
 		{"an empty project is no project", line("", "agent/x", "z"), Filter{Projects: []string{""}, Prefixes: []string{"agent/"}}, false, "", nil},
 		{"a prefix with a line break stays one line", line("095355b8", `agent/a\nb`, "x"), f, true, "agent/a b 7 x", meta("095355b8", "agent/a\nb")},
