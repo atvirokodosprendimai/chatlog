@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -72,5 +73,32 @@ func TestKVQueuePushEventNamesTheResolvedProjectAndTheItem(t *testing.T) {
 	ev := rec.Events()
 	if len(ev) != 2 || ev[0].Project != key || ev[1].Project != key || ev[0].Item != "done x" || ev[1].Seq != 2 {
 		t.Fatalf("both events name the key and carry the item: %+v", ev)
+	}
+}
+
+// GET /project answers the key an alias stands for, the key the push events name; an empty name is refused.
+func TestProjectRouteResolvesAnAliasToTheKey(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	key := "095355b8d219c6c26bdf0cc098e488ab46578dc8"
+	if err := st.AddAlias(t.Context(), key, "teis"); err != nil {
+		t.Fatal(err)
+	}
+	h := Serve(ServeIn{Svc: &search.Service{Store: st}})
+	for name, want := range map[string]string{"teis": key, key: key, "[095355b]": key} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/project?name="+url.QueryEscape(name), nil))
+		var out ProjectOut
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Key != want {
+			t.Errorf("%s: %d %s, want key %s", name, w.Code, w.Body, want)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/project?name=", nil))
+	if w.Code == 200 {
+		t.Errorf("an empty name is refused: %d %s", w.Code, w.Body)
 	}
 }
