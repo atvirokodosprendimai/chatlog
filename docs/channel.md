@@ -35,7 +35,8 @@ follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel
 - Ports: File (OSFile / memFile), Watcher (inotify / a channel), Send (mcp-go / a channel); Translate is pure.
 
 ## Knobs
-- `chatlog mcp --channel=false` or `CHATLOG_CHANNEL=0`: off (no capability, no watcher). Default on.
+- `chatlog mcp --channel off` or `CHATLOG_CHANNEL=off` (also 0, false, no): off (no capability, no watcher). Default on.
+  Another word is off with one stderr line: a word the server cannot read never stops the MCP server and its tools.
 - `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
 
