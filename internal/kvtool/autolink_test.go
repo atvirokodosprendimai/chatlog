@@ -274,7 +274,7 @@ func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
 func TestFindReadsFileLinesAndURLs(t *testing.T) {
 	long := "https://example.com/" + strings.Repeat("x", 250)
 	got := Find(FindIn{Notes: []store.KV{
-		{Key: "rule/a", Value: "at ~/llmtools/brief.sh:104 and internal/store/kv.go:32-34, see https://os.teisoratech.dev/releases/a.md:5)."},
+		{Key: "rule/a", Value: "at ~/llmtools/brief.sh:104 and internal/store/kv.go:32-34, see https://os.example.dev/releases/a.md:5)."},
 		{Key: "tool/b", Value: "addr 10.73.188.66:8090 at 12:18, v0.0.31:2, chat:7; file:docs/x.md:3, git:eng@abc1234:kernel/q.go:9; " + long},
 		{Key: "fact/c", Value: "(https://gist.example/x?y=1&z=2), deployments/README.md:12."},
 	}})
@@ -282,7 +282,7 @@ func TestFindReadsFileLinesAndURLs(t *testing.T) {
 	want := []Found{
 		l("rule/a", "see_also", "~/llmtools/brief.sh:104", RuleFile),
 		l("rule/a", "see_also", "internal/store/kv.go:32-34", RuleFile),
-		l("rule/a", "see_also", "https://os.teisoratech.dev/releases/a.md:5", RuleURL),
+		l("rule/a", "see_also", "https://os.example.dev/releases/a.md:5", RuleURL),
 		l("tool/b", "decided_by", "chat:7", RuleChat),
 		l("tool/b", "see_also", "docs/x.md:3", RuleFile),
 		l("fact/c", "see_also", "deployments/README.md:12", RuleFile),
