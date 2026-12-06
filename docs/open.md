@@ -35,6 +35,16 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Not done here: no install; the laptop's list gets `follow now/ 2` and `follow waits/ 2` from main after the merge, and the
   dump's growth is measured then.
 
+## Branch task/chatby (2026-12-06, not pushed; on base/main-48f29b1)
+- kv_link `by` (m|me|src) per edge: MCP item field, HTTP `{s,p,o,by}`, CLI `chatlog kv link [--by] [--del] S P O`
+  (through the server socket); column kv_link.stated_by (additive); read back on follow 1, the walk's via and the export.
+  An add without by keeps the live edge's by; under "*" the strongest by is read; `/kv/link` answers `stated`, so a client
+  sees an older server that dropped it. Design: kv-link-by.md.
+- `chatlog kv autolink` is the source-edge generator: every edge it writes says by=src; new rules R7 file lines and R8
+  URLs; `--similar` writes by=me; `--dry` shows 20 edges.
+- Not done here: no install, no live run. The edges written before keep by unknown (a run skips linked pairs); marking the
+  2026-12-06 source edges by=src from their undo file is main's step if wanted.
+
 ## Branch task/linkgen (2026-12-06, not pushed; on base/main-9500d9a)
 - `chatlog kv autolink` rules R1-R6 (named, wording supersedes with a negation guard, kartojasi classes in text order,
   chat:<id> -> decided_by, alias@sha, families by stem and write time), one edge per pair, already linked pairs skipped,

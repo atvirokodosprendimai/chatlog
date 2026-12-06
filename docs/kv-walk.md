@@ -24,6 +24,8 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   decided_by decides, blocked_by blocks, fixed_by fixes, affects affected_by, applies_to applied_by, see_also see_also).
   On follow 1 only with the new flag `inverse` (MCP `1`, HTTP `true`), so follow 1 stays byte for byte; a walk (a new shape)
   always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
+- Who stated an edge (task/chatby, 2026-12-06): an edge and a `via` carry `by` (m, src, me) when the link has one, left
+  out when unknown, so follow 1 over old edges stays byte for byte. Design: kv-link-by.md.
 - Review fixes: a level's links are gathered from every part, sorted (s, p, o) and taken once, so `via` and the cap cut do not
   depend on where a part was cut; heads are read part by part until the cap; a link object written `global/x` reaches the
   global note and the walk goes on from it; the keys and the walk read one moment (now, when `at` is not given).
