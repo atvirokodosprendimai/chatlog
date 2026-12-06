@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -37,8 +38,14 @@ func Watch(in WatchIn) (Watcher, error) {
 	return w, nil
 }
 
-// Wait reads inotify events until one names the file.
+// Wait reads inotify events until one names the file, or until ctx ends: its end sets a read deadline in the past (a
+// fixed instant, not the clock), which wakes the parked Read; the next Wait clears it.
 func (w *inotifyWatcher) Wait(ctx context.Context) error {
+	if err := w.f.SetReadDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("channel: inotify: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = w.f.SetReadDeadline(time.Unix(1, 0)) })
+	defer stop()
 	buf := make([]byte, 64*(unix.SizeofInotifyEvent+unix.NAME_MAX+1))
 	for {
 		n, err := w.f.Read(buf)
