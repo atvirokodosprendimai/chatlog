@@ -30,7 +30,9 @@ func wakeCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "wake",
 		Usage: "load what the wake list names (files, kv prefixes, follow lines, steps), whole; with no list: the recovery digest the session-start hook injects",
-		Description: fmt.Sprintf("With a wake list in the global notes (wake/file, wake/prefix, wake/follow, wake/step; `chatlog wake load FILE` writes it) this prints what to read\n"+
+		Description: fmt.Sprintf("With a wake list (two layers: the global notes' wake/file, wake/prefix, wake/follow, wake/step, the thinking every\n"+
+			"project shares, then this project's own wake/ keys of the same kinds, its specifics; a project key valued off skips the\n"+
+			"global entry of its name; `chatlog wake load [--layer project] FILE` writes a layer) this prints what to read\n"+
 			"whole and the LOADED line to answer with; --dump DIR writes it all into pages of at most %d bytes to read in one parallel turn.\n"+
 			"A list line `follow PREFIX DEPTH` (as `follow now/ 2`) also loads the notes kv_link relates to the keys under PREFIX, DEPTH hops away,\n"+
 			"either way and whatever the predicate, heads only, each once, with the edge that reached it (the walk of kv_read follow);\n"+
@@ -67,7 +69,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 				p = project.Resolve(cwd, st).Key
 			}
 			if !digestAsked {
-				l, err := wake.ReadList(ctx, st)
+				l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: p})
 				if err != nil {
 					return err
 				}
@@ -88,28 +90,23 @@ func wakeCmd(cfg config.File) *cli.Command {
 	}
 }
 
-// printWakeList prints the wake list read: the outline to read from, or with --dump the pages written and where. A dump
-// also carries the parts wake.json asks for (the commands' output, the newest chat) and leaves a
+// printWakeList prints the wake list read, both layers: the outline to read from, or with --dump the pages written and
+// where. A dump also carries the parts wake.json asks for (the commands' output, the newest chat) and leaves a
 // manifest beside the pages, which `chatlog wake done` checks.
-func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.List, wc config.Wake) error {
+func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.Layered, wc config.Wake) error {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
 	now := time.Now() // the dump's time: the recent keys' window ends at it
 	follow := wake.FollowOverride{Set: cmd.IsSet("follow"), Hops: int(cmd.Int("follow"))}
-	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: now, Follow: follow})
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, Layered: &l, Home: home, Pwd: cwd, Now: now, Follow: follow})
 	if err != nil {
 		return err
 	}
 	groups, err := owedGroups(ctx, st, p)
 	if err != nil {
 		return err
-	}
-	if ignored, err := ignoredWake(ctx, st, p); err != nil {
-		return err
-	} else if len(ignored) > 0 {
-		fmt.Printf("== NOTE: wake/ keys in this project's own notes are not read (the wake list is the global notes'): %s\n", strings.Join(ignored, " "))
 	}
 	dir := cmd.String("dump")
 	if dir == "" {
@@ -249,28 +246,15 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 	}
 }
 
-// ignoredWake lists the wake/ keys the project's own notes hold: a list is global, so they are not read, and the run says so.
-func ignoredWake(ctx context.Context, st *store.Store, p string) ([]string, error) {
-	kvs, err := st.KVRead(ctx, p, nil, []string{"wake/"}, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	var keys []string
-	for _, e := range kvs {
-		if e.Project != store.GlobalProject {
-			keys = append(keys, e.Key)
-		}
-	}
-	return keys, nil
-}
-
 func wakeLoadCmd() *cli.Command {
 	return &cli.Command{
 		Name:      "load",
 		ArgsUsage: "FILE|-",
-		Usage:     "write the wake list from a file (file PATH, prefix P, follow PREFIX DEPTH, step TEXT, note KEY VALUE per line) into the global notes, replacing the list before",
+		Usage:     "write one layer of the wake list from a file (file PATH, prefix P, follow PREFIX DEPTH, step TEXT, note KEY VALUE per line; a project layer also off KIND/N), replacing that layer before: the global notes' (default), or with --layer project (or a `layer project` line) this project's own wake/ keys",
 		Flags: []cli.Flag{&cli.BoolFlag{Name: "dry-run", Usage: "say what would be written and deleted, write nothing"},
-			&cli.BoolFlag{Name: "clear", Usage: "allow a file with no list entries: the list is deleted"}},
+			&cli.BoolFlag{Name: "clear", Usage: "allow a file with no list entries: the layer is deleted"},
+			&cli.StringFlag{Name: "layer", Usage: "global (the list every project shares) or project (this project's own wake/ keys); default the file's layer line, else global"},
+			&cli.StringFlag{Name: "project", Usage: "the project of a project layer; default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			var r io.Reader = os.Stdin
 			if f := cmd.Args().First(); f != "" && f != "-" {
@@ -283,26 +267,48 @@ func wakeLoadCmd() *cli.Command {
 			} else if f == "" {
 				return fmt.Errorf("give a file, or - for the standard input")
 			}
-			l, notes, err := wake.ParseListFile(r)
+			lf, err := wake.ReadListFile(r)
 			if err != nil {
 				return err
 			}
-			set := l.Keys()
-			for _, n := range notes {
-				set[n.Key] = n.Value
+			layer, err := loadLayer(cmd.String("layer"), lf.Layer)
+			if err != nil {
+				return err
 			}
 			st, err := openStore(cmd, 10*time.Second)
 			if err != nil {
 				return err
 			}
 			defer st.Close()
-			if l.Empty() && !cmd.Bool("clear") {
-				return fmt.Errorf("the file has no file, prefix, follow or step line: loading it would delete the whole wake list; add a line, or give --clear to delete it")
+			proj, prefix := store.GlobalProject, wake.ListPrefix
+			if layer == wake.LayerProject {
+				proj = cmd.String("project")
+				if proj == "" {
+					cwd, _ := os.Getwd()
+					proj = project.Resolve(cwd, st).Key
+				}
+				if proj == "" || proj == store.GlobalProject {
+					return fmt.Errorf("--layer project: no project here (the current directory resolves to none); name one with --project")
+				}
+				prefix = wake.ProjectListPrefix
+			} else if len(lf.Off) > 0 {
+				return fmt.Errorf("off %s: an off line turns a global entry off for one project, so it belongs to a project layer (--layer project)", lf.Off[0])
 			}
-			plan, err := wake.PlanReplace(ctx, st, set)
+			set, err := lf.LayerKeys(prefix)
 			if err != nil {
 				return err
 			}
+			for _, n := range lf.Notes {
+				set[n.Key] = n.Value
+			}
+			if lf.List.Empty() && len(lf.Off) == 0 && !cmd.Bool("clear") {
+				return fmt.Errorf("the file has no file, prefix, follow, step or off line: loading it would delete the whole %s layer; add a line, or give --clear to delete it", layer)
+			}
+			plan, err := wake.PlanReplaceLayer(ctx, wake.PlanIn{Store: st, Project: proj, Set: set})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("layer %s (notes of %s)\n", layer, proj)
 			verbs := map[bool]string{true: "would ", false: ""}[cmd.Bool("dry-run")]
 			keys := make([]string, 0, len(set))
 			for k := range set {
@@ -325,6 +331,23 @@ func wakeLoadCmd() *cli.Command {
 			return err
 		},
 	}
+}
+
+// loadLayer is the layer a wake load writes: the --layer flag's, else the file's layer line's, else global. A flag and a
+// line that name different layers refuse the load: a file written for one layer is not loaded into the other by mistake.
+func loadLayer(flag, line string) (string, error) {
+	if flag != "" && flag != wake.LayerGlobal && flag != wake.LayerProject {
+		return "", fmt.Errorf("--layer: %s or %s, not %q", wake.LayerGlobal, wake.LayerProject, flag)
+	}
+	switch {
+	case flag != "" && line != "" && flag != line:
+		return "", fmt.Errorf("--layer %s, but the file's layer line says %s: the file is the other layer's", flag, line)
+	case flag != "":
+		return flag, nil
+	case line != "":
+		return line, nil
+	}
+	return wake.LayerGlobal, nil
 }
 
 func seedCmd() *cli.Command {

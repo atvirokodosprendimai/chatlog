@@ -125,7 +125,8 @@ func TestAFollowLineIsCheckedAtLoadAndARefusedOneIsSkipped(t *testing.T) {
 	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{ListPrefix + "follow/01": "now/ 1", ListPrefix + "follow/02": "now/ x"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReadList(ctx, st)
+	layers, err := ReadList(ctx, ReadListIn{Store: st})
+	got := layers.Global
 	if err != nil || strings.Join(got.Follows, "|") != "now/ 1|now/ x" || got.Empty() {
 		t.Fatalf("read back: %v %+v", err, got)
 	}

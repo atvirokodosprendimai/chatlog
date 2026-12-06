@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,8 +27,10 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// The wake list (docs/wake.md) lives in the global notes: wake/file/<n> a path, wake/prefix/<n> a kv prefix, wake/step/<n>
-// a free line, wake/follow/<n> a prefix and a depth (follow.go). Keys sort as text, so numbers are zero-padded.
+// The wake list (docs/wake.md) has two layers. The global notes' list comes first: global/wake/file/<n> a path,
+// global/wake/prefix/<n> a kv prefix, global/wake/step/<n> a free line, global/wake/follow/<n> a prefix and a depth
+// (follow.go): the thinking every project shares. Then the project's own wake/<kind>/<n> keys, the same kinds: that
+// project's specifics. Keys sort as text, so numbers are zero-padded.
 const (
 	ListPrefix = store.GlobalPrefix + "wake/"
 	KindFile   = "file"
@@ -46,7 +49,7 @@ var secretDirs = map[string]bool{".ssh": true, ".gnupg": true, ".aws": true, ".k
 
 var pageName = regexp.MustCompile(`^page-\d+\.txt(\.tmp)?$`)
 
-// List is the wake list as the notes hold it, each kind in key order.
+// List is one layer of the wake list as the notes hold it, each kind in key order.
 type List struct {
 	Files, Prefixes, Steps, Follows []string
 }
@@ -54,32 +57,110 @@ type List struct {
 // Empty says there is no list: `chatlog wake` then prints the digest, as it did before the list existed.
 func (l List) Empty() bool { return len(l.Files)+len(l.Prefixes)+len(l.Steps)+len(l.Follows) == 0 }
 
-// ReadList reads the list from the global notes; a project's own wake/ keys are not part of it.
-func ReadList(ctx context.Context, st *store.Store) (List, error) {
-	kvs, err := st.KVRead(ctx, store.GlobalProject, nil, []string{ListPrefix}, time.Time{})
-	if err != nil {
-		return List{}, err
-	}
-	var l List
+// OffValue is the value of a project's own wake/<kind>/<n> key that turns the global entry of the same name off for that
+// project, instead of adding an entry.
+const OffValue = "off"
+
+// ProjectListPrefix is where a project's own layer of the list lives, in that project's notes.
+const ProjectListPrefix = "wake/"
+
+// Off is a global entry a project turns off: its name under wake/ (kind/n) and the global value skipped, "" when the
+// global list has no entry of that name (the off then turns nothing off, and the dump says so).
+type Off struct{ Name, Value string }
+
+// Layered is the wake list in its two layers, global first. Name is the project whose own keys make the Project layer,
+// "" when only the global layer was read. Off lists the global entries the project turns off, in name order.
+type Layered struct {
+	Global, Project List
+	Name            string
+	Off             []Off
+}
+
+// Empty says neither layer has an entry.
+func (l Layered) Empty() bool { return l.Global.Empty() && l.Project.Empty() }
+
+// ReadListIn is what ReadList reads: the store, and the project whose own layer follows the global one ("" or the global
+// project: the global layer only).
+type ReadListIn struct {
+	Store   *store.Store
+	Project string
+}
+
+// listEntry is one key of a layer: its name under wake/ (kind/n), its kind and its value.
+type listEntry struct{ name, kind, value string }
+
+// layerEntries reads the entries of one layer: each key's name under wake/, its kind and its trimmed value; a key of
+// another kind (wake/core, say) and an empty value are not entries. ownOnly keeps only the keys the project itself
+// holds (a project's read also returns the global notes).
+func layerEntries(kvs []store.KV, ownOnly bool) []listEntry {
+	var out []listEntry
 	for _, e := range kvs {
-		rest := strings.TrimPrefix(strings.TrimPrefix(e.Key, store.GlobalPrefix), "wake/")
-		kind, _, _ := strings.Cut(rest, "/")
-		v := strings.TrimSpace(e.Value)
-		if v == "" {
+		if ownOnly && e.Project == store.GlobalProject {
 			continue
 		}
-		switch kind {
-		case KindFile:
-			l.Files = append(l.Files, v)
-		case KindPrefix:
-			l.Prefixes = append(l.Prefixes, v)
-		case KindStep:
-			l.Steps = append(l.Steps, v)
-		case KindFollow:
-			l.Follows = append(l.Follows, v)
+		name := strings.TrimPrefix(strings.TrimPrefix(e.Key, store.GlobalPrefix), ProjectListPrefix)
+		kind, _, _ := strings.Cut(name, "/")
+		v := strings.TrimSpace(e.Value)
+		if v == "" || !slices.Contains([]string{KindFile, KindPrefix, KindStep, KindFollow}, kind) {
+			continue
+		}
+		out = append(out, listEntry{name, kind, v})
+	}
+	return out
+}
+
+// add puts an entry's value under its kind.
+func (l *List) add(e listEntry) {
+	switch e.kind {
+	case KindFile:
+		l.Files = append(l.Files, e.value)
+	case KindPrefix:
+		l.Prefixes = append(l.Prefixes, e.value)
+	case KindStep:
+		l.Steps = append(l.Steps, e.value)
+	case KindFollow:
+		l.Follows = append(l.Follows, e.value)
+	}
+}
+
+// ReadList reads the wake list: the global notes' entries, then the project's own wake/ keys of the same kinds. A project
+// key with the name of a global one is an entry of its own (both are kept, the global first), unless its value is OffValue:
+// then the global entry is skipped for this project and listed in Off, and the off key itself is no entry.
+func ReadList(ctx context.Context, in ReadListIn) (Layered, error) {
+	kvs, err := in.Store.KVRead(ctx, store.GlobalProject, nil, []string{ListPrefix}, time.Time{})
+	if err != nil {
+		return Layered{}, err
+	}
+	global := layerEntries(kvs, false)
+	var out Layered
+	off := map[string]bool{}
+	if in.Project != "" && in.Project != store.GlobalProject {
+		out.Name = in.Project
+		own, err := in.Store.KVRead(ctx, in.Project, nil, []string{ProjectListPrefix}, time.Time{})
+		if err != nil {
+			return Layered{}, err
+		}
+		for _, e := range layerEntries(own, true) {
+			if e.value == OffValue {
+				off[e.name] = true
+				continue
+			}
+			out.Project.add(e)
 		}
 	}
-	return l, nil
+	for _, e := range global {
+		if off[e.name] {
+			out.Off = append(out.Off, Off{e.name, e.value})
+			delete(off, e.name)
+			continue
+		}
+		out.Global.add(e)
+	}
+	for name := range off { // an off with no global entry of its name: said, so a misspelt name is seen
+		out.Off = append(out.Off, Off{Name: name})
+	}
+	slices.SortFunc(out.Off, func(a, b Off) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // Expand makes a listed path: a leading ~ and the whole variables $HOME, ${HOME} are home, $PWD, ${PWD} the working
@@ -172,53 +253,84 @@ func (p Prefix) headsOnly() string {
 	return ""
 }
 
-// Report is everything a wake lists, read.
+// Report is everything a wake lists, read. A report of the two-layer list is the global layer's, with the project's
+// layer in Project (Name its project, Off the global entries it turns off); a report with Project nil is one layer, as
+// a report was before the layers, and prints as it did.
 type Report struct {
 	Files    []File
 	Prefixes []Prefix
 	Follows  []Follow // the follow lines that load something or are refused; one walked 0 hops is left out
 	Steps    []string
+	Project  *Report
+	Name     string
+	Off      []Off
 }
 
 // BuildIn is what Build reads: the project, the list, the home and working directory a listed path is under, the time a
 // prefix filter's age is measured from, and the depth that replaces every follow line's for this run (--follow).
+// Layered, when set, is read instead of List: both layers, global first.
 type BuildIn struct {
 	Project   string
 	List      List
+	Layered   *Layered
 	Home, Pwd string
 	Now       time.Time
 	Follow    FollowOverride
+}
+
+// layerBuilder reads the layers of one wake: the files seen and the bytes used are counted across the layers, so a file both
+// layers list is read once (in the global layer) and TotalMax bounds the two together.
+type layerBuilder struct {
+	st    *store.Store
+	in    BuildIn
+	roots []string
+	seen  map[string]bool
+	used  int
 }
 
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
 // whatever name, once), each prefix with full 1 for the project (a heads entry without, so no body is read), through its
 // filter when it has one. A file is read only when it is under the home or the working directory and not a secret by
 // name. A file that is not there is a line in the report, never an error; a prefix entry whose filter does not parse is.
+// With in.Layered the global layer is read first, then the project's, into Report.Project.
 func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
+	b := &layerBuilder{st: st, in: in, roots: realRoots(in.Home, in.Pwd), seen: map[string]bool{}}
+	if in.Layered == nil {
+		return b.layer(ctx, in.List)
+	}
+	r, err := b.layer(ctx, in.Layered.Global)
+	if err != nil {
+		return r, err
+	}
+	p, err := b.layer(ctx, in.Layered.Project)
+	r.Project, r.Name, r.Off = &p, in.Layered.Name, in.Layered.Off
+	return r, err
+}
+
+// layer reads one layer's entries into a report of its own.
+func (b *layerBuilder) layer(ctx context.Context, l List) (Report, error) {
 	var r Report
-	seen := map[string]bool{}
-	used := 0
+	in, st := b.in, b.st
 	home, pwd := in.Home, in.Pwd
-	roots := realRoots(home, pwd)
-	for _, raw := range in.List.Files {
+	for _, raw := range l.Files {
 		p := filepath.Clean(Expand(raw, home, pwd))
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
-			if !seen[p] {
-				seen[p] = true
+			if !b.seen[p] {
+				b.seen[p] = true
 				r.Files = append(r.Files, File{Path: p, Missing: true})
 			}
 			continue
 		}
-		if seen[real] {
+		if b.seen[real] {
 			continue
 		}
-		seen[real] = true
-		f := readFile(p, real, roots, TotalMax-used)
-		used += len(f.Content)
+		b.seen[real] = true
+		f := readFile(p, real, b.roots, TotalMax-b.used)
+		b.used += len(f.Content)
 		r.Files = append(r.Files, f)
 	}
-	for _, entry := range in.List.Prefixes {
+	for _, entry := range l.Prefixes {
 		p, f, err := ParsePrefix(entry)
 		if err != nil { // a line in the report, as a missing file is: the wake still finishes
 			r.Prefixes = append(r.Prefixes, Prefix{Prefix: entry, Refused: err.Error()})
@@ -240,7 +352,7 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 		}
 		r.Prefixes = append(r.Prefixes, got)
 	}
-	for _, entry := range in.List.Follows {
+	for _, entry := range l.Follows {
 		f, err := readFollow(ctx, st, in.Project, entry, in.Follow)
 		if err != nil {
 			return r, fmt.Errorf("follow %q: %w", entry, err)
@@ -249,7 +361,7 @@ func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 			r.Follows = append(r.Follows, f)
 		}
 	}
-	r.Steps = in.List.Steps
+	r.Steps = l.Steps
 	return r, nil
 }
 
@@ -345,8 +457,45 @@ func kvName(p string) string { return strings.TrimSuffix(p, "/") }
 
 // Loaded is the line a session answers with, the counts of what the list holds: files read of listed, their lines, the
 // notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded), follow=N the keys the
-// follow lines printed (only when one is on), the files cut, and the files and entries skipped by name.
+// follow lines printed (only when one is on), the files cut, and the files and entries skipped by name. A two-layer report
+// counts each layer: `LOADED global: <counts> | project <name>: <counts>; skipped: ...`, the project's counts `none`
+// when it lists nothing of its own, and ` off=N` after them when it turns N global entries off.
 func (r Report) Loaded() string {
+	c, skipped := r.counts()
+	if r.Project != nil {
+		pc := "none"
+		if !r.Project.empty() {
+			var ps []string
+			pc, ps = r.Project.counts()
+			skipped = append(skipped, ps...)
+		}
+		if len(r.Off) > 0 {
+			pc += fmt.Sprintf(" off=%d", len(r.Off))
+		}
+		c = "global: " + c + " | project " + r.projectName() + ": " + pc
+	}
+	s := "none"
+	if len(skipped) > 0 {
+		s = strings.Join(skipped, " ")
+	}
+	return "LOADED " + c + "; skipped: " + s
+}
+
+// empty says a layer loaded nothing: no file, prefix, follow line or step.
+func (r Report) empty() bool {
+	return len(r.Files)+len(r.Prefixes)+len(r.Follows)+len(r.Steps) == 0
+}
+
+// projectName is the project layer's name as the dump says it.
+func (r Report) projectName() string {
+	if r.Name == "" {
+		return "(none)"
+	}
+	return r.Name
+}
+
+// counts is one layer's part of the LOADED line, without the skipped list, and the entries it skipped.
+func (r Report) counts() (string, []string) {
 	read, lines, cut := 0, 0, 0
 	var skipped []string
 	for _, f := range r.Files {
@@ -389,69 +538,103 @@ func (r Report) Loaded() string {
 	if on {
 		kvs = append(kvs, fmt.Sprintf("follow=%d", follow))
 	}
-	s := "none"
-	if len(skipped) > 0 {
-		s = strings.Join(skipped, " ")
-	}
 	c := ""
 	if cut > 0 {
 		c = fmt.Sprintf("; cut=%d", cut)
 	}
-	return fmt.Sprintf("LOADED files=%d/%d lines=%d kv %s%s; skipped: %s", read, len(r.Files), lines, strings.Join(kvs, " "), c, s)
+	return fmt.Sprintf("files=%d/%d lines=%d kv %s%s", read, len(r.Files), lines, strings.Join(kvs, " "), c), skipped
+}
+
+// layerHeads are the section lines of a two-layer outline and dump.
+const (
+	globalHead  = "== GLOBAL: the wake list every project shares\n"
+	projectHead = "== PROJECT %s: this project's own wake/ keys\n"
+	projectNone = "  none: the project has no wake/ keys of its own\n"
+)
+
+// offLines says each global entry the project turns off, and an off that names no global entry.
+func (r Report) offLines(lead string) string {
+	var b strings.Builder
+	for _, o := range r.Off {
+		if o.Value == "" {
+			fmt.Fprintf(&b, "%sOFF %s%s: project %s turns it off, but the global list has no entry of that name\n", lead, ProjectListPrefix, o.Name, r.projectName())
+			continue
+		}
+		fmt.Fprintf(&b, "%sOFF %s%s (%s): project %s turns it off (%s%s = %s)\n", lead, ProjectListPrefix, o.Name, o.Value, r.projectName(), ProjectListPrefix, o.Name, OffValue)
+	}
+	return b.String()
 }
 
 // Outline is what the wake lists, for a session to read: the files with their line counts, the prefixes with their sizes,
-// the steps, and the line to answer with. groups are the owed situations, whose done keys the last line names.
+// the steps, and the line to answer with. groups are the owed situations, whose done keys the last line names. A
+// two-layer report outlines the global layer, then the project's, each under its section line.
 func (r Report) Outline(groups ...string) string {
 	var b strings.Builder
+	if r.Project == nil {
+		r.outlineBody(&b)
+	} else {
+		b.WriteString(globalHead)
+		r.outlineBody(&b)
+		fmt.Fprintf(&b, projectHead, r.projectName())
+		b.WriteString(r.offLines("  "))
+		if r.Project.empty() {
+			b.WriteString(projectNone)
+		} else {
+			r.Project.outlineBody(&b)
+		}
+	}
+	b.WriteString(r.Answer(groups...))
+	fmt.Fprintf(&b, "== FASTER: chatlog wake --dump DIR writes all of the above into pages of at most %d bytes: read every page in ONE turn, in parallel\n", PageMax)
+	return b.String()
+}
+
+// outlineBody is one layer's part of the outline.
+func (r Report) outlineBody(b *strings.Builder) {
 	b.WriteString("== FILES: read each WHOLE (all pages)\n")
 	total := 0
 	for _, f := range r.Files {
 		switch {
 		case f.Missing:
-			fmt.Fprintf(&b, "  MISSING %s\n", f.Path)
+			fmt.Fprintf(b, "  MISSING %s\n", f.Path)
 		case f.NotFile:
-			fmt.Fprintf(&b, "  NOT A FILE %s\n", f.Path)
+			fmt.Fprintf(b, "  NOT A FILE %s\n", f.Path)
 		case f.Refused != "":
-			fmt.Fprintf(&b, "  REFUSED %s (%s)\n", f.Path, f.Refused)
+			fmt.Fprintf(b, "  REFUSED %s (%s)\n", f.Path, f.Refused)
 		case f.Err != "":
-			fmt.Fprintf(&b, "  READ ERROR %s (%s)\n", f.Path, f.Err)
+			fmt.Fprintf(b, "  READ ERROR %s (%s)\n", f.Path, f.Err)
 		case f.Over:
-			fmt.Fprintf(&b, "  OVER BUDGET %s (the files before it took %d bytes)\n", f.Path, TotalMax)
+			fmt.Fprintf(b, "  OVER BUDGET %s (the files before it took %d bytes)\n", f.Path, TotalMax)
 		default:
 			total += f.Lines
 			cut := ""
 			if f.Cut {
 				cut = fmt.Sprintf("  (CUT at %d bytes)", FileMax)
 			}
-			fmt.Fprintf(&b, "  %5d  %s%s\n", f.Lines, f.Path, cut)
+			fmt.Fprintf(b, "  %5d  %s%s\n", f.Lines, f.Path, cut)
 		}
 	}
-	fmt.Fprintf(&b, "   total lines: %d\n== KV: kv_read each prefix with full 1 (whole)\n", total)
+	fmt.Fprintf(b, "   total lines: %d\n== KV: kv_read each prefix with full 1 (whole)\n", total)
 	for _, p := range r.Prefixes {
 		if p.Refused != "" {
-			fmt.Fprintf(&b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
+			fmt.Fprintf(b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
 			continue
 		}
-		fmt.Fprintf(&b, "  %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
+		fmt.Fprintf(b, "  %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
 	}
 	for _, f := range r.Follows {
 		if f.Refused != "" {
-			fmt.Fprintf(&b, "  REFUSED follow %s (%s): fix the entry with chatlog wake load\n", f.Prefix, f.Refused)
+			fmt.Fprintf(b, "  REFUSED follow %s (%s): fix the entry with chatlog wake load\n", f.Prefix, f.Refused)
 			continue
 		}
 		keys, objects := f.counts()
-		fmt.Fprintf(&b, "  follow %s %d hops (%d keys, %d objects reached over kv_link, both ways): %s\n", f.Prefix, f.Hops, keys, objects, f.call())
+		fmt.Fprintf(b, "  follow %s %d hops (%d keys, %d objects reached over kv_link, both ways): %s\n", f.Prefix, f.Hops, keys, objects, f.call())
 	}
 	if len(r.Steps) > 0 {
 		b.WriteString("== STEPS:\n")
 		for _, s := range r.Steps {
-			fmt.Fprintf(&b, "  %s\n", s)
+			fmt.Fprintf(b, "  %s\n", s)
 		}
 	}
-	b.WriteString(r.Answer(groups...))
-	fmt.Fprintf(&b, "== FASTER: chatlog wake --dump DIR writes all of the above into pages of at most %d bytes: read every page in ONE turn, in parallel\n", PageMax)
-	return b.String()
 }
 
 // Answer is the line to answer with and the key that ends the wake, for each owed situation.
@@ -476,7 +659,27 @@ func Finish(groups ...string) string {
 }
 
 // Content is everything the list holds, as the text a dump pages: a header line, then the text, per file, prefix and step.
+// A two-layer report writes the global layer under "== GLOBAL", then the project's under "== PROJECT <name>", that
+// section starting with the global entries the project turns off.
 func (r Report) Content() string {
+	if r.Project == nil {
+		return r.contentBody()
+	}
+	var b strings.Builder
+	b.WriteString(globalHead)
+	b.WriteString(r.contentBody())
+	fmt.Fprintf(&b, projectHead, r.projectName())
+	b.WriteString(r.offLines("=== "))
+	if r.Project.empty() {
+		b.WriteString(projectNone)
+	} else {
+		b.WriteString(r.Project.contentBody())
+	}
+	return b.String()
+}
+
+// contentBody is one layer's part of the content.
+func (r Report) contentBody() string {
 	var b strings.Builder
 	for _, f := range r.Files {
 		switch {

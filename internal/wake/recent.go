@@ -163,6 +163,11 @@ func wholeInList(r Report) map[string]bool {
 			whole[recentName(n)+"\x00"+n.Project] = true
 		}
 	}
+	if r.Project != nil { // the project layer's prefixes are in the list too
+		for k := range wholeInList(*r.Project) {
+			whole[k] = true
+		}
+	}
 	return whole
 }
 

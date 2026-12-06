@@ -68,31 +68,129 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 	}
 	return l, notes, sc.Err()
 }
+// Layer names, as a list file's `layer` line and `chatlog wake load --layer` say them.
+const (
+	LayerGlobal  = "global"
+	LayerProject = "project"
+)
+
+// ListFile is a list file read: its entries, its notes, the layer its `layer` line names ("" when it has none) and the
+// names (kind/n) its `off` lines turn off.
+type ListFile struct {
+	List  List
+	Notes []Note
+	Layer string
+	Off   []string
+}
+
+// ReadListFile reads a list file as ParseListFile does, and two more lines: `layer global|project` (at most one) says
+// which layer the file is, and `off KIND/N` (a project layer's) turns the global entry wake/KIND/N off for the project. The
+// two are taken out before the entries are parsed, blank in their place, so an error names the file's own line.
+func ReadListFile(r io.Reader) (ListFile, error) {
+	var f ListFile
+	var rest strings.Builder
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		verb, arg, _ := strings.Cut(line, " ")
+		arg = strings.TrimSpace(arg)
+		switch verb {
+		case "layer":
+			if f.Layer != "" {
+				return f, fmt.Errorf("line %d: a second layer line: a file is one layer", n)
+			}
+			if arg != LayerGlobal && arg != LayerProject {
+				return f, fmt.Errorf("line %d: layer is %s or %s, not %q", n, LayerGlobal, LayerProject, arg)
+			}
+			f.Layer = arg
+			rest.WriteString("\n")
+		case "off":
+			kind, num, ok := strings.Cut(arg, "/")
+			if !ok || num == "" || strings.ContainsAny(num, " \t/") || !slices.Contains([]string{KindFile, KindPrefix, KindStep, KindFollow}, kind) {
+				return f, fmt.Errorf("line %d: off takes the name of a global entry, KIND/N (file/03, prefix/10), not %q", n, arg)
+			}
+			f.Off = append(f.Off, arg)
+			rest.WriteString("\n")
+		default:
+			rest.WriteString(sc.Text() + "\n")
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return f, err
+	}
+	l, notes, err := ParseListFile(strings.NewReader(rest.String()))
+	f.List, f.Notes = l, notes
+	return f, err
+}
+
+// LayerKeys is the keys the file writes under prefix (ListPrefix for the global layer, ProjectListPrefix for a project's):
+// the entries numbered as Keys numbers them, and each off name = OffValue. An off whose name an entry of the file also
+// numbers is an error: one key cannot be both.
+func (f ListFile) LayerKeys(prefix string) (map[string]string, error) {
+	set := f.List.KeysUnder(prefix)
+	for _, name := range f.Off {
+		k := prefix + name
+		if _, dup := set[k]; dup {
+			return nil, fmt.Errorf("off %s: the file's own entries number %s too; renumber the off or the entry", name, k)
+		}
+		set[k] = OffValue
+	}
+	return set, nil
+}
+
 
 // Keys is the list as the global notes hold it: global/wake/<kind>/<NN>, numbered in order, zero-padded to two digits
 // (more when a kind has more than 99) so the keys sort as the list reads.
-func (l List) Keys() map[string]string {
+func (l List) Keys() map[string]string { return l.KeysUnder(ListPrefix) }
+
+// KeysUnder is Keys under another prefix: ProjectListPrefix for a project's own layer.
+func (l List) KeysUnder(prefix string) map[string]string {
 	set := map[string]string{}
 	for kind, vals := range map[string][]string{KindFile: l.Files, KindPrefix: l.Prefixes, KindStep: l.Steps, KindFollow: l.Follows} {
 		width := max(2, len(strconv.Itoa(len(vals))))
 		for i, v := range vals {
-			set[fmt.Sprintf("%s%s/%0*d", ListPrefix, kind, width, i+1)] = v
+			set[fmt.Sprintf("%s%s/%0*d", prefix, kind, width, i+1)] = v
 		}
 	}
 	return set
 }
 
-// PlanReplace is the write that makes set the list: the keys of the list the set does not carry are deleted, each on the
-// condition that it still holds the value this read saw, so a key written meanwhile refuses the whole write instead of
-// being deleted or merged into the new list.
+// PlanReplace is the write that makes set the global list: the keys of the list the set does not carry are deleted, each
+// on the condition that it still holds the value this read saw, so a key written meanwhile refuses the whole write instead
+// of being deleted or merged into the new list.
 func PlanReplace(ctx context.Context, st *store.Store, set map[string]string) (store.KVPlan, error) {
-	kvs, err := st.KVRead(ctx, store.GlobalProject, nil, []string{ListPrefix}, time.Time{})
+	return PlanReplaceLayer(ctx, PlanIn{Store: st, Set: set})
+}
+
+// PlanIn is a layer to replace: the store, the project whose own layer it is ("" or the global project: the global
+// list) and the keys the layer is to hold.
+type PlanIn struct {
+	Store   *store.Store
+	Project string
+	Set     map[string]string
+}
+
+// PlanReplaceLayer is PlanReplace for either layer: a project's plan writes that project's notes and deletes only the
+// wake/ keys it holds itself, never a global one.
+func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
+	project, prefix := store.GlobalProject, ListPrefix
+	if in.Project != "" && in.Project != store.GlobalProject {
+		project, prefix = in.Project, ProjectListPrefix
+	}
+	kvs, err := in.Store.KVRead(ctx, project, nil, []string{prefix}, time.Time{})
 	if err != nil {
 		return store.KVPlan{}, err
 	}
-	plan := store.KVPlan{Project: store.GlobalProject, Set: set, IfValue: map[string]string{}}
+	plan := store.KVPlan{Project: project, Set: in.Set, IfValue: map[string]string{}}
 	for _, e := range kvs {
-		if k := store.GlobalPrefix + strings.TrimPrefix(e.Key, store.GlobalPrefix); set[k] == "" {
+		k := e.Key
+		if project == store.GlobalProject {
+			k = store.GlobalPrefix + strings.TrimPrefix(e.Key, store.GlobalPrefix)
+		} else if e.Project == store.GlobalProject {
+			continue // a project's read returns the global list too: not this layer's to delete
+		}
+		if in.Set[k] == "" {
 			plan.Del = append(plan.Del, k)
 			plan.IfValue[k] = e.Value
 		}
