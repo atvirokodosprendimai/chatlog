@@ -16,7 +16,9 @@ Rules of `Find` (pure: the notes and the pairs already linked in, the edges and 
   first 6 keys it names, in the order it names them, gets (a see_also b): 15 pairs at most.
 - R4 chat: `chat:<id>` gives (k decided_by chat:<id>): the exchange is where it was said.
 - R5 commit: `<alias>@<sha>` of a known project alias gives (k see_also alias@sha).
-- R6 family: keys in the same folder whose last segment is the same stem with a date or time suffix (`-1122`, `-1130b`,
+- R7 file: `path.ext:N[-M]` (extension starts with a letter; not after a colon unless `file:`) gives (k see_also it);
+  R8 url: an http(s) URL, trailing `.,;:)` cut, gives (k see_also it); URLs are read first and a file inside one is the
+  URL's; a pointer over 256 bytes is skipped (task/chatby, kv-link-by.md).
   `-2026-11-21`) or none, 2 to 10 of them, are one family: each older member gets (member see_also newest), newest by the
   time of its last write (a 4-digit suffix is a date or a time of day, so the suffix cannot order them).
 - Never: an object under now/ (state of a moment), a subject or object that is not a live key except the chat: and
@@ -29,8 +31,8 @@ KVLink call (one transaction: one bad edge writes nothing, the exit is non-zero)
 exists; created only when there is an edge to write) gets each new edge as a JSON line {s,p,o,rule} BEFORE the write, so
 a crash between the two leaves a line for an edge never written (its undo is a harmless tombstone), never an edge without
 its line. `--undo F` deletes exactly those edges in one transaction (a tombstone each, so kv_read at still sees them as
-they stood). The store has no per-edge author field (by=src|me is undecided, waits/m/human/q1204/mem-02): the undo file
-is the mark. A run expects to be the one writer of links while it runs (way 10): a second writer between its read and its
+they stood). Every edge a run writes says by=src (task/chatby, kv-link-by.md); the undo file still names each edge with
+its rule. A run expects to be the one writer of links while it runs (way 10): a second writer between its read and its
 write could make it add an edge that writer also added, and its undo would then take both.
 
 Dangling (`--dangling`): read from every live key, an edge whose subject is no live key, or whose object reads as a key
