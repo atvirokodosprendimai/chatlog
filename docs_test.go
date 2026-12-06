@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // The rule has one source; the documents that lead with it must carry it as it is.
@@ -23,6 +24,25 @@ func TestDocsLeadWithTheRule(t *testing.T) {
 		}
 		if f != "docs/playbook.md" && !strings.Contains(string(b), "docs/playbook.md") {
 			t.Errorf("%s does not point at docs/playbook.md", f)
+		}
+	}
+}
+
+// The link kinds have one list (store.KVPredicateTable); the documents that name them must name every one, with its
+// inverse where they list inverses, so a kind added to the list cannot be missing from what a session reads.
+func TestEveryPredicateIsNamedInTheDocs(t *testing.T) {
+	for _, f := range []string{"docs/playbook.md", "internal/playbook/skill.md", "docs/kv-walk.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range store.KVPredicateTable {
+			if !strings.Contains(string(b), p.Name) {
+				t.Errorf("%s does not name the link kind %s", f, p.Name)
+			}
+			if f == "docs/kv-walk.md" && !strings.Contains(string(b), p.Name+" "+p.Inverse) {
+				t.Errorf("%s does not name the inverse of %s (%s)", f, p.Name, p.Inverse)
+			}
 		}
 	}
 }

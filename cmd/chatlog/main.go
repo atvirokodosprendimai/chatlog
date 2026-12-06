@@ -98,8 +98,18 @@ Notes in detail (kv_*):
            again before saying it. kv_read stale=1 prefixes [""] lists them all: rewrite or delete each
   expires  kv_write expires {"<key>": "12h" | "7d" | RFC3339}, optional for any key
   deleted  a delete is soft, the history stays: kv_read / kv_search with_deleted=1 find the note at its last value, with deleted_at
-  edges    kv_link add [{s, p, o}]: p one of affects, blocked_by, fixed_by, decided_by, applies_to,
-           supersedes, see_also; o a key or a pointer (<repo>@<sha>, chat:<id>, file:line, a URL)
+  edges    kv_link add [{s, p, o}]: o a key or a pointer (<repo>@<sha>, chat:<id>, file:line, a URL); p one of:
+             affects     A changes B
+             blocked_by  A waits on B
+             fixed_by    the older name of solved_by, read as the same relation (its inverse stays fixes)
+             decided_by  whose word decided A (chat:<id>, a person's key)
+             applies_to  A is about B (a rule's scope)
+             supersedes  A replaces the older B
+             see_also    related, nothing stronger fits
+             problem_of  a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)
+             solved_by   a problem -> its solution (rule/, tool/, hook/, file:line, a commit); listed and walked first
+           Link few and exact: a problem gets problem_of + solved_by, a rule decided_by + applies_to; 2-3 links per note,
+           each one a recall would follow
   find     kv_read keys/prefixes when you know the key; kv_search query when you know only the subject
   follow   kv_read follow=1 lists each key's edges, out {p, o} and in {s, p}; linked_to=<object> also reads every key linked to that object
            ("what applies_to repo/webshop"; a key or a pointer), with follow=1 to see how
@@ -108,7 +118,8 @@ Notes in detail (kv_*):
            (never a body), depth and via (the edge that first reached it); pointers and deleted keys are not walked (deleted
            ones with with_deleted=1); at most 500, then truncated: true. Then read the best 5-10 of them whole
   inverse  an in-edge {s, p} reads backwards easily: B's {s: A, p: supersedes} means A supersedes B. inverse=1 adds the name from
-           B's side, {s: A, p: supersedes, inverse: superseded_by} (decides, blocks, fixes, affected_by, applied_by, see_also);
+           B's side, {s: A, p: supersedes, inverse: superseded_by} (decides, blocks, fixes, affected_by, applied_by, see_also,
+           has_problem, solves);
            a walk always adds it, also on via when the reached key is the link's object
   rank     kv_read follow=5 context="<what you look for>" ranks the reached keys by fit, best first, top limit (default 20):
            each gets a score, the answer says ranked_by: embed (cosine of the context to each head's vector), fts (the

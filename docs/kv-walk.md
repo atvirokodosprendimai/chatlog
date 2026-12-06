@@ -21,7 +21,8 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   refused now; HTTP never took it (a JSON decode error).
 - Inverse names (owner's decision 2026-12-04, after a reader took B's in-edge `{s: A, p: supersedes}` for "B supersedes A"):
   an in-edge may carry `inverse`, the predicate as read from its own key (`store.KVInverse`: supersedes superseded_by,
-  decided_by decides, blocked_by blocks, fixed_by fixes, affects affected_by, applies_to applied_by, see_also see_also).
+  decided_by decides, blocked_by blocks, fixed_by fixes, affects affected_by, applies_to applied_by, see_also see_also,
+  problem_of has_problem, solved_by solves).
   On follow 1 only with the new flag `inverse` (MCP `1`, HTTP `true`), so follow 1 stays byte for byte; a walk (a new shape)
   always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
 - Who stated an edge (task/chatby, 2026-12-06): an edge and a `via` carry `by` (m, src, me) when the link has one, left
@@ -75,3 +76,15 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   the names with the deleted rows too, and a deleted key (unless `with_deleted`) is still neither returned nor walked. Off by
   default: kv_read does not set it, its answer is unchanged. The wake list's `follow PREFIX DEPTH` lines (docs/wake.md) walk
   with it, depth DEPTH+1, so the dump and a recall walk alike; no second walk.
+- Problem and solution (2026-12-06, task/linktypes; the owner's model: a situation, a problem in it, and once solved
+  the problem points to its solution, few links and exact ones): two link kinds, `problem_of` (a problem, lesson/ or
+  known/, -> the situation it belongs to: sit/, island/, tool/, a class; inverse `has_problem`) and `solved_by` (a problem
+  -> its solution: rule/, tool/, hook/, file:line, a commit; inverse `solves`). `fixed_by` stays valid and is the same
+  relation (`store.KVRelation`): no edge is rewritten and its inverse stays `fixes`, so an answer over old edges keeps its
+  words (golden test). Order: among one key's out-edges (follow 1) and among one subject's links in a walk's level, the
+  solution relation (solved_by, fixed_by) comes first, the rest in (p, o) order as before (`store.kvPredRank`): a recall
+  that meets the problem reaches its fix first (among one subject, solved_by is the via it takes). This changes the order
+  of follow 1 out-edges for a key that has a fixed_by edge beside others alphabetically before it (affects, blocked_by,
+  decided_by): same edges, same bytes per edge. The one list is `store.KVPredicateTable` {name, inverse, meaning}:
+  the refusal, the MCP enum and kv_link text, `chatlog kv link` and the seed note take it; `chatlog instructions`,
+  skill.md, playbook.md and this file are hand text a test (TestEveryPredicateIsNamed*) checks against it.

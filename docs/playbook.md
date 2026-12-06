@@ -46,7 +46,7 @@ At most five segments split by `/`, no spaces. The first segment says the kind:
 | `task/open/<name>` | a task in progress: `k/N done: next step` | updated after each step |
 | `task/done/<name>` | a finished task, with its evidence (a commit, a run, a number) | kept |
 | `rule/<name>` | a rule the user gave, with its date and words | until the user changes it |
-| `known/<name>` | a bug, a gap, a trap found | until fixed (then `fixed_by` edge) |
+| `known/<name>` | a bug, a gap, a trap found | until fixed (then a `solved_by` edge; `fixed_by` reads the same) |
 | `fact/<name>` | a checked fact | until it changes |
 | `tool/<name>` | how a tool is used, learned the hard way | until the tool changes |
 | `day/`, `thread/` | the day's summary, a long thread's state | optional; rewrite or delete when the day or thread ends |
@@ -83,8 +83,12 @@ kv_write {"set": {"now/release": "STATE build green, tag pending | repo@3f2a1c9 
 - **Write doing, done and learned at once, never hold it in context**: after every result, decision, agent start or
   end, in the same turn. Delete or supersede the key it replaces in the same call.
 - **Relate with edges, not arrows in text**: `kv_link add [{"s": "waits/api-key", "p": "blocked_by", "o":
-  "now/vault"}]`. Predicates: `affects`, `blocked_by`, `fixed_by`, `decided_by`, `applies_to`, `supersedes`,
-  `see_also`. `kv_read follow=1` lists each key's edges both ways; `linked_to=<object>` reads everything linked to it.
+  "now/vault"}]`. Predicates (the list and one line of meaning each: `chatlog instructions`): `affects`, `blocked_by`,
+  `fixed_by` (the older name of `solved_by`), `decided_by`, `applies_to`, `supersedes`, `see_also`, `problem_of` (a
+  problem -> its situation), `solved_by` (a problem -> its solution). **Few and exact**: a problem gets `problem_of` +
+  `solved_by`, a rule `decided_by` + `applies_to`; 2-3 links per note, each one a recall would follow, so a problem met
+  again is one hop from its fix and one memory does not unfold into a big graph.
+  `kv_read follow=1` lists each key's edges both ways (a problem's `solved_by` first); `linked_to=<object>` reads everything linked to it.
   Recall walks the graph: `kv_read follow=5` (a depth 0..10) adds every key met within that many levels, each once with
   its head, depth and the edge that reached it; read the best 5-10 of them whole after. An in-edge {s, p} is the other key
   pointing at this one: `inverse=1` names it from this key's side (`superseded_by`); a walk always does. Add

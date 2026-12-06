@@ -78,6 +78,18 @@ func kvPredRank(p string) int {
 	return 1
 }
 
+// KVLinkAdvice is how many links and which: the same words in the MCP text, the CLI and the instructions.
+const KVLinkAdvice = "Link few and exact: a problem gets problem_of + solved_by, a rule decided_by + applies_to; 2-3 links per note, each one a recall would follow."
+
+// KVPredicateHelp is every predicate with its meaning, "name (meaning)", joined by sep, in the table's order.
+func KVPredicateHelp(sep string) string {
+	lines := make([]string, len(KVPredicateTable))
+	for i, p := range KVPredicateTable {
+		lines[i] = p.Name + " (" + p.Meaning + ")"
+	}
+	return strings.Join(lines, sep)
+}
+
 // KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
 const KVSupersedes = "supersedes"
 
