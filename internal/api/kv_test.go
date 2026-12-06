@@ -696,3 +696,35 @@ func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 		t.Fatalf("walk: %v %s", err, body)
 	}
 }
+
+// The server says how many links carried a by; a server from before by answers without it, and the client then says the
+// by was dropped (the edges are written): never a silent unknown where the caller sent the owner's word.
+func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
+	ctx := context.Background()
+	_, st := server(t)
+	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil)
+	serve := func(h http.Handler) *Client {
+		sock := filepath.Join(testenv.SockDir(t), "s.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs := &http.Server{Handler: h}
+		go hs.Serve(ln)
+		t.Cleanup(func() { hs.Close() })
+		return NewClient(sock)
+	}
+	c := serve(Handler(&search.Service{Store: st}, nil))
+	req := KVLinkRequest{Project: "p", Add: []store.Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}, {S: "rule/b", P: "see_also", O: "chat:1"}}}
+	if out, err := c.KVLink(ctx, req); err != nil || out != (KVLinkResponse{Added: 2, Stated: 1}) {
+		t.Fatalf("this server: %+v %v", out, err)
+	}
+	old := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"added":2,"deleted":0}`)) /* a fake server: its write error is the test client's to see */ }))
+	if _, err := old.KVLink(ctx, req); err == nil || !strings.Contains(err.Error(), "dropped by on 1") {
+		t.Fatalf("an older server: %v", err)
+	}
+	req.Add[0].By = ""
+	if _, err := old.KVLink(ctx, req); err != nil {
+		t.Fatalf("no by sent, nothing to drop: %v", err)
+	}
+}
