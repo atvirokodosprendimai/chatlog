@@ -159,6 +159,17 @@ func TestChannelSwitchReadsOnAndOffWords(t *testing.T) {
 	}
 }
 
+func TestKnowledgeSwitchReadsTheSameWords(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "on": true, "off": false, "no": false} {
+		if on, warn := KnowledgeSwitch(v); on != want || warn != "" {
+			t.Errorf("%q: on %v warn %q, want on %v and no warning", v, on, warn, want)
+		}
+	}
+	if on, warn := KnowledgeSwitch("maybe"); on || !strings.Contains(warn, `"maybe"`) || !strings.Contains(warn, "CHATLOG_CHANNEL_KNOWLEDGE") {
+		t.Errorf("an unknown word: on %v warn %q, want off with a warning naming it and its variable", on, warn)
+	}
+}
+
 // channelFor: off makes nothing; on makes the ports with this session's project and prefixes; a watcher that cannot
 // be made (here: the data dir does not exist) is an error, and Serve then runs without the channel.
 func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
