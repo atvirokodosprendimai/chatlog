@@ -317,3 +317,21 @@ func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
 		t.Fatalf("a second run: %+v %v", again.Found, err)
 	}
 }
+
+// What pointers does not take: a sentence's closing bracket and punctuation (a URL's own bracket stays), a bare scheme,
+// brackets and braces around a URL, an address's host:port, the tail of a Windows path.
+func TestPointersReadOnlyWhatIsAPointer(t *testing.T) {
+	for in, want := range map[string][2][]string{
+		"see https://en.wikipedia.org/wiki/Foo_(bar).": {nil, {"https://en.wikipedia.org/wiki/Foo_(bar)"}},
+		"(see https://x.dev/a), then":                  {nil, {"https://x.dev/a"}},
+		"see https://. or https://)":                   {nil, nil},
+		"[https://a.dev/b] {https://a.dev/c}|x":        {nil, {"https://a.dev/b", "https://a.dev/c"}},
+		"mail bob@b.co:5 or C:\\src\\kv.go:32":         {nil, nil},
+		"a.md:1 a.md:1, b.yml:2-3":                     {{"a.md:1", "b.yml:2-3"}, nil},
+	} {
+		files, urls := pointers(in)
+		if !slices.Equal(files, want[0]) || !slices.Equal(urls, want[1]) {
+			t.Errorf("%q: files %q urls %q, want %q %q", in, files, urls, want[0], want[1])
+		}
+	}
+}

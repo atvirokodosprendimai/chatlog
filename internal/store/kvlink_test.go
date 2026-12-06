@@ -292,3 +292,21 @@ func TestKVLinkWithoutByKeepsTheKnownBy(t *testing.T) {
 		}
 	}
 }
+
+// A global edge holds the by for every project that has no row of its own: a project's add without by keeps it.
+func TestKVLinkWithoutByKeepsAGlobalBy(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"rule/g": "G"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KVLink(ctx, GlobalProject, []Link{{S: "rule/g", P: "decided_by", O: "chat:9", By: "m"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KVLink(ctx, "p", []Link{{S: "rule/g", P: "decided_by", O: "chat:9"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := s.KVEdges(ctx, "p", []string{"rule/g"}, time.Time{})
+	if err != nil || !slices.Equal(out["rule/g"], []Edge{{P: "decided_by", O: "chat:9", By: "m"}}) {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
