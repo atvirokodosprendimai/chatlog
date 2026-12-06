@@ -223,3 +223,27 @@ func TestKVLinkKeepsWhoStatedEachEdge(t *testing.T) {
 		t.Fatalf("one edge added and deleted at once, by apart: %v", err)
 	}
 }
+
+// Under "*" several projects can hold one (s, p, o): the edge comes once, with the strongest by (m, then src, then me),
+// never by the string order of the words.
+func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	for _, c := range []struct{ project, by string }{{"p1", "src"}, {"p2", "m"}, {"p3", "me"}, {"p4", ""}} {
+		if _, err := s.KVWrite(ctx, c.project, map[string]string{"rule/a": "A"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KVLink(ctx, c.project, []Link{{S: "rule/a", P: "decided_by", O: "chat:5", By: c.by}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.liveLinks(ctx, AllProjects, `s IN (%s)`, []string{"rule/a"}, time.Time{})
+	if err != nil || !slices.Equal(got, []Link{{S: "rule/a", P: "decided_by", O: "chat:5", By: "m"}}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.KVLink(ctx, "p2", nil, []Link{{S: "rule/a", P: "decided_by", O: "chat:5"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.liveLinks(ctx, AllProjects, `s IN (%s)`, []string{"rule/a"}, time.Time{}); err != nil || len(got) != 1 || got[0].By != "src" {
+		t.Fatalf("the owner's row deleted, the source's next: %+v %v", got, err)
+	}
+}
