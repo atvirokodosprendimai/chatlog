@@ -29,9 +29,12 @@ import (
 func wakeCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "wake",
-		Usage: "load what the wake list names (files, kv prefixes, steps), whole; with no list: the recovery digest the session-start hook injects",
-		Description: fmt.Sprintf("With a wake list in the global notes (wake/file, wake/prefix, wake/step; `chatlog wake load FILE` writes it) this prints what to read\n"+
+		Usage: "load what the wake list names (files, kv prefixes, follow lines, steps), whole; with no list: the recovery digest the session-start hook injects",
+		Description: fmt.Sprintf("With a wake list in the global notes (wake/file, wake/prefix, wake/follow, wake/step; `chatlog wake load FILE` writes it) this prints what to read\n"+
 			"whole and the LOADED line to answer with; --dump DIR writes it all into pages of at most %d bytes to read in one parallel turn.\n"+
+			"A list line `follow PREFIX DEPTH` (as `follow now/ 2`) also loads the notes kv_link relates to the keys under PREFIX, DEPTH hops away,\n"+
+			"either way and whatever the predicate, heads only, each once, with the edge that reached it (the walk of kv_read follow);\n"+
+			"--follow N walks every follow line N hops for this run instead, and --follow 0 turns them off.\n"+
 			"Without a list, or with --digest, --kind or --bytes, it prints the digest: the rule, the notes, the latest exchanges.", wake.PageMax),
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "kind", Value: wake.Start, Usage: "digest: compact (full), clear (notes only) or start"},
@@ -39,6 +42,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			&cli.IntFlag{Name: "bytes", Value: cfg.Hooks.Wake(), Usage: "digest: the cap"},
 			&cli.BoolFlag{Name: "digest", Usage: "print the digest even when a wake list exists"},
 			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the LOADED counts", wake.PageMax)},
+			&cli.IntFlag{Name: "follow", HideDefault: true, Usage: fmt.Sprintf("hops 0..%d for every follow line of the wake list, this run only (0: none is walked); default: each line's own depth", wake.FollowMaxHops)},
 		},
 		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg)},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -48,6 +52,9 @@ func wakeCmd(cfg config.File) *cli.Command {
 			digestAsked := cmd.Bool("digest") || cmd.IsSet("kind") || cmd.IsSet("bytes")
 			if cmd.IsSet("dump") && (digestAsked || cmd.String("dump") == "") {
 				return fmt.Errorf("--dump DIR writes the wake list into DIR; it cannot go with --digest, --kind or --bytes, and DIR is required")
+			}
+			if n := cmd.Int("follow"); cmd.IsSet("follow") && (digestAsked || n < 0 || n > wake.FollowMaxHops) {
+				return fmt.Errorf("--follow N walks the wake list's follow lines N hops (0..%d, 0 turns them off); it cannot go with --digest, --kind or --bytes", wake.FollowMaxHops)
 			}
 			st, err := openStore(cmd, 5*time.Second)
 			if err != nil {
@@ -67,8 +74,8 @@ func wakeCmd(cfg config.File) *cli.Command {
 				if !l.Empty() {
 					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake)
 				}
-				if cmd.IsSet("dump") {
-					return fmt.Errorf("--dump: there is no wake list; `chatlog wake load FILE` writes one (docs/wake.md)")
+				if cmd.IsSet("dump") || cmd.IsSet("follow") {
+					return fmt.Errorf("--dump, --follow: there is no wake list; `chatlog wake load FILE` writes one (docs/wake.md)")
 				}
 			}
 			d, err := wake.Digest(ctx, st, cmd.String("kind"), p, time.Now(), cmd.Int("bytes"))
@@ -90,7 +97,8 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		cwd = real
 	}
 	now := time.Now() // the dump's time: the recent keys' window ends at it
-	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: now})
+	follow := wake.FollowOverride{Set: cmd.IsSet("follow"), Hops: int(cmd.Int("follow"))}
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, List: l, Home: home, Pwd: cwd, Now: now, Follow: follow})
 	if err != nil {
 		return err
 	}
@@ -260,7 +268,7 @@ func wakeLoadCmd() *cli.Command {
 	return &cli.Command{
 		Name:      "load",
 		ArgsUsage: "FILE|-",
-		Usage:     "write the wake list from a file (file PATH, prefix P, step TEXT, note KEY VALUE per line) into the global notes, replacing the list before",
+		Usage:     "write the wake list from a file (file PATH, prefix P, follow PREFIX DEPTH, step TEXT, note KEY VALUE per line) into the global notes, replacing the list before",
 		Flags: []cli.Flag{&cli.BoolFlag{Name: "dry-run", Usage: "say what would be written and deleted, write nothing"},
 			&cli.BoolFlag{Name: "clear", Usage: "allow a file with no list entries: the list is deleted"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -289,7 +297,7 @@ func wakeLoadCmd() *cli.Command {
 			}
 			defer st.Close()
 			if l.Empty() && !cmd.Bool("clear") {
-				return fmt.Errorf("the file has no file, prefix or step line: loading it would delete the whole wake list; add a line, or give --clear to delete it")
+				return fmt.Errorf("the file has no file, prefix, follow or step line: loading it would delete the whole wake list; add a line, or give --clear to delete it")
 			}
 			plan, err := wake.PlanReplace(ctx, st, set)
 			if err != nil {
