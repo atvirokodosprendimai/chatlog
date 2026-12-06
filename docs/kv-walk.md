@@ -61,3 +61,8 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   Soft, never a cut. Applied after the score sort and again on the reranked head, each time BEFORE the superseded partition,
   so a superseded key stays below every current one however fresh. `rank_why` gets "fresh: ...". The ages come from one
   KVReadFull of the reached keys at the read's moment (api passes it as KVRankIn.Now); no Now (or nothing reached) = no change.
+- Objects (2026-12-06, task wakefollow): `KVWalkIn.Objects` also returns each far end that is no key (a pointer) as
+  `Reached{Object: true}`, without a head, counted in the cap, never walked on; to tell a deleted key from a pointer it reads
+  the names with the deleted rows too, and a deleted key (unless `with_deleted`) is still neither returned nor walked. Off by
+  default: kv_read does not set it, its answer is unchanged. The wake list's `follow PREFIX DEPTH` lines (docs/wake.md) walk
+  with it, depth DEPTH+1, so the dump and a recall walk alike; no second walk.

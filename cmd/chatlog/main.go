@@ -59,7 +59,7 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog import-aam FILE [--team] [--wing]... [--project-of wing=project]...   read another memory's SQLite file into the history as archived rows
   chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link
   chatlog eval FILE                           score the retrieval variants
-  chatlog wake [--dump DIR] | load FILE       the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
+  chatlog wake [--dump DIR] [--follow N] | load FILE   the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
   chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
   chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
   chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
@@ -137,7 +137,8 @@ Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a 
   global/wake/file/<n>     a path to load whole (~, $HOME, $PWD expand; a missing file is printed MISSING); global/wake/prefix/<n> a kv prefix to
                            read with full 1, optionally with fresh=<age> linked=<prefixes> (only fresh or linked keys) and heads (each key's head,
                            no body: "examples/ heads", LOADED examples=N heads; read a body with kv_read full 1 before use); global/wake/step/<n>
-                           a free line. chatlog wake prints the list with line counts and the LOADED
+                           a free line; global/wake/follow/<n> "PREFIX DEPTH": the notes kv_link relates to the keys under PREFIX, DEPTH
+                           hops either way, heads only (LOADED follow=K; --follow N for one run, 0 off). chatlog wake prints the list with line counts and the LOADED
                            line to answer with; chatlog wake --dump DIR writes it into pages of at most 24000 bytes, read all in ONE parallel turn;
                            chatlog wake load FILE writes the list from a file (docs/wake.md). Without a list chatlog wake is the digest.
   hook/check/rule/<n>      "TOOLRX :: INRX :: message": a turn that made such a call is told message at the next prompt

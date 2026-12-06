@@ -37,9 +37,22 @@ concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
   still loads every body, byte for byte as before. `heads=` with a value is refused. A chatlog from before `heads` refuses the
   entry (a `REFUSED` line, the rest loads; one from before the filter reads a prefix that matches nothing), so deploy the
   binary before writing such an entry.
+- **follow line**: `global/wake/follow/<n>` = `PREFIX DEPTH` (in a list file `follow now/ 2`) loads, after the prefixes, what
+  kv_link relates to the live keys under PREFIX: every key within DEPTH hops (0..9), either way and whatever the predicate,
+  heads only, each once at its nearest hop, as `=== KV follow now/ (2 hops over kv_link, both ways, from N keys: K keys, O
+  objects, heads only)`, then per entry `key: head` (a far end that is no key, `chat:<id>`, `repo@sha`: `object NAME`, never
+  walked on) and `  hop H: s p o`, the link that first reached it as it was written, so its direction reads off the line. A
+  deleted key is never shown or walked on, nor what stands only behind it. The walk is `store.KVWalk`, the one `kv_read
+  follow` takes (`follow DEPTH+1` there: the outline prints that call); its cap, 500, ends the section with a `CUT` line and
+  the call. `chatlog wake --follow N` (dump and plain) walks every follow line N hops for that run; `--follow 0`, or a line
+  of depth 0, walks nothing and leaves no trace. The LOADED line gains `follow=K`, the keys the sections printed (objects not
+  counted; a key two lines reach counts twice), only while a follow line is on; with none the dump and the LOADED line are
+  byte for byte as before. A line that does not parse is refused by `chatlog wake load`; written by hand, it is a `REFUSED KV
+  follow` line, named `follow PREFIX` among the skipped. Owner's decision 2026-12-06 (two hops, related without direction,
+  configurable, with a flag).
 - **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies (a `heads` one without),
-  into `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the LOADED counts. The session
-  reads every page in one turn, in parallel: that is the speed.
+  and the follow sections, into `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the
+  LOADED counts. The session reads every page in one turn, in parallel: that is the speed.
 
 ## Why
 
@@ -60,8 +73,8 @@ searchable, versioned) are the only place a new machine needs.
    are not compared (a clock stepped back between the two writes keeps the reminder until it catches up). A `done` in
    the project's notes and one under `global/` both count, the later of the two.
 6. `chatlog wake` with a wake list prints the list; without one it prints the digest as before; `--digest`, `--kind`
-   and `--bytes` ask for the digest (nothing that worked is refused). `--dump` with any of them, or with no DIR, or with
-   no list, is an error that says so: it never silently prints the other thing.
+   and `--bytes` ask for the digest (nothing that worked is refused). `--dump` or `--follow` with any of them, `--dump` with
+   no DIR, `--follow` outside 0..9, or either with no list, is an error that says so: it never silently prints the other thing.
 7. A page is at most 24000 bytes and the pages joined are the content; the page numbers have as many digits as the count
    needs (two at least), so the names sort as the pages read. A dump dir is made 0700 when it is not there; one that is
    must be a real directory of this user, closed to others, never a link, else the dump is refused. Dumps into one dir are
@@ -79,7 +92,7 @@ searchable, versioned) are the only place a new machine needs.
    names; `$HOMEDIR` is not `$HOME`); another `$NAME` is not expanded and so the file is MISSING. The LOADED line counts
    files read, lines, notes per prefix (a filtered one as loaded/total, `known=193/1283`), files cut, and names the
    skipped ones.
-9. `chatlog wake load FILE` replaces the list in one transaction; a file with no `file`, `prefix` or `step` line is
+9. `chatlog wake load FILE` replaces the list in one transaction; a file with no `file`, `prefix`, `follow` or `step` line is
    refused unless `--clear`; the keys it deletes are deleted on the condition that they still hold what the load read, so a
    key written meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys.
 
@@ -146,6 +159,12 @@ paths first). Nothing else lives outside the notes.
 - A plain prefix is read whole with its bodies and the number of list entries is not capped; the budget bounds the files
   only (a filter, above, is how a large prefix is kept under max_bytes). A page set in the temp dir stays there until the
   next dump (mode 0600 in a 0700 dir of the user).
+- A follow line starts its walk from every live key under its prefix, and the walk reads each level's links whole before
+  its cap (500 reached) can stop it: the cap bounds the output, not the read. Meant for small state prefixes (now/, waits/);
+  a follow line over a prefix of thousands of keys makes every wake read all their links.
+- An older chatlog ignores `global/wake/follow/<n>` (its list reader has no such kind): it loads the rest, and a list made
+  of follow lines only is no list to it (the digest). Its `wake load` replaces the whole list, follow keys included, as
+  any load does. Install the binary before writing follow lines.
 - A directory is now keyed, and its repository found, by its path **with links resolved** (`internal/project`). Before, a hook
   given a cwd that goes through a link and the CLI that reads its own working directory named two projects, so a wake armed
   by the hook was not seen by `chatlog wake` (macOS CI: `/var/folders` is `/private/var/folders`). The price is stated, not
