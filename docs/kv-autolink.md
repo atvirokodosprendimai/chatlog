@@ -13,8 +13,17 @@ Up: index.md
   or one already linked either way; a pair is written once (by the note first in key order); a note whose last row has no
   vector yet is counted `no_vector`; an index with no vector of any note is an error.
 - `--dry` prints `keys N, with fewer than N links: M, no_vector X, candidate edges C (score >= S: E), pairs found from both
-  ends B`, the candidates' scores in 0.05 steps (floor, so a bin holds what `--min-score` at its floor writes) and the first
-  30 pairs with both heads cut to 120 characters. A write without `--min-score` is refused; NaN and values outside -1..1 too.
+  ends B`, the candidates' scores in 0.05 steps (floor, so a bin holds what `--min-score` at its floor writes), then the E
+  pairs the header counts (score >= `--min-score`, 0 when not given), highest score first (ties by subject, then object
+  key), with both heads cut to 120 characters: the 30 highest, every one with `--all`. A write without `--min-score` is
+  refused; NaN and values outside -1..1 too.
+- `--dry --clusters` (task/simdump, 2026-12-07) also prints `clusters of the pairs above: N` and each connected component of
+  those E pairs (union-find over all of them, not only the 30 shown: a-b and b-c are one cluster, a pair under the score
+  joins nothing) as `cluster i: K keys, scores MAX..MIN` and one `\tkey: head` line per key in key order; more keys first,
+  then the higher max score. The first 30 clusters, every one with `--all`. It is the list for merging notes that say the
+  same into one canonical note (kv_link supersedes from the old ones). Before 2026-12-07 a dry run printed the first 30
+  candidates in key order whatever `--min-score` and `--all` said (known/autolink-similar-dry-cap-0136). Words:
+  internal/kvtool/similar_words.md.
 - The link counts are those before the run: a rerun gives a note still under --min-links its next nearest.
 
 The rules of the plain run (R1-R6, what is never linked), the undo file, `--dangling` with `--apply PLAN` and `--from FILE`

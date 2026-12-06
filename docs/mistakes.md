@@ -16,6 +16,14 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Again in the same task: `--grep 'ptr=open.md \| where .*size=184$' --sub 'size=186'` on docs/index.md replaced the whole
   matched span, so the header line lost its pointer and hint; restored from git by a plan hunk. A `--sub` is only safe when
   the grep matches exactly the text to replace (`--grep 'size=184'`), never a wider pattern that locates the line.
+## 2026-12-07 mrw replace one line short left a stray `}` in similar.go (task/simdump)
+- Who felt it: nobody outside the branch; gofmt/vet refused the file at once, one delete fixed it.
+- Cause: a plan hunk `replace 180-182` carried four new lines ending in `}`, but the old `}` was line 183, outside the
+  range: I planned from the line numbers of a read and counted the closing brace into the body, not into the range.
+  The class of the 2026-12-06 range-past-read entries.
+- Rule: a replace range ends on the old closing line when the new body carries one; read the range to its closing brace
+  and match the line counts (old N, new N+added) before applying.
+- Where it lives: note only (this entry); mrw's own `balance {` advisory flagged it on the write.
 
 ## 2026-12-07 mrw `--sub` on a plan's hunk headers left their anchors inside a Go body (task/wake2l)
 - Who felt it: nobody outside the branch; list.go got three stray `Xanchor="..."` lines and lost the deletes they headed,
