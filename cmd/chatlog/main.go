@@ -64,6 +64,7 @@ search, status and mcp only talk to that socket. The hooks write SQLite themselv
   chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
   chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
   chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
+  chatlog q push|claim|done|release|ls|read|ack|archive PREFIX ...   a kv prefix as a queue / task list (claim atomic, done keeps it) and pub/sub (a cursor per reader); MCP kv_queue
   chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
 Reading a search result:
@@ -216,7 +217,7 @@ func main() {
 			&cli.StringFlag{Name: "socket", Sources: cli.EnvVars("CHATLOG_SOCKET"), Usage: "default: a short per-data-dir path under $XDG_RUNTIME_DIR, else the temp dir"},
 		},
 		Commands: []*cli.Command{serverCmd(cfg), searchCmd(), statusCmd(), mcpCmd(), hookCmd(cfg, cfgErr), ingestCmd(cfg), eventsCmd(),
-			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), scoreCmd(), dayCmd(), {
+			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), {
 				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone)",
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "core", Usage: "print only the rules every session follows; the same text the MCP server gives at initialize"}},
 				Action: func(_ context.Context, cmd *cli.Command) error {
