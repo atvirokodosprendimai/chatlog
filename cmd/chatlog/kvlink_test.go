@@ -45,13 +45,13 @@ func TestKVLinkCommandCarriesBy(t *testing.T) {
 		err := root.Run(context.Background(), append([]string{"chatlog", "--data-dir", dir, "--socket", sock, "kv", "link", "--project", "p"}, args...))
 		return out.String(), err
 	}
-	if out, err := run("--by", "m", "rule/a", "decided_by", "chat:5"); err != nil || strings.TrimSpace(out) != `{"added":1,"deleted":0}` {
+	if out, err := run("--by", "m", "rule/a", "decided_by", "chat:5"); err != nil || strings.TrimSpace(out) != `{"added":1,"deleted":0,"stated":1}` {
 		t.Fatalf("by m: %v %s", err, out)
 	}
 	if out, err := run("rule/a", "see_also", "rule/b"); err != nil || !strings.Contains(out, `"added":1`) {
 		t.Fatalf("no by: %v %s", err, out)
 	}
-	if _, err := run("--by", "M", "rule/b", "see_also", "rule/a"); err == nil || !strings.Contains(err.Error(), "--by") {
+	if _, err := run("--by", "M", "rule/b", "see_also", "rule/a"); err == nil || !strings.Contains(err.Error(), `by "M" is not one of m, me, src`) {
 		t.Fatalf("by M: %v", err)
 	}
 	if _, err := run("rule/b", "see_also"); err == nil {

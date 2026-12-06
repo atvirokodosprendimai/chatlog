@@ -72,7 +72,7 @@ func TestKVLinkToolCarriesByBothWays(t *testing.T) {
 		t.Fatalf("kv_link: %s", text)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "p", "add": []any{
-		map[string]any{"s": "rule/b", "p": "see_also", "o": "rule/a", "by": "owner"}}}); !isErr || !strings.Contains(text, "by") {
+		map[string]any{"s": "rule/b", "p": "see_also", "o": "rule/a", "by": "owner"}}}); !isErr || !strings.Contains(text, `by "owner" is not one of`) {
 		t.Fatalf("a by outside m, me, src: %s %v", text, isErr)
 	}
 	text, isErr := callTool(t, srv, "kv_read", map[string]any{"project": "p", "keys": []any{"rule/a", "rule/b"}, "follow": 1})
@@ -91,5 +91,18 @@ func TestKVLinkToolCarriesByBothWays(t *testing.T) {
 	}
 	if strings.Count(text, `"by"`) != 1 {
 		t.Fatalf("an edge with no by carries no by field: %s", text)
+	}
+	// a walk (follow 2+) carries by on the via that reached each key, and none where the edge has none
+	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"rule/c": "C"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "p", "add": []any{map[string]any{"s": "rule/c", "p": "affects", "o": "rule/a", "by": "me"}}}); isErr {
+		t.Fatal(text)
+	}
+	text, isErr = callTool(t, srv, "kv_read", map[string]any{"project": "p", "keys": []any{"rule/b"}, "follow": 3})
+	var walk api.KVReadWalk
+	if err := json.Unmarshal([]byte(text), &walk); isErr || err != nil || len(walk.Reached) != 2 ||
+		walk.Reached[0].Via != (store.Via{S: "rule/a", P: "see_also", O: "rule/b"}) || walk.Reached[1].Via != (store.Via{S: "rule/c", P: "affects", O: "rule/a", By: "me"}) {
+		t.Fatalf("walk: %v %s", err, text)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -53,14 +52,11 @@ func kvLinkCmd() *cli.Command {
 	}
 }
 
-// kvLinkRequest makes the request of one edge from S P O; a by outside store.KVBy is refused here, before any call.
+// kvLinkRequest makes the request of one edge from S P O; the server judges the by (store.KVBy), as it does for MCP.
 func kvLinkRequest(args []string, by string, del bool) (api.KVLinkRequest, error) {
 	var req api.KVLinkRequest
 	if len(args) != 3 {
 		return req, fmt.Errorf("chatlog kv link S P O: %d argument(s) given", len(args))
-	}
-	if by != "" && !slices.Contains(store.KVBy, by) {
-		return req, fmt.Errorf("--by %q: one of %s, or left out", by, strings.Join(store.KVBy, ", "))
 	}
 	l := store.Link{S: args[0], P: args[1], O: args[2], By: by}
 	if del {
