@@ -33,9 +33,17 @@ func kvCmdWith(now func() time.Time) *cli.Command {
 func kvAutolinkCmd(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "autolink", ArgsUsage: "[PREFIX...]",
-		Usage: "link each note to what its value names: an existing key, chat:<id>, <alias>@<sha>; SUPERSEDED... makes (o supersedes k), else (k see_also o)",
-		Description: fmt.Sprintf("Default prefixes: %v. Edges are written in batches of %d; a refused batch is reported and the others still go,\n"+
-			"and the command then exits non-zero. An edge already there changes nothing.\n\n"+
+		Usage: "link each note to what its value names (keys, supersedes wording, kartojasi classes, chat:<id>, <alias>@<sha>) and to its family; --undo takes a run back; --dangling lists edges to missing keys",
+		Description: fmt.Sprintf("Default prefixes: %v. The rules (docs/kv-autolink.md): a named existing key gives (k see_also o); a value that\n"+
+			"starts SUPERSEDED gives (o supersedes k); 'supersedes X' or 'replaces X' gives (k supersedes X), 'superseded by X' gives\n"+
+			"(X supersedes k); a 'kartojasi' value links the keys it names to each other; chat:<id> gives (k decided_by chat:<id>);\n"+
+			"<alias>@<sha> gives (k see_also it); keys of one folder with one stem and a date or time suffix (-1122, -2026-11-21) are a\n"+
+			"family: each older one gets (k see_also newest). Never an edge to %v, to itself, to a key not read, or for a pair\n"+
+			"already linked either way; one edge per pair, the strongest. A second run finds nothing new.\n"+
+			"All new edges go in one transaction (--batch N: N a write); --undo-file FILE keeps them as JSON lines, and\n"+
+			"--undo FILE deletes exactly those, in one transaction.\n\n"+
+			"--dangling lists every edge whose subject is no live key or whose object reads as a key and is none, with its fix:\n"+
+			"repoint global/X to X, or a missing key to the newest live member of its family; else delete. --apply writes them.\n\n"+
 			"--similar links by meaning instead: each note under the prefixes (default %v) with fewer than --min-links links\n"+
 			"(out and in) gets (note see_also neighbour) to its --k nearest notes by the head vectors the server already stored\n"+
 			"(no embedder call), with cosine >= --min-score. A neighbour is never the note itself, a %v note, or\n"+
@@ -43,9 +51,15 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			"The link counts are those before the run: run it again and a note still under --min-links gets its next nearest.\n"+
 			"Run it with --dry first: it prints the scores in steps of 0.05 and the first 30 pairs with both heads, to pick\n"+
 			"--min-score from; a write without --min-score is refused.",
-			kvtool.DefaultPrefixes, kvtool.LinkBatch, kvtool.SimilarPrefixes, kvtool.SimilarNever),
+			kvtool.DefaultPrefixes, kvtool.NeverTarget, kvtool.SimilarPrefixes, kvtool.SimilarNever),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 15 edges (with --similar: the scores and the first 30 pairs); write nothing"},
+			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 15"},
+			&cli.IntFlag{Name: "batch", Usage: "edges per write; 0 writes all of them in one transaction"},
+			&cli.StringFlag{Name: "undo-file", Usage: "write each added edge to this new file as a JSON line {s,p,o,rule}, for --undo"},
+			&cli.StringFlag{Name: "undo", Usage: "delete exactly the edges an earlier run wrote to this undo file, in one transaction (with --dry: count them)"},
+			&cli.BoolFlag{Name: "dangling", Usage: "list the edges with an end that is no live key and the fix of each; writes nothing without --apply"},
+			&cli.BoolFlag{Name: "apply", Usage: "with --dangling: write the fixes (delete each dangling edge, add each repointed one) in one transaction"},
 			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
 			&cli.BoolFlag{Name: "similar", Usage: "link each under-linked note to its nearest notes by the stored head vectors"},
 			&cli.IntFlag{Name: "min-links", Value: kvtool.SimilarMinLinks, Usage: "with --similar: a note with fewer links than this is linked"},
@@ -53,11 +67,33 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			&cli.FloatFlag{Name: "min-score", Usage: "with --similar: the least cosine a neighbour has; required to write"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			similar := cmd.Bool("similar")
+			similar, undo, dangling := cmd.Bool("similar"), cmd.String("undo"), cmd.Bool("dangling")
 			for _, f := range []string{"min-links", "k", "min-score"} {
 				if cmd.IsSet(f) && !similar {
 					return fmt.Errorf("--%s goes with --similar", f)
 				}
+			}
+			modes := 0
+			for _, on := range []bool{similar, undo != "", dangling} {
+				if on {
+					modes++
+				}
+			}
+			switch {
+			case modes > 1:
+				return fmt.Errorf("--similar, --undo and --dangling are three runs: one at a time")
+			case cmd.Bool("apply") && !dangling:
+				return fmt.Errorf("--apply goes with --dangling")
+			case cmd.Bool("all") && !cmd.Bool("dry"):
+				return fmt.Errorf("--all goes with --dry")
+			case (cmd.IsSet("batch") || cmd.IsSet("undo-file")) && modes > 0:
+				return fmt.Errorf("--batch and --undo-file go with the plain autolink run")
+			case cmd.IsSet("undo-file") && cmd.Bool("dry"):
+				return fmt.Errorf("--undo-file goes with a run that writes; --dry writes nothing")
+			case cmd.Int("batch") < 0:
+				return fmt.Errorf("--batch: 0 (one transaction) or more")
+			case (undo != "" || dangling) && cmd.NArg() > 0:
+				return fmt.Errorf("--undo and --dangling take no prefixes, got %v", cmd.Args().Slice())
 			}
 			if similar {
 				switch {
@@ -89,7 +125,19 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			if progress == nil {
 				progress = os.Stderr
 			}
-			if similar {
+			switch {
+			case undo != "":
+				f, err := os.Open(undo)
+				if err != nil {
+					return err
+				}
+				defer f.Close()
+				_, err = kvtool.Undo(ctx, kvtool.UndoIn{Store: st, Project: p, From: f, Dry: cmd.Bool("dry"), Out: cmd.Root().Writer})
+				return err
+			case dangling:
+				_, err := kvtool.Dangling(ctx, kvtool.DanglingIn{Store: st, Project: p, Apply: cmd.Bool("apply"), Out: cmd.Root().Writer})
+				return err
+			case similar:
 				vecs, err := vector.OpenRead(filepath.Join(dataDir(cmd), "kv-vectors"))
 				if err != nil {
 					return err
@@ -101,9 +149,22 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 					return err
 				}
 				failed = out.Failed
-			} else {
-				out, err := kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"),
-					Out: cmd.Root().Writer, Progress: progress, Now: now})
+			default:
+				in := kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"), All: cmd.Bool("all"),
+					Batch: int(cmd.Int("batch")), Out: cmd.Root().Writer, Progress: progress, Now: now}
+				if path := cmd.String("undo-file"); path != "" {
+					f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // never over an earlier run's undo file
+					if err != nil {
+						return fmt.Errorf("--undo-file: %w", err)
+					}
+					in.Undo = f
+					defer func() {
+						if cerr := f.Close(); cerr != nil {
+							fmt.Fprintf(progress, "--undo-file %s: %v\n", path, cerr)
+						}
+					}()
+				}
+				out, err := kvtool.Autolink(ctx, in)
 				if err != nil {
 					return err
 				}

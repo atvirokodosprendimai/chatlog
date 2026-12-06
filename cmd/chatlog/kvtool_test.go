@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,16 +44,65 @@ func TestKVAutolinkCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
+	rules := func(named, chat int) string {
+		return fmt.Sprintf("rule named: %d\nrule wording: 0\nrule kartojasi: 0\nrule chat: %d\nrule commit: 0\nrule family: 0\n", named, chat)
+	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--dry", "--project", "p"); err != nil ||
-		out != "keys 4, edges found 2 (supersedes 0, see_also 2)\nfact/c\tsee_also\tchat:9\nrule/a\tsee_also\tfact/b\n" { // chat:9 is no key: it stays the object
+		out != "keys 4, edges found 2 (supersedes 0, decided_by 1, see_also 1), already linked 0\n"+rules(1, 1)+"fact/c\tdecided_by\tchat:9\tchat\nrule/a\tsee_also\tfact/b\tnamed\n" {
 		t.Fatalf("dry, the default prefixes: %v\n%q", err, out)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "rule/", "fact/b"); err != nil ||
-		out != "keys 2, edges found 1 (supersedes 0, see_also 1)\nbatch 1: ok\n" {
+		out != "keys 2, edges found 1 (supersedes 0, decided_by 0, see_also 1), already linked 0\n"+rules(1, 0)+"batch 1: ok\n" {
 		t.Fatalf("named prefixes: %v\n%q", err, out)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "fact/c"); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
 		t.Fatalf("a SUPERSEDED note that names a pointer links (it was refused on every run before):\n%v %s", err, out)
+	}
+}
+
+// A run with --undo-file, then --undo of that file, leaves the edges as they were; --dangling prints, --apply writes.
+func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
+	ctx := context.Background()
+	dir, st := ownStore(t)
+	if _, err := st.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "FACT x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "see_also", O: "global/fact/b"}, {S: "rule/a", P: "applies_to", O: "rule/gone"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--undo", "x", "--dangling"}, "one at a time"},
+		{[]string{"--apply"}, "--apply goes with --dangling"},
+		{[]string{"--all"}, "--all goes with --dry"},
+		{[]string{"--dangling", "--batch", "3"}, "go with the plain autolink run"},
+		{[]string{"--dry", "--undo-file", filepath.Join(dir, "u")}, "--dry writes nothing"},
+		{[]string{"--batch", "-1"}, "--batch: 0"},
+		{[]string{"--dangling", "rule/"}, "take no prefixes"},
+	} {
+		if _, err := runOwn(t, dir, kvCmd(), append([]string{"kv", "autolink", "--project", "p"}, c.args...)...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%v: %v, want %q", c.args, err, c.want)
+		}
+	}
+	undo := filepath.Join(dir, "undo.ndjson")
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err != nil || !strings.HasSuffix(out, "batch 1: ok\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Fatalf("an undo file is never written over: %v", err)
+	}
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo", undo); err != nil || out != "deleted 1 edges\n" {
+		t.Fatalf("undo: %v %q", err, out)
+	}
+	out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--dangling")
+	if err != nil || out != "dangling 2: repoint 1, delete 1\ndelete\trule/a\tapplies_to\trule/gone\t\t\nrepoint\trule/a\tsee_also\tglobal/fact/b\trule/a\tfact/b\n" {
+		t.Fatalf("dangling: %v %q", err, out)
+	}
+	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--dangling", "--apply"); err != nil || !strings.HasSuffix(out, "applied: 2 deleted, 1 added\n") {
+		t.Fatalf("apply: %v %q", err, out)
 	}
 }
 
