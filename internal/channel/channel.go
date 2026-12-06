@@ -10,6 +10,16 @@
 // sender (the MCP server's stdout); Run is the thin loop that joins them.
 package channel
 
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
 // Method is the notification Claude Code listens for on a server that declares Capability.
 const Method = "notifications/claude/channel"
 
@@ -47,5 +57,49 @@ type TranslateOut struct {
 
 // Translate turns one event line into a notification when the filter wants it.
 func Translate(in TranslateIn) TranslateOut {
-	return TranslateOut{}
+	if len(bytes.TrimSpace(in.Line)) == 0 {
+		return TranslateOut{Skip: "an empty line"}
+	}
+	var e event
+	if err := json.Unmarshal(in.Line, &e); err != nil {
+		return TranslateOut{Skip: "not an event line: " + err.Error()}
+	}
+	if e.Prefix == "" {
+		return TranslateOut{Skip: "the line names no prefix"}
+	}
+	if !slices.ContainsFunc(in.Filter.Prefixes, func(p string) bool { return under(e.Prefix, p) }) {
+		return TranslateOut{Skip: "prefix " + e.Prefix + " is not listed"}
+	}
+	global := strings.HasPrefix(e.Prefix, store.GlobalPrefix) || e.Project == store.GlobalProject
+	if !global && !slices.Contains(in.Filter.Projects, e.Project) {
+		return TranslateOut{Skip: "another project's event (" + e.Project + ")"}
+	}
+	item := e.Item
+	if item == "" {
+		item = e.Key // a line from a server that did not write the item yet
+	}
+	seq := strconv.Itoa(e.Seq)
+	return TranslateOut{Send: true, Note: Notification{
+		Content: e.Prefix + " " + seq + " " + oneLine.Replace(item),
+		Meta:    map[string]string{"prefix": e.Prefix, "seq": seq, "key": e.Key, "project": e.Project},
+	}}
 }
+
+// event is one line of the events file as this package reads it (kvq writes it; an unknown field is ignored).
+type event struct {
+	Project string `json:"project"`
+	Prefix  string `json:"prefix"`
+	Seq     int    `json:"seq"`
+	Key     string `json:"key"`
+	Item    string `json:"item"`
+}
+
+// under says whether prefix is p or below it, on a segment boundary; an empty p names nothing.
+func under(prefix, p string) bool {
+	p = strings.TrimSuffix(p, "/")
+	return p != "" && (prefix == p || strings.HasPrefix(prefix, p+"/"))
+}
+
+// oneLine keeps the content one line: a push refuses line breaks, but a line in the file is not trusted to have come
+// through a push.
+var oneLine = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
