@@ -4,6 +4,15 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 a longer MCP parameter text and a new test socket helper, both red only at the final run (task/kvlimit)
+- Who felt it: nobody outside; the final `go test ./...` was red in mcpserver (kv_read's text 1590 characters, over the
+  1500 cap) and testenv (four `serve("x.sock", ...)` lines whose path the guard cannot see built in testenv.SockDir).
+- Cause: I changed an MCP description and added unix sockets to a test without reading the repo's guards on those two
+  things first; both guards see every package, a package run of my own never does.
+- Rule: before touching an MCP tool's text or opening a socket in a test, read descriptions_test.go (the 1500 cap) and
+  testenv/sockdir_test.go (build each path with filepath.Join on a SockDir value in the same function).
+- Where it lives: the two guard tests refuse it (they did here); this entry is the note to read them first.
+
 ## 2026-12-06 by ranked by its string, so a generator's src read above the owner's m (task/chatby)
 - Who felt it: nobody (two review agents caught it before any run on a real store).
 - Cause: rows of one (s, p, o) from several projects were ordered `stated_by DESC` to pick one; the plain string order

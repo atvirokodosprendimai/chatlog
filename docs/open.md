@@ -65,6 +65,13 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - rule/ fact/ lesson/ known/ task/ tool/ notes under 5 links: 2395 -> 869; with none: 502 -> 6. Dangling is printed
   only (1005: repoint 34 global/X, delete 971, of them ~540 to deleted now/ keys): main applies a filtered plan.
 
+## Branch task/kvlimit (2026-12-06, not pushed; on base/main-af8e145)
+- `kv_read limit` without `context` is a cap, never a refusal: follow 0/1 answers `{keys, truncated?, total}` (first N in key
+  order), follow 2+ cuts `reached` in walk order and adds `total`; `rerank` alone stays refused. Design: kv-walk.md.
+- The ranked answer is pinned to the one recorded on af8e145 (kvgolden_test.go). Client `KVReadPage`; old servers say restart.
+- Open for the owner (class sweep): `context` with follow 0/1 is still refused; no offset after a cut (`limit` returns the
+  same first N; to page, narrow the prefix). Not done here: no install, no live MCP call (needs a server restart + /mcp).
+
 ## Branch task/kvfollow (2026-12-04, not pushed)
 - `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
   once at its shortest depth with head, depth and via edge; capped at 500 (`truncated`). Design: kv-walk.md.
