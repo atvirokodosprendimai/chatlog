@@ -51,7 +51,7 @@ type Reached struct {
 // walks; Cap is the most keys returned, zero meaning KVWalkCap; At, zero for now, walks the edges and notes as they stood
 // then; WithDeleted also walks deleted keys; KeysOnly leaves the heads out; Objects also returns each far end that is no
 // key, as an Object, counted in the cap and never walked on (a deleted key is not an object: it is left out unless
-// WithDeleted).
+// WithDeleted; with At, a key written after At was no key then, so it is an object of that time).
 type KVWalkIn struct {
 	Project     string
 	Start       []string

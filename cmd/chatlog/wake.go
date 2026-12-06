@@ -54,7 +54,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 				return fmt.Errorf("--dump DIR writes the wake list into DIR; it cannot go with --digest, --kind or --bytes, and DIR is required")
 			}
 			if n := cmd.Int("follow"); cmd.IsSet("follow") && (digestAsked || n < 0 || n > wake.FollowMaxHops) {
-				return fmt.Errorf("--follow N walks the wake list's follow lines N hops (0..%d, 0 turns them off); it cannot go with --digest, --kind or --bytes", wake.FollowMaxHops)
+				return fmt.Errorf("--follow N walks the wake list's follow lines N hops (0..%d, 0 turns them off), and only the list's: drop --digest, --kind and --bytes to see the list with it", wake.FollowMaxHops)
 			}
 			st, err := openStore(cmd, 5*time.Second)
 			if err != nil {
