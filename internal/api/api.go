@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -170,6 +171,8 @@ type ServeIn struct {
 	Svc    *search.Service
 	Status func(context.Context) (Status, error)
 	Hermes func() []string
+	// Notify takes one event per kv_queue push (nil: none is sent); the server passes a kvq.FileNotifier.
+	Notify kvq.Notifier
 }
 
 // Serve is Handler with every part named.
@@ -297,6 +300,20 @@ func Serve(in ServeIn) http.Handler {
 		}
 		res, err := svc.Store.SetArchived(r.Context(), req.ID, req.Archived, req.Why)
 		reply(w, res, err)
+	})
+	mux.HandleFunc("POST /kv/queue", func(w http.ResponseWriter, r *http.Request) {
+		// A new endpoint, so an unknown field is refused at once: a misspelt force or order must never run as its default.
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, kvWriteMax))
+		dec.DisallowUnknownFields()
+		var req kvq.Request
+		if err := dec.Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		q := kvq.Queue{Store: svc.Store, Notify: in.Notify}
+		ans, err := q.Do(r.Context(), req)
+		reply(w, ans, err)
 	})
 	mux.HandleFunc("GET /tail", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -689,6 +706,12 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 func (c *Client) Archive(ctx context.Context, r ArchiveRequest) (store.Restored, error) {
 	var out store.Restored
 	return out, c.do(ctx, http.MethodPost, "/archive", r, &out)
+}
+
+// KVQueue runs one op of a kv prefix used as a queue, task list and pub/sub log (docs/kv-queue.md).
+func (c *Client) KVQueue(ctx context.Context, r kvq.Request) (kvq.Answer, error) {
+	var out kvq.Answer
+	return out, c.do(ctx, http.MethodPost, "/kv/queue", r, &out)
 }
 
 // Tail fetches one page of a project's latest exchanges of one origin ("" is the user's own session).
