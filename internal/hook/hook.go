@@ -67,6 +67,10 @@ type Deps struct {
 	Spool  string // a file for records the database refused (locked past the wait); the next hook writes them; "" drops them
 	// Recall finds notes by meaning through the server's embedder; nil: no such search (the other pieces do not need it)
 	Recall func(ctx context.Context, project, query string, limit int) ([]search.KVHit, error)
+	// The knowledge lines (piece knowledge): the events file the server appends them to and the directory of the sessions'
+	// cursors into it, "" either: off; KnowHook and Entrypoint are CHATLOG_KNOW_HOOK and CLAUDE_CODE_ENTRYPOINT as read.
+	EventsPath, CursorDir string
+	KnowHook, Entrypoint  string
 }
 
 // project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too.
@@ -205,8 +209,13 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			parts = append(parts, clock(now, d.Config.Location(), prev, ok)+" | "+playbook.FirstLine)
 		}
 		more, kerrs := d.promptParts(ctx, in)
-		text = strings.Join(append(parts, more...), "\n")
 		errs = append(errs, kerrs...)
+		know, err := d.knowledge(ctx, in)
+		errs = append(errs, err)
+		if know != "" {
+			more = append(more, know)
+		}
+		text = strings.Join(append(parts, more...), "\n")
 		ev.Input = Field(in.Prompt, h.Max())
 	case "PreToolUse":
 		// the call is not in the transcript yet, and this hook must stay the cheapest: no ingest
@@ -283,6 +292,10 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	}
 	if in.Event == "SessionStart" && h.On(config.PiecePrompt) {
 		errs = append(errs, d.arm(ctx, in, now))
+	}
+	if in.Event == "SessionStart" || in.Event == "SessionEnd" {
+		_, err := d.knowledge(ctx, in) // these two only set or remove the cursor: their text is always ""
+		errs = append(errs, err)
 	}
 	// The transcript is read once a turn, not at every tool call: re-reading a growing exchange re-indexes its whole text
 	// (measured 150 ms for a turn of a few MB), while the tool rows above already hold each call as it happens.
