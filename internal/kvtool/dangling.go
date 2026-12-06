@@ -32,6 +32,7 @@ type DanglingFix struct {
 	Fix string
 	New store.Link
 }
+
 // DangleIn is the live keys, each with the rid of its last row (a larger rid is a newer write), and the edges to judge.
 type DangleIn struct {
 	Live  map[string]int64
