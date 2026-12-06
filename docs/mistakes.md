@@ -15,6 +15,21 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Where it lives: note only (mrw advises, does not refuse); the class of the 2026-12-04 entry "a replace range ended
   before the function's closing brace".
 
+## 2026-12-06 kvq: an open "[ ] item" head read as other; code was written before a red test (task/chatq)
+- Who felt it: nobody outside the branch; the first kvq test run went red in kvq and api (every open item counted as other).
+- Cause: parseHead found the marker by cutting at the first space, but the marker `[ ]` holds a space. All of kvq was written
+  before one test had run, so the bug lived through eleven steps.
+- Rule: a parser of a fixed marker matches the whole marker (HasPrefix), and the first test of a new package runs red before the
+  second op is written.
+- Where it lives: TestHeadsParseBack (every head form round-trips); fixed in 67a7f32. The order rule is note only.
+
+## 2026-12-06 kvq review: a list read rows of the other scope; a cursor behind did not stop archive (task/chatq)
+- Who felt it: nobody (caught by the review agents before merge).
+- Cause: a project kv read also returns global rows, so `jobs` counted `global/jobs` seqs; archive checked items only, so a
+  subscriber that had not read the last item lost it.
+- Rule: a reader of a prefix filters by its own scope; archive needs every reader done, not only every item.
+- Where it lives: TestAGlobalListAndAProjectListOfOneNameAreTwoLists, TestArchiveIsRefusedWhileACursorIsBehind (78f29f2).
+
 ## 2026-12-05 a test compared a struct's printed form and went red when main added a field (task/wakerecent rebase)
 - Who felt it: nobody outside the branch; TestReadRecentHas... failed after the rebase onto b984e9b.
 - Cause: the test checked edges with fmt.Sprint(a.Out) == "[{ applies_to repo/x}]"; kvfollow added store.Edge.Inverse, so

@@ -10,7 +10,7 @@ Four conventions are the same thing written by hand with kv_write: `todo/<name>/
 One primitive does it: items appended under a prefix, read by two kinds of reader.
 
 ## Shape (one writer, a log, cursors)
-- The log is plain kv notes: item `<prefix>/<seq>`, seq zero-padded to 6 digits so kv order is seq order. A reader without this
+- The log is plain kv notes, one per item, rewritten in place as its state moves: item `<prefix>/<seq>`, seq zero-padded to 6 digits so kv order is seq order. A reader without this
   tool still reads it with kv_read.
 - Item head, one line, the `todo/` form a cockpit already reads:
   `[ ] <item>` open; `[~] <item> | claimed by=<who> at=<time>`; `[x] <item> | done by=<who> at=<time>[ note=<note>]`.
@@ -29,7 +29,7 @@ One primitive does it: items appended under a prefix, read by two kinds of reade
 
 ## The ops, in plain English (one request struct, one answer struct; op names the method)
 - push(prefix, item[, body]): check the prefix (1..4 segments, so the item key fits the 5-segment limit) and the item (one line,
-  1..300 bytes, no " | "). Read every key under the prefix, deleted ones too; seq = largest all-digit last segment + 1 (1 when none).
+  1..300 bytes, no " | "). Read every key under the prefix, deleted ones too, of the prefix's own scope (a global list and a project list of one name are two lists); seq = largest last segment of 1..9 digits >= 1, + 1 (1 when none; an old `todo/x/00` head is no item).
   Write `[ ] item` at `<prefix>/<seq>` with if_absent on that key. If the condition fails (another push took it), read again; after 8
   tries refuse. Then notify once. Answer: seq, key.
 - claim(prefix, order fifo|lifo, who): read the live items with their bodies; keep those whose head starts with `[ ] `. None: answer
@@ -44,8 +44,8 @@ One primitive does it: items appended under a prefix, read by two kinds of reade
   state. Reading moves nothing.
 - ack(prefix, cursor, seq): move this cursor to seq, if_value on its head (if_absent when new). seq must exist under the prefix and not be
   behind the cursor. Another cursor is never touched.
-- archive(prefix[, force]): refused while an item is open or claimed (the refusal names them), unless force. Otherwise delete every
-  item and cursor key in one write (soft: kv_read with_deleted 1 still reads them). Nothing live: refused.
+- archive(prefix[, force]): refused while an item is open or claimed or a cursor has not read the last seq (the refusal names them),
+  unless force. Otherwise delete every item and cursor key in one write, each under if_value (soft: kv_read with_deleted 1 reads them).
 
 ## First user (main's note 1, 2026-12-06)
 An agent's progress: `agent/<name>` is a fifo list; the plan steps are pushed, each is claimed when started and done when finished; ls
@@ -55,3 +55,10 @@ gives k/N for the cockpit; archive when all are done. brief.sh and fleet-tick ar
 One MCP tool `kv_queue` with an `op` field (one tool, one description under the 1500-character cap, one argument table, instead of
 eight tools that each repeat the prefix/project text); HTTP `POST /kv/queue`; CLI `chatlog q <op>` whose help comes from the same
 op table.
+
+## Known limits (2026-12-06, code@78f29f2)
+- push is not idempotent: a reply lost after the commit and a retry by the caller make two items.
+- The event is a hint, the log is the truth: events may land out of seq order across writers, and a crash between commit and notify
+  sends none; a subscriber reads from its cursor, never from the events alone. queue-events.jsonl grows without rotation.
+- A claim has no lease: a dead claimer's item stays `[~]` until someone runs release.
+- Hand-written keys `q/1` and `q/000001` are two keys with one seq; push never writes the short form.
