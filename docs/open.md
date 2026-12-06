@@ -32,6 +32,9 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   each). The repo has no CHANGELOG; this section is the change note. Not done here: no install, no live MCP call (clients see
   the new kv_link text and enum after a server restart and /mcp); the kv legend (sit LINKS line, hook/check/rule/06) lives in
   the live store, not the repo: main updates it.
+- Found, not fixed (owner): kv_read's MCP text is 1492 characters + the project name's length (each project parameter
+  names the default project), so a project name over 8 characters puts it over the 1500 cap a client is shown; the cap
+  test now builds the server for a fixed project (mistakes.md 2026-12-06), so it no longer depends on the checkout.
 ## Branch task/chatq (2026-12-06, not pushed; on base/main-9500d9a)
 - `kv_queue` (MCP, one tool, op field), `POST /kv/queue`, `chatlog q <op>`: a kv prefix as an append-only log; queue/task list
   (claim atomic by if_value, retried on store.ErrCondition) and pub/sub (cursor keys `<prefix>/cursor-<name>`). Design: kv-queue.md.
