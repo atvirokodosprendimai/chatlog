@@ -4,6 +4,17 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 a replace range ran past the lines read and dropped a call; an insert landed one line off (task/wakefollow)
+- Who felt it: nobody outside the branch. (1) A test-graph replace (lines 20-30) was written from a read of 20-27: line 30,
+  the delete of known/gone, went with it, so the deleted-key cell tested a live key; seen in the diff before the run,
+  restored. (2) An insert-after 78 put a `case` one line below the switch's `}`: the build said so at once.
+- Cause: both hunks were planned from line numbers, not from the lines on screen; mrw's balance advisory named both
+  ("+1 -> +0", "closer line repeats"), and its pattern line said 3 of 10 writes carried one.
+- Rule: a replace or insert is planned only over lines read in this turn, and the read covers one line past the range;
+  after a write with a balance advisory, read the range back before the next step.
+- Where it lives: note only (mrw advises, does not refuse); the class of the 2026-12-04 entry "a replace range ended
+  before the function's closing brace".
+
 ## 2026-12-05 a test compared a struct's printed form and went red when main added a field (task/wakerecent rebase)
 - Who felt it: nobody outside the branch; TestReadRecentHas... failed after the rebase onto b984e9b.
 - Cause: the test checked edges with fmt.Sprint(a.Out) == "[{ applies_to repo/x}]"; kvfollow added store.Edge.Inverse, so

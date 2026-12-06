@@ -21,6 +21,13 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Remote branch `fix/embed-batch`: not read yet.
 
 
+## Branch task/wakefollow (2026-12-06, not pushed; on base/main-9500d9a)
+- Wake list line `follow PREFIX DEPTH` (global/wake/follow/<n>) and `chatlog wake --follow N` (0 off): the dump and the
+  outline show what kv_link relates to the keys under PREFIX, DEPTH hops both ways, heads only, through store.KVWalk with its
+  new Objects option (pointers shown, never walked). LOADED gains `follow=K` only while a line is on. Design: wake.md, kv-walk.md.
+- Not done here: no install; the laptop's list gets `follow now/ 2` and `follow waits/ 2` from main after the merge, and the
+  dump's growth is measured then.
+
 ## Branch task/kvfollow (2026-12-04, not pushed)
 - `kv_read follow` is a depth 0..10 (5 recommended): 2 or more adds `reached`, the keys met walking the links both ways, each
   once at its shortest depth with head, depth and via edge; capped at 500 (`truncated`). Design: kv-walk.md.
