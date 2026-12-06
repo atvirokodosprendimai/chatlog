@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package api
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
+	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
+	"github.com/atvirokodosprendimai/chatlog/internal/search"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
+)
+
+// knowledgeServer is a server on a socket whose events go to a Recorder, and its client.
+func knowledgeServer(t *testing.T) (*Client, *kvq.Recorder) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	rec := &kvq.Recorder{}
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: Serve(ServeIn{Svc: &search.Service{Store: st}, Notify: rec})}
+	go hs.Serve(ln) // ends with Close below; its ErrServerClosed is the expected end
+	t.Cleanup(func() { hs.Close() })
+	return NewClient(sock), rec
+}
+
+// keysOf is each recorded knowledge event as "key kind islands".
+func keysOf(evs []kvq.Event) []string {
+	var out []string
+	for _, e := range evs {
+		if e.Prefix != knowpush.Prefix || e.Project != store.GlobalProject {
+			continue
+		}
+		s := e.Key + " " + e.Kind
+		for _, i := range e.Islands {
+			s += " " + i
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// Each step is one call; the events it adds are the knowledge lines the sessions would get.
+func TestKVWriteAndLinkPushNewGlobalKnowledgeOnce(t *testing.T) {
+	ctx := context.Background()
+	c, rec := knowledgeServer(t)
+	seen := 0
+	step := func(name string, call func() error, want ...string) {
+		t.Helper()
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		all := rec.Events()
+		got := keysOf(all[seen:])
+		seen = len(all)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: events %q, want %q", name, got, want)
+		}
+	}
+	write := func(set map[string]string) func() error {
+		return func() error { _, err := c.KVWrite(ctx, KVWriteRequest{Project: "p", Set: set}); return err }
+	}
+	link := func(ls ...store.Link) func() error {
+		return func() error { _, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Add: ls}); return err }
+	}
+	step("a global rule solved: sent", write(map[string]string{"global/rule/r1": "R1 head"}), "rule/r1 rule")
+	if e := rec.Events()[0]; e.Item != "knowledge: rule/r1 - R1 head" {
+		t.Errorf("the line: %q", e.Item)
+	}
+	step("the same value rewritten: not sent twice", write(map[string]string{"global/rule/r1": "R1 head"}))
+	step("a new value: sent again", write(map[string]string{"global/rule/r1": "R1 changed"}), "rule/r1 rule")
+	step("a project note: not sent", write(map[string]string{"rule/p1": "project rule", "lesson/p2": "x"}))
+	step("a global note that is no knowledge: not sent", write(map[string]string{"global/now/x": "state", "global/tool/fix": "the fix"}))
+	step("a global known without a solution: not sent", write(map[string]string{"global/known/k1": "gap K1"}))
+	step("its solved_by: the problem and its solution are sent", link(store.Link{S: "global/known/k1", P: "solved_by", O: "tool/fix"}),
+		"known/k1 known", "tool/fix solution")
+	step("the same link again: not sent", link(store.Link{S: "global/known/k1", P: "solved_by", O: "tool/fix"}))
+	step("a project's solved_by: not sent", func() error {
+		if err := write(map[string]string{"known/pk": "project gap"})(); err != nil {
+			return err
+		}
+		return link(store.Link{S: "known/pk", P: "solved_by", O: "chat:1"})()
+	})
+	step("an island's rule names its island", func() error {
+		if err := write(map[string]string{"global/rule/i1": "island rule"})(); err != nil {
+			return err
+		}
+		seen = len(rec.Events()) // the first write is sent before the island is known: to every session
+		if err := link(store.Link{S: "global/rule/i1", P: "applies_to", O: "island/etar_lt"})(); err != nil {
+			return err
+		}
+		return write(map[string]string{"global/rule/i1": "island rule, sharper"})()
+	}, "rule/i1 rule etar_lt")
+}

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package knowpush
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
+// Every row is one written note: whether it is knowledge to push, of which kind, and for which islands.
+func TestClassifyTakesGlobalRulesLessonsSolvedGapsAndSolutions(t *testing.T) {
+	solved := []store.Edge{{P: "solved_by", O: "tool/fix"}}
+	for _, c := range []struct {
+		name    string
+		note    Note
+		send    bool
+		kind    string
+		islands []string
+	}{
+		{"a global rule", Note{Key: "rule/a", Global: true}, true, KindRule, nil},
+		{"a global lesson", Note{Key: "lesson/b", Global: true}, true, KindLesson, nil},
+		{"a project's rule", Note{Key: "rule/a"}, false, "", nil},
+		{"a project's known with a solution", Note{Key: "known/x", Out: solved}, false, "", nil},
+		{"a global known without a solution", Note{Key: "known/x", Global: true}, false, "", nil},
+		{"a global known with a solution", Note{Key: "known/x", Global: true, Out: solved}, true, KindKnown, nil},
+		{"fixed_by is solved_by", Note{Key: "known/x", Global: true, Out: []store.Edge{{P: "fixed_by", O: "y"}}}, true, KindKnown, nil},
+		{"a global fact with a solution", Note{Key: "fact/f", Global: true, Out: solved}, true, KindFact, nil},
+		{"a global fact without one", Note{Key: "fact/f", Global: true, Out: []store.Edge{{P: "see_also", O: "y"}}}, false, "", nil},
+		{"a solution: a tool a solved_by points at", Note{Key: "tool/fix", Global: true, In: []store.Edge{{S: "known/x", P: "solved_by"}}}, true, KindSolution, nil},
+		{"a note only seen from elsewhere", Note{Key: "tool/fix", Global: true, In: []store.Edge{{S: "known/x", P: "see_also"}}}, false, "", nil},
+		{"now/ state is never knowledge", Note{Key: "now/x", Global: true}, false, "", nil},
+		{"a rule's name only shares letters", Note{Key: "rules/a", Global: true}, false, "", nil},
+		{"an island's rule", Note{Key: "rule/i", Global: true, Out: []store.Edge{
+			{P: "applies_to", O: "island/etar_lt"}, {P: "applies_to", O: "global/island/common"}, {P: "applies_to", O: "island/etar_lt"},
+			{P: "see_also", O: "island/eurlex"}, {P: "applies_to", O: "sit/x"}}}, true, KindRule, []string{"common", "etar_lt"}},
+	} {
+		got := Classify(c.note)
+		if got.Send != c.send || got.Kind != c.kind || !reflect.DeepEqual(got.Islands, c.islands) {
+			t.Errorf("%s: %+v, want send %v kind %q islands %v", c.name, got, c.send, c.kind, c.islands)
+		}
+		if !got.Send && got.Skip == "" {
+			t.Errorf("%s: skipped without a reason", c.name)
+		}
+	}
+}
+
+func TestFollowedIsAFollowLinePrefixOfTheIslandNode(t *testing.T) {
+	for _, c := range []struct {
+		follows []string
+		island  string
+		want    bool
+	}{
+		{[]string{"island/etar_lt"}, "etar_lt", true},
+		{[]string{"global/island/etar_lt"}, "etar_lt", true},
+		{[]string{"island/"}, "eurlex", true},
+		{[]string{"island/etar_lt"}, "eurlex", false},
+		{[]string{"now/", "rule/"}, "etar_lt", false},
+		{[]string{""}, "etar_lt", false},
+		{nil, "common", false},
+		{[]string{"island/common"}, "common", true},
+	} {
+		if got := Followed(c.follows, c.island); got != c.want {
+			t.Errorf("Followed(%q, %q) = %v, want %v", c.follows, c.island, got, c.want)
+		}
+	}
+}
+
+func TestLineIsOneLineCutOnACharacter(t *testing.T) {
+	if got := Line("rule/a", "head one\nsecond line"); got != "knowledge: rule/a - head one" {
+		t.Errorf("first line only: %q", got)
+	}
+	long := Line("rule/a", strings.Repeat("ą", 400))
+	if len(long) > LineMax || !utf8.ValidString(long) || !strings.HasSuffix(long, "…") {
+		t.Errorf("cut: %d bytes, valid %v: %q", len(long), utf8.ValidString(long), long)
+	}
+}

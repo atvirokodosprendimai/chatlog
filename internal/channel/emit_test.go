@@ -121,3 +121,43 @@ func TestRunLogsASendErrorAndAsksForTheKeyAgain(t *testing.T) {
 		}
 	}
 }
+
+// The wake's follow lines are asked for like the key: until they answer, no island's knowledge is sent; then a followed
+// island's is, another island's is not.
+func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedIslandsKnowledge(t *testing.T) {
+	file := newMemFile("")
+	wake := make(chan struct{})
+	logs := make(chan string, 10)
+	calls := make(chan Notification, 10)
+	asked := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	know := func(key, island string) string {
+		return `{"project":"global","prefix":"knowledge","key":"` + key + `","item":"knowledge: ` + key + ` - h","kind":"rule","islands":["` + island + `"]}` + "\n"
+	}
+	go func() {
+		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
+			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true},
+			Follows: func(context.Context) ([]string, error) {
+				if asked++; asked == 1 {
+					return nil, errors.New("server down")
+				}
+				return []string{"island/etar_lt"}, nil
+			},
+			Send: func(n Notification) error { calls <- n; return nil }})
+	}()
+	<-file.sized
+	if l := <-logs; !strings.Contains(l, "server down") || !strings.Contains(l, "follow") {
+		t.Fatalf("the unknown follow lines are logged: %q", l)
+	}
+	file.append(know("rule/a", "eurlex") + know("rule/b", "etar_lt"))
+	wake <- struct{}{}
+	if n := <-calls; n.Meta["key"] != "rule/b" {
+		t.Fatalf("only the followed island's line: %+v", n)
+	}
+	select {
+	case n := <-calls:
+		t.Fatalf("one line only, got another: %+v", n)
+	default:
+	}
+}

@@ -115,3 +115,48 @@ func TestTranslateBoundsTheContentAndTheAttributes(t *testing.T) {
 		t.Fatalf("a meta value is cut at %d: %d", attrMax, len(out.Note.Meta["project"]))
 	}
 }
+
+// Every row is one knowledge line against one filter: the knowledge switch, and an island's line only to a follower.
+func TestTranslateSendsKnowledgeAndIslandKnowledgeOnlyToAFollower(t *testing.T) {
+	line := func(project, islands string) string {
+		s := `{"project":"` + project + `","prefix":"knowledge","seq":0,"key":"rule/x","item":"knowledge: rule/x - head","kind":"rule","at":"2026-12-07T01:00:00Z"`
+		if islands != "" {
+			s += `,"islands":[` + islands + `]`
+		}
+		return s + "}"
+	}
+	on := Filter{Projects: []string{"095355b8"}, Prefixes: []string{"agent/"}, Knowledge: true}
+	follower := on
+	follower.Follows = []string{"now/", "island/etar_lt"}
+	for _, c := range []struct {
+		name   string
+		line   string
+		filter Filter
+		send   bool
+	}{
+		{"global knowledge: to every session", line("global", ""), on, true},
+		{"knowledge off", line("global", ""), Filter{Projects: on.Projects, Prefixes: on.Prefixes}, false},
+		{"a project's knowledge line: not pushed", line("095355b8", ""), on, false},
+		{"an island's: to a follower", line("global", `"etar_lt"`), follower, true},
+		{"an island's: not to a session that does not follow it", line("global", `"etar_lt"`), on, false},
+		{"another island's: not to this follower", line("global", `"eurlex"`), follower, false},
+		{"one of its islands is followed", line("global", `"eurlex","etar_lt"`), follower, true},
+		{"the prefix list does not need it", line("global", ""), Filter{Knowledge: true}, true},
+	} {
+		out := Translate(TranslateIn{Line: []byte(c.line), Filter: c.filter})
+		if out.Send != c.send {
+			t.Errorf("%s: send %v, want %v (skip %q)", c.name, out.Send, c.send, out.Skip)
+			continue
+		}
+		if !c.send {
+			if out.Skip == "" {
+				t.Errorf("%s: skipped without a reason", c.name)
+			}
+			continue
+		}
+		want := Notification{Content: "knowledge: rule/x - head", Meta: map[string]string{"key": "rule/x", "kind": "rule"}}
+		if !reflect.DeepEqual(out.Note, want) {
+			t.Errorf("%s: %+v, want %+v", c.name, out.Note, want)
+		}
+	}
+}
