@@ -51,7 +51,6 @@ How to use chatlog (rules):
   8. kv_* act on this project's notes and global/; project= names another (alias, short sha, key; * all).
 `
 
-
 // newServer is the server with its tools, for the project of the directory it was started in (Claude Code starts the
 // server in the project's directory); split from Serve so a test can read what a client would be told.
 func newServer(c *api.Client, version string) *server.MCPServer {
