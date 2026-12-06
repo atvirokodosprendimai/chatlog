@@ -134,12 +134,15 @@ type Store interface {
 	KVWritePlan(ctx context.Context, p store.KVPlan) ([]string, error)
 }
 
-// Event says that something new is under a prefix: one per successful push.
+// Event says that something new is under a prefix: one per successful push. Project is the key the server resolved the
+// pusher's project name to (an alias and the root sha of one repository give the same key), so a reader can keep to its
+// own project; Item is the pushed line, so a reader can show it without a read back.
 type Event struct {
 	Project string    `json:"project"`
 	Prefix  string    `json:"prefix"`
 	Seq     int       `json:"seq"`
 	Key     string    `json:"key"`
+	Item    string    `json:"item,omitempty"`
 	At      time.Time `json:"at"`
 }
 
@@ -471,7 +474,7 @@ func (q *Queue) push(ctx context.Context, r Request) (Answer, error) {
 		}
 		a := Answer{Seq: seq, Key: key, Warnings: warn}
 		if q.Notify != nil {
-			if err := q.Notify.Notify(Event{Project: r.Project, Prefix: r.Prefix, Seq: seq, Key: key, At: q.clock()}); err != nil {
+			if err := q.Notify.Notify(Event{Project: r.Project, Prefix: r.Prefix, Seq: seq, Key: key, Item: r.Item, At: q.clock()}); err != nil {
 				a.Warnings = append(a.Warnings, "pushed, but the event was not sent: "+err.Error())
 			}
 		}
