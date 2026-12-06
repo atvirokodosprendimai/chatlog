@@ -59,8 +59,10 @@ A container image exists for running the MCP server without installing anything:
 - **Wake** (`chatlog wake --kind compact|clear|start`): at session start the hook injects a bounded digest (24000 bytes
   by default): the rule above, your notes, the latest exchanges with their tool calls, and the exact calls that fetch
   more. A compaction gets the most, a `/clear` only the notes.
-- **Wake, whole** (`chatlog wake`, [docs/wake.md](docs/wake.md)): the wake list is three kinds of note in the global notes
-  (`global/wake/file/<n>` a path, `global/wake/prefix/<n>` a kv prefix, `global/wake/step/<n>` a free line), so every
+- **Wake, whole** (`chatlog wake`, [docs/wake.md](docs/wake.md)): the wake list is four kinds of note in the global notes
+  (`global/wake/file/<n>` a path, `global/wake/prefix/<n>` a kv prefix, `global/wake/step/<n>` a free line,
+  `global/wake/follow/<n>` = `PREFIX DEPTH`: the notes kv_link relates to the keys under PREFIX, DEPTH hops either way,
+  heads only, the walk of `kv_read follow`; `--follow N` for one run, 0 off), so every
   project and every machine that shares the notes loads the same. A prefix entry `examples/ heads` loads each key's head
   without its body (LOADED `examples=N heads`; a body is read with `kv_read full 1` before use), so a shelf of long bodies
   costs a few KB at wake. A situation with `sit/<g>/on/<n>` = `startup|compact|clear`
