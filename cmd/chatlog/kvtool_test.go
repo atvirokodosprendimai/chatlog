@@ -114,7 +114,7 @@ func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err != nil || !strings.HasSuffix(out, "write: ok, 1 edges\n") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if got := edges(); len(got) != 3 || !slices.Contains(got, store.Edge{P: "see_also", O: "fact/b"}) {
+	if got := edges(); len(got) != 3 || !slices.Contains(got, store.Edge{P: "see_also", O: "fact/b", By: "src"}) {
 		t.Fatalf("the run's edge did not land: %v", got)
 	}
 	if _, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--undo-file", undo); err == nil || !strings.Contains(err.Error(), "exists") {
@@ -144,7 +144,7 @@ func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--project", "p", "--apply", plan); err != nil || out != "applied: 2 deleted, 1 added\n" {
 		t.Fatalf("apply: %v %q", err, out)
 	}
-	if got := edges(); !slices.Equal(got, []store.Edge{{P: "see_also", O: "fact/b"}}) {
+	if got := edges(); !slices.Equal(got, []store.Edge{{P: "see_also", O: "fact/b"}}) { // the run's src edge was undone; the repoint is a hand edge's, by unknown
 		t.Fatalf("after apply: %v", got)
 	}
 }

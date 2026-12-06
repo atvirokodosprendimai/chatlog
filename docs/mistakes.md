@@ -11,13 +11,14 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Rule: a value that carries a weight is ordered by an explicit rank of its meaning, never by its spelling.
 - Where it lives: store byRank (m, src, me, unknown) and TestKVLinkAllProjectsReadsTheStrongestBy (every step of the rank).
 
-## 2026-12-06 a written edge gained a field and two older tests kept the old shape (task/chatby)
-- Who felt it: nobody; a review agent named both before the final run (similar_test, autolink's one-call test).
+## 2026-12-06 a written edge gained a field and three older tests kept the old shape (task/chatby)
+- Who felt it: nobody outside; a review agent named two (similar_test, autolink's one-call test), the final run found the
+  third (cmd/chatlog TestKVAutolinkUndoAndDanglingCommands) after this entry was written: the grep it asks for was not run.
 - Cause: autolink and --similar began writing by, and only the new tests were changed; the tests that read the written
-  edges back were not searched for.
-- Rule: when what a writer stores changes, grep *_test.go for every read-back of that writer (KVEdges after Autolink,
-  Similar) and change them in the same commit (the class of the 2026-12-05 changed-text entry).
-- Where it lives: note only.
+  edges back were not searched for, in the package and in the command's package above it.
+- Rule: when what a writer stores changes, grep *_test.go of the whole repo for every caller of that writer (Autolink(,
+  Similar(, "autolink") and change their read-backs in the same commit (the class of the 2026-12-05 changed-text entry).
+- Where it lives: note only (kartojasi in this task: written, then broken again an hour later).
 
 ## 2026-12-06 an insert-before on a closing brace put a function inside another; a lookahead in a Go regexp (task/chatby)
 - Who felt it: nobody; vet failed at once on the first, the second was seen on the read before any build.
