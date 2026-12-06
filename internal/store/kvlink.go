@@ -171,7 +171,8 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 
 // liveLinks returns the links standing at at (zero is now) whose subject or object, as cond names it, is one of vals, in
 // the scope of project: its own and the global ones, the project's own row of a link winning (a deletion included); "*": all.
-// Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), a non-empty by wins.
+// Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
+// read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
 	args := make([]any, 0, 2*len(vals)+2)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
@@ -192,7 +193,7 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 		args = append(args, at.UTC().Format(kvStamp))
 	}
 	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, project)
-		SELECT DISTINCT k.s, k.p, k.o, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.stated_by DESC`, args...)
+		SELECT DISTINCT k.s, k.p, k.o, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, `+byRank, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +211,10 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	}
 	return out, rows.Err()
 }
+
+// byRank orders the by of rows of one (s, p, o) strongest first, as a recall weighs them: the owner's word binds, a source
+// holds until its sha changes, the session's claim loses to both; the plain string order (src > me > m) would not.
+const byRank = `CASE k.stated_by WHEN 'm' THEN 0 WHEN 'src' THEN 1 WHEN 'me' THEN 2 ELSE 3 END`
 
 // KVEdges returns, one hop, the edges out of and into each of keys as they stood at at (zero is now), in the scope of project.
 func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at time.Time) (out, in map[string][]Edge, err error) {
