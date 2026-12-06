@@ -19,12 +19,14 @@ func followGraph(t *testing.T) *store.Store {
 	t.Helper()
 	ctx, st := context.Background(), openStore(t)
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"now/a": "A", "known/k": "K", "rule/r": "R", "lesson/l": "L", "fact/f": "F",
-		"known/gone": "G", "fact/behind": "B"}, nil); err != nil {
+		"known/gone": "G", "fact/behind": "B", "fact/past": "P"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	// fact/past hangs only on the pointer chat:1: it would be a second hop if a pointer were walked on
 	if err := st.KVLink(ctx, "p", []store.Link{{S: "now/a", P: "applies_to", O: "known/k"}, {S: "now/a", P: "decided_by", O: "chat:1"},
 		{S: "now/a", P: "see_also", O: "known/gone"}, {S: "known/gone", P: "see_also", O: "fact/behind"}, {S: "rule/r", P: "see_also", O: "now/a"},
-		{S: "known/k", P: "see_also", O: "lesson/l"}, {S: "lesson/l", P: "affects", O: "rule/r"}, {S: "lesson/l", P: "see_also", O: "fact/f"}}, nil); err != nil {
+		{S: "known/k", P: "see_also", O: "lesson/l"}, {S: "lesson/l", P: "affects", O: "rule/r"}, {S: "lesson/l", P: "see_also", O: "fact/f"},
+		{S: "fact/past", P: "decided_by", O: "chat:1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.KVWrite(ctx, "p", nil, []string{"known/gone"}); err != nil {
@@ -130,5 +132,13 @@ func TestAFollowLineIsCheckedAtLoadAndARefusedOneIsSkipped(t *testing.T) {
 	r := buildFollow(t, st, got, FollowOverride{})
 	if l := r.Loaded(); l != "LOADED files=0/0 lines=0 kv follow=2; skipped: follow now/ x" || !strings.Contains(r.Content(), "=== REFUSED KV follow now/ x (") {
 		t.Fatalf("the good line loads, the bad one is skipped: %s\n%s", l, r.Content())
+	}
+}
+
+// A walk the cap stopped ends its section with a CUT line naming the kv_read that walks the same.
+func TestACutFollowSaysSoAndNamesTheCall(t *testing.T) {
+	f := Follow{Prefix: "now/", Hops: 2, Starts: 1, Truncated: true, Reached: []store.Reached{{Key: "known/k", Head: "K", Depth: 2, Via: store.Via{S: "now/a", P: "see_also", O: "known/k"}}}}
+	if got := f.content(); !strings.HasSuffix(got, "known/k: K\n  hop 1: now/a see_also known/k\n=== KV follow now/ CUT at 500: more stood beyond the last one: kv_read prefixes [\"now/\"] follow 3\n") {
+		t.Fatalf("%s", got)
 	}
 }

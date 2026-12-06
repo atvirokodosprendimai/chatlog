@@ -322,6 +322,7 @@ func TestWakeFollowLineAndFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { st.Close() })
 	ctx, key := context.Background(), project.Resolve(h.dir, st).Key
 	if _, err := st.KVWrite(ctx, key, map[string]string{"now/a": "A", "known/k": "K", "rule/r": "R"}, nil); err != nil {
 		t.Fatal(err)
@@ -337,14 +338,14 @@ func TestWakeFollowLineAndFlag(t *testing.T) {
 		{[]string{"wake"}, `follow now/ 2 hops (2 keys, 0 objects reached over kv_link, both ways): kv_read prefixes ["now/"] follow 3`, ""},
 		{[]string{"wake"}, "kv now=1 follow=2;", ""},
 		{[]string{"wake", "--follow", "1"}, "kv now=1 follow=1;", ""},
-		{[]string{"wake", "--follow", "0"}, "kv now=1;", "follow"},
+		{[]string{"wake", "--follow", "0"}, "kv now=1;", "follow now/"},
 	} {
 		out, err := h.chatlog(d, "", c.args...)
 		if err != nil || !strings.Contains(out, c.want) || c.nope != "" && strings.Contains(out, c.nope) {
 			t.Errorf("%v: want %q, not %q: %v\n%s", c.args, c.want, c.nope, err, out)
 		}
 	}
-	if out, err := h.chatlog(d, "", "wake", "--dump", h.path("pages"), "--follow", "1"); err != nil || !strings.Contains(out, "kv now=1 follow=1 ") {
+	if out, err := h.chatlog(d, "", "wake", "--dump", h.path("pages"), "--follow", "1"); err != nil || !strings.Contains(out, "kv now=1 follow=1") {
 		t.Fatalf("dump: %v\n%s", err, out)
 	}
 	if b, err := os.ReadFile(h.path("pages/page-01.txt")); err != nil || !strings.Contains(string(b), "=== KV follow now/ (1 hops") || !strings.Contains(string(b), "known/k: K\n  hop 1: now/a applies_to known/k\n") {

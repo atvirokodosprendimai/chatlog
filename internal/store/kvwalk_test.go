@@ -142,3 +142,26 @@ func TestKVWalkReachesAGlobalNote(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Objects: the pointer a walk meets is returned where it hangs (an object, no head) and never walked on; a deleted key is
+// still neither returned nor walked; a pointer counts in the cap. Without Objects the walk is as it was (the tests above).
+func TestKVWalkObjectsReturnsPointersNotDeletedKeys(t *testing.T) {
+	s := open(t)
+	walkGraph(t, s)
+	objects := func(out KVWalkOut) []string {
+		var got []string
+		for _, r := range out.Reached {
+			got = append(got, fmt.Sprintf("%s %d %v", r.Key, r.Depth, r.Object))
+		}
+		return got
+	}
+	if got := objects(walk(t, s, KVWalkIn{Start: []string{"fact/a"}, Depth: 3, Objects: true})); !slices.Equal(got, []string{"chat:1 2 true", "fact/b 2 false", "fact/c 2 false", "fact/d 3 false"}) {
+		t.Fatalf("the pointer as an object at its depth: %q", got)
+	}
+	if got := objects(walk(t, s, KVWalkIn{Start: []string{"fact/d"}, Depth: 3, Objects: true})); slices.ContainsFunc(got, func(k string) bool { return k[:6] == "fact/x" || k[:6] == "fact/y" }) {
+		t.Fatalf("the deleted x is no object, and y behind it is not reached: %q", got)
+	}
+	if out := walk(t, s, KVWalkIn{Start: []string{"fact/a"}, Depth: 2, Cap: 1, Objects: true}); len(out.Reached) != 1 || !out.Reached[0].Object || !out.Truncated {
+		t.Fatalf("a pointer counts in the cap: %+v", out)
+	}
+}
