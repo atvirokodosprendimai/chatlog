@@ -52,12 +52,14 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			"(no embedder call), with cosine >= --min-score. A neighbour is never the note itself, a %v note, or\n"+
 			"one already linked to it either way; a pair is written once; a note with no vector yet is counted as no_vector.\n"+
 			"The link counts are those before the run: run it again and a note still under --min-links gets its next nearest.\n"+
-			"Run it with --dry first: it prints the scores in steps of 0.05 and the first 30 pairs with both heads, to pick\n"+
-			"--min-score from; a write without --min-score is refused.",
+			"Run it with --dry first: it prints the scores in steps of 0.05, then the pairs at --min-score or above (0 when not\n"+
+			"given), highest score first, with both heads: the 30 highest, every one with --all. --clusters also groups those pairs\n"+
+			"into connected components (a-b and b-c are one cluster), biggest first, each with its keys and heads. Pick\n"+
+			"--min-score from what it prints; a write without --min-score is refused.",
 			kvtool.DefaultPrefixes, kvtool.NeverTarget, kvtool.SimilarPrefixes, kvtool.SimilarNever),
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 20 edges (with --similar: the scores and the first 30 pairs); write nothing"},
-			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 20"},
+			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 20 edges (with --similar: the scores and the 30 highest pairs at --min-score); write nothing"},
+			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 20 (with --similar: every pair at --min-score, not the 30 highest)"},
 			&cli.StringFlag{Name: "undo-file", Usage: "write each new edge to this new file as a JSON line {s,p,o,rule}, for --undo; refused when the file exists"},
 			&cli.StringFlag{Name: "undo", Usage: "delete exactly the edges an earlier run wrote to this undo file, in one transaction (with --dry: count them)"},
 			&cli.BoolFlag{Name: "dangling", Usage: "print a plan: each edge with an end that is no live key and its fix (repoint or delete); writes nothing"},
@@ -68,10 +70,11 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			&cli.IntFlag{Name: "min-links", Value: kvtool.SimilarMinLinks, Usage: "with --similar: a note with fewer links than this is linked"},
 			&cli.IntFlag{Name: "k", Value: kvtool.SimilarK, Usage: "with --similar: neighbours per note"},
 			&cli.FloatFlag{Name: "min-score", Usage: "with --similar: the least cosine a neighbour has; required to write"},
+			&cli.BoolFlag{Name: "clusters", Usage: "with --similar --dry: group the pairs at --min-score into connected components, biggest first"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			similar, undo, dangling, apply := cmd.Bool("similar"), cmd.IsSet("undo"), cmd.Bool("dangling"), cmd.IsSet("apply")
-			for _, f := range []string{"min-links", "k", "min-score"} {
+			for _, f := range []string{"min-links", "k", "min-score", "clusters"} {
 				if cmd.IsSet(f) && !similar {
 					return fmt.Errorf("--%s goes with --similar", f)
 				}
@@ -106,6 +109,8 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 					return fmt.Errorf("--min-links: 1 or more")
 				case cmd.Int("k") < 1:
 					return fmt.Errorf("--k: 1 or more")
+				case cmd.Bool("clusters") && !cmd.Bool("dry"):
+					return fmt.Errorf("--clusters goes with --dry: it prints, it writes nothing")
 				case !(cmd.Float("min-score") >= -1 && cmd.Float("min-score") <= 1): // NaN too
 					return fmt.Errorf("--min-score is a cosine, -1 to 1")
 				case !cmd.IsSet("min-score") && !cmd.Bool("dry"):
@@ -177,6 +182,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				}
 				out, err := kvtool.Similar(ctx, kvtool.SimilarIn{Store: st, Vectors: vecs, Project: p, Prefixes: cmd.Args().Slice(),
 					MinLinks: int(cmd.Int("min-links")), K: int(cmd.Int("k")), MinScore: cmd.Float("min-score"), Dry: cmd.Bool("dry"),
+					All: cmd.Bool("all"), Clusters: cmd.Bool("clusters"),
 					Out: cmd.Root().Writer, Progress: progress, Now: now, Workers: runtime.NumCPU()})
 				if err != nil {
 					return err
