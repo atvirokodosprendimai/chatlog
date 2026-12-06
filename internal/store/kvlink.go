@@ -4,6 +4,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,13 +18,65 @@ import (
 // A link is a triple (s, p, o) with the time it was written as its valid_from. Like kv it is append-only: a delete is a
 // tombstone row, so a read at a time sees the edges as they stood.
 
-// KVPredicates is the fixed list a link's predicate must come from; a closed list keeps the edges queryable by name.
-var KVPredicates = []string{"affects", "blocked_by", "fixed_by", "decided_by", "applies_to", "supersedes", "see_also"}
+// KVPredicate is one kind of link: its name, its name read from the object's side, and what it means in one line.
+type KVPredicate struct {
+	Name, Inverse, Meaning string
+}
+
+// KVPredicateTable is the one list of link kinds: the refusal, the MCP schema and texts, the CLI and the instructions all
+// take their names from it, so they cannot drift apart. A closed list keeps the edges queryable by name. New kinds go at
+// the end, so an older list is a prefix of the newer one.
+var KVPredicateTable = []KVPredicate{
+	{"affects", "affected_by", "A changes B"},
+	{"blocked_by", "blocks", "A waits on B"},
+	{"fixed_by", "fixes", "the older name of solved_by, read as the same relation"},
+	{"decided_by", "decides", "whose word decided A (chat:<id>, a person's key)"},
+	{"applies_to", "applied_by", "A is about B (a rule's scope)"},
+	{KVSupersedes, "superseded_by", "A replaces the older B"},
+	{"see_also", "see_also", "related, nothing stronger fits"},
+	{"problem_of", "has_problem", "a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)"},
+	{KVSolvedBy, "solves", "a problem -> its solution (rule/, tool/, hook/, file:line, a commit)"},
+}
+
+// KVPredicates is the names of KVPredicateTable, in its order: the list a link's predicate must come from.
+var KVPredicates = func() []string {
+	names := make([]string, len(KVPredicateTable))
+	for i, p := range KVPredicateTable {
+		names[i] = p.Name
+	}
+	return names
+}()
 
 // KVInverse names each predicate as read from its object's side: s supersedes o is, from o, o superseded_by s. An in-edge
 // that shows only the forward name is easy to read backwards; see_also reads the same both ways.
-var KVInverse = map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
-	"applies_to": "applied_by", KVSupersedes: "superseded_by", "see_also": "see_also"}
+var KVInverse = func() map[string]string {
+	inv := make(map[string]string, len(KVPredicateTable))
+	for _, p := range KVPredicateTable {
+		inv[p.Name] = p.Inverse
+	}
+	return inv
+}()
+
+// KVSolvedBy is the predicate from a problem to its solution. fixed_by, older, means the same; it keeps its own name and
+// its inverse fixes, so no edge written before is rewritten and no answer over them changes its words.
+const KVSolvedBy = "solved_by"
+
+// KVRelation is the relation a predicate names: fixed_by is solved_by, every other predicate is itself.
+func KVRelation(p string) string {
+	if p == "fixed_by" {
+		return KVSolvedBy
+	}
+	return p
+}
+
+// kvPredRank orders the edges out of one key: a problem's solution (solved_by, fixed_by) first, so a recall that meets
+// the problem reaches its fix first; the rest keep their order.
+func kvPredRank(p string) int {
+	if KVRelation(p) == KVSolvedBy {
+		return 0
+	}
+	return 1
+}
 
 // KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
 const KVSupersedes = "supersedes"
@@ -273,6 +326,10 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 		if slices.Contains(keys, l.O) {
 			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P, By: l.By})
 		}
+	}
+	// a problem's solution first among a key's out-edges; the rest stay in (p, o) order
+	for k := range out {
+		slices.SortStableFunc(out[k], func(a, b Edge) int { return cmp.Compare(kvPredRank(a.P), kvPredRank(b.P)) })
 	}
 	return out, in, nil
 }

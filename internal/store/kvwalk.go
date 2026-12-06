@@ -165,7 +165,8 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 }
 
 // levelLinks returns the links into or out of any frontier key, read in parts, sorted by (s, p, o) with each once, so the
-// order does not depend on where a part was cut.
+// order does not depend on where a part was cut; among one subject's links a solution (solved_by, fixed_by) comes first,
+// so the walk reaches a problem's fix before its other neighbours (kvPredRank).
 func (s *Store) levelLinks(ctx context.Context, project string, frontier []string, in KVWalkIn) ([]Link, error) {
 	var links []Link
 	for part := range slices.Chunk(frontier, in.batch) {
@@ -176,7 +177,7 @@ func (s *Store) levelLinks(ctx context.Context, project string, frontier []strin
 		links = append(links, l...)
 	}
 	cmpLink := func(a, b Link) int {
-		return cmp.Or(cmp.Compare(a.S, b.S), cmp.Compare(a.P, b.P), cmp.Compare(a.O, b.O))
+		return cmp.Or(cmp.Compare(a.S, b.S), cmp.Compare(kvPredRank(a.P), kvPredRank(b.P)), cmp.Compare(a.P, b.P), cmp.Compare(a.O, b.O))
 	}
 	slices.SortFunc(links, cmpLink)
 	return slices.CompactFunc(links, func(a, b Link) bool { return cmpLink(a, b) == 0 }), nil
