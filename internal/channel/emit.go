@@ -18,9 +18,11 @@ type RunIn struct {
 	Send func(Notification) error
 	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
 	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out
-	// of the filter for the session's life.
+	// of the filter for the session's life. Follows, when set, is asked the same way for the prefixes of the project's
+	// wake follow lines (the islands whose knowledge this session hears).
 	Filter   Filter
 	Projects func(context.Context) ([]string, error)
+	Follows  func(context.Context) ([]string, error)
 	// Ready is closed when the client has finished initializing; nothing is read or sent before it. nil: at once.
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
@@ -48,6 +50,7 @@ func Run(ctx context.Context, in RunIn) error {
 	}
 	filter := in.Filter
 	resolve, said := in.Projects, false
+	follows, saidFollows := in.Follows, false
 	for {
 		if resolve != nil {
 			names, err := resolve(ctx)
@@ -58,6 +61,17 @@ func Run(ctx context.Context, in RunIn) error {
 			case !said:
 				log("channel: this project's key is not known yet (" + err.Error() + "; an older chatlog server has no /project: restart it); until it is, only events naming " + strings.Join(filter.Projects, ", ") + " are sent")
 				said = true
+			}
+		}
+		if follows != nil {
+			prefixes, err := follows(ctx)
+			switch {
+			case err == nil:
+				filter.Follows = append(slices.Clone(filter.Follows), prefixes...)
+				follows = nil
+			case !saidFollows:
+				log("channel: this project's wake follow lines are not known yet (" + err.Error() + "); until they are, island knowledge is not sent")
+				saidFollows = true
 			}
 		}
 		for more := true; more; {

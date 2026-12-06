@@ -20,13 +20,18 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-// ChannelIn turns the Claude Code channel on and says where the push events are and which prefixes this session wants.
+// ChannelIn turns the Claude Code channel on and says where the push events are and which prefixes this session wants;
+// Knowledge also sends the knowledge lines (new global rules, lessons, solved gaps and their solutions; an island's only
+// when this project's wake follows it).
 type ChannelIn struct {
 	On         bool
 	EventsPath string
 	Prefixes   []string
+	Knowledge  bool
 }
 
 // ServeIn is what the stdio MCP server is started with.
@@ -39,13 +44,23 @@ type ServeIn struct {
 // ChannelSwitch reads the --channel / CHATLOG_CHANNEL word: on, 1, true, yes or empty is on; off, 0, false, no is off. Any
 // other word is off with a warning: a word the server cannot read must never stop the MCP server and its tools.
 func ChannelSwitch(v string) (on bool, warn string) {
+	return switchWord("the channel", "--channel / CHATLOG_CHANNEL", v)
+}
+
+// KnowledgeSwitch reads the --channel-knowledge / CHATLOG_CHANNEL_KNOWLEDGE word as ChannelSwitch reads its own.
+func KnowledgeSwitch(v string) (on bool, warn string) {
+	return switchWord("the channel's knowledge lines", "--channel-knowledge / CHATLOG_CHANNEL_KNOWLEDGE", v)
+}
+
+// switchWord is the one parser of an on/off word: what, the thing switched; flag, where the word came from.
+func switchWord(what, flag, v string) (on bool, warn string) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "on", "1", "true", "yes":
 		return true, ""
 	case "off", "0", "false", "no":
 		return false, ""
 	}
-	return false, "chatlog mcp: the channel is off: --channel / CHATLOG_CHANNEL " + strconv.Quote(v) + " is not on or off"
+	return false, "chatlog mcp: " + what + " is off: " + flag + " " + strconv.Quote(v) + " is not on or off"
 }
 
 // Serve runs until stdin closes, SIGTERM or SIGINT. With the channel on, the session's own project's and the global
@@ -84,12 +99,30 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &channel.RunIn{File: channel.OSFile{Path: in.Channel.EventsPath}, Watch: w,
-		Filter: channel.Filter{Projects: []string{in.Here.Key}, Prefixes: in.Channel.Prefixes},
+	run := &channel.RunIn{File: channel.OSFile{Path: in.Channel.EventsPath}, Watch: w,
+		Filter: channel.Filter{Projects: []string{in.Here.Key}, Prefixes: in.Channel.Prefixes, Knowledge: in.Channel.Knowledge},
 		Projects: func(ctx context.Context) ([]string, error) {
 			out, err := in.Client.Project(ctx, api.ProjectIn{Name: in.Here.Key})
 			return []string{out.Key}, err
-		}}, nil
+		}}
+	if in.Channel.Knowledge {
+		run.Follows = func(ctx context.Context) ([]string, error) { return followPrefixes(ctx, in.Client, in.Here.Key) }
+	}
+	return run, nil
+}
+
+// followPrefixes reads the wake list of this project through the server (the global layer, then the project's own) and
+// returns the prefixes of its follow lines, as `chatlog wake` reads them.
+func followPrefixes(ctx context.Context, c *api.Client, project string) ([]string, error) {
+	global, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Prefixes: []string{wake.ListPrefix}})
+	if err != nil {
+		return nil, err
+	}
+	own, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Prefixes: []string{wake.ProjectListPrefix}})
+	if err != nil {
+		return nil, err
+	}
+	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project}).FollowPrefixes(), nil
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.
