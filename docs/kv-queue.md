@@ -24,8 +24,10 @@ One primitive does it: items appended under a prefix, read by two kinds of reade
 2. A claim is atomic: two claimers never get the same item (the write carries `if_value` = the open head it read).
 3. done never deletes: the item stays, marked `[x]`; the history stays for recall. Only archive deletes, and its delete is soft.
 4. Old keys, tools and flags are unchanged: kv_read/kv_write/kv_search work on these keys as on any note; nothing is migrated.
-5. Every successful push emits exactly one event `new under <prefix> seq <n>` on one port (Notifier: Real appends a JSON line to
-   `<data-dir>/queue-events.jsonl`, Fake records in memory). A failed notify does not undo the push; the answer warns.
+5. Every successful push emits exactly one event `new under <prefix> seq <n>` on one port (Notifier: Real appends a JSON line
+   `{project, prefix, seq, key, item, at}` to `<data-dir>/queue-events.jsonl`, Fake records in memory; project is the key the
+   socket resolved the name to, item the pushed line). A failed notify does not undo the push; the answer warns. The reader
+   that turns it into a session's turn is `chatlog mcp`'s channel (channel.md).
 
 ## The ops, in plain English (one request struct, one answer struct; op names the method)
 - push(prefix, item[, body]): check the prefix (1..4 segments, so the item key fits the 5-segment limit) and the item (one line,

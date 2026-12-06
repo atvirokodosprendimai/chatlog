@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -81,9 +83,50 @@ func Translate(in TranslateIn) TranslateOut {
 	}
 	seq := strconv.Itoa(e.Seq)
 	return TranslateOut{Send: true, Note: Notification{
-		Content: oneLine.Replace(e.Prefix + " " + seq + " " + item),
-		Meta:    map[string]string{"prefix": e.Prefix, "seq": seq, "key": e.Key, "project": e.Project},
+		Content: content(e.Prefix + " " + seq + " " + item),
+		Meta:    map[string]string{"prefix": attr(e.Prefix), "seq": seq, "key": attr(e.Key), "project": attr(e.Project)},
 	}}
+}
+
+// ContentMax bounds the content in bytes: a push's item is at most 300, a line written by other hands is cut here.
+const ContentMax = 1024
+
+// attrMax bounds a meta value in bytes.
+const attrMax = 200
+
+// content is the tag's body as the model reads it: one line, no control characters, no angle brackets that could read as
+// the tag's own end or a new tag (they become ‹ ›), at most ContentMax bytes (cut on a character, marked …). The line in
+// the file is not trusted to have come through a push, which refuses line breaks already.
+func content(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '<':
+			r = '‹'
+		case r == '>':
+			r = '›'
+		case unicode.IsControl(r) || r == ' ' || r == ' ':
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > ContentMax {
+			b.WriteString("…")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// attr is a meta value as an attribute of the tag: the characters a prefix, key or project is made of (letters, digits and
+// . _ : / @ -), any other one becomes _, at most attrMax bytes. A global push's project is any name the pusher gave.
+func attr(s string) string {
+	out := []byte(s)
+	for i, c := range out {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("._:/@-", c) >= 0) {
+			out[i] = '_'
+		}
+	}
+	return string(out[:min(len(out), attrMax)])
 }
 
 // event is one line of the events file as this package reads it (kvq writes it; an unknown field is ignored).
@@ -100,7 +143,3 @@ func under(prefix, p string) bool {
 	p = strings.TrimSuffix(p, "/")
 	return p != "" && (prefix == p || strings.HasPrefix(prefix, p+"/"))
 }
-
-// oneLine keeps the content one line: a push refuses line breaks, but a line in the file is not trusted to have come
-// through a push.
-var oneLine = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")

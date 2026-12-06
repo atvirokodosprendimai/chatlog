@@ -4,6 +4,14 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-06 a probe set CHATLOG_PROJECT for `chatlog q push`, which takes --project (task/chanemit)
+- Who felt it: nobody; my first end-to-end probe pushed all three items under the checkout's project, so only the global one
+  came out and the run proved less than it said.
+- Cause: I guessed the CLI's project input from the MCP server's (CHATLOG_PROJECT) instead of reading `chatlog q push --help`
+  first; the CLI takes `--project`, else the current directory.
+- Rule: before a probe uses a command's input, read that command's own help in the same turn.
+- Where it lives: note only (this entry).
+
 ## 2026-12-06 the 1500-character cap test measured the checkout's directory name (task/linktypes)
 - Who felt it: nobody outside; the final `go test ./...` in ~/fix/linktypes was red on kv_read (1501). The same base
   commit 3954f86 is green in a directory named `ltb` (1495) and red in one named `linktypes`: not this task's change.

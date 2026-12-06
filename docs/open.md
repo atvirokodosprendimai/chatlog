@@ -20,6 +20,13 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/chanemit (2026-12-06, not pushed; on base/main-3f9e878)
+- `chatlog mcp` is a Claude Code channel (channel.md): declares claude/channel, follows queue-events.jsonl by inotify, sends
+  this project's and global/ pushes under agent/ and global/core/ as notifications/claude/channel. `--channel`, CHATLOG_CHANNEL.
+- The push event names the resolved project key and carries the item; `GET /project` (Client.Project) resolves a name.
+- Not done here: no install; the live check in an interactive session is the owner's step (restart with the dev channel flag).
+- Not Linux: the channel is off (no inotify); a kqueue watcher would be its own task.
+
 
 ## Branch task/linktypes (2026-12-06, not pushed; on base/main-3954f86)
 - kv_link kinds `problem_of` (inverse has_problem: a problem -> its situation) and `solved_by` (inverse solves: a problem
