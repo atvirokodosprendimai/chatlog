@@ -172,7 +172,7 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	out.Candidates = len(cands)
 	for _, c := range cands {
 		if float64(c.score) >= in.MinScore {
-			out.Links = append(out.Links, store.Link{S: c.s, P: "see_also", O: c.o})
+			out.Links = append(out.Links, store.Link{S: c.s, P: "see_also", O: c.o, By: SimilarBy})
 		}
 	}
 	fmt.Fprintf(in.Out, "keys %d, with fewer than %d links: %d, no_vector %d, candidate edges %d (score >= %.2f: %d), pairs found from both ends %d\n",
