@@ -72,6 +72,13 @@ type origin struct {
 	Kind string `json:"kind"`
 }
 
+func originKind(o *origin) string {
+	if o == nil {
+		return ""
+	}
+	return o.Kind
+}
+
 type row struct {
 	Type            string      `json:"type"`
 	UUID            string      `json:"uuid"`
@@ -136,6 +143,25 @@ func isMachineText(s string) bool {
 		}
 	}
 	return false
+}
+
+// InjectedIn is one user entry as the harness wrote it: its text and, when the transcript records it, who produced it.
+type InjectedIn struct {
+	Text      string // the entry's text; system reminders in it are passed over
+	Origin    string // origin.kind: "human" is the person
+	HasOrigin bool   // the entry carries an origin; older transcripts do not, and then only the text can tell
+	Scheduled bool   // the entry has a scheduledTaskId
+}
+
+// Injected says whether a user entry was put in the person's role by the harness instead of typed by the person: an
+// origin that is not human, a scheduled task, or a text that opens like one of machinePrefixes. It is the one answer to
+// "did the person type this", for the exchanges here and for the turns the gates count (know.TurnOf): a new harness
+// shape is one line in machinePrefixes.
+func Injected(in InjectedIn) bool {
+	if in.HasOrigin && in.Origin != "human" {
+		return true
+	}
+	return in.Scheduled || isMachineText(clean(in.Text))
 }
 
 // humanText rewrites a slash command to what M typed.
@@ -362,10 +388,7 @@ func (b *builder) feedUser(r row, offset int64) *Exchange {
 	if r.IsMeta || r.IsCompact || r.TranscriptOnly {
 		return nil
 	}
-	machine := r.ScheduledTaskID != "" || isMachineText(text)
-	if r.Origin != nil && r.Origin.Kind != "human" {
-		machine = true
-	}
+	machine := Injected(InjectedIn{Text: text, Origin: originKind(r.Origin), HasOrigin: r.Origin != nil, Scheduled: r.ScheduledTaskID != ""})
 	if r.Origin == nil && r.IsSidechain {
 		machine = true // a subagent's brief: written by the agent that started it
 	}
