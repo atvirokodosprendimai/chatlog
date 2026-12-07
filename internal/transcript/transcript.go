@@ -348,16 +348,14 @@ func (b *builder) feed(r row, offset int64) *Exchange {
 			return nil
 		}
 		// Measured: origin human is M, also in a subagent's window; coordinator and peer are agents, even when they quote him.
-		human := a.Origin != nil && a.Origin.Kind == "human"
-		if a.Origin == nil && a.CommandMode == "prompt" && !a.IsMeta {
-			human = true
-		}
+		// A queued command with no origin is M's only when it is a prompt and not meta.
 		text, _ := contentText(a.Prompt)
 		text = clean(text)
 		if text == "" {
 			return nil
 		}
-		if !human || isMachineText(text) {
+		injected := Injected(InjectedIn{Text: text, Origin: originKind(a.Origin), HasOrigin: a.Origin != nil})
+		if injected || a.Origin == nil && (a.CommandMode != "prompt" || a.IsMeta) {
 			b.add(r, Part{Kind: Machine, Text: text})
 			return nil
 		}
