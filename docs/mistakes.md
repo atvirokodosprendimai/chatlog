@@ -4,6 +4,15 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-08 The act gate refused N parallel Agent calls after a recall: a task notification restarted the turn (task/gateturn)
+- Who felt it: the owner; 13 parallel Agent calls were refused, then 6 more, about a minute lost while he waited.
+- Cause: know.TurnOf took any non-meta user text entry as the person's prompt. A background task's `<task-notification>`
+  has no `isMeta` (its `origin.kind` is `task-notification`), so each one began a new turn and the recall was behind it.
+  internal/transcript already knew who the person is (origin kind + `machinePrefixes`); know kept a second, weaker copy.
+- Rule: one answer to "did the person type this" (`transcript.Injected`), used by every reader: TurnOf, feedUser and
+  the queued-command path; a new harness shape is one line in `machinePrefixes`.
+- Where it lives: code (internal/transcript.Injected) and its test on real entries (internal/know/injected_test.go).
+
 ## 2026-12-07 mrw `--sub` on a plan's hunk header again: a function landed inside another (task/kpush)
 - Who felt it: nobody outside the branch; knowpush.Followed was inserted in the middle of Line, the build said so, one
   `from=` move fixed it.
