@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/transcript"
 )
 
 // TailBytes is the most of a transcript's end that is read: a turn and its last usage fit in it, a whole long session
@@ -35,6 +37,10 @@ type entry struct {
 	Type      string `json:"type"`
 	Sidechain bool   `json:"isSidechain"`
 	Meta      bool   `json:"isMeta"`
+	Origin    *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	Scheduled string `json:"scheduledTaskId"`
 	Message   struct {
 		Content json.RawMessage `json:"content"`
 		Usage   *struct {
@@ -85,7 +91,8 @@ func backwards(path string, visit func(line []byte) bool) error {
 	return nil
 }
 
-// promptText is the text of a user entry the person typed: a string, or text blocks with no tool result among them.
+// promptText is the text of a user entry: a string, or text blocks with no tool result among them. Whether the person
+// typed it is transcript.Injected's answer (see typed).
 func promptText(raw json.RawMessage) (string, bool) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -108,6 +115,20 @@ func promptText(raw json.RawMessage) (string, bool) {
 		}
 	}
 	return strings.Join(parts, "\n"), len(parts) > 0
+}
+
+// typed is the text of a user entry the person typed: a prompt text that transcript.Injected, the one answer for every
+// reader, does not take for the harness's (a task notification, a subagent's hand-back, hook feedback).
+func typed(e entry) (string, bool) {
+	p, ok := promptText(e.Message.Content)
+	if !ok {
+		return "", false
+	}
+	in := transcript.InjectedIn{Text: p, HasOrigin: e.Origin != nil, Scheduled: e.Scheduled != ""}
+	if e.Origin != nil {
+		in.Origin = e.Origin.Kind
+	}
+	return p, !transcript.Injected(in)
 }
 
 // LastTurn reads the last turn of the main thread: everything after the last prompt a person typed. ok is false when
@@ -142,7 +163,7 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 		}
 		switch e.Type {
 		case "user":
-			if p, isPrompt := promptText(e.Message.Content); isPrompt {
+			if p, isPrompt := typed(e); isPrompt {
 				slices.Reverse(uses)
 				t, ok = Turn{Prompt: p, Uses: uses}, true
 				return true
