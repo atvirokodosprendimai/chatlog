@@ -34,6 +34,11 @@ At or over `high` % of the context, N is `nhigh` (`look`, `lookmcp`). The contex
 transcript, against `hooks.context_window`. A subagent is judged by its own transcript (`<session>/subagents/agent-<id>.jsonl`);
 when that cannot be named or read its gates pass, and the miss is logged.
 
+A turn starts at the last user entry the person typed: entries the harness puts in the person's role (a background task's
+notification, a subagent's hand-back, hook feedback, any text opening like `machinePrefixes`, or an `origin` that is not
+`human`) do not start one, so a recall made before them still counts. The one answer is `transcript.Injected`, which the
+chat record uses too.
+
 ## Parameters and their defaults
 
 Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are searched case-insensitively, per line;
