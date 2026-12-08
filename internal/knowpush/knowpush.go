@@ -159,8 +159,8 @@ type NewLink struct {
 }
 
 // LinkCandidates are the notes a link call may have made knowledge: for each new global solved_by (or fixed_by), its
-// subject when that is a known/ or fact/ (a rule or lesson was knowledge already, when written) and its object (the
-// solution; Collect skips it when it names no global note).
+// subject when that is a known/ or fact/ (a rule, lesson or tool was knowledge already, when written) and its object
+// (the solution; Collect skips it when it names no global note).
 func LinkCandidates(links []NewLink) []string {
 	var keys []string
 	for _, l := range links {

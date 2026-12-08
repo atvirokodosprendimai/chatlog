@@ -42,6 +42,7 @@ func TestClassifyTakesGlobalRulesLessonsSolvedGapsAndSolutions(t *testing.T) {
 		{"an island's rule", Note{Key: "rule/i", Global: true, Out: []store.Edge{
 			{P: "applies_to", O: "island/island_a"}, {P: "applies_to", O: "global/island/common"}, {P: "applies_to", O: "island/island_a"},
 			{P: "see_also", O: "island/island_b"}, {P: "applies_to", O: "sit/x"}}}, true, KindRule, []string{"common", "island_a"}},
+		{"an island's tool note", Note{Key: "tool/i", Global: true, Out: []store.Edge{{P: "applies_to", O: "island/island_a"}}}, true, KindTool, []string{"island_a"}},
 	} {
 		got := Classify(c.note)
 		if got.Send != c.send || got.Kind != c.kind || !reflect.DeepEqual(got.Islands, c.islands) {

@@ -20,6 +20,12 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/chatpush65 (2026-12-08, not pushed; on base/main-bff0713)
+- Knowledge lines also carry a GLOBAL `tool/*` note whose value changes (kind `tool`), to every session: a tool's how-to
+  changed on every host (mrw v1.97) and no session heard it. One case in `knowpush.Classify`; channel.md says it.
+- A `tool/` note a `solved_by` points at is kind `tool` now (was `solution`); it is still re-sent at that link.
+- Not done here: install (CI, laptop + fleet binary, server restart) is main's; sessions see it after the server restarts.
+
 ## Branch task/chanemit (2026-12-06, not pushed; on base/main-3f9e878)
 - `chatlog mcp` is a Claude Code channel (channel.md): declares claude/channel, follows queue-events.jsonl by inotify, sends
   this project's and global/ pushes under agent/ and global/core/ as notifications/claude/channel. `--channel`, CHATLOG_CHANNEL.
