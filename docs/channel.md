@@ -40,9 +40,10 @@ A new piece of global knowledge reaches every live session, not only the next wa
   (`KVWriteOut`: no live row, or another value) and which added links are new (`KVLinkOut`) -> `knowpush.Collect` reads
   their edges and heads once -> `Classify` (pure) -> one line per note on the same `queue-events.jsonl` ->
   `channel.Translate` in each `chatlog mcp` (and the prompt hook, docs/hooks.md) -> one channel event.
-- Knowledge = a GLOBAL note that is `rule/*` or `lesson/*`; `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge
-  out; or any note a `solved_by` edge points at (kind `solution`). A project's note never; a note rewritten with the value
-  it holds never (no second event); a link added again never.
+- Knowledge = a GLOBAL note that is `rule/*`, `lesson/*` or `tool/*` (kind `tool`: how a tool every session uses works,
+  task/chatpush65 2026-12-08); `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge out; or any other note a
+  `solved_by` edge points at (kind `solution`; a `tool/` note keeps kind `tool`). A project's note never; a note rewritten
+  with the value it holds never (no second event); a link added again never.
 - When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem and, when it
   is a global note, its solution. A `known/` written first and linked after is sent at the link.
 - The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",

@@ -4,6 +4,13 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-08 An mrw --sub on a regex over a whole index line replaced the line with the new size (task/chatpush65)
+- Who felt it: nobody outside; docs/index.md line 9 (the open.md header) became `size=197` before the commit.
+- Cause: `--grep '^- open\.md .*size=189' --sub 'size=197'` replaces what the pattern MATCHED (the line up to the size),
+  not the size alone; the gotcha was in memory (known/mrw-sub-is-sed, five times) and was not read before the step.
+- Rule: --sub only with a pattern that matches exactly the text to change; a line edit is a plan hunk.
+- Where it lives: note only (here and the kv lessons on mrw --sub); the line was restored from git in the same turn.
+
 ## 2026-12-08 The act gate refused N parallel Agent calls after a recall: a task notification restarted the turn (task/gateturn)
 - Who felt it: the owner; 13 parallel Agent calls were refused, then 6 more, about a minute lost while he waited.
 - Cause: know.TurnOf took any non-meta user text entry as the person's prompt. A background task's `<task-notification>`

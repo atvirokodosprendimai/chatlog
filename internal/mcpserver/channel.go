@@ -25,8 +25,8 @@ import (
 )
 
 // ChannelIn turns the Claude Code channel on and says where the push events are and which prefixes this session wants;
-// Knowledge also sends the knowledge lines (new global rules, lessons, solved gaps and their solutions; an island's only
-// when this project's wake follows it).
+// Knowledge also sends the knowledge lines (new global rules, lessons, tool notes, solved gaps and their solutions; an
+// island's only when this project's wake follows it).
 type ChannelIn struct {
 	On         bool
 	EventsPath string

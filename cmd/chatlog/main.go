@@ -539,7 +539,7 @@ func mcpCmd() *cli.Command {
 			&cli.StringSliceFlag{Name: "channel-prefixes", Value: []string{"agent/", "global/core/"}, Sources: cli.EnvVars("CHATLOG_CHANNEL_PREFIXES"),
 				Usage: "the queue prefixes the channel sends, comma separated"},
 			&cli.StringFlag{Name: "channel-knowledge", Value: "on", Sources: cli.EnvVars("CHATLOG_CHANNEL_KNOWLEDGE"),
-				Usage: "on: the channel also sends each new piece of global knowledge (a rule/ or lesson/, a known/ or fact/ with a solved_by edge, a solution) as one line \"knowledge: <key> - <head>\"; an island's (applies_to island/<name>) only when this project's wake follows its node; off (or 0, false, no): not; another word: off, said on stderr"},
+				Usage: "on: the channel also sends each new piece of global knowledge (a rule/, lesson/ or tool/, a known/ or fact/ with a solved_by edge, a solution) as one line \"knowledge: <key> - <head>\"; an island's (applies_to island/<name>) only when this project's wake follows its node; off (or 0, false, no): not; another word: off, said on stderr"},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			c := api.NewClient(socketPath(cmd))
