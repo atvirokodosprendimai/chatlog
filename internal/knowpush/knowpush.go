@@ -36,6 +36,7 @@ const (
 	KindKnown    = "known"
 	KindFact     = "fact"
 	KindSolution = "solution"
+	KindTool     = "tool"
 )
 
 // Note is one written note as Classify sees it: its key as stored (no global/), whether it is a global note, its head
