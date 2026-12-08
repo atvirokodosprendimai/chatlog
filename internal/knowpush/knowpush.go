@@ -4,9 +4,10 @@
 // Package knowpush decides which kv writes are new global knowledge every live session should hear of, and makes the
 // line the server appends for each to the events file the channel and the prompt hook read (queue-events.jsonl).
 //
-// Knowledge is a global note that is a rule (rule/), a lesson (lesson/), a known gap or a checked fact with a solution
-// (known/ or fact/ with a solved_by edge out), or a solution itself (any note a solved_by edge points at). A note that
-// applies_to an island node (island/<name>, island/common) is that island's: only sessions that follow the node hear it.
+// Knowledge is a global note that is a rule (rule/), a lesson (lesson/), how a tool every session uses works (tool/), a
+// known gap or a checked fact with a solution (known/ or fact/ with a solved_by edge out), or a solution itself (any note
+// a solved_by edge points at). A note that applies_to an island node (island/<name>, island/common) is that island's:
+// only sessions that follow the node hear it.
 //
 // Classify is the pure step; Collect joins it to the store (edges and heads, read once per write) and the clock.
 package knowpush
@@ -66,7 +67,7 @@ func Classify(n Note) ClassifyOut {
 	solvedOut := slices.ContainsFunc(n.Out, solved)
 	kind := ""
 	switch first, _, _ := strings.Cut(n.Key, "/"); first {
-	case KindRule, KindLesson:
+	case KindRule, KindLesson, KindTool:
 		kind = first
 	case KindKnown, KindFact:
 		if solvedOut {
@@ -77,7 +78,7 @@ func Classify(n Note) ClassifyOut {
 		kind = KindSolution
 	}
 	if kind == "" {
-		return ClassifyOut{Skip: "not a rule, lesson, solved known or fact, or a solution"}
+		return ClassifyOut{Skip: "not a rule, lesson, tool, solved known or fact, or a solution"}
 	}
 	return ClassifyOut{Send: true, Kind: kind, Islands: Islands(n.Out)}
 }
