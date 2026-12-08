@@ -49,7 +49,8 @@ A new piece of global knowledge reaches every live session, not only the next wa
 - The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",
   "islands":["webshop"],"at":...}`; the head's first line, at most 300 bytes. An older `chatlog mcp` skips it (its
   prefix list does not hold `knowledge`).
-- The event: content `knowledge: <key> - <head>`, meta `key` and `kind`. Read the note with `kv_read keys [<key>]`.
+- The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (rule, lesson, tool, known, fact or solution).
+  Read the note with `kv_read keys [<key>]`.
 - Islands: a note with `applies_to island/<name>` (or `global/island/<name>`, `island/common`) is that island's: it goes
   only to sessions whose project's wake follows the node, i.e. a follow line (`global/wake/follow/<n>` or the project's
   `wake/follow/<n>`, `PREFIX DEPTH`, after the project's `off` keys) whose prefix the node `island/<name>` starts with

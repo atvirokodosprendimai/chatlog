@@ -13,7 +13,7 @@ import (
 )
 
 // Every row is one written note: whether it is knowledge to push, of which kind, and for which islands.
-func TestClassifyTakesGlobalRulesLessonsSolvedGapsAndSolutions(t *testing.T) {
+func TestClassifyTakesGlobalRulesLessonsToolsSolvedGapsAndSolutions(t *testing.T) {
 	solved := []store.Edge{{P: "solved_by", O: "tool/fix"}}
 	for _, c := range []struct {
 		name    string
