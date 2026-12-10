@@ -76,7 +76,9 @@ Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are se
    (hookon.WordScore) and by meaning through the server when it answers within the recall budget, at most 3 keys at
    score 0.70 or over, with the action's text cut to 2000 bytes: an agent's description and prompt, a command, a
    write's path and content (the input's JSON for a tool it does not know; the tool's name when the input has no text).
-   The whole search (words and meaning) runs within 1500 ms; a search that fails or runs out is logged and the call
+   The whole search (words and meaning) runs within 1500 ms, a deadline one PreToolUse shares with the hook notes'
+   rags (act's meaning search takes at most 750 ms, the rags the rest); it reads this project's and the global notes,
+   never a used project's; a search that fails or runs out is logged and the call
    passes with `not searched (<why>)`. The turn's mark is the transcript itself: an acting call BEFORE this one in the
    turn (up to the entry with this call's tool_use_id; a call the transcript does not hold yet comes after all of it)
    means the search ran, so nothing new is written; of parallel acting calls the first is searched; a call with no
