@@ -6,8 +6,10 @@ package hook
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -336,5 +338,35 @@ func TestOwedTextKeepsTheNewest(t *testing.T) {
 		if got := owedJoin(c.prev, c.text, c.max); got != c.want {
 			t.Errorf("%q + %q at %d = %q, want %q", c.prev, c.text, c.max, got, c.want)
 		}
+	}
+}
+
+// With a denied note on and nothing owed, a hook takes no write lock for the owed text: it reads first (rv-compat
+// review 2026-12-10). The database is held locked; a PreToolUse that writes nothing else passes without an error.
+func TestNothingOwedTakesNoWriteLock(t *testing.T) {
+	r := newRig(t)
+	r.off("tools", "ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say x")
+	st, err := store.OpenWith(filepath.Join(r.dir, "c.db"), 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r.d.Store = st
+	lock, err := sql.Open("sqlite", "file:"+filepath.Join(r.dir, "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	tx, err := lock.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('lock', 'held')`); err != nil { // takes the write lock
+		t.Fatal(err)
+	}
+	if _, err := r.run("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u1","tool_input":{"file_path":"a"}}`); err != nil {
+		t.Fatalf("nothing owed, no write: %v", err)
 	}
 }
