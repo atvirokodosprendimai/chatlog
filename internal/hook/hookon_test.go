@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/redact"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -286,6 +287,12 @@ func TestPermissionDeniedClosesTheCallsRowWithTheReason(t *testing.T) {
 	if ctx != "" || err == nil || !strings.Contains(err.Error(), "PermissionDenied") || len(evs) != 3 || evs[2].Output != "[denied]" {
 		t.Fatalf("unknown shape: %q %v %+v", ctx, err, evs)
 	}
+	// a call that names a dotenv file: the row keeps the dotenv marker, never the reason's text (rv-tests-design)
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u4","tool_input":{"command":"cat .env"},"reason":"[Credential Exposure] reads X=othervalue7"}`)
+	evs = r.events()
+	if len(evs) != 4 || evs[3].Output != "[denied: "+redact.DotenvOutput+"]" {
+		t.Fatalf("a dotenv call keeps the marker: %+v", evs)
+	}
 }
 
 // A denied note: out over the reason, its counter moves, and its say (which the event cannot inject) is printed at the
@@ -317,7 +324,10 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 	if rows, want := r.hookOnRows(), []string{"denied/n | inc key=" + h + " count=1", "denied/s | say key=" + h + " count=1"}; !slices.Equal(rows, want) {
 		t.Fatalf("rows %v, want %v", rows, want)
 	}
-	got, _ := r.prompt("s1", "go on", "")
+	got, err := r.prompt("s1", "go on", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(got, "hook/on/denied/e/err") || !strings.Contains(got, "hook/on/denied/d/action") {
 		t.Fatalf("err and deny on denied are named bad: %s", got)
 	}
@@ -410,5 +420,23 @@ func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
 	}
 	if ctx, err := r.run("PreToolUse", pre); ctx != "" || err != nil {
 		t.Fatalf("and taken: %q %v", ctx, err)
+	}
+}
+
+// A Stop and a SubagentStop after a denial neither print nor pay the owed text (a Stop's context makes the turn go on);
+// the next PreToolUse prints it (rv-tests-design review 2026-12-10).
+func TestStopsDoNotTakeTheOwedText(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest", "check")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say ask first")
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /x"},"reason":"[Irreversible Local Destruction] x"}`)
+	tp := r.transcript(userLine)
+	for _, ev := range []string{"Stop", "SubagentStop"} {
+		if got := r.raw(ev, fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp)); strings.Contains(got, "ask first") {
+			t.Fatalf("%s printed the owed text: %s", ev, got)
+		}
+	}
+	if got := r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`); !strings.Contains(got, ": ask first") {
+		t.Fatalf("still owed at the next PreToolUse: %s", got)
 	}
 }
