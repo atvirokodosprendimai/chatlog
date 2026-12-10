@@ -152,6 +152,9 @@ func TestMatchFindsTheNotesTheirKeysAndMoves(t *testing.T) {
 		{"a write that sets a parameter is not a loosening one", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
 			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no/count":"off"}}`), Session: "s1"},
 			[]string{"no"}, nil, nil, []string{"counter/hook/no/s1/" + sha16(`{"set":{"hook/on/pretool/no/count":"off"}}`)}},
+		{"a write that turns a note off and also moves a counter is not a loosening one", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
+			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no":"off"},"inc":{"a/b":1}}`), Session: "s1"},
+			[]string{"no"}, nil, nil, []string{"counter/hook/no/s1/" + sha16(`{"inc":{"a/b":1},"set":{"hook/on/pretool/no":"off"}}`)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.in.Notes = c.notes

@@ -34,7 +34,7 @@ func KVDeltas(inc, dec map[string]json.Number) (map[string]int64, error) {
 	}{{"inc", inc, 1}, {"dec", dec, -1}} {
 		for _, k := range slices.Sorted(maps.Keys(side.m)) {
 			n, err := strconv.ParseInt(string(side.m[k]), 10, 64)
-			if err != nil || n < 1 || n > KVDeltaMax {
+			if err != nil || n < 1 || n > KVDeltaMax || strconv.FormatInt(n, 10) != string(side.m[k]) { // plain digits only: "+5" or "007" would fail later in the client's json.Marshal
 				return nil, fmt.Errorf("%w: %s.%s: N is a whole number from 1 to %d, got %q", store.ErrRefused, side.name, k, KVDeltaMax, side.m[k])
 			}
 			if _, both := out[k]; both {

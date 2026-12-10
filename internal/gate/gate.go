@@ -541,17 +541,19 @@ func loosens(tool string, input json.RawMessage) bool {
 }
 
 // Loosens says whether a call only turns notes off: a kv_write whose every set key is an on note (Prefix and exactly
-// Segments segments, global/ too) set to off, and whose every deleted key is under Prefix. Such a write can only loosen,
-// so nothing refuses it, whatever its patterns say.
+// Segments segments, global/ too) set to off, whose every deleted key is under Prefix, and that moves no counter (inc,
+// dec: a counter is a write of its own). Such a write can only loosen, so nothing refuses it, whatever its patterns say.
 func Loosens(in LoosensIn) bool {
 	if !strings.HasSuffix(in.Tool, "__kv_write") {
 		return false
 	}
 	var w struct {
-		Set map[string]any `json:"set"`
-		Del []string       `json:"del"`
+		Set map[string]any  `json:"set"`
+		Del []string        `json:"del"`
+		Inc json.RawMessage `json:"inc"`
+		Dec json.RawMessage `json:"dec"`
 	}
-	if json.Unmarshal(in.Input, &w) != nil || len(w.Set)+len(w.Del) == 0 {
+	if json.Unmarshal(in.Input, &w) != nil || len(w.Set)+len(w.Del) == 0 || len(w.Inc)+len(w.Dec) > 0 {
 		return false
 	}
 	noteKey := func(k string) (string, bool) {
