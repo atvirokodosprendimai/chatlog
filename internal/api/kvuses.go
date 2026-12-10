@@ -23,6 +23,10 @@ import (
 // older server never sends it: it reads no uses.
 const UsesHeader = "Chatlog-Uses"
 
+// UsesUnknownHeader carries, beside UsesHeader, the names of the uses note that name no project (store.UsesOut.Unknown):
+// a JSON array, sent only when there is one.
+const UsesUnknownHeader = "Chatlog-Uses-Unknown"
+
 // readsUses says whether a read asked for uses and names anything a uses project can hold: a key or prefix not under
 // global/, or linked_to.
 func readsUses(req KVReadRequest) bool {
