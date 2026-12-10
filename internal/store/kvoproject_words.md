@@ -27,17 +27,27 @@ DEFERRED on purpose
 - superseded_by of a cross-project reached key: it would be read in B's scope, which is wrong; it is left unset.
 - The CLI `chatlog kv link` gets no flag (single edge from a shell; the MCP/api carry the field).
 
+Compatibility (an older binary on the same file)
+- An older binary does not know o_project: it reads a cross link as a local (s, p, o) link of its scope, in-edges
+  included (B's rule/a would show an in-edge that is A's), and a walk there reaches B's key of that name, if any.
+- Its delete of (s, p, o) writes a tombstone with o_project '' (the column default): it cancels the plain edge only,
+  never the cross edge, which stays live for this binary; remove a cross link with a binary that knows o_project.
+
 Code in plain English
 Write (kvLink):
 1. Resolve the project of the write (writeScope) as before.
 2. For each add and del link, copy it; if its o_project is empty keep the copy unchanged.
-3. Else: if the object starts with global/, refuse (the global notes are named by the prefix, not by o_project).
+3. Else: if the object starts with global/, refuse (the global notes are named by the prefix, not by o_project); if the
+   object is no key in shape (KVKeyShape: a pointer such as chat:12 or repo@sha), refuse: a pointer lives in no project.
 4. Resolve o_project with ResolveProject; an error returns.
 5. If the result is "*", refuse: a link names one project.
 6. If the result is "global", refuse with the hint: write the object as global/<o>.
 7. If the result equals the subject's scope column (scoped(project, s)), store '' (the subject's own project).
-8. Else store the resolved key in the copy's OProject.
-9. The shape check, "both added and deleted" check (now also comparing OProject), the live-subject check run on the copies.
+8. Else, on an add only: if the key names no project the store knows (no alias key, no note's project, no exchange's
+   pkey), refuse, naming the name and `chatlog project ls` (ResolveProject takes an unknown word for a new project, so a
+   typo would link into an empty one); a delete is not checked, so a link written wrong can be removed. Store the key.
+9. The shape check, "both added and deleted" check (now also comparing OProject, and naming o_project when set), the
+   live-subject check run on the copies.
 10. The "is it new" query and liveBy match o_project = copy's OProject besides s, p, o, project.
 11. INSERT writes the o_project column; New keeps the link as the caller wrote it.
 Read (liveLinks):
