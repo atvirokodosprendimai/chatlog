@@ -27,6 +27,10 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
   always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
 - Who stated an edge (task/chatby, 2026-12-06): an edge and a `via` carry `by` (m, src, me) when the link has one, left
   out when unknown, so follow 1 over old edges stays byte for byte. Design: kv-link-by.md.
+- Another project's note (task/tunnel, 2026-12-11): a link with `o_project` (a path under the workspace, an alias or a key;
+  stored as the key, a subfolder as `<key>/<sub>`) is walked into that project: the object is read in its own and global
+  notes and `reached` carries `project` (its path); it is reached, not walked on. An edge's identity is (s, p, o,
+  o_project). A `docs` object (a file path, e.g. an island's README) is shown as an object and never read as a note.
 - Review fixes: a level's links are gathered from every part, sorted (s, p, o) and taken once, so `via` and the cap cut do not
   depend on where a part was cut; heads are read part by part until the cap; a link object written `global/x` reaches the
   global note and the walk goes on from it; the keys and the walk read one moment (now, when `at` is not given).

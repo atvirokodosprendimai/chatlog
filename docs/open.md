@@ -20,6 +20,17 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/tunnel (2026-12-11, not pushed; dc-ocr2, base/main-d451193 + task/kvrel d83fdc9, hand-over a4f9e65)
+- Parts: A `uses` note (read-only reach of named projects: kv_read, kv_search, the rag), B `o_project` on kv_link, C a
+  deleted project note no longer hides the global one (contract change, waits the owner), D hook-note `before`/`when`
+  (solution reminder notes in the PR body), E act gate autorecall, F readable project paths, G channel knowledge debounce,
+  H link kinds `uses`/`docs`, I near on a large store (words beside meaning from the start). Words file per part.
+- Waits the owner: C's contract; D's `when = pending` gate (silent once the problem is recorded); E default on; F's
+  workspace = the reading project's root's parent (no config); G default 30 s.
+- Deferred: an index of live ids for near (~170 ms per read at 5000 notes); KVFind's GROUP BY growth; the root cache is
+  never pruned; subfolders not checked on disk nor used as a filter; hook counters read after the write in a second
+  transaction.
+
 
 ## Branch task/kvrel (2026-12-11, not pushed; on base/main-d451193, hand-over 3164808, review fixes 03d7a26)
 - kv_write answers `near` (hooks.md, "The notes near a written note"): each changed rule/ known/ lesson/ fact/ key's 3

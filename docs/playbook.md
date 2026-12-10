@@ -128,8 +128,10 @@ A project is the repository a session ran in, named by its root commit: a rename
 two folders with one name are two. Every read and write by project (`chat_tail`, the wake digest, `kv_*`, the hooks' rules)
 acts on the project of the session, and `kv_*` also on the notes under `global/`. Put a rule for every project under
 `global/` (`global/hook/prompt/1` is a line printed in every project's prompts, and `kv_read prefixes=["hook/prompt/"]`
-shows it); a rule for one project goes without the prefix. A project's own note of a key wins over a global one; deleting
-it mutes the global one there. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
+shows it); a rule for one project goes without the prefix. A project's own live note of a key wins over a global one;
+deleting it shows the global one again (mute a global note by writing your own value, `off` for a hook note). A project
+that needs another's knowledge says so once in its note `uses` (a path such as `deployments`, or an alias) or links one
+note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
 key goes wherever a project is named. A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet`:
 its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`.
 
