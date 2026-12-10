@@ -99,7 +99,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	for _, k := range in.Start {
 		seen[walkEnd{key: k}] = true
 	}
-	labels := labelCache{}
+	labels := s.labelsFor(project)
 	frontier := in.Start
 	for depth := 2; depth <= in.Depth && len(frontier) > 0; depth++ {
 		links, err := s.levelLinks(ctx, project, frontier, in)
@@ -152,7 +152,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 					return out, nil
 				}
 				r := Reached{Key: e.key, Depth: depth, Via: via[e]}
-				if r.Project, err = labels.of(ctx, s, e.project); err != nil {
+				if r.Project, err = labels.of(ctx, e.project); err != nil {
 					return out, err
 				}
 				if !ok { // a pointer: shown where it hangs, never walked on
@@ -191,7 +191,7 @@ func (s *Store) walkEndHeads(ctx context.Context, project string, ends []walkEnd
 		byProject[e.project] = append(byProject[e.project], e.key)
 	}
 	for p, names := range byProject {
-		scope := p
+		scope, _ := splitOProject(p) // a subfolder is a label: the notes are read in the whole project
 		if p == "" {
 			scope = project
 		}
