@@ -30,10 +30,9 @@ deleted. A project's own LIVE value still wins over the global one.
 
 - A project can no longer mute a global LINK in its scope (a link has no value to write "off"); to drop it, delete it
   under global/ (for everyone) or leave it.
-- kvScope with with_deleted (KVLatestWith/KVFind withDeleted=true): the project's deleted row still passes the
-  `k.project = ?` arm (its last live value, marked DeletedAt), next to the global live row it no longer hides. That arm
-  is the scope set another agent changes; this part leaves it alone. kvLast (kv_read with_deleted) returns the global
-  live row only.
+- (was deferred, now done after review) kvScope with with_deleted: the `k.project = ?` arm drops the project's row when
+  the project's last row of the key is a delete and a live global last row exists, so kv_search with_deleted answers
+  as kv_read with_deleted does: the global live row only.
 - The "is this link new" check in kvLink (kvlink.go:248) looks at the project's own rows only; it is not a merged read.
 - README.md and docs/ (the contract text): main writes them last.
 
@@ -67,8 +66,20 @@ the rest are CREATE ... IF NOT EXISTS.
   (k.deleted = 0 unless with_deleted) applies after, as before.
 
 ### kvScope (a row k; project read)
-- k.project = ? (unchanged), or k.project = '' and NOT EXISTS a row o of the same key in the project whose rid is the
-  max rid of that key in that project and whose deleted = 0.
+- k.project = ? AND NOT (the project's last row of k's key is a delete AND the global last row of the key is live):
+  a project row passes unless the project deleted the key and a live global note stands in for it. Without
+  with_deleted the project's row read is already its last live row, so this only bites with with_deleted.
+  Both "last row" tests compare a row's rid with max(rid) of (key, project); the second test uses k.project, not a
+  second `?`, so the arm keeps its shape for another agent's `OR k.project IN (...)`.
+- or k.project = '' and NOT EXISTS a row o of the same key in the project whose rid is the max rid of that key in that
+  project and whose deleted = 0.
+
+### The index kv_key_project ON kv(key, project, rid)
+- Every new "last row of (key, project)" test is `max(rid) WHERE key = ? AND project = ?`. With only kv_key(key, rid)
+  SQLite walks every row of the key in every project and filters project; with (key, project, rid) the max is one seek
+  to the end of the (key, project) range. It is created after migrate, not in `schema`: a file from before the project
+  column would fail `CREATE INDEX` on a missing column before migrate adds it. `IF NOT EXISTS` makes it a no-op on a
+  file that has it, so an up-to-date open still does not wait for the write lock.
 
 ### liveKey(col, key)
 - For col, then (when col is a project) the global scope: read the scope's last row of the key.
