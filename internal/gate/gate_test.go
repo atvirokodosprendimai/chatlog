@@ -101,7 +101,7 @@ func TestWakeGate(t *testing.T) {
 }
 
 func TestActGate(t *testing.T) {
-	g := gates(t, "hook/gate/act", "on", "hook/gate/act/skip", "^fleet tick:")
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/skip", "^fleet tick:")
 	plain := know.Turn{Prompt: "fix it", Uses: []know.Use{use("Read", `{}`)}}
 	withRecall := know.Turn{Prompt: "fix it", Uses: []know.Use{use("mcp__chatlog__kv_search", `{"query":"x"}`)}}
 	withScout := know.Turn{Prompt: "fix it", Uses: []know.Use{use("Agent", `{"subagent_type":"scout"}`)}}
@@ -221,7 +221,7 @@ func TestEachGateSetOffAnswersNothing(t *testing.T) {
 			stop := g.Stop(StopIn{Turn: ask, HasTurn: true})
 			answered := stop != ""
 			for _, d := range pre {
-				answered = answered || d.Deny != "" || d.Context != ""
+				answered = answered || d.Deny != "" || d.Context != "" || d.Recall != ""
 			}
 			if answered != (v == "on") {
 				t.Errorf("%s = %s: answered %v (%+v, stop %q)", name, v, answered, pre, stop)
@@ -283,7 +283,7 @@ func TestWakeGateEdges(t *testing.T) {
 }
 
 func TestActGateEdges(t *testing.T) {
-	g := gates(t, "hook/gate/act", "on")
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	plain := know.Turn{Prompt: "go"}
 	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"general-purpose"}`), Turn: plain, HasTurn: true}); d.Deny == "" {
 		t.Fatal("a Task agent that is not a scout is a changing call")
@@ -356,8 +356,36 @@ func TestActAutoRecallPassesTheFirstActingCall(t *testing.T) {
 	g := gates(t, "hook/gate/act", "on")
 	agent := json.RawMessage(`{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"}`)
 	d := g.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go"}, HasTurn: true, ToolUseID: "t1"})
-	if d.Deny != "" {
-		t.Fatalf("autorecall on: the call passes: %+v", d)
+	if want := (Decision{Recall: "deploy app conf\ncopy the conf first"}); d != want {
+		t.Fatalf("autorecall on: the call passes with the text to search:\n got %+v\nwant %+v", d, want)
+	}
+	cur := know.Use{Name: "Agent", Input: agent, ID: "t1"}
+	if again := g.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go", Uses: []know.Use{cur}}, HasTurn: true, ToolUseID: "t1"}); again != d {
+		t.Fatalf("the call itself in the transcript is not an earlier one: %+v", again)
+	}
+	if later := g.PreToolUse(CallIn{Tool: "Edit", Input: json.RawMessage(`{"file_path":"a","new_string":"b"}`), Turn: know.Turn{Prompt: "go", Uses: []know.Use{cur}}, HasTurn: true, ToolUseID: "t2"}); later != (Decision{}) {
+		t.Fatalf("a later acting call of the turn: no search again: %+v", later)
+	}
+	for _, c := range []struct {
+		tool  string
+		input json.RawMessage
+		want  string
+	}{
+		{"Bash", bash("git commit -m 'fix the deploy'"), "git commit -m 'fix the deploy'"},
+		{"Edit", json.RawMessage(`{"file_path":"a.go","old_string":"x","new_string":"y"}`), "a.go\ny"},
+		{"MultiEdit", json.RawMessage(`{"file_path":"a.go","edits":[{"new_string":"y"},{"new_string":"z"}]}`), "a.go\ny\nz"},
+		{"mcp__x__mrw_write", json.RawMessage(`{"other":"p"}`), `{"other":"p"}`},
+	} {
+		if got := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Turn: know.Turn{Prompt: "go"}, HasTurn: true}); got.Recall != c.want || got.Deny != "" {
+			t.Errorf("%s: %+v, want recall %q", c.tool, got, c.want)
+		}
+	}
+	off := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", " Off ")
+	if got := off.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go"}, HasTurn: true}); got != (Decision{Deny: "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off)."}) {
+		t.Fatalf("autorecall off: the refusal of before: %+v", got)
+	}
+	if p := Parse(ParseIn{KVs: notes("hook/gate/act", "on", "hook/gate/act/autorecall", "maybe")}); p.Gates.Act != nil || !slices.Contains(p.Bad, "hook/gate/act/autorecall") {
+		t.Fatalf("neither on nor off: act stays off and the key is named: %+v", p)
 	}
 }
 
