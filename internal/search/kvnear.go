@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
 // KVNearIn asks for the notes nearest each written note of Project: at most Limit per note (0: 3), only keys under
@@ -51,11 +52,12 @@ const kvNearDefault = 3
 // kvNearFTSFetch is how many word matches the fallback reads for one note.
 const kvNearFTSFetch = 30
 
-// KVNear finds, for each written note, the live notes nearest it: by meaning (one embed call for every note's
-// "key: value", the text kv_search indexes), or by the value's words when the embedder or the index is missing or
-// fails, and for each note the meaning search answered nothing for (its neighbours have no vector yet: the server gives
-// notes their vectors at its next interval). The written key itself, in either form, is never its own nearest. ctx
-// bounds the whole lookup.
+// KVNear finds, for each written note, the live notes nearest it (kvnear_words.md): by meaning (one embed call for
+// every note's "key: value", the text kv_search indexes) and, started beside it, by the value's words. The words are
+// the answer when the embedder or the index is missing, fails or does not answer within its share of ctx, and for each
+// note the meaning search answered nothing for (its neighbours have no vector yet: the server gives notes their
+// vectors at its next interval). The written key itself, in either form, is never its own nearest. ctx bounds the
+// whole lookup; the word search is always waited for, so nothing it started outlives the call.
 func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if len(in.Notes) == 0 {
 		return KVNearOut{Near: map[string][]KVNearHit{}, By: RankedByNone}, nil
@@ -68,39 +70,65 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if in.Limit <= 0 {
 		in.Limit = kvNearDefault
 	}
-	near, err := s.kvNearByMeaning(ctx, in)
-	if err != nil {
-		why := []string{"embed: " + err.Error()}
-		near, err = s.kvNearByWords(ctx, in)
-		if err != nil {
-			return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], err)
-		}
-		return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
-	}
+	wctx, stop := context.WithCancel(ctx)
+	defer stop()
+	words := make(chan nearPart, 1) // one send, never blocked: the goroutine ends whether or not it is read
+	go func(in KVNearIn) {
+		near, err := s.kvNearByWords(wctx, in)
+		words <- nearPart{near: near, err: err}
+	}(in)
+	mctx, cancel := s.nearShare(ctx)
+	near, err := s.kvNearByMeaning(mctx, in)
+	cancel()
 	var none []KVNearNote
-	for _, n := range in.Notes {
-		if len(near[n.Key]) == 0 {
-			none = append(none, n)
+	if err == nil {
+		for _, n := range in.Notes {
+			if len(near[n.Key]) == 0 {
+				none = append(none, n)
+			}
+		}
+		if len(none) == 0 {
+			stop()
+			<-words // stopped because the meaning search answered every note: its result and error are not needed
+			return KVNearOut{Near: near, By: RankedByEmbed}, nil
 		}
 	}
-	if len(none) == 0 {
-		return KVNearOut{Near: near, By: RankedByEmbed}, nil
-	}
-	sub := in
-	sub.Notes = none
-	words, err := s.kvNearByWords(ctx, sub)
+	w := <-words
 	if err != nil {
-		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, err)
+		why := []string{meaningWhy(err)}
+		if w.err != nil {
+			return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], w.err)
+		}
+		return KVNearOut{Near: w.near, By: RankedByFTS, Why: why}, nil
+	}
+	if w.err != nil {
+		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, w.err)
 	}
 	var why []string
 	for _, n := range none {
-		near[n.Key] = words[n.Key]
+		near[n.Key] = w.near[n.Key]
 		why = append(why, "embed: no note with a vector near "+n.Key+" (vectors come at the server's next interval)")
 	}
 	return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
 }
 
+// nearPart is one search's answer, sent once over its own channel.
+type nearPart struct {
+	near map[string][]KVNearHit
+	err  error
+}
+
+// meaningWhy is why the meaning search was passed over, as the answer says it: its time running out is said plainly
+// (the words answered: no "deadline exceeded"), any other failure by its error.
+func meaningWhy(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "by meaning: no answer within its share of the bound"
+	}
+	return "embed: " + err.Error()
+}
+
 func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string][]KVNearHit, error) {
+	// ctx is the meaning search's own share of the bound (meaningCtx): the embed, the vector query and the live read.
 	m := s.models()
 	if m == nil || s.KVVec == nil {
 		return nil, errors.New("no embedder or vector index configured")
@@ -109,31 +137,37 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	for i, n := range in.Notes {
 		texts[i] = n.Key + ": " + n.Value
 	}
-	ectx, cancel := embedCtx(ctx)
-	defer cancel()
-	vecs, err := m.Embed(ectx, texts)
+	vecs, err := m.Embed(ctx, texts)
 	if err != nil {
 		return nil, err
 	}
 	if len(vecs) != len(texts) {
 		return nil, fmt.Errorf("%d vectors for %d notes", len(vecs), len(texts))
 	}
+	hits := make([][]vector.Hit, len(in.Notes)) // each note's nearest vectors, then one read of the live notes for all
+	seen := map[int64]bool{}
+	var rids []int64
+	for i := range in.Notes {
+		h, err := s.KVVec.Query(ctx, vecs[i], s.KVVec.Count())
+		if err != nil {
+			return nil, err
+		}
+		hits[i] = h
+		for _, x := range h {
+			if !seen[x.ID] {
+				seen[x.ID] = true
+				rids = append(rids, x.ID)
+			}
+		}
+	}
+	live, err := s.nearReads().KVLatestWith(ctx, in.Project, rids, "", false)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]KVNearHit{}
 	for i, n := range in.Notes {
-		hits, err := s.KVVec.Query(ctx, vecs[i], s.KVVec.Count())
-		if err != nil {
-			return nil, err
-		}
-		rids := make([]int64, len(hits))
-		for j, h := range hits {
-			rids[j] = h.ID
-		}
-		live, err := s.Store.KVLatestWith(ctx, in.Project, rids, "", false)
-		if err != nil {
-			return nil, err
-		}
 		var cand []KVNearHit
-		for _, h := range hits {
+		for _, h := range hits[i] {
 			if e, ok := live[h.ID]; ok {
 				cand = append(cand, KVNearHit{Key: nearKey(e), Value: e.Value, Score: float64(h.Score)})
 			}
@@ -153,7 +187,7 @@ func (s *Service) kvNearByWords(ctx context.Context, in KVNearIn) (map[string][]
 		var cand []KVNearHit
 		seen := map[string]bool{}
 		for _, p := range prefixes { // a search per shelf: better matches on other shelves never crowd its notes out
-			found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Prefix: p, Limit: kvNearFTSFetch})
+			found, err := s.nearReads().KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Prefix: p, Limit: kvNearFTSFetch})
 			if err != nil {
 				return nil, err
 			}
@@ -203,16 +237,40 @@ func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
 	return keep[:min(len(keep), in.Limit)]
 }
 
-// embedShare is the part of the caller's remaining time the embed call may take: the word fallback (local, milliseconds)
-// keeps the rest, so an embedder that does not answer still leaves the nearest notes by words inside the one bound.
+// embedShare is the part of the caller's remaining time the meaning search (the embed call, the vector query and the
+// live read) may take, in quarters: the word search runs beside it for the whole time, and the answer is not held for
+// a meaning search that will not come.
 const embedShare = 3
 
-// embedCtx bounds the embed call to embedShare quarters of the time ctx has left (an OS wait: wall time); a ctx with no
-// deadline gives it none of its own.
-func embedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+// meaningCtx bounds the meaning search to embedShare quarters of the time ctx has left (an OS wait: wall time); a ctx
+// with no deadline gives it none of its own.
+func meaningCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	dl, ok := ctx.Deadline()
 	if !ok {
 		return context.WithCancel(ctx)
 	}
 	return context.WithDeadline(ctx, time.Now().Add(time.Until(dl)*embedShare/4))
+}
+
+// NearReads is what KVNear reads of the store: the notes by words (KVFind) and the live notes behind the nearest
+// vectors (KVLatestWith). *store.Store is one.
+type NearReads interface {
+	KVFind(ctx context.Context, in store.KVFindIn) ([]store.KVFound, error)
+	KVLatestWith(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]store.KV, error)
+}
+
+// nearReads is Service.NearReads, else Service.Store.
+func (s *Service) nearReads() NearReads {
+	if s.NearReads != nil {
+		return s.NearReads
+	}
+	return s.Store
+}
+
+// nearShare is the meaning search's ctx: Service.NearShare's, else meaningCtx's (the wall clock).
+func (s *Service) nearShare(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.NearShare != nil {
+		return s.NearShare(ctx)
+	}
+	return meaningCtx(ctx)
 }
