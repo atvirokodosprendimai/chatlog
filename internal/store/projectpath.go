@@ -14,7 +14,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
-// A project is also named by a readable path under the workspace root (deployments, deployments/etar_lt, ../teisoraos):
+// A project is also named by a readable path under the workspace root (deployments, deployments/etar_lt, ../billing):
 // projectpath_words.md has the words, the promise and what is deferred.
 
 // ProjectRoot is one repository root the store knows (its root cache), the project key there and the key's first alias.
@@ -52,6 +52,21 @@ func (s *Store) rootsPort() ProjectRoots {
 	return s
 }
 
+// rootCtx marks a context with the root of the project a request came from.
+type rootCtx struct{}
+
+// WithRoot says the reads and writes of ctx come from the folder root (the root of the request's cwd): of the reading
+// project's roots in the cache, that one gives the workspace (projectpath_words.md).
+func WithRoot(ctx context.Context, root string) context.Context {
+	return context.WithValue(ctx, rootCtx{}, root)
+}
+
+// rootOf is the root WithRoot put in ctx, "" when none.
+func rootOf(ctx context.Context) string {
+	r, _ := ctx.Value(rootCtx{}).(string)
+	return r
+}
+
 // projectPaths is the root cache as one reader sees it: its workspace (the parent of the reader's root; "" when the cache
 // does not hold that root) and every known root.
 type projectPaths struct {
@@ -66,7 +81,10 @@ func (s *Store) pathsFor(ctx context.Context, reader string) (projectPaths, erro
 		return projectPaths{}, err
 	}
 	p := projectPaths{roots: roots}
-	if r, ok := bestRoot(roots, reader, ""); ok {
+	// the root the request came from gives the workspace when the cache says it is the reader's; else the cache's best
+	if r := rootOf(ctx); r != "" && slices.ContainsFunc(roots, func(x ProjectRoot) bool { return x.Root == r && x.Key == reader }) {
+		p.ws = filepath.Dir(r)
+	} else if r, ok := bestRoot(roots, reader, ""); ok {
 		p.ws = filepath.Dir(r.Root)
 	}
 	return p, nil
@@ -98,11 +116,6 @@ func bestRoot(roots []ProjectRoot, key, dir string) (ProjectRoot, bool) {
 		}
 	}
 	return best, found
-}
-
-// isPath says whether a name is a path: it starts with ../ or holds a / and is no "path:" key.
-func isPath(name string) bool {
-	return strings.HasPrefix(name, "../") || strings.Contains(name, "/") && !strings.HasPrefix(name, "path:")
 }
 
 // resolve turns a path into a project key and the subfolder in it: abs is the workspace joined with the name (one leading
@@ -151,25 +164,57 @@ func (p projectPaths) known() string {
 	return strings.Join(out, ", ")
 }
 
-// projectNamed resolves a project as a caller named it: a path (a name a known root inside the workspace has, or any
-// name shaped as a path), else an old name as ResolveProject reads it (alias, short sha, key, * and global). byPath says
-// the key came from the root cache, so it is a project the store knows. A path that names no known root is refused,
-// listing the known ones.
-func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (key, sub string, byPath bool, err error) {
+// projectNamed resolves a project as a caller named it (projectpath_words.md): `../P` as a path only; any other name both
+// as a path and as an old name (the part before its first '/' an alias, a short sha or a key the store knows, the rest
+// the subfolder). One hit wins; two on one project agree; two on two projects are refused, naming both. No hit: a name
+// holding '/' is refused, listing the known paths; a bare word is what ResolveProject makes of it, with found false (an
+// add refuses it, a uses note skips it). found says the key is one the store knows.
+func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (key, sub string, found bool, err error) {
 	name = strings.TrimSpace(name)
-	if name != AllProjects && name != GlobalProject {
-		if key, sub, ok := p.resolve(name); ok {
-			return key, sub, true, nil
+	if name == AllProjects || name == GlobalProject {
+		return name, "", false, nil
+	}
+	pkey, psub, byPath := p.resolve(name)
+	if strings.HasPrefix(name, "../") {
+		if byPath {
+			return pkey, psub, true, nil
+		}
+		return "", "", false, p.unknown(name)
+	}
+	head, rest, _ := strings.Cut(name, "/")
+	if strings.HasPrefix(name, "path:") {
+		head, rest = name, "" // a key that is a path holds '/' of its own
+	}
+	okey, err := s.ResolveProject(ctx, head)
+	if err != nil {
+		return "", "", false, err // an ambiguous short sha, refused as before
+	}
+	byName := false
+	if okey != AllProjects && okey != GlobalProject {
+		if byName, err = s.knownProject(ctx, okey); err != nil {
+			return "", "", false, err
 		}
 	}
 	switch {
-	case !isPath(name):
-		key, err = s.ResolveProject(ctx, name)
-		return key, "", false, err
-	case p.ws == "":
-		return "", "", false, refuse("%q is a path, and no workspace is known: the reading project's root is not in the root cache (a hook or a chatlog command run in it records it); name the project by alias or sha", name)
+	case byPath && byName && pkey != okey:
+		return "", "", false, refuse("%q names two projects: %s by its name, %s by the folder under the workspace %s; say ../%s for the folder, or the other's sha",
+			name, shortKey(okey), shortKey(pkey), p.ws, name)
+	case byPath:
+		return pkey, psub, true, nil
+	case byName:
+		return okey, rest, true, nil
+	case rest != "":
+		return "", "", false, p.unknown(name)
 	}
-	return "", "", false, refuse("%q names no project under the workspace %s; known: %s", name, p.ws, p.known())
+	return okey, "", false, nil
+}
+
+// unknown is the refusal of a path that names no known project: the known paths, or why there are none.
+func (p projectPaths) unknown(name string) error {
+	if p.ws == "" {
+		return refuse("%q is a path, and no workspace is known: the reading project's root is not in the root cache (a hook, a chatlog command or its MCP server run in it records it); name the project by alias or sha", name)
+	}
+	return refuse("%q names no project under the workspace %s; known: %s", name, p.ws, p.known())
 }
 
 // joinOProject is the o_project column for a key and a subfolder in it: <key>/<sub>, or the key alone.

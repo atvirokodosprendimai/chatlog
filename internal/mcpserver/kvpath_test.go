@@ -19,8 +19,8 @@ import (
 )
 
 // Projects named by path through the store's own root cache (store/projectpath_words.md): chatlog, deployments and
-// teisoraos side by side under /ws. kv_read of chatlog that uses "deployments, teisoraos" starts `uses: [deployments,
-// teisoraos]` and marks their rows so; kv_link o_project deployments/etar_lt reads back by that path.
+// billing side by side under /ws. kv_read of chatlog that uses "deployments, billing" starts `uses: [deployments,
+// billing]` and marks their rows so; kv_link o_project deployments/etar_lt reads back by that path.
 func TestKVToolsNameProjectsByPath(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
@@ -41,10 +41,10 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 	if err := st.AddAlias(ctx, keyC, "chatlog"); err != nil {
 		t.Fatal(err)
 	}
-	for root, key := range map[string]string{"/ws/chatlog": keyC, "/ws/deployments": keyD, "/ws/teisoraos": keyT} {
+	for root, key := range map[string]string{"/ws/chatlog": keyC, "/ws/deployments": keyD, "/ws/billing": keyT} {
 		st.PutRootKey(root, key)
 	}
-	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "island/x": "X", store.UsesKey: "deployments, teisoraos"},
+	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "island/x": "X", store.UsesKey: "deployments, billing"},
 		keyD: {"rule/d": "D"}, keyT: {"rule/t": "T"}} {
 		if _, err := st.KVWrite(ctx, key, set, nil); err != nil {
 			t.Fatal(err)
@@ -52,7 +52,7 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 	}
 	text, isErr := callTool(t, srv, "kv_read", map[string]any{"project": "chatlog", "prefixes": []any{"rule/"}})
 	head, body, _ := strings.Cut(text, "\n")
-	if isErr || head != "uses: [deployments, teisoraos]" || !strings.Contains(body, `"project":"deployments"`) || !strings.Contains(body, `"project":"teisoraos"`) {
+	if isErr || head != "uses: [deployments, billing]" || !strings.Contains(body, `"project":"deployments"`) || !strings.Contains(body, `"project":"billing"`) {
 		t.Fatalf("kv_read with uses by path: %v %s", isErr, text)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "chatlog", "add": []any{

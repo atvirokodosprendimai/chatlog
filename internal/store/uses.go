@@ -15,7 +15,7 @@ import (
 // their notes, read-only, each row marked with its project (uses_words.md: the words, the promise, what is deferred).
 
 // UsesKey is the key of a project's own note that names the projects it reads, by path under the workspace (deployments,
-// ../teisoraos; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
+// ../billing; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
 const UsesKey = "uses"
 
 // UsesIn names the project whose uses note is read.
@@ -102,23 +102,14 @@ func (s *Store) usesOf(ctx context.Context, project string) ([]usesProject, erro
 	var out []usesProject
 	seen := map[string]bool{project: true}
 	for _, name := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-		key, sub, byPath, err := s.projectNamed(ctx, paths, name)
+		key, sub, found, err := s.projectNamed(ctx, paths, name)
 		switch {
 		case errors.Is(err, ErrRefused):
-			continue // an ambiguous short sha, or a path no known root has, names no one project
+			continue // an ambiguous short sha, a path no known root has, or a name of two projects: no one project
 		case err != nil:
 			return nil, err
-		case key == AllProjects || key == GlobalProject || seen[key]:
-			continue
-		}
-		if !byPath {
-			var known int
-			if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS (SELECT 1 FROM kv WHERE project = ?1)`, key).Scan(&known); err != nil {
-				return nil, err
-			}
-			if known == 0 {
-				continue // a word no project is known by: ResolveProject returned it as it was
-			}
+		case !found || seen[key]:
+			continue // "*", global, a word no project is known by, or a project named already (the first spelling stays)
 		}
 		label, err := s.projectLabel(ctx, paths, joinOProject(key, sub))
 		if err != nil {

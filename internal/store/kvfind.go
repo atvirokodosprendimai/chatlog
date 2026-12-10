@@ -96,8 +96,8 @@ func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	args := append(append([]any{ftsMatch(terms, "")}, sargs...), prefix)
 	if len(uses) > 0 {
 		order = `k.project IN (` + strings.TrimSuffix(strings.Repeat("?,", len(uses)), ",") + `), ` + order
-		for _, c := range uses {
-			args = append(args, c)
+		for _, u := range uses {
+			args = append(args, u.col) // the column, never the struct: SQL binds strings
 		}
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT kv_fts.rowid, -bm25(kv_fts, 1.0, 2.0) FROM kv_fts JOIN kv k ON k.rid = kv_fts.rowid

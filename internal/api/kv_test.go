@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
@@ -408,7 +409,7 @@ func TestARequestWithoutAProjectResolvesLikeTheCLI(t *testing.T) {
 		t.Errorf("read with a cwd is that directory's project: %d %q", code, msg)
 	}
 	// the search has no embedder in this server: its project is resolved by the same function
-	if got := requestProject(context.Background(), st, "", ""); got != store.GlobalProject {
+	if _, got := requestProject(context.Background(), project.FromCwd, st, "", ""); got != store.GlobalProject {
 		t.Errorf("search without a project: %q", got)
 	}
 	if code, _ := post(t, srv, "/kv/write", `{"project":"*","set":{"a":"b"}}`); code != 400 {

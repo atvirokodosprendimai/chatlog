@@ -109,5 +109,5 @@ as in the alias@<sha> spelling elsewhere. A key of the project or global is said
   it (deferred: its signature is shared by many callers; F's label work may change the labels anyway).
 
 Since task/tunnel-F (projectpath_words.md): a name in the note may be a path under the workspace (`deployments`,
-`../teisoraos`), and every label above (the uses list, KV.Project of a uses row, so the rag's `key@<label>`) is
+`../billing`), and every label above (the uses list, KV.Project of a uses row, so the rag's `key@<label>`) is
 projectLabel: the path, else the first alias, else the short key.

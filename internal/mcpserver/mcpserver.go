@@ -166,7 +166,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return jsonResult(nil, err)
 		}
-		req.Uses = true // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
+		req.Uses = true     // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
+		req.Cwd = here.Root // the server records this root and reads paths from its folder (store/projectpath_words.md)
 		switch req.Shape() {
 		case api.ShapeWalk:
 			return jsonResult(c.KVReadWalk(ctx, req))
@@ -192,7 +193,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
 		return usesResult(out.Uses, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
@@ -211,6 +212,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		req.Cwd = here.Root
 		return jsonResult(c.KVWrite(ctx, req))
 	})
 	link := map[string]any{"type": "object", "required": []string{"s", "p", "o"}, "properties": map[string]any{
@@ -218,7 +220,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		"p":         map[string]any{"type": "string", "enum": store.KVPredicates},
 		"o":         map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
 		"by":        map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
-		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (deployments, deployments/etar_lt, ../teisoraos) or an alias, short sha or key; absent: this project's notes and global, as today"},
+		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (deployments, deployments/etar_lt, ../billing) or an alias, short sha or key; absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
 		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
@@ -234,7 +236,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError("del: " + err.Error()), nil
 		}
-		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Add: add, Del: del}))
+		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Add: add, Del: del}))
 	})
 	s.AddTool(mcp.NewTool("kv_queue",
 		mcp.WithDescription("A kv prefix as an append-only log with two readers: a queue that is a task list (claim takes an item atomically, two claimers never get the same one; done marks it and never deletes; ls counts open/claimed/done and progress k/N) and pub/sub (each subscriber reads after its own cursor, ack moves only that cursor). Items are plain notes <prefix>/<seq>, seq never reused, heads `[ ] item`, `[~] item | claimed by=..`, `[x] item | done ..`, so kv_read reads them too. Each push emits one event. archive soft-deletes a finished list (kv_read with_deleted 1 still reads it). Ops: "+kvq.Signatures()+". More: `chatlog q --help`."),
