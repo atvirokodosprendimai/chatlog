@@ -4,6 +4,7 @@
 package hookon
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -24,9 +25,10 @@ type Read struct {
 }
 
 // Windowed is the count of a counter key's events since a time (hookon_words.md, "window DUR"), from the key's rows in
-// write order (store.KVRowsSince: the last row before since, then every row after it). A delete, a 0 or a value that
-// is not an integer starts again; a row stamped at or after since adds its rise over the value before it (a dec takes
-// back), the count never below 0; an older row only sets the value the next one rises from.
+// write order (store.KVRowsSince: the row before the window's first, then every row after it). A delete, a 0 or a
+// value that is not an integer starts again; a row stamped at or after since adds its rise over the value before it
+// (a dec takes back), the count never below 0 and held at the largest int64 past it; an older row only sets the value
+// the next one rises from.
 func Windowed(rows []store.KV, since time.Time) int64 {
 	var count, prev int64
 	for _, r := range rows {
@@ -35,9 +37,25 @@ func Windowed(rows []store.KV, since time.Time) int64 {
 		case r.DeletedAt != nil || err != nil || v == 0:
 			v, count = 0, 0
 		case !r.Time.Before(since):
-			count = max(0, count+v-prev)
+			count = rise(count, v, prev)
 		}
 		prev = v
 	}
 	return count
+}
+
+// rise is count + v - prev for a count of 0 or more: never below 0, held at the largest int64 where it would pass it.
+func rise(count, v, prev int64) int64 {
+	d := v - prev
+	if (v >= 0) != (prev >= 0) && (d >= 0) != (v >= 0) { // v - prev passed 64 bits: v and prev of two signs, d not v's
+		if v > prev {
+			return math.MaxInt64
+		}
+		return 0
+	}
+	n := count + d
+	if d > 0 && n < count {
+		return math.MaxInt64
+	}
+	return max(0, n)
 }

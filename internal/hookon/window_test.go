@@ -4,7 +4,9 @@
 package hookon
 
 import (
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +89,24 @@ func TestAWindowIsReadOnAReadingNoteAndCountedApart(t *testing.T) {
 	}
 	if strings.Contains(Act(ActIn{Hits: m.Hits, Counts: map[string]int64{key: 9}}).Context, "hour2 x9") {
 		t.Fatalf("a windowed note never reads the whole total")
+	}
+}
+
+// A rise past 64 bits holds the count at the largest one, never wraps to 0 (Sonnet review 2026-12-10).
+func TestAWindowCountHoldsAtTheEdgeOf64Bits(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	row := func(m int, v int64) store.KV {
+		return store.KV{Key: "k", Value: strconv.FormatInt(v, 10), Time: t0.Add(time.Duration(m) * time.Minute)}
+	}
+	for _, c := range []struct {
+		name string
+		rows []store.KV
+	}{
+		{"the rise itself past 64 bits", []store.KV{row(0, math.MinInt64), row(40, math.MaxInt64)}},
+		{"the count past 64 bits", []store.KV{row(0, math.MinInt64), row(40, -1), row(50, 5)}},
+	} {
+		if got := Windowed(c.rows, t0.Add(30*time.Minute)); got != math.MaxInt64 {
+			t.Errorf("%s: %d, want %d", c.name, got, int64(math.MaxInt64))
+		}
 	}
 }
