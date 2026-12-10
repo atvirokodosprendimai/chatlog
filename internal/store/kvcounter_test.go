@@ -54,8 +54,12 @@ func TestKVIncCountsFromZeroInTheKeysScopeAndKeepsTheHistory(t *testing.T) {
 		}
 	}
 	got, _ := s.KVRead(ctx, "p", []string{"c/only-global", "global/c/only-global"}, nil, time.Time{})
-	if v := values(got); len(got) != 2 || got[0].Value != "1" || got[1].Value != "42" {
-		t.Fatalf("the project's own counter and the global one: %v", v)
+	byProject := map[string]string{}
+	for _, e := range got {
+		byProject[e.Project] = e.Value
+	}
+	if len(got) != 2 || byProject[GlobalProject] != "42" || byProject[label("p")] != "1" {
+		t.Fatalf("the project's own counter and the global one: %+v", got)
 	}
 	if got, _ := s.KVRead(ctx, "p", []string{"c/fail"}, nil, time.Time{}); len(got) != 0 {
 		t.Fatalf("deleted: %v", got)

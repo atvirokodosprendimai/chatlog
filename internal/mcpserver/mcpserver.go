@@ -142,11 +142,11 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithBoolean("rerank", mcp.Description(fmt.Sprintf("true: reranker orders best %d (needs context)", search.KVRerankPool))),
 		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("ranked, default %d; else the first N", search.KVRankLimit))),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also returns deleted keys at their last value, with deleted_at")),
-		mcp.WithNumber("stale", mcp.Description("1 keeps only the stale keys (prefixes [\"\"] for all)")),
-		mcp.WithNumber("full", mcp.Description("1 also returns each note's body (has_body says which have one)")),
+		mcp.WithNumber("stale", mcp.Description("1: only the stale keys")),
+		mcp.WithNumber("full", mcp.Description("1: each note's body too")),
 		mcp.WithNumber("keys_only", mcp.Description("1: key, time, age, bytes, stale, has_body and no value")),
 		mcp.WithString("changed_since", mcp.Description("RFC3339 or a span back (1h, 7d): only keys written or deleted since; deleted ones need with_deleted 1")),
-		mcp.WithNumber("sums", mcp.Description("1: also sums integer values per prefix and folder: {keys, sums}")),
+		mcp.WithNumber("sums", mcp.Description("1: {keys, sums}: integer sums per prefix and folder")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvReadRequest(r, here.Key)
 		if err != nil {
@@ -179,15 +179,15 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return jsonResult(c.KVSearch(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")}))
 	})
 	s.AddTool(mcp.NewTool("kv_write",
-		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim a shared number: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a rewrite without body drops it (the write warns; the history keeps it)."),
+		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a rewrite without body drops it (the write warns; the history keeps it)."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithObject("set", mcp.Description("key: value, both strings"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
 		mcp.WithArray("del", mcp.WithStringItems(), mcp.Description("keys to delete")),
 		mcp.WithObject("expires", mcp.Description("key: span (12h, 7d) or RFC3339; key in set"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
-		mcp.WithArray("if_absent", mcp.WithStringItems(), mcp.Description("keys that must have no live value, else nothing is written")),
-		mcp.WithObject("if_value", mcp.Description("key: the value it must hold now, else nothing is written"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
-		mcp.WithObject("body", mcp.Description("key: long text kept with the key (key in set); kv_read full 1 reads it"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
-		mcp.WithObject("inc", mcp.Description("key: N (1..1e9) to add; counters answers the new values"), mcp.AdditionalProperties(map[string]any{"type": []string{"integer", "string"}})),
+		mcp.WithArray("if_absent", mcp.WithStringItems(), mcp.Description("keys with no live value, else nothing written")),
+		mcp.WithObject("if_value", mcp.Description("key: the value it must hold, else nothing written"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
+		mcp.WithObject("body", mcp.Description("key: long text (key in set); kv_read full 1 reads it"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
+		mcp.WithObject("inc", mcp.Description("key: N 1..1e9 to add; answers counters"), mcp.AdditionalProperties(map[string]any{"type": []string{"integer", "string"}})),
 		mcp.WithObject("dec", mcp.Description("key: N to subtract"), mcp.AdditionalProperties(map[string]any{"type": []string{"integer", "string"}})),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvWriteRequest(r, here.Key)
