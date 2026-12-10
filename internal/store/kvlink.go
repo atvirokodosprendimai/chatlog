@@ -39,8 +39,8 @@ var KVPredicateTable = []KVPredicate{
 	{"see_also", "see_also", "related, nothing stronger fits"},
 	{"problem_of", "has_problem", "a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)"},
 	{KVSolvedBy, "solves", "a problem -> its solution (rule/, tool/, hook/, file:line, a commit)"},
-	{"uses", "used_by", "A reads what B holds (an island or project node -> one it depends on), walked like any link"},
-	{"docs", "docs_of", "A's documentation: a file path in a project (deployments/etar_lt/README.md), shown, never walked into"},
+	{"uses", "used_by", "A depends on what B holds (a node -> a node), walked like any link; the note uses is what makes reads reach a project"},
+	{KVDocs, "docs_of", "A's documentation: a file path in a project (deployments/etar_lt/README.md), shown, never walked into"},
 }
 
 // KVPredicates is the names of KVPredicateTable, in its order: the list a link's predicate must come from.
@@ -97,6 +97,9 @@ func KVPredicateHelp(sep string) string {
 
 // KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
 const KVSupersedes = "supersedes"
+
+// KVDocs is the predicate whose object is a file path (a README in a project): a walk shows it and never reads it as a note.
+const KVDocs = "docs"
 
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.

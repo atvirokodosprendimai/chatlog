@@ -108,7 +108,7 @@ Notes in detail (kv_*):
              see_also    related, nothing stronger fits
              problem_of  a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)
              solved_by   a problem -> its solution (rule/, tool/, hook/, file:line, a commit); listed and walked first
-             uses        A reads what B holds (an island or project node -> one it depends on), walked like any link (inverse used_by)
+             uses        A depends on what B holds (a node -> a node), walked like any link (inverse used_by); the note uses makes reads reach a project
              docs        A's documentation: a file path in a project (deployments/etar_lt/README.md), shown, never walked into (inverse docs_of)
            Link few and exact: a problem gets problem_of + solved_by, a rule decided_by + applies_to; 2-3 links per note,
            each one a recall would follow
