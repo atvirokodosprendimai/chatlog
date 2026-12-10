@@ -557,10 +557,13 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 		if err != nil {
 			return nil, err
 		}
-		for _, col := range uses {
-			got, err := s.kvLast(ctx, col, false, true, plain, at, withDeleted, full)
+		for _, u := range uses {
+			got, err := s.kvLast(ctx, u.col, false, true, plain, at, withDeleted, full)
 			if err != nil {
 				return nil, err
+			}
+			for i := range got {
+				got[i].Project = u.label // marked as people name that project (projectpath_words.md)
 			}
 			out = append(out, got...)
 		}
@@ -741,7 +744,7 @@ func (s *Store) KVLatestWith(ctx context.Context, project string, rids []int64, 
 }
 
 // kvLatestAll is KVLatestWith for a resolved project and the uses projects its read adds, read once for all the batches.
-func (s *Store) kvLatestAll(ctx context.Context, project string, uses []string, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+func (s *Store) kvLatestAll(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
 	out := map[int64]KV{}
 	for len(rids) > 0 { // a statement binds at most 32766 values
 		n := min(len(rids), 500)
@@ -757,7 +760,7 @@ func (s *Store) kvLatestAll(ctx context.Context, project string, uses []string, 
 	return out, nil
 }
 
-func (s *Store) kvLatest(ctx context.Context, project string, uses []string, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
 	out := map[int64]KV{}
 	scope, args, under := kvScope(project, prefix)
 	scope, args = usesScope(scope, args, prefix, uses)
@@ -786,7 +789,7 @@ func (s *Store) kvLatest(ctx context.Context, project string, uses []string, rid
 		if err := rows.Scan(&rid, &e.Key, &col, &e.Value, &t, &exp, &e.BodyLen, &dt); err != nil {
 			return nil, err
 		}
-		e.Project = label(col)
+		e.Project = usesLabel(uses, col)
 		e.Time, _ = time.Parse(kvStamp, t)
 		if dt.Valid {
 			d, _ := time.Parse(kvStamp, dt.String)
