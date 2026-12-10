@@ -18,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
 // Prefix is where the gates' notes live: hook/gate/<name> turns one on, hook/gate/<name>/<param> tunes it.
@@ -526,22 +527,31 @@ func (a *ActGate) check(in CallIn) (deny, recall string) {
 	return "", actionText(in.Tool, in.Input)
 }
 
-// MaxActionText is where actionText stops adding parts: the hook cuts the text to hookon.MaxQuery bytes, the same 2000
+// MaxActionText is the most bytes actionText returns: the hook cuts the text to hookon.MaxQuery bytes, the same 2000
 // (this package cannot import hookon, which imports it; a hook test checks the two agree).
 const MaxActionText = 2000
 
 // actionText is what the act gate's autorecall searches with: an agent's description and prompt, a command, else the
-// paths and the contents of a write; the input's JSON when none of those is there. It stops adding parts once the text
-// passes MaxActionText bytes.
+// paths and the contents of a write; the input's JSON when none of those is there. At most MaxActionText bytes: each
+// part is cut to what is left, on a rune boundary, and none is added once nothing is left.
 func actionText(tool string, input json.RawMessage) string {
 	var parts []string
 	size := 0
 	add := func(s ...string) {
 		for _, v := range s {
-			if v != "" && size < MaxActionText {
-				parts = append(parts, v)
-				size += len(v) + 1
+			if v == "" || size >= MaxActionText {
+				continue
 			}
+			sep := 0
+			if len(parts) > 0 {
+				sep = 1 // the newline before this part
+			}
+			v = tei.Clip(v, MaxActionText-size-sep)
+			if v == "" {
+				continue
+			}
+			parts = append(parts, v)
+			size += len(v) + sep
 		}
 	}
 	switch tool {
@@ -579,7 +589,7 @@ func actionText(tool string, input json.RawMessage) string {
 		}
 	}
 	if len(parts) == 0 {
-		parts = append(parts, know.ToolText(tool, input))
+		parts = append(parts, tei.Clip(know.ToolText(tool, input), MaxActionText))
 	}
 	if parts[0] == "" {
 		return tool // never "": "" is no recall to make, and an acting call with no recall must not pass in silence
