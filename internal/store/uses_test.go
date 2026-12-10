@@ -71,7 +71,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 	}
 	usesWrite(t, s, "B", map[string]string{"uses": "A"})
 	uctx := WithUses(ctx)
-	if got := usesRead(t, uctx, s, "B", "rule/"); got != "rule/a@[aaaa111] rule/b@[bbbb222]" {
+	if got := usesRead(t, uctx, s, "B", "rule/"); got != "rule/a@A rule/b@[bbbb222]" {
 		t.Fatalf("B uses A: KVRead rule/: %s", got)
 	}
 	if got := usesRead(t, ctx, s, "B", "rule/"); got != before {
@@ -84,7 +84,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 		t.Fatalf("one direction: A reads nothing of B: %s", got)
 	}
 	usesWrite(t, s, "A", map[string]string{"uses": "C"})
-	if got := usesRead(t, uctx, s, "B", "rule/"); got != "rule/a@[aaaa111] rule/b@[bbbb222]" {
+	if got := usesRead(t, uctx, s, "B", "rule/"); got != "rule/a@A rule/b@[bbbb222]" {
 		t.Fatalf("not transitive: B uses A, A uses C, B reads no C: %s", got)
 	}
 	if u, err := s.Uses(ctx, UsesIn{Project: "B"}); err != nil || !slices.Equal(u.Labels, []string{"A"}) {
@@ -100,7 +100,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 		fk = append(fk, f.Key+"@"+f.Project)
 	}
 	slices.Sort(fk)
-	if strings.Join(fk, " ") != "rule/a@[aaaa111] rule/b@[bbbb222]" {
+	if strings.Join(fk, " ") != "rule/a@A rule/b@[bbbb222]" {
 		t.Fatalf("KVFind from B: %v", fk)
 	}
 	pend, err := s.KVPending(ctx, 100)
@@ -120,7 +120,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 		lk = append(lk, e.Key+"@"+e.Project)
 	}
 	slices.Sort(lk)
-	if strings.Join(lk, " ") != "rule/a@[aaaa111] rule/b@[bbbb222]" {
+	if strings.Join(lk, " ") != "rule/a@A rule/b@[bbbb222]" {
 		t.Fatalf("KVLatest from B: %v", lk)
 	}
 	// a write from B of A's key lands in B; A's note is unchanged, and B reads both
@@ -132,7 +132,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 	if err != nil || len(a) != 1 || a[0].Value != "quokka rule of A" {
 		t.Fatalf("A's note: %+v %v", a, err)
 	}
-	if got := usesRead(t, uctx, s, "B", "rule/a"); got != "rule/a@[aaaa111] rule/a@[bbbb222]" {
+	if got := usesRead(t, uctx, s, "B", "rule/a"); got != "rule/a@A rule/a@[bbbb222]" {
 		t.Fatalf("B's own and A's rule/a, both: %s", got)
 	}
 }
@@ -141,7 +141,7 @@ func TestUsesReadsTheNamedProjectsNotesMarkedAndOneWayOnly(t *testing.T) {
 func TestUsesNeverHidesTheGlobalNoteOfTheSameKey(t *testing.T) {
 	ctx, s := usesFixture(t)
 	usesWrite(t, s, "B", map[string]string{"uses": "A", "global/rule/a": "global rule/a"})
-	if got := usesRead(t, WithUses(ctx), s, "B", "rule/a"); got != "rule/a@[aaaa111] rule/a@global" {
+	if got := usesRead(t, WithUses(ctx), s, "B", "rule/a"); got != "rule/a@A rule/a@global" {
 		t.Fatalf("%s", got)
 	}
 }

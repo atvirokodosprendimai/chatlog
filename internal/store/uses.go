@@ -14,15 +14,15 @@ import (
 // A project declares in its own note UsesKey which other projects it reads: a read that asks (WithUses) then also returns
 // their notes, read-only, each row marked with its project (uses_words.md: the words, the promise, what is deferred).
 
-// UsesKey is the key of a project's own note that names the projects it reads, by alias, short sha or key, separated by
-// commas or spaces.
+// UsesKey is the key of a project's own note that names the projects it reads, by path under the workspace (deployments,
+// ../teisoraos; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
 const UsesKey = "uses"
 
 // UsesIn names the project whose uses note is read.
 type UsesIn struct{ Project string }
 
 // UsesOut is the projects the note names that resolve to a known project other than itself, in the note's order, each
-// once, as people read them: the first alias, else the short key.
+// once, as people read them (projectLabel): the path under the workspace, else the first alias, else the short key.
 type UsesOut struct{ Labels []string }
 
 // usesCtx marks a context whose reads also read the projects the reading project uses.
@@ -39,7 +39,7 @@ func usesWanted(ctx context.Context) bool {
 	return v
 }
 
-// usesProject is a project a uses note names: its project column and its label.
+// usesProject is a project a uses note names: its project column and its label, which marks its rows.
 type usesProject struct{ col, label string }
 
 // Uses reads a project's own uses note.
@@ -59,20 +59,27 @@ func (s *Store) Uses(ctx context.Context, in UsesIn) (UsesOut, error) {
 	return out, nil
 }
 
-// usesCols is the project columns a read of ctx adds for a resolved project: none unless the read asks.
-func (s *Store) usesCols(ctx context.Context, project string) ([]string, error) {
+// usesCols is the projects a read of ctx adds for a resolved project: none unless the read asks.
+func (s *Store) usesCols(ctx context.Context, project string) ([]usesProject, error) {
 	if !usesWanted(ctx) {
 		return nil, nil
 	}
-	ps, err := s.usesOf(ctx, project)
-	var cols []string
-	for _, p := range ps {
-		cols = append(cols, p.col)
-	}
-	return cols, err
+	return s.usesOf(ctx, project)
 }
 
-// usesOf reads the live uses note of a resolved project, its own row only (never global/uses), and resolves its names.
+// usesLabel is what a row of the project column col is marked with: the label of the uses project it is a row of, else
+// label(col), as every other row.
+func usesLabel(uses []usesProject, col string) string {
+	for _, u := range uses {
+		if u.col == col {
+			return u.label
+		}
+	}
+	return label(col)
+}
+
+// usesOf reads the live uses note of a resolved project, its own row only (never global/uses), and resolves its names:
+// each a path under the project's workspace or an old name (projectpath_words.md).
 func (s *Store) usesOf(ctx context.Context, project string) ([]usesProject, error) {
 	if project == AllProjects || project == GlobalProject {
 		return nil, nil
@@ -88,33 +95,34 @@ func (s *Store) usesOf(ctx context.Context, project string) ([]usesProject, erro
 	case deleted == 1:
 		return nil, nil
 	}
+	paths, err := s.pathsFor(ctx, project)
+	if err != nil {
+		return nil, err
+	}
 	var out []usesProject
 	seen := map[string]bool{project: true}
 	for _, name := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-		key, err := s.ResolveProject(ctx, name)
+		key, sub, byPath, err := s.projectNamed(ctx, paths, name)
 		switch {
 		case errors.Is(err, ErrRefused):
-			continue // an ambiguous short sha names no one project
+			continue // an ambiguous short sha, or a path no known root has, names no one project
 		case err != nil:
 			return nil, err
 		case key == AllProjects || key == GlobalProject || seen[key]:
 			continue
 		}
-		aliases, err := s.Aliases(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		label := shortKey(key)
-		if len(aliases) > 0 {
-			label = aliases[0]
-		} else {
-			var notes int
-			if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM kv WHERE project = ?)`, key).Scan(&notes); err != nil {
+		if !byPath {
+			var known int
+			if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS (SELECT 1 FROM kv WHERE project = ?1)`, key).Scan(&known); err != nil {
 				return nil, err
 			}
-			if notes == 0 {
+			if known == 0 {
 				continue // a word no project is known by: ResolveProject returned it as it was
 			}
+		}
+		label, err := s.projectLabel(ctx, paths, joinOProject(key, sub))
+		if err != nil {
+			return nil, err
 		}
 		seen[key] = true
 		out = append(out, usesProject{col: key, label: label})
@@ -124,13 +132,13 @@ func (s *Store) usesOf(ctx context.Context, project string) ([]usesProject, erro
 
 // usesScope widens kvScope's condition on a row k by the uses projects' own rows, beside it: which of the project's and
 // the global rows wins stays kvScope's. A read under global/ reads the global notes only, so it adds none.
-func usesScope(scope string, args []any, prefix string, cols []string) (string, []any) {
-	if len(cols) == 0 || strings.HasPrefix(prefix, GlobalPrefix) {
+func usesScope(scope string, args []any, prefix string, uses []usesProject) (string, []any) {
+	if len(uses) == 0 || strings.HasPrefix(prefix, GlobalPrefix) {
 		return scope, args
 	}
-	scope = `(` + scope + ` OR k.project IN (` + strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",") + `))`
-	for _, c := range cols {
-		args = append(args, c)
+	scope = `(` + scope + ` OR k.project IN (` + strings.TrimSuffix(strings.Repeat("?,", len(uses)), ",") + `))`
+	for _, u := range uses {
+		args = append(args, u.col)
 	}
 	return scope, args
 }
