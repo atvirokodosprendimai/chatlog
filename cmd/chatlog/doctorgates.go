@@ -16,11 +16,13 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// gatesInForce says which gates this directory's project has on, and which gate notes do not read.
+// gatesInForce says which gates and hook notes (hook/on/) this directory's project has on, and which of their notes do
+// not read.
 func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	st, err := openStore(cmd, 5*time.Second)
 	if err != nil {
@@ -31,16 +33,23 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the working directory cannot be read (%v): its project's gates are not known", err)
 	}
-	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gate.Prefix}, time.Time{})
+	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gate.Prefix, hookon.Prefix}, time.Time{})
 	if err != nil {
 		return "", err
 	}
-	p := gate.Parse(gate.ParseIn{KVs: kvs})
+	p, on := gate.Parse(gate.ParseIn{KVs: kvs}), hookon.Parse(hookon.ParseIn{KVs: kvs})
 	if len(p.Bad) > 0 {
 		return "", fmt.Errorf("gate notes that do not read (their gate stays off): %s", strings.Join(p.Bad, " "))
 	}
-	if on := p.Gates.On(); len(on) > 0 {
-		return "on: " + strings.Join(on, " "), nil
+	if len(on.Bad) > 0 {
+		return "", fmt.Errorf("hook notes that do not read (the note stays off): %s", strings.Join(on.Bad, " "))
+	}
+	names := p.Gates.On()
+	for _, n := range on.Notes {
+		names = append(names, hookon.Prefix+n.Event+"/"+n.Name)
+	}
+	if len(names) > 0 {
+		return "on: " + strings.Join(names, " "), nil
 	}
 	return fmt.Sprintf("none on (%s<name> = on turns one on: %s)", gate.Prefix, strings.Join(gate.Names, " ")), nil
 }

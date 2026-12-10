@@ -80,8 +80,8 @@ func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 	}
 	// every field the notes protocol has is a parameter, so a client's schema offers it
 	params := map[string][]string{
-		"kv_read":     {"keys", "prefixes", "at", "linked_to", "follow", "with_deleted", "stale", "full", "keys_only", "changed_since", "inverse", "context", "rerank", "limit"},
-		"kv_write":    {"set", "del", "expires", "if_absent", "if_value", "body"},
+		"kv_read":     {"keys", "prefixes", "at", "linked_to", "follow", "with_deleted", "stale", "full", "keys_only", "changed_since", "inverse", "context", "rerank", "limit", "sums"},
+		"kv_write":    {"set", "del", "expires", "if_absent", "if_value", "body", "inc", "dec"},
 		"kv_search":   {"query", "prefix", "limit", "with_deleted"},
 		"chat_search": {"query", "limit", "since", "until", "role", "repo"},
 	}
