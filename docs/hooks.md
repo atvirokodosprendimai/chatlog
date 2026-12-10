@@ -251,6 +251,16 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - Known limits: Stop and SubagentStop do not print it; an owed text waits while no `denied` note is on; a subagent's
   denial is printed at the session's next hook; a text cut by the size cap drops the oldest lines unlogged.
 
+### before, when (task/tunnel, 2026-12-11)
+- `before = yes` (a reading note: say, deny, rag): its count is read before this event's write (inc, dec, reset), so a say
+  and a reset of the same counter in one event see the count as it stood; refused on a moving note and with `window`.
+- `when = COUNTER`: the note acts only while that counter's per-session key (`key none`) is 1 or more after the write;
+  needs a session id. Example, the solution reminder: `fixinc` (Bash, err yes, counter fixed, inc), `fixsay` (Bash, err
+  no, counter fixed, count 1, before yes, when pending, say `fixed? write the solution + solved_by`), `fixok` (Bash, err
+  no, counter fixed, reset): said once when a command that failed in this session succeeds while a failure is pending.
+- Limits: the read before and the reset are two transactions (two parallel successes may both say); an older binary names
+  `before`/`when` bad and keeps that note off. Words: internal/hookon/hookon_words.md, "before, when".
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
