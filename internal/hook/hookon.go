@@ -153,7 +153,16 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 			counts[k] = v.Total
 		}
 	}
-	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, ToolUseID: in.ToolUseID}
+	windowed := map[hookon.Read]int64{} // a note with a window counts the key's events of its last DUR, by d.Now
+	for _, w := range hits.Windows {
+		since := d.Now().Add(-w.Window)
+		rows, cut, err := d.Store.KVRowsSince(ctx, project, w.Key, since, hookon.WindowRows)
+		if err != nil {
+			return out, errors.Join(append(errs, fmt.Errorf("hook notes: counts not read, the call passes: %w", err))...)
+		}
+		windowed[w] = hookon.Windowed(rows, since, cut)
+	}
+	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, ToolUseID: in.ToolUseID}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" }) {
 		t, err := turnOf(in) // a deny passes after a recall in the actor's turn
 		errs = append(errs, err)

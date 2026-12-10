@@ -8,6 +8,7 @@
 package hookon
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
@@ -45,6 +47,7 @@ type Note struct {
 	Key           string         // what the counter is kept by: input, tool or none
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
+	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
 	Action        string         // say, deny, inc, dec or reset
 	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter
 }
@@ -142,7 +145,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "action":
+	case "in", "key", "counter", "count", "window", "action":
 		return true
 	}
 	return false
@@ -195,6 +198,13 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		}
 		n.Count = c
 	}
+	if v, ok := p["window"]; ok {
+		w, err := time.ParseDuration(v)
+		if err != nil || w < minWindow || w > maxWindow {
+			bad = append(bad, key("window"))
+		}
+		n.Window = w
+	}
 	v, ok := p["action"]
 	word, rest := v, ""
 	if i := strings.IndexFunc(v, unicode.IsSpace); i >= 0 {
@@ -209,6 +219,9 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
+		}
+		if n.Window != 0 {
+			bad = append(bad, key("window")) // the moves stay plain incs: a window is how a reading note reads them
 		}
 	default:
 		bad = append(bad, key("action"))
@@ -246,12 +259,13 @@ type Hit struct {
 }
 
 // MatchOut is what one event's notes ask: the hits by name, the counter moves and resets for the one write, and the
-// keys whose counts to read after it.
+// keys whose counts to read after it: whole (Keys) or over a window (Windows, by key then window).
 type MatchOut struct {
-	Hits   []Hit
-	Moves  map[string]int64
-	Resets []string
-	Keys   []string
+	Hits    []Hit
+	Moves   map[string]int64
+	Resets  []string
+	Keys    []string
+	Windows []Read
 }
 
 // Match finds the notes that match one event.
@@ -266,7 +280,7 @@ func Match(in MatchIn) MatchOut {
 	free := in.Event == "pretool" && (gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: Prefix, Segments: 2}) ||
 		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: gate.ActRecall().Recall, Scouts: gate.ActRecall().Scouts}))
 	session := sessionRX.MatchString(in.Session)
-	reset, keys := map[string]bool{}, map[string]bool{}
+	reset, keys, windows := map[string]bool{}, map[string]bool{}, map[Read]bool{}
 	for _, n := range in.Notes {
 		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && free {
 			continue
@@ -282,7 +296,10 @@ func Match(in MatchIn) MatchOut {
 			continue // it needs its own counter and has none: it passes
 		}
 		out.Hits = append(out.Hits, h)
-		if h.Key != "" {
+		switch {
+		case h.Key != "" && n.Window > 0:
+			windows[Read{Key: h.Key, Window: n.Window}] = true
+		case h.Key != "":
 			keys[h.Key] = true
 		}
 		switch n.Action {
@@ -300,6 +317,12 @@ func Match(in MatchIn) MatchOut {
 		}
 	}
 	out.Resets, out.Keys = sorted(reset), sorted(keys)
+	for w := range windows {
+		out.Windows = append(out.Windows, w)
+	}
+	slices.SortFunc(out.Windows, func(a, b Read) int {
+		return cmp.Or(strings.Compare(a.Key, b.Key), cmp.Compare(a.Window, b.Window))
+	})
 	slices.SortFunc(out.Hits, func(a, b Hit) int { return strings.Compare(a.Note.Name, b.Note.Name) })
 	return out
 }
@@ -333,10 +356,12 @@ func hash(s string) string {
 	return hex.EncodeToString(h[:])[:16]
 }
 
-// ActIn is the hits, the counts read after the write, and the turn so far (for a deny).
+// ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window), and the turn so far
+// (for a deny).
 type ActIn struct {
 	Hits      []Hit
 	Counts    map[string]int64
+	Windowed  map[Read]int64
 	Turn      know.Turn
 	HasTurn   bool
 	ToolUseID string
@@ -360,6 +385,9 @@ func Act(in ActIn) ActOut {
 	var says []string
 	for _, h := range in.Hits {
 		count := in.Counts[h.Key]
+		if h.Note.Window > 0 {
+			count = in.Windowed[Read{Key: h.Key, Window: h.Note.Window}]
+		}
 		if h.Note.Count > 0 && count < h.Note.Count {
 			continue
 		}
