@@ -185,7 +185,7 @@ func TestBeforeWithAResetInTheSameEvent(t *testing.T) {
 		if want := []string{"counter/hook/fixed/s1/" + sha16("go test ./x")}; !slices.Equal(m.Before, want) {
 			t.Fatalf("before %v, want the one key %v", m.Before, want)
 		}
-		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "again x2\nfixed x2" {
+		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "fixed x2\nagain x2" { // name order: fixsay, fixsay2
 			t.Fatalf("the success: said %q, want both at the count before the reset", got)
 		}
 		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "" {
