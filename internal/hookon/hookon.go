@@ -267,7 +267,7 @@ type MatchIn struct {
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
-// rag searches with (the error text of a failure, else the matched text, cut to MaxQuery bytes).
+// rag searches with (the similar text of the error of a failure, else of the matched text, cut to MaxQuery bytes first).
 type Hit struct {
 	Note    Note
 	KeyText string
@@ -307,7 +307,7 @@ func Match(in MatchIn) MatchOut {
 			q = in.Result
 		}
 		kt := keyText(n, in.Tool, text, q)
-		h := Hit{Note: n, KeyText: kt, Hash: hash(kt), Query: tei.Clip(q, MaxQuery)}
+		h := Hit{Note: n, KeyText: kt, Hash: hash(kt), Query: Similar(tei.Clip(q, MaxQuery))}
 		switch {
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
