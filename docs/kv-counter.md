@@ -55,8 +55,14 @@ chatlog kv get counter/fail/ counter/fail/s1/ a/b/c/00/failers    # one line eac
   cut first, with `levels_cut: <n>` when any were cut.
 - A path that does not end in `/` is one key: its value, 0 when absent or deleted; a value that is not an integer is a
   refusal naming it (a get asks for a counter).
-- `sums` is opt-in: a `kv_read` without it answers byte for byte what it did. `sums` with `keys_only`, `at`, `follow`
-  combines: the sums are taken over the same keys the read returns (`at`: as they stood then).
+- `sums` is opt-in: a `kv_read` without it answers byte for byte what it did. The sums are taken over the `prefixes` of
+  the read only (a prefix without a trailing `/` is summed as one key; `kv get` relies on it), at `at`; `stale`,
+  `changed_since`, `with_deleted` and `linked_to` do not filter them, and the sums are a second query after the keys (a
+  write between the two can make them differ).
+- A key that only global holds is summed by a project's read (the project's own over global), but an inc from that
+  project starts the project's own counter (part 1): a `kv get` of 5 then an `inc` that prints 1 means exactly that.
+- N is plain digits: `+5`, `007`, `1.0`, `1e3` are refused (one check, `api.KVDeltas`, for HTTP, MCP and the CLI).
+- A sum is added in key order with a checked add: a sum whose steps pass 64 bits is refused even when the end would fit.
 - Store: `KVSum(ctx, KVSumIn{Project, Paths, At}) (KVSumOut, error)`, `KVSumOut.Sums` a map path to
   `KVSumOf{Total, Counters, Skipped, Levels, LevelsCut}`. The hook notes' `count` reads one key through it.
 
@@ -68,5 +74,6 @@ chatlog kv get counter/fail/ counter/fail/s1/ a/b/c/00/failers    # one line eac
 - A sum is read with one query over the prefix's last rows: its cost is that of a `kv_read` of the prefix.
 - An older server does not know `inc`, `dec` or `sums`: its `/kv/write` takes an unknown field with a warning that names
   it (docs/kv-cas.md), so it drops inc/dec (a write of only inc/dec is refused there as nothing to write), and it answers
-  a `kv_read` with `sums` as without; an older `chatlog mcp` refuses them as unknown arguments. Restart the server with
-  the binary; a caller that sees no `counters` in the answer talks to an older server.
+  a `kv_read` with `sums` as without; an older `chatlog mcp` refuses `inc` and `dec` as unknown `kv_write` arguments and
+  ignores `sums` (its `kv_read` reads only the arguments it knows). Restart the server with the binary; a caller that sees
+  no `counters` (or no `sums`) in the answer talks to an older one.
