@@ -349,3 +349,44 @@ func TestTurningAGateOffIsNeverRefused(t *testing.T) {
 		t.Fatal("below is a percent: 101 is refused")
 	}
 }
+
+// The act gate's autorecall (autorecall_words.md): an Agent call with no recall in its turn, act on with its defaults,
+// is not refused: the gate says what to search and lets it pass.
+func TestActAutoRecallPassesTheFirstActingCall(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on")
+	agent := json.RawMessage(`{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"}`)
+	d := g.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go"}, HasTurn: true, ToolUseID: "t1"})
+	if d.Deny != "" {
+		t.Fatalf("autorecall on: the call passes: %+v", d)
+	}
+}
+
+// A scout's start is the recall act asks for, also when agents does not list scout.
+func TestActCountsAScoutStartAsTheRecall(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/agents", "")
+	if d := g.PreToolUse(CallIn{Tool: "Agent", Input: json.RawMessage(`{"subagent_type":"scout"}`), Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d.Deny != "" {
+		t.Fatalf("a scout start passes: %+v", d)
+	}
+}
+
+// act asks for a chat_search and a kv_search; lookmcp, over its high mark, refused the second. The first lookup act
+// counts as its recall is free for lookmcp; the ones after it are counted from 1.
+func TestTheRecallActAsksForIsFreeForLookMCP(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/lookmcp", "on")
+	search := know.Use{Name: "mcp__chatlog__chat_search", Input: json.RawMessage(`{}`), ID: "c1"}
+	if d := g.PreToolUse(CallIn{Tool: search.Name, ToolUseID: "c1", Turn: know.Turn{Prompt: "q", Uses: []know.Use{search}}, HasTurn: true, UsedPct: 40}); d != (Decision{}) {
+		t.Fatalf("the recall act asks for: no reminder, no refusal: %+v", d)
+	}
+	searched := know.Turn{Prompt: "q", Uses: []know.Use{search}}
+	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__kv_search", ToolUseID: "k1", Turn: searched, HasTurn: true, UsedPct: 40}); d.Deny != "" || !strings.Contains(d.Context, "lookup #1") {
+		t.Fatalf("the next lookup is #1, the reminder, not refused: %+v", d)
+	}
+	twice := know.Turn{Prompt: "q", Uses: []know.Use{search, use("mcp__chatlog__kv_search", `{}`)}}
+	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_get", Turn: twice, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Deny, "lookup #2") {
+		t.Fatalf("lookmcp still counts what follows: %+v", d)
+	}
+	alone := gates(t, "hook/gate/lookmcp", "on")
+	if d := alone.PreToolUse(CallIn{Tool: "mcp__chatlog__kv_search", Turn: searched, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Deny, "lookup #2") {
+		t.Fatalf("act off: nothing is free: %+v", d)
+	}
+}
