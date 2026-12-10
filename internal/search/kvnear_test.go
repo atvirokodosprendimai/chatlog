@@ -196,3 +196,42 @@ func TestKVNearEmbedEndsBeforeTheBound(t *testing.T) {
 		t.Fatalf("embed deadlines %v, want one at 3/4 of the time left, about %v", m.got, want)
 	}
 }
+
+// boundModels is a meaning search that runs to the end of the caller's bound, as the live one did (thousands of notes:
+// the embed and the live reads past its share): its embed answers only when bound is over.
+type boundModels struct{ bound context.Context }
+
+func (b boundModels) Embed(context.Context, []string) ([][]float32, error) {
+	<-b.bound.Done()
+	return nil, b.bound.Err()
+}
+
+func (b boundModels) Rerank(context.Context, string, []string) ([]float32, error) {
+	return nil, errors.New("no reranker")
+}
+
+// a store of live size and a meaning search that runs to the end of the bound: the word search, started beside it,
+// still answers (it reads the store under the same ctx, so an answer means it ended before the bound), and Why says
+// how without "deadline exceeded". The bound (1 s, rel.Budget) is reached once: a search that runs to it is the case.
+func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
+	s, _ := nearFixture(t)
+	big := map[string]string{"known/zq": "a zebra quartz note"}
+	shelves := []string{"rule/", "known/", "fact/", "now/"}
+	for i := range 3000 {
+		big[fmt.Sprintf("%sbig%04d", shelves[i%len(shelves)], i)] = fmt.Sprintf("note %d about thing%d and other%d", i, i%50, i%70)
+	}
+	if _, err := s.Store.KVWrite(context.Background(), "p", big, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	s.Models = boundModels{bound: ctx}
+	out, err := s.KVNear(ctx, KVNearIn{Project: "p", Prefixes: []string{"rule/", "known/", "lesson/", "fact/"},
+		Notes: []KVNearNote{{Key: "known/new", Value: "zebra quartz"}}})
+	if err != nil || out.By != RankedByFTS || !slices.Contains(nearKeys(out.Near["known/new"]), "known/zq") {
+		t.Fatalf("by words beside a meaning search that runs to the bound: %v %+v", err, out)
+	}
+	if why := strings.Join(out.Why, "; "); strings.Contains(why, "deadline exceeded") || !strings.Contains(why, "share of the bound") {
+		t.Fatalf("why: %q", why)
+	}
+}
