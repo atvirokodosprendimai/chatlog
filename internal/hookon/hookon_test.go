@@ -24,7 +24,7 @@ func kvs(pairs ...string) []store.KV {
 	return out
 }
 
-func hash(s string) string {
+func sha16(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])[:16]
 }
@@ -111,7 +111,7 @@ func bash(cmd string) json.RawMessage {
 func TestMatchFindsTheNotesTheirKeysAndMoves(t *testing.T) {
 	fail := []string{"hook/on/posttool/fail", "on", "hook/on/posttool/fail/tool", "Bash", "hook/on/posttool/fail/err", "yes", "hook/on/posttool/fail/action", "inc",
 		"hook/on/posttool/failok", "on", "hook/on/posttool/failok/tool", "Bash", "hook/on/posttool/failok/err", "no", "hook/on/posttool/failok/counter", "fail", "hook/on/posttool/failok/action", "reset"}
-	key := "counter/hook/fail/s1/" + hash("go test ./x")
+	key := "counter/hook/fail/s1/" + sha16("go test ./x")
 	for _, c := range []struct {
 		name   string
 		notes  []Note
@@ -140,18 +140,18 @@ func TestMatchFindsTheNotesTheirKeysAndMoves(t *testing.T) {
 			MatchIn{Event: "prompt", Prompt: "hi", Session: "s1"}, []string{"a", "b", "c", "d"}, nil, []string{"k/1"}, []string{"k/1", "k/2"}},
 		{"out over the error text", notes(t, "hook/on/posttool/perm", "on", "hook/on/posttool/perm/out", "permission denied", "hook/on/posttool/perm/key", "tool", "hook/on/posttool/perm/action", "inc"),
 			MatchIn{Event: "posttool", Tool: "Bash", Input: bash("ls /root"), Result: "ls: Permission Denied", Failed: true, Session: "s1"},
-			[]string{"perm"}, map[string]int64{"counter/hook/perm/s1/" + hash("Bash"): 1}, nil, []string{"counter/hook/perm/s1/" + hash("Bash")}},
+			[]string{"perm"}, map[string]int64{"counter/hook/perm/s1/" + sha16("Bash"): 1}, nil, []string{"counter/hook/perm/s1/" + sha16("Bash")}},
 		{"in over the prompt, key none", notes(t, "hook/on/prompt/w", "on", "hook/on/prompt/w/in", `^deploy\b`, "hook/on/prompt/w/key", "none", "hook/on/prompt/w/action", "inc"),
 			MatchIn{Event: "prompt", Prompt: "please\nDeploy now", Session: "s1"},
-			[]string{"w"}, map[string]int64{"counter/hook/w/s1/" + hash(""): 1}, nil, []string{"counter/hook/w/s1/" + hash("")}},
+			[]string{"w"}, map[string]int64{"counter/hook/w/s1/" + sha16(""): 1}, nil, []string{"counter/hook/w/s1/" + sha16("")}},
 		{"in that does not match", notes(t, "hook/on/prompt/w", "on", "hook/on/prompt/w/in", `^deploy\b`, "hook/on/prompt/w/action", "say x"),
 			MatchIn{Event: "prompt", Prompt: "redeploy", Session: "s1"}, nil, nil, nil, nil},
 		{"a deny never hits a write that turns hook notes off; a say still does", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no", "hook/on/pretool/tell", "on", "hook/on/pretool/tell/action", "say hi"),
 			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no":"off"},"del":["global/hook/on/pretool/no/count"]}`), Session: "s1"},
-			[]string{"tell"}, nil, nil, []string{"counter/hook/tell/s1/" + hash(`{"del":["global/hook/on/pretool/no/count"],"set":{"hook/on/pretool/no":"off"}}`)}},
+			[]string{"tell"}, nil, nil, []string{"counter/hook/tell/s1/" + sha16(`{"del":["global/hook/on/pretool/no/count"],"set":{"hook/on/pretool/no":"off"}}`)}},
 		{"a write that sets a parameter is not a loosening one", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
 			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no/count":"off"}}`), Session: "s1"},
-			[]string{"no"}, nil, nil, []string{"counter/hook/no/s1/" + hash(`{"set":{"hook/on/pretool/no/count":"off"}}`)}},
+			[]string{"no"}, nil, nil, []string{"counter/hook/no/s1/" + sha16(`{"set":{"hook/on/pretool/no/count":"off"}}`)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.in.Notes = c.notes
@@ -184,7 +184,7 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 	deny := notes(t, "hook/on/pretool/fail", "on", "hook/on/pretool/fail/tool", "Bash", "hook/on/pretool/fail/count", "3",
 		"hook/on/pretool/fail/action", "deny fail x{count}: recall first", "hook/on/pretool/zz", "on", "hook/on/pretool/zz/action", "deny later")
 	cmd := `{"command":"go test ./x"}`
-	key := "counter/hook/fail/s1/" + hash("go test ./x")
+	key := "counter/hook/fail/s1/" + sha16("go test ./x")
 	pre := func(uses ...know.Use) ActIn {
 		m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(cmd), Session: "s1", Notes: deny[:1]})
 		return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix", Uses: uses}, HasTurn: true, ToolUseID: "this"}
@@ -206,23 +206,23 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 		{"at the threshold: said, with the count and the key, in name order", func() ActIn {
 			m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: json.RawMessage(cmd), Failed: true, Session: "s1", Notes: say})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 2}}
-		}(), "second\nfail x2: go test ./x", "", []Fired{{"posttool", "b", "say", hash("go test ./x"), 0}, {"posttool", "failsay", "say", hash("go test ./x"), 2}}},
-		{"deny with no recall in the turn", pre(same), "", denied, []Fired{{"pretool", "fail", "deny", hash("go test ./x"), 3}}},
+		}(), "second\nfail x2: go test ./x", "", []Fired{{"posttool", "b", "say", sha16("go test ./x"), 0}, {"posttool", "failsay", "say", sha16("go test ./x"), 2}}},
+		{"deny with no recall in the turn", pre(same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
 		{"deny passes after a recall made after the last same call", pre(same, recall), "", "", nil},
 		{"deny passes after a scout made after the last same call", pre(same, scout), "", "", nil},
-		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{{"pretool", "fail", "deny", hash("go test ./x"), 3}}},
+		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
 		{"no same call in the turn: any recall passes", pre(use("Edit", `{}`), recall), "", "", nil},
 		{"this call itself in the transcript is not the last same call", pre(same, recall, know.Use{Name: "Bash", Input: json.RawMessage(cmd), ID: "this"}), "", "", nil},
 		{"no turn read: the deny passes", func() ActIn { a := pre(); a.HasTurn = false; return a }(), "", "", nil},
 		{"the first deny by name wins", func() ActIn {
 			m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(cmd), Session: "s1", Notes: deny})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix"}, HasTurn: true}
-		}(), "", denied, []Fired{{"pretool", "fail", "deny", hash("go test ./x"), 3}}},
+		}(), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
 		{"a move is a row with the count after it", func() ActIn {
 			m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: json.RawMessage(cmd), Failed: true, Session: "s1",
 				Notes: notes(t, "hook/on/posttool/fail", "on", "hook/on/posttool/fail/action", "inc")})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 4}}
-		}(), "", "", []Fired{{"posttool", "fail", "inc", hash("go test ./x"), 4}}},
+		}(), "", "", []Fired{{"posttool", "fail", "inc", sha16("go test ./x"), 4}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Act(c.in)
