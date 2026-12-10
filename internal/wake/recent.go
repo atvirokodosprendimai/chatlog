@@ -141,6 +141,10 @@ func recentItems(r Recent, whole map[string]bool) []string {
 			fmt.Fprintf(&b, "  deleted_at: %s\n", n.DeletedAt.UTC().Format(time.RFC3339))
 		}
 		for _, e := range n.Out {
+			if e.OProject != "" {
+				fmt.Fprintf(&b, "  out: %s %s (o_project %s)\n", e.P, e.O, e.OProject)
+				continue
+			}
 			fmt.Fprintf(&b, "  out: %s %s\n", e.P, e.O)
 		}
 		for _, e := range n.In {

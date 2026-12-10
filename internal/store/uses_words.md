@@ -24,11 +24,12 @@ Everything else reads exactly as before. The owner's rule (the reach inside the 
 hook rag) holds; no separate tool to call.
 
 ## PROMISE (what a caller may believe on success)
-- `Uses(ctx, UsesIn{Project})` returns the labels (first alias, else short key) of the projects the project's own live
-  `uses` note names and that resolve to a known project other than itself, in the note's order, each once; empty when
-  there is no note, the project is "*" or "global", or nothing in it resolves.
+- `Uses(ctx, UsesIn{Project})` returns the labels (projectLabel: the path under the workspace, else the first alias, else
+  the short key; projectpath_words.md) of the projects the project's own live `uses` note names (a name may be such a
+  path, `deployments`, `../billing`) and that resolve to a known project other than itself, in the note's order, each
+  once; empty when there is no note, the project is "*" or "global", or nothing in it resolves.
 - A read with WithUses(ctx) returns every row it returned before, unchanged, plus the selected live (or, with deleted,
-  deleted) rows of each uses project, KV.Project = that project's label as every row has it (the short key).
+  deleted) rows of each uses project, KV.Project = that project's label (projectLabel, as above).
 - A read without WithUses(ctx) returns exactly what it returned before.
 
 ## DEFERRED on purpose
@@ -59,7 +60,7 @@ usesOf(ctx, project) where project is a resolved key:
  2. read the last row of key `uses` with project column = project (exactly; '' is never read). None, or the last row is a
     delete: return none.
  3. for each piece of the value split by `,` and white space, in order: apply "The note's value, read" above; for a kept
-    key compute its label: first alias, else short key. Append (key, label).
+    key compute its label: projectLabel (path, else first alias, else short key). Append (key, label).
  4. return the list.
 
 WithUses(ctx) returns ctx carrying a private marker; usesWanted(ctx) says whether the marker is there.
@@ -86,13 +87,14 @@ project and reads uses once for all its batches; KVFind reads uses once and pass
 ## Hook rag
 ragFind asks KVFind with WithUses(ctx); the meaning search goes through /kv/search, which asks by itself. A found key
 whose KV.Project is not "global" and whose Label differs from the project's own Label is said as `key@<label>`
-(label = first alias, else short key): one token without spaces as Pick and the rag line need, `@` read as "at project"
+(label = projectLabel: path, else first alias, else short key): one token without spaces as Pick and the rag line need, `@` read as "at project"
 as in the alias@<sha> spelling elsewhere. A key of the project or global is said as today.
 
 ## Review fixes (part A2)
 - Asked per request, not per endpoint: /kv/read and /kv/search read uses only when the request says `uses: true`
   (KVReadRequest.Uses, KVSearchRequest.Uses, omitempty). The MCP kv_read (every shape) and kv_search tools set it;
-  KVReadWithUses and KVSearchWithUses set it; KVRead and KVSearch leave it as the caller gave it, so channel.go's wake/
+  KVReadWithUses and KVSearchWithUses send it as the caller set it (never set it themselves; nor do KVRead and KVSearch,
+  which call them), so channel.go's wake/
   read and every other client read as before. The rag's meaning search asks through hook.RecallAsksUses(ctx) (set by
   ragFind, read by cmd/chatlog/hooks.go); the prompt's recall does not ask.
 - KV.Used (not sent) marks a used project's row. Edges (follow 1) and supersedes marks (follow 2+) are keyed by key name
@@ -106,8 +108,4 @@ as in the alias@<sha> spelling elsewhere. A key of the project or global is said
   apart (deferred: no spelling without spaces is free of this).
 - The `uses` header and field name the projects the read COVERED (the note's resolved projects), whether or not any of
   their rows matched: "searched in", not "found in". Telling which ones returned rows would need KVReadFull to report
-  it (deferred: its signature is shared by many callers; F's label work may change the labels anyway).
-
-Since task/tunnel-F (projectpath_words.md): a name in the note may be a path under the workspace (`deployments`,
-`../billing`), and every label above (the uses list, KV.Project of a uses row, so the rag's `key@<label>`) is
-projectLabel: the path, else the first alias, else the short key.
+  it (deferred: its signature is shared by many callers).
