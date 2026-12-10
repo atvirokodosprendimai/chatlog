@@ -4,6 +4,44 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 Inserts by a counted line number landed one line off, three times (task/kvrel)
+- Who felt it: nobody outside; three extra edits. An mrw insert-after with a number taken from an earlier read put a
+  test function inside the previous one, an assertion outside its loop, and a replace left two stray lines; vet and
+  gofmt caught each.
+- Cause: the line numbers were counted from a read made before another write to the same file, or from a range read as
+  one line shorter than it was (the same class as lesson/mrw-insert-past-read-0446).
+- Rule: place an insert by the line just read whole (or an anchor), never by a number counted from an earlier read; after
+  a balance advisory, read past the range before the next write.
+- Where it lives: note only (here); mrw prints the advisory, it does not refuse.
+
+## 2026-12-11 Tests that preloaded vectors hid that a fresh note has no neighbours (task/kvrel)
+- Who felt it: nobody outside; found by the real-binary run, before review. Every api test gave all notes a vector at
+  setup, so the nearest notes were always found; on a real server the notes of a burst have no vector until its next
+  interval, the meaning search answered nothing and the word fallback never ran: an empty answer.
+- Cause: the fake reproduced the steady state only; the real store's order (write now, embed later) was not modelled.
+- Rule: a test of a lookup over derived data (vectors, an index) also runs with the derived data missing; a real-binary
+  run is part of a lookup feature's proof.
+- Where it lives: TestKVNearNoVectorYetFallsBackToWords (internal/search).
+
+## 2026-12-11 A classifier was built before it was measured (task/kvrel)
+- Who felt it: the task; about an hour of a port, a bound, notes and tests taken out again. The brief assumed a 0.6B
+  model could label a relation; the first live probe (one prompt, 7 labels) gave one label for 4 of 4 pairs while two
+  sub-agents were already building on it.
+- Cause: the measure (a handful of real pairs with the wanted label) came after the build; the default path (`near`)
+  that ships now needed no model at all.
+- Rule: a model in a feature is measured on real pairs with the wanted answer before the code around it is built; ship
+  the path that needs no model first.
+- Where it lives: note only (here); docs/open.md keeps the evals.
+
+## 2026-12-11 Two mutants did not compile and a fix ran before its red (task/kvrel)
+- Who felt it: nobody outside; three runs that proved nothing. Mutants that left a variable unused failed the build (not
+  a kill), and the KVNear scope fix was written before its two new tests had run red.
+- Cause: the mutant was chosen by the line, not by whether the package still builds; the fix was applied in the same
+  plan as the tests.
+- Rule: a mutant is checked with `go vet` before its test run and only a test failure counts; a red test runs before the
+  fix it proves.
+- Where it lives: note only (here).
+
 ## 2026-12-10 A real-binary scenario proved nothing: its failures were three causes, not one (task/hookrag)
 - Who felt it: nobody outside; one run lost (seconds). The window scenario failed `cat` on `none-a.txt`, `none-b.txt`,
   `none-c.txt`: the similar key keeps a file's base name, so these were three keys and no window could count to 2; the
