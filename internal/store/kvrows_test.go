@@ -52,7 +52,8 @@ func TestKVRowsSinceGivesTheLastRowBeforeAndEveryRowAfter(t *testing.T) {
 		{"since past a row: that row is the one before", "c", at(9, 41), []string{"09:40 2", "10:00 deleted", "10:10 1"}},
 		{"before every row: all of them", "c", at(8, 0), []string{"09:00 1", "09:40 2", "10:00 deleted", "10:10 1"}},
 		{"a global/ key reads the global notes only", "global/c", at(8, 0), []string{"09:50 100"}},
-		{"another key", "d", at(10, 0), []string{"09:55 5"}},
+		{"another key", "d", at(9, 0), []string{"09:55 5"}},
+		{"no row stamped at or after since: none", "c", at(10, 11), nil},
 		{"an absent key", "e", at(8, 0), nil},
 	} {
 		got, err := s.KVRowsSince(ctx, "p", c.key, c.since)
@@ -62,5 +63,30 @@ func TestKVRowsSinceGivesTheLastRowBeforeAndEveryRowAfter(t *testing.T) {
 	}
 	if _, err := s.KVRowsSince(ctx, AllProjects, "c", at(8, 0)); err == nil {
 		t.Errorf("every project (*) is no scope a counter is written in: refused")
+	}
+}
+
+// A clock that stepped back (a row stamped 09:20 written after one stamped 09:50) does not hide the rows of the window
+// written before it: the rows start at the one before the first row stamped at or after since (Sonnet review
+// 2026-12-10: the last row stamped before since dropped the 09:50 row).
+func TestKVRowsSinceAfterAClockStepBackKeepsTheWindowRows(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	p, err := s.ResolveProject(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(h, m int) string { return time.Date(2026, 12, 10, h, m, 0, 0, time.UTC).Format(kvStamp) }
+	for _, r := range []struct{ value, time string }{{"1", at(9, 0)}, {"2", at(9, 50)}, {"3", at(9, 20)}} {
+		if _, err := s.w.Exec(`INSERT INTO kv(key, value, time, deleted, project) VALUES('s', ?, ?, 0, ?)`, r.value, r.time, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.KVRowsSince(ctx, "p", "s", time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC))
+	var values []string
+	for _, r := range got {
+		values = append(values, r.Value)
+	}
+	if err != nil || !slices.Equal(values, []string{"1", "2", "3"}) {
+		t.Fatalf("the 09:50 row is in the window, 09:00 before it: %v %v", values, err)
 	}
 }
