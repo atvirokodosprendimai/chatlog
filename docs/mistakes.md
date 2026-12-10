@@ -4,6 +4,26 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 Join bugs found only by the whole-suite run after the merges (task/tunnel)
+- Who felt it: nobody outside; one extra fix round. Parts A2 and F were joined with only build and vet: F's []usesProject
+  reached SQL args through A2's KVFind call (`unsupported type store.usesProject`), and A2's "uses only when asked" was
+  undone by the client's KVRead calling the *WithUses form; a reviewer of the joined diff found the second.
+- Cause: each part's tests ran on its own branch; after a merge that touched the same functions only `go vet` ran.
+- Rule: after a merge that touches a function another part changed, run that function's package tests once before the
+  next merge (note only: the parent agent's join step).
+
+## 2026-12-11 A brief's fix contradicted a documented contract (task/tunnel part C)
+- Who felt it: nobody; caught before code. The brief said a deleted project note must never hide the global one; the code,
+  README, playbook and a test said deletion mutes on purpose.
+- Cause: the bug note was written from the incident, not from the contract.
+- Rule: before a fix, grep the docs and tests for the behaviour being removed; a contradiction goes to the owner (here the
+  human agent, QUEUE-HUMAN) and the fix proceeds by prediction, named in the PR (note only).
+
+## 2026-12-11 sed -i on a scratch script, a commit message word tripped the fleet guard (task/tunnel)
+- Who felt it: nobody; a scratch file in /tmp and one refused command.
+- Cause: habit (sed -i to switch a data dir in a test script); the fleet guard reads 'head' in any command text.
+- Rule: scratch files through mrw too; reword a refused commit message (fleet-guard.sh holds the rule).
+
 ## 2026-12-11 Inserts by a counted line number landed one line off, three times (task/kvrel)
 - Who felt it: nobody outside; three extra edits. An mrw insert-after with a number taken from an earlier read put a
   test function inside the previous one, an assertion outside its loop, and a replace left two stray lines; vet and

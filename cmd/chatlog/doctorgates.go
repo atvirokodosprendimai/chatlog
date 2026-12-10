@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -74,21 +76,25 @@ func wakeSection(w config.Wake) (string, error) {
 	return fmt.Sprintf("%d command(s), chat %d bytes, cap %d bytes", len(w.Commands), w.ChatBytes, w.MaxBytes), nil
 }
 
-// gatesFire turns the act and recall gates on in a throwaway data dir and runs the hooks on synthetic calls: a change
-// with no recall is refused, one after a recall passes, a question answered without a recall blocks the stop once.
+// gatesFire turns the act and recall gates on in a throwaway data dir and runs the hooks on synthetic calls: with act's
+// autorecall on (its default) a change with no recall passes with the act gate's memory line and one after a recall
+// passes with no line; with autorecall off the change with no recall is refused; a question answered without a recall
+// blocks the stop once.
 func gatesFire(ctx context.Context, exe string) (string, error) {
 	tmp, err := os.MkdirTemp("", "chatlog-doctor-gates-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	st, err := store.Open(filepath.Join(tmp, "chatlog.db"))
-	if err != nil {
-		return "", err
+	write := func(set map[string]string) error {
+		st, err := store.Open(filepath.Join(tmp, "chatlog.db"))
+		if err != nil {
+			return err
+		}
+		_, err = st.KVWrite(ctx, store.GlobalProject, set, nil)
+		return errors.Join(err, st.Close())
 	}
-	_, err = st.KVWrite(ctx, store.GlobalProject, map[string]string{gate.Prefix + gate.Act: "on", gate.Prefix + gate.Recall: "on"}, nil)
-	st.Close()
-	if err != nil {
+	if err := write(map[string]string{gate.Prefix + gate.Act: "on", gate.Prefix + gate.Recall: "on"}); err != nil {
 		return "", err
 	}
 	user := `{"type":"user","message":{"role":"user","content":"why is the doctor red?"}}`
@@ -110,14 +116,24 @@ func gatesFire(ctx context.Context, exe string) (string, error) {
 	edit := func(tr string) string {
 		return fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","tool_name":"Edit","tool_use_id":"t1","tool_input":{"file_path":"x"},"transcript_path":%q}`, tr)
 	}
+	memory := `"additionalContext":"` + hook.ActRecallLine
 	for _, c := range []struct {
+		notes                map[string]string // written before the call
 		event, in, want, not string
 	}{
-		{"PreToolUse", edit(plain), `"permissionDecision":"deny"`, ""},
-		{"PreToolUse", edit(recalled), "", "deny"},
-		{"Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q}`, plain), `"decision":"block"`, ""},
-		{"Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q,"stop_hook_active":true}`, plain), "", "block"},
+		{nil, "PreToolUse", edit(plain), memory, "deny"},
+		{nil, "PreToolUse", edit(recalled), "", "deny"},
+		{nil, "PreToolUse", edit(recalled), "", hook.ActRecallLine},
+		{map[string]string{gate.Prefix + gate.Act + "/autorecall": "off"}, "PreToolUse", edit(plain), `"permissionDecision":"deny"`, ""},
+		{nil, "PreToolUse", edit(recalled), "", "deny"},
+		{nil, "Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q}`, plain), `"decision":"block"`, ""},
+		{nil, "Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q,"stop_hook_active":true}`, plain), "", "block"},
 	} {
+		if c.notes != nil {
+			if err := write(c.notes); err != nil {
+				return "", err
+			}
+		}
 		out, err := run(c.event, c.in)
 		if err != nil {
 			return "", fmt.Errorf("%s exited with %v", c.event, err)
@@ -126,5 +142,5 @@ func gatesFire(ctx context.Context, exe string) (string, error) {
 			return "", fmt.Errorf("%s answered %q (want %q, not %q)", c.event, out, c.want, c.not)
 		}
 	}
-	return "a change before a recall refused, after one passed; a question with no recall blocks the stop once", nil
+	return "a change before a recall passes with the act gate's memory line (autorecall on) or is refused (off), after one passes; a question with no recall blocks the stop once", nil
 }

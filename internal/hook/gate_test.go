@@ -7,12 +7,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
+	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -43,7 +48,7 @@ func TestNoGateOnLeavesEveryAnswerAsItWas(t *testing.T) {
 
 func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 	r := newRig(t)
-	r.kv("hook/gate/act", "on")
+	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	tp := r.transcript(userLine, editLine)
 	got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{"file_path":"b"},"transcript_path":%q}`, tp))
 	var o struct {
@@ -68,7 +73,7 @@ func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 
 func TestASubagentIsJudgedByItsOwnTurn(t *testing.T) {
 	r := newRig(t)
-	r.kv("hook/gate/act", "on")
+	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	main := r.transcript(userLine, editLine) // main made no recall: a fallback to main's turn would refuse
 	sub := filepath.Join(strings.TrimSuffix(main, ".jsonl"), "subagents")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
@@ -166,5 +171,122 @@ func TestASituationsRecallNotePrintsTheLinkedNotesValues(t *testing.T) {
 	}
 	if other, _ := r.prompt("s1", "deploy the blog please now", ""); strings.Contains(other, "What kv knows") {
 		t.Fatalf("a prompt that does not name it: nothing: %q", other)
+	}
+}
+
+// The act gate's autorecall through the PreToolUse handler (internal/gate/autorecall_words.md): the first acting call
+// of a turn with no recall is searched for and passes with one line; a later acting call of the same turn is not
+// searched again.
+func TestActAutoRecallSearchesOnceAndPasses(t *testing.T) {
+	r := newRig(t)
+	r.kv("hook/gate/act", "on", "rule/deploy-conf", "deploy: copy the app conf first", "fact/deploy-conf", "deploy: copy the app conf first")
+	var asked []string
+	r.d.Recall = func(_ context.Context, _, q string, _ int) ([]search.KVHit, error) {
+		asked = append(asked, q)
+		return []search.KVHit{{KV: store.KV{Key: "lesson/meaning"}, Score: 0.8}, {KV: store.KV{Key: "fact/other"}, Score: 0.99}, {KV: store.KV{Key: "known/low"}, Score: 0.5}}, nil
+	}
+	agent := `{"session_id":"s1","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"},"transcript_path":%q}`
+	got := r.raw("PreToolUse", fmt.Sprintf(agent, r.transcript(userLine)))
+	want := `{"hookSpecificOutput":{"additionalContext":"memory (act gate recall): rule/deploy-conf lesson/meaning","hookEventName":"PreToolUse"}}` + "\n"
+	if got != want {
+		t.Fatalf("passes with the line:\n got %s\nwant %s", got, want)
+	}
+	if len(asked) != 1 || asked[0] != "deploy app conf\ncopy the conf first" {
+		t.Fatalf("one meaning search over the action's text: %q", asked)
+	}
+	later := r.transcript(userLine, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"deploy app conf","subagent_type":"general-purpose"}}]}}`)
+	if got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"t2","tool_input":{"file_path":"x","content":"y"},"transcript_path":%q}`, later)); got != "" || len(asked) != 1 {
+		t.Fatalf("a later acting call of the turn: no search, no line: %q %q", got, asked)
+	}
+}
+
+// autorecall off is the refusal of before, byte for byte; a search that cannot run passes and says why.
+func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
+	r := newRig(t)
+	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
+	tp := r.transcript(userLine)
+	pre := fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{},"transcript_path":%q}`, tp)
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off)."}}` + "\n"
+	if got := r.raw("PreToolUse", pre); got != want {
+		t.Fatalf("off: the refusal of before:\n got %s\nwant %s", got, want)
+	}
+	r.kv("hook/gate/act/autorecall", "ON")
+	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
+		return nil, errors.New("embedder down")
+	}
+	var out bytes.Buffer
+	err := Run(context.Background(), "PreToolUse", strings.NewReader(pre), &out, r.d)
+	if !strings.Contains(out.String(), `"additionalContext":"memory (act gate recall): not searched (meaning: embedder down)"`) || strings.Contains(out.String(), "deny") {
+		t.Fatalf("a search that cannot run: the call passes and says why: %s", out.String())
+	}
+	if err == nil || !strings.Contains(err.Error(), "embedder down") {
+		t.Fatalf("the failure goes to the log: %v", err)
+	}
+}
+
+// gate cannot import hookon: its cap on the action's text is the same number as the hook's cut.
+func TestTheActionTextCapIsTheQueryCut(t *testing.T) {
+	if gate.MaxActionText != hookon.MaxQuery {
+		t.Fatalf("gate.MaxActionText %d, hookon.MaxQuery %d", gate.MaxActionText, hookon.MaxQuery)
+	}
+}
+
+// One PreToolUse shares one search deadline (recallBudget from the event's start) between act's autorecall and the hook
+// notes' rags (R2 2): act's meaning search may take half of it, the rags the rest, so a slow embedder never leaves the
+// rag on a context the hook's own budget already ended.
+func TestActRecallAndTheRagShareOneSearchDeadline(t *testing.T) {
+	old := recallBudget
+	recallBudget = 400 * time.Millisecond
+	defer func() { recallBudget = old }()
+	r := newRig(t)
+	r.kv("hook/gate/act", "on", "hook/on/pretool/r", "on", "hook/on/pretool/r/action", "rag")
+	var deadlines []time.Time
+	r.d.Recall = func(ctx context.Context, _, _ string, _ int) ([]search.KVHit, error) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Error("a meaning search with no deadline")
+		}
+		deadlines = append(deadlines, dl)
+		<-ctx.Done() // an embedder that never answers
+		return nil, ctx.Err()
+	}
+	r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"},"transcript_path":%q}`, r.transcript(userLine)))
+	if len(deadlines) != 2 {
+		t.Fatalf("act's search and the rag's: %d meaning searches", len(deadlines))
+	}
+	if gap := deadlines[1].Sub(deadlines[0]); gap <= 0 || gap > recallBudget/2 {
+		t.Fatalf("act's meaning search ends at half the shared budget, the rag's at its end: they end %v apart", gap)
+	}
+}
+
+// act's autorecall reads this project's notes and the global ones only, never a project it uses (store.UsesKey): words
+// without store.WithUses, meaning without RecallAsksUses (R2 4).
+func TestActRecallDoesNotReachUsedProjects(t *testing.T) {
+	r := newRig(t)
+	ctx, st := context.Background(), r.d.Store
+	project := r.d.project(Input{})
+	deploy := "dddd444" + strings.Repeat("0", 33)
+	if err := st.AddAlias(ctx, deploy, "deployments"); err != nil {
+		t.Fatal(err)
+	}
+	for p, set := range map[string]map[string]string{
+		"deployments": {"rule/deploy-conf": "deploy: copy the app conf first"},
+		project:       {"hook/gate/act": "on", store.UsesKey: "deployments"},
+	} {
+		if _, err := st.KVWrite(ctx, p, set, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asked []bool
+	r.d.Recall = func(ctx context.Context, _, _ string, _ int) ([]search.KVHit, error) {
+		asked = append(asked, RecallAsksUses(ctx))
+		return nil, nil
+	}
+	got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"},"transcript_path":%q}`, r.transcript(userLine)))
+	if !strings.Contains(got, `"additionalContext":"memory (act gate recall): none found for this action"`) {
+		t.Fatalf("a used project's note is not said: %s", got)
+	}
+	if len(asked) != 1 || asked[0] {
+		t.Fatalf("the meaning search does not ask for the used projects: %v", asked)
 	}
 }

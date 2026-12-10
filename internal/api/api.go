@@ -50,8 +50,10 @@ type KVReadRequest struct {
 	Prefixes []string `json:"prefixes,omitempty"`
 	At       string   `json:"at,omitempty"`
 	LinkedTo string   `json:"linked_to,omitempty"`
-	Follow   int      `json:"follow,omitempty"`
-	Stale    int      `json:"stale,omitempty"` // 1 returns only the keys that are stale
+	// LinkedToProject names the project LinkedTo lives in, for links that named it (o_project); absent: this scope's, as before.
+	LinkedToProject string `json:"linked_to_project,omitempty"`
+	Follow          int    `json:"follow,omitempty"`
+	Stale           int    `json:"stale,omitempty"` // 1 returns only the keys that are stale
 	// WithDeleted also returns the deleted keys, each with its last value and deleted_at.
 	WithDeleted bool `json:"with_deleted,omitempty"`
 	// Full also returns each note's body, the long text kept with its head; without it a note has has_body and no body.
@@ -72,6 +74,9 @@ type KVReadRequest struct {
 	// Sums also answers, per prefix, the sum of the counters under it (store.KVSum; a path without a trailing / is one
 	// key): the plain read becomes {keys, sums}, a page or a walk carries sums beside its fields.
 	Sums bool `json:"sums,omitempty"`
+	// Uses also reads the projects the project's own note store.UsesKey names, read-only, each row marked with its
+	// project, and the answer names them (kvuses.go). Off: the project's and the global notes only, as before.
+	Uses bool `json:"uses,omitempty"`
 }
 
 // The shapes a kv_read answers, by its request (Shape): the walk {keys, reached} (KVReadWalk), the page {keys, truncated,
@@ -173,6 +178,8 @@ type KVSearchRequest struct {
 	// Mode is KVModeSemantic (the default, "" too: by meaning, through the embedder) or KVModeFTS (by words, in the
 	// full-text index: milliseconds, no embedder). A server from before Mode ignores it and searches by meaning.
 	Mode string `json:"mode,omitempty"`
+	// Uses also searches the projects the project uses (KVReadRequest.Uses); their notes fill what the project's leave.
+	Uses bool `json:"uses,omitempty"`
 }
 
 // The modes of a kv search.
@@ -232,6 +239,9 @@ type ServeIn struct {
 	// Notify takes one event per kv_queue push and one per new piece of global knowledge a kv write or link makes
 	// (package knowpush); nil: none is sent. The server passes a kvq.FileNotifier.
 	Notify kvq.Notifier
+	// FromCwd names the project of a request's cwd with the store as its root cache, so the root is recorded even when
+	// the request names its project (store/projectpath_words.md); nil: project.FromCwd. A test passes a fake.
+	FromCwd func(cwd string, c project.Cache) project.ID
 }
 
 // pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
@@ -257,6 +267,10 @@ func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, ke
 // Serve is Handler with every part named.
 func Serve(in ServeIn) http.Handler {
 	svc, status := in.Svc, in.Status
+	fromCwd := in.FromCwd
+	if fromCwd == nil {
+		fromCwd = project.FromCwd
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
 		info := Info{KVSearchModes: []string{KVModeSemantic, KVModeFTS}, Hermes: []string{}, KVQueue: true}
@@ -313,18 +327,25 @@ func Serve(in ServeIn) http.Handler {
 				return
 			}
 		}
-		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r, req.Project = r.WithContext(ctx), p
 		switch req.Shape() {
 		case ShapeWalk:
 			walk, err := kvReadWalk(r.Context(), svc, req, at)
 			if err == nil {
 				walk.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
+			if err == nil {
+				walk.Uses, walk.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+			}
 			reply(w, walk, err)
 		case ShapePage:
 			page, err := kvReadPage(r.Context(), svc.Store, req, at)
 			if err == nil {
 				page.Sums, err = kvSums(r.Context(), svc.Store, req, at)
+			}
+			if err == nil {
+				page.Uses, page.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
 			}
 			reply(w, page, err)
 		case ShapeSums:
@@ -333,10 +354,13 @@ func Serve(in ServeIn) http.Handler {
 			if err == nil {
 				out.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
+			if err == nil {
+				out.Uses, out.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+			}
 			reply(w, out, err)
 		default:
 			kv, err := kvRead(r.Context(), svc.Store, req, at)
-			reply(w, kv, err)
+			replyUses(r.Context(), w, svc.Store, req.Project, readsUses(req), kv, err)
 		}
 	})
 	mux.HandleFunc("POST /kv/write", func(w http.ResponseWriter, r *http.Request) {
@@ -364,8 +388,9 @@ func Serve(in ServeIn) http.Handler {
 			reply(w, nil, err)
 			return
 		}
-		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
-		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: project,
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r = r.WithContext(ctx)
+		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: p,
 			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body, Inc: inc})
 		warn = append(warn, res.Warnings...)
 		var near []string
@@ -378,7 +403,7 @@ func Serve(in ServeIn) http.Handler {
 			}
 			// the write is committed: a client gone now must not drop the events
 			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
-			near = kvNear(kvNearIn{Parent: r.Context(), Svc: svc, Project: project, Changed: res.Changed, Set: req.Set})
+			near = kvNear(kvNearIn{Parent: r.Context(), Svc: svc, Project: p, Changed: res.Changed, Set: req.Set})
 		}
 		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters, Near: near}, err)
 	})
@@ -388,12 +413,14 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		res, err := svc.Store.KVLinkOut(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r = r.WithContext(ctx)
+		res, err := svc.Store.KVLinkOut(r.Context(), p, req.Add, req.Del)
 		var warn []string
 		if err == nil {
 			var fresh []knowpush.NewLink
 			for _, l := range res.New {
-				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O})
+				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O, OProject: l.OProject})
 			}
 			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, knowpush.LinkCandidates(fresh))
 		}
@@ -405,18 +432,22 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, project := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		reads := req.Uses && !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
+		if req.Uses {
+			ctx = store.WithUses(ctx)
+		}
 		switch req.Mode {
 		case "", KVModeSemantic:
-			hits, err := svc.KVSearch(r.Context(), project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
-			reply(w, hits, err)
+			hits, err := svc.KVSearch(ctx, project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
+			replyUses(ctx, w, svc.Store, project, reads, hits, err)
 		case KVModeFTS:
-			found, err := svc.Store.KVFind(r.Context(), store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
+			found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
 			hits := make([]search.KVHit, len(found))
 			for i, f := range found {
 				hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
 			}
-			reply(w, hits, err)
+			replyUses(ctx, w, svc.Store, project, reads, hits, err)
 		default:
 			http.Error(w, fmt.Sprintf("mode %q: %s or %s", req.Mode, KVModeSemantic, KVModeFTS), http.StatusBadRequest)
 		}
@@ -439,7 +470,8 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r, req.Project = r.WithContext(ctx), p
 		// the op runs with the project's key, so the event a push sends names it as a reader of the events file compares
 		// it; the store resolves the key again, to itself (no other row is touched). A name that does not resolve is left
 		// as given, for the op to refuse with the store's own words.
@@ -470,17 +502,59 @@ func Serve(in ServeIn) http.Handler {
 	return mux
 }
 
-// requestProject is the project a request names. A client from before projects names none: the project of its cwd when
-// it sends one, else the global notes. The MCP server sends its own.
-func requestProject(_ context.Context, st *store.Store, name, cwd string) string {
-	switch {
-	case strings.TrimSpace(name) != "":
-		return name
-	case cwd != "":
-		return project.FromCwd(cwd, st).Key
+// requestProject is the project a request names, and the context to serve it with (store.WithRoot: one request, its
+// root cache read once). A client from before projects names none: the project of its cwd when it sends one, else the
+// global notes. A named project is read by store.ProjectFor: a path or an old name gives its key, so the label a used
+// project's row shows reads back as that project. A request with a cwd (the MCP server sends its root) has the cwd's
+// project named by fromCwd with the root cache for reading only; the api records the root itself, and only when the
+// cwd's project is the project the request names (by an old name) or it names none: a caller in one folder naming
+// another project never teaches the cache that folder (store/projectpath_words.md).
+func requestProject(ctx context.Context, fromCwd func(string, project.Cache) project.ID, st *store.Store, name, cwd string) (context.Context, string) {
+	named := strings.TrimSpace(name) != ""
+	if cwd == "" {
+		ctx = store.WithRoot(ctx, "")
+		if !named {
+			return ctx, store.GlobalProject
+		}
+		return ctx, projectFor(ctx, st, "", name)
 	}
-	return store.GlobalProject
+	id := fromCwd(cwd, readOnlyRoots{st})
+	own := !named
+	if named {
+		key, err := st.ResolveProject(ctx, name)
+		own = err == nil && key == id.Key
+	}
+	root := ""
+	if own && id.Root != "" {
+		root = id.Root
+		if project.IsSha(id.Key) { // the cache holds repositories' root commits only, as project.FromCwd keeps them
+			st.PutRootKey(id.Root, id.Key)
+		}
+	}
+	ctx = store.WithRoot(ctx, root)
+	if !named {
+		return ctx, id.Key
+	}
+	return ctx, projectFor(ctx, st, id.Key, name)
 }
+
+// projectFor is the key store.ProjectFor gives a request's project name as reader reads it; the name as given when the
+// store cannot read (the read that follows then says why).
+func projectFor(ctx context.Context, st *store.Store, reader, name string) string {
+	out, err := st.ProjectFor(ctx, store.ProjectForIn{Reader: reader, Name: name})
+	if err != nil {
+		return name
+	}
+	return out.Key
+}
+
+// readOnlyRoots is the store's root cache for reading only: requestProject records a root itself, once it knows the
+// root is the request's own project's.
+type readOnlyRoots struct{ st *store.Store }
+
+func (r readOnlyRoots) RootKey(root string) (string, bool) { return r.st.RootKey(root) }
+
+func (readOnlyRoots) PutRootKey(string, string) {}
 
 // kvWriteMax bounds the body of one /kv/write: a value is at most 500 bytes and a body 8 KiB, so this is thousands of keys.
 const kvWriteMax = 4 << 20
@@ -549,13 +623,15 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
 	case req.Limit < 0:
 		return nil, fmt.Errorf("%w: limit is 1 or more (with context: default %d ranked keys; without: leave it out to read every key)", store.ErrRefused, search.KVRankLimit)
+	case req.LinkedToProject != "" && req.LinkedTo == "":
+		return nil, fmt.Errorf("%w: linked_to_project names the project of linked_to: give linked_to too", store.ErrRefused)
 	}
 	if req.Stale != 0 && req.Stale != 1 {
 		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
 	}
 	keys := req.Keys
 	if req.LinkedTo != "" {
-		subj, err := st.KVLinkedTo(ctx, req.Project, req.LinkedTo, at)
+		subj, err := st.KVLinked(ctx, store.KVLinkedIn{Project: req.Project, O: req.LinkedTo, OProject: req.LinkedToProject, At: at})
 		if err != nil {
 			return nil, err
 		}
@@ -564,7 +640,13 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		}
 		keys = append(slices.Clone(keys), subj...)
 	}
-	kv, err := st.KVReadFull(ctx, req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
+	// the one read that also reads the projects req.Project uses, when it asks (store.WithUses): the walk, rank and sums
+	// act per project, and edges are added below to the project's own and the global rows only
+	rctx := ctx
+	if req.Uses {
+		rctx = store.WithUses(ctx)
+	}
+	kv, err := st.KVReadFull(rctx, req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
 	if req.Stale == 1 {
 		kv = slices.DeleteFunc(kv, func(e store.KV) bool { return !e.Stale })
 	}
@@ -579,15 +661,20 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	if err != nil || req.Follow == 0 {
 		return kv, err
 	}
-	names := make([]string, len(kv))
-	for i, e := range kv {
-		names[i] = e.Key
+	var names []string
+	for _, e := range kv {
+		if !e.Used {
+			names = append(names, e.Key)
+		}
 	}
 	out, in, err := st.KVEdges(ctx, req.Project, names, at)
 	if err != nil {
 		return nil, err
 	}
 	for i := range kv {
+		if kv[i].Used {
+			continue // the edges are the reading project's, by key name: not about a used project's note
+		}
 		kv[i].Out, kv[i].In = out[kv[i].Key], in[kv[i].Key]
 		if req.Inverse || req.Follow >= 2 {
 			for j := range kv[i].In {
@@ -601,10 +688,12 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 // KVReadPage is a plain read (follow 0 or 1) that named a limit and no context: Keys are the first Limit keys in key order,
 // Total how many the read had before the cut, and Truncated says the cut dropped some.
 type KVReadPage struct {
-	Keys      []store.KV               `json:"keys"`
-	Truncated bool                     `json:"truncated,omitempty"`
-	Total     int                      `json:"total"`
-	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
+	Keys        []store.KV               `json:"keys"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	Total       int                      `json:"total"`
+	Sums        map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses        []string                 `json:"uses,omitempty"`         // the projects read beside req.Project (kvuses.go)
+	UsesUnknown []string                 `json:"uses_unknown,omitempty"` // the uses names that name no project (kvuses.go)
 }
 
 // kvReadPage is kvRead cut at req.Limit; a limit the answer fits in cuts nothing.
@@ -633,14 +722,16 @@ func cutAt[T any](xs []T, limit int) ([]T, bool) {
 // a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why a way was passed over (the
 // embedder's or reranker's error), so a fallback is never silent.
 type KVReadWalk struct {
-	Keys      []store.KV               `json:"keys"`
-	Reached   []store.Reached          `json:"reached"`
-	Truncated bool                     `json:"truncated,omitempty"`
-	Cap       int                      `json:"cap,omitempty"`
-	Total     int                      `json:"total,omitempty"`
-	RankedBy  string                   `json:"ranked_by,omitempty"`
-	RankWhy   []string                 `json:"rank_why,omitempty"`
-	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
+	Keys        []store.KV               `json:"keys"`
+	Reached     []store.Reached          `json:"reached"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	Cap         int                      `json:"cap,omitempty"`
+	Total       int                      `json:"total,omitempty"`
+	RankedBy    string                   `json:"ranked_by,omitempty"`
+	RankWhy     []string                 `json:"rank_why,omitempty"`
+	Sums        map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses        []string                 `json:"uses,omitempty"`         // the projects read beside req.Project (kvuses.go)
+	UsesUnknown []string                 `json:"uses_unknown,omitempty"` // the uses names that name no project (kvuses.go)
 }
 
 // kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
@@ -654,28 +745,37 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if err != nil {
 		return KVReadWalk{}, err
 	}
-	start := make([]string, len(kv))
-	for i, e := range kv {
-		start[i] = e.Key
+	var start []string // the project's own and the global rows: a used project's are read, never walked from
+	for _, e := range kv {
+		if !e.Used {
+			start = append(start, e.Key)
+		}
 	}
 	w, err := svc.Store.KVWalk(ctx, store.KVWalkIn{Project: req.Project, Start: start, Depth: req.Follow, At: at, WithDeleted: req.WithDeleted, KeysOnly: req.KeysOnly})
 	if err != nil {
 		return KVReadWalk{}, err
 	}
-	// a key a live supersedes link points at is old: marked on the named keys and the reached ones, before any rank
+	// a key a live supersedes link points at is old: marked on the named keys and the reached ones, before any rank; a key
+	// reached in another project (Project) is not marked: this scope's supersedes links are not about it
 	names := slices.Clone(start)
 	for _, r := range w.Reached {
-		names = append(names, r.Key)
+		if r.Project == "" {
+			names = append(names, r.Key)
+		}
 	}
 	old, err := svc.Store.KVSupersededBy(ctx, req.Project, names, at)
 	if err != nil {
 		return KVReadWalk{}, err
 	}
 	for i := range kv {
-		kv[i].SupersededBy = old[kv[i].Key]
+		if !kv[i].Used {
+			kv[i].SupersededBy = old[kv[i].Key]
+		}
 	}
 	for i := range w.Reached {
-		w.Reached[i].SupersededBy = old[w.Reached[i].Key]
+		if w.Reached[i].Project == "" {
+			w.Reached[i].SupersededBy = old[w.Reached[i].Key]
+		}
 	}
 	out := KVReadWalk{Keys: kv, Reached: w.Reached, Truncated: w.Truncated}
 	if w.Truncated {
@@ -766,11 +866,17 @@ func NewClient(path string) *Client {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, into any) error {
+	_, err := c.doHead(ctx, method, path, body, into)
+	return err
+}
+
+// doHead is do that also returns the answer's header (nil when no answer came).
+func (c *Client) doHead(ctx context.Context, method, path string, body, into any) (http.Header, error) {
 	var b []byte
 	if body != nil {
 		var err error
 		if b, err = json.Marshal(body); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	send := func() (*http.Response, error) {
@@ -797,14 +903,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, into any) er
 		resp, err = send()
 	}
 	if err != nil {
-		return fmt.Errorf("the chatlog server does not answer, is `chatlog server` running? %w", err)
+		return nil, fmt.Errorf("the chatlog server does not answer, is `chatlog server` running? %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
-		return errors.New(string(bytes.TrimSpace(msg)))
+		return nil, errors.New(string(bytes.TrimSpace(msg)))
 	}
-	return json.NewDecoder(resp.Body).Decode(into)
+	return resp.Header, json.NewDecoder(resp.Body).Decode(into)
 }
 
 // Search runs a search.
@@ -844,11 +950,8 @@ func (c *Client) Project(ctx context.Context, in ProjectIn) (ProjectOut, error) 
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
 // without a context: KVReadPage reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
-	if err := readsWith(r, ShapePlain); err != nil {
-		return nil, err
-	}
-	out := []store.KV{}
-	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+	out, err := c.KVReadWithUses(ctx, r)
+	return out.Keys, err
 }
 
 // KVReadPage reads the session's notes with follow 0 or 1 and a limit: the first Limit keys, the total and whether it cut.
@@ -925,8 +1028,8 @@ func stated(r KVLinkRequest) int {
 
 // KVSearch finds the session's notes by meaning.
 func (c *Client) KVSearch(ctx context.Context, r KVSearchRequest) ([]search.KVHit, error) {
-	out := []search.KVHit{}
-	return out, c.do(ctx, http.MethodPost, "/kv/search", r, &out)
+	out, err := c.KVSearchWithUses(ctx, r)
+	return out.Hits, err
 }
 
 // Info asks what the server can do; a server from before /info fails it (404).

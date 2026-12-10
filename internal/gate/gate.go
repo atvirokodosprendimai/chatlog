@@ -18,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
 // Prefix is where the gates' notes live: hook/gate/<name> turns one on, hook/gate/<name>/<param> tunes it.
@@ -45,12 +46,13 @@ var defaults = map[string]map[string]string{
 		"pass":  `\bchatlog\s+wake\b[^;&|\n]*`,
 	},
 	Act: {
-		"tool":   `Write|Edit|MultiEdit|NotebookEdit|Agent|Task|mcp__.*__mrw_write`,
-		"bash":   `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b|\bmrw\s+(-C\s+\S+\s+)?write\b`,
-		"recall": `mcp__chatlog__(kv_search|chat_search|kv_read|chat_get|chat_tail)`,
-		"scout":  "scout",
-		"agents": "scout,human",
-		"skip":   "",
+		"tool":       `Write|Edit|MultiEdit|NotebookEdit|Agent|Task|mcp__.*__mrw_write`,
+		"bash":       `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b|\bmrw\s+(-C\s+\S+\s+)?write\b`,
+		"recall":     `mcp__chatlog__(kv_search|chat_search|kv_read|chat_get|chat_tail)`,
+		"scout":      "scout",
+		"agents":     "scout,human",
+		"skip":       "",
+		"autorecall": "on",
 	},
 	Look: {
 		"tool":  "",
@@ -126,10 +128,13 @@ type WakeGate struct {
 	Tool, Bash, Pass *regexp.Regexp
 }
 
-// ActGate refuses the first changing call of a turn until the turn recalled (a recall tool or a scout agent).
+// ActGate refuses the first changing call of a turn until the turn recalled (a recall tool or a scout agent); with
+// AutoRecall it does not refuse: the first such call passes with the text to search (Decision.Recall), and the turn's
+// later ones pass (autorecall_words.md).
 type ActGate struct {
 	Tool, Bash, Recall, Skip *regexp.Regexp
 	Scouts, Agents           []string
+	AutoRecall               bool
 }
 
 // LookGate counts a turn's lookups by hand (a Bash command whose first line is a search, or a lookup tool): the Nth gets a
@@ -225,6 +230,12 @@ func Parse(in ParseIn) ParseOut {
 		case Act:
 			g := &ActGate{Tool: tool("tool"), Bash: input("bash"), Recall: tool("recall"), Skip: input("skip"),
 				Scouts: list(p("scout")), Agents: list(p("agents"))}
+			switch v := strings.ToLower(p("autorecall")); v {
+			case "on", "off":
+				g.AutoRecall = v == "on"
+			default:
+				bad = append(bad, Prefix+name+"/autorecall") // neither on nor off: said, not guessed
+			}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Act = g
 			}
@@ -299,10 +310,12 @@ type CallIn struct {
 	ToolUseID string    // the call's id: the transcript may hold the call already, and it is not counted twice
 }
 
-// Decision is what PreToolUse answers: Deny refuses the call with that reason; Context is a reminder beside it.
+// Decision is what PreToolUse answers: Deny refuses the call with that reason; Context is a reminder beside it. Recall
+// is the act gate's autorecall: the text the hook searches memory with before the call passes ("" for none).
 type Decision struct {
 	Deny    string
 	Context string
+	Recall  string
 }
 
 // Needs says what a call's PreToolUse gates must read: the turn, the context used, the owed wakes. A call that no gate
@@ -334,13 +347,19 @@ func (g Gates) PreToolUse(in CallIn) Decision {
 			return Decision{Deny: r}
 		}
 	}
+	var free *regexp.Regexp // act's recall: the turn's first recall, when it is a lookup, is not counted by look or lookmcp
 	if g.Act != nil {
-		if r := g.Act.check(in); r != "" {
+		r, q := g.Act.check(in)
+		if r != "" {
 			return Decision{Deny: r}
+		}
+		d.Recall = q
+		if !match(g.Act.Skip, in.Turn.Prompt) { // a skipped prompt: act needs no recall, so none is free
+			free = g.Act.Recall
 		}
 	}
 	for _, l := range g.Look {
-		deny, note := l.check(in)
+		deny, note := l.check(in, free)
 		if deny != "" {
 			return Decision{Deny: deny}
 		}
@@ -480,14 +499,102 @@ func (a *ActGate) acting(tool string, input json.RawMessage) bool {
 	return match(a.Tool, tool) || tool == "Bash" && match(a.Bash, bashText(tool, input))
 }
 
-func (a *ActGate) check(in CallIn) string {
+// check answers act for one call: a refusal, or with AutoRecall the text to search (autorecall_words.md, gate.go).
+func (a *ActGate) check(in CallIn) (deny, recall string) {
 	if !in.HasTurn || match(a.Skip, in.Turn.Prompt) || !a.acting(in.Tool, in.Input) {
-		return ""
+		return "", ""
 	}
 	if recalled(in.Turn, a.Recall, a.Scouts) {
-		return ""
+		return "", ""
 	}
-	return "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off)."
+	if st := subagentType(in.Tool, in.Input); st != "" && slices.Contains(a.Scouts, st) {
+		return "", "" // the call starts the scout: it is the recall
+	}
+	if !a.AutoRecall {
+		return "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off).", ""
+	}
+	if in.ToolUseID == "" {
+		return "", actionText(in.Tool, in.Input) // no id: where this call stands in its turn is unknown, so no mark
+	}
+	for _, u := range in.Turn.Uses {
+		if u.ID == in.ToolUseID {
+			break // the uses from this call on are not earlier: of parallel calls only those before it count
+		}
+		if a.acting(u.Name, u.Input) {
+			return "", "" // an earlier acting call of this turn passed through here: its search ran already
+		}
+	}
+	return "", actionText(in.Tool, in.Input)
+}
+
+// MaxActionText is the most bytes actionText returns: the hook cuts the text to hookon.MaxQuery bytes, the same 2000
+// (this package cannot import hookon, which imports it; a hook test checks the two agree).
+const MaxActionText = 2000
+
+// actionText is what the act gate's autorecall searches with: an agent's description and prompt, a command, else the
+// paths and the contents of a write; the input's JSON when none of those is there. At most MaxActionText bytes: each
+// part is cut to what is left, on a rune boundary, and none is added once nothing is left.
+func actionText(tool string, input json.RawMessage) string {
+	var parts []string
+	size := 0
+	add := func(s ...string) {
+		for _, v := range s {
+			if v == "" || size >= MaxActionText {
+				continue
+			}
+			sep := 0
+			if len(parts) > 0 {
+				sep = 1 // the newline before this part
+			}
+			v = tei.Clip(v, MaxActionText-size-sep)
+			if v == "" {
+				continue
+			}
+			parts = append(parts, v)
+			size += len(v) + sep
+		}
+	}
+	switch tool {
+	case "Bash":
+		add(bashText(tool, input))
+	case "Agent", "Task":
+		var a struct {
+			Description string `json:"description"`
+			Prompt      string `json:"prompt"`
+		}
+		if json.Unmarshal(input, &a) == nil {
+			add(a.Description, a.Prompt)
+		}
+	default:
+		var w struct {
+			FilePath     string `json:"file_path"`
+			NotebookPath string `json:"notebook_path"`
+			Path         string `json:"path"`
+			Content      string `json:"content"`
+			NewString    string `json:"new_string"`
+			NewSource    string `json:"new_source"`
+			Plan         string `json:"plan"`
+			Edits        []struct {
+				NewString string `json:"new_string"`
+			} `json:"edits"`
+		}
+		if json.Unmarshal(input, &w) == nil {
+			add(w.FilePath, w.NotebookPath, w.Path, w.Content, w.NewString, w.NewSource, w.Plan)
+			for _, e := range w.Edits {
+				if size >= MaxActionText {
+					break
+				}
+				add(e.NewString)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, tei.Clip(know.ToolText(tool, input), MaxActionText))
+	}
+	if parts[0] == "" {
+		return tool // never "": "" is no recall to make, and an acting call with no recall must not pass in silence
+	}
+	return strings.Join(parts, "\n")
 }
 
 // lookup says whether a call is a lookup by hand of this gate's kind.
@@ -499,13 +606,33 @@ func (l *LookGate) lookup(tool string, input json.RawMessage) bool {
 	return match(l.Tool, tool)
 }
 
-func (l *LookGate) check(in CallIn) (deny, note string) {
+// check counts this call among the turn's lookups. free (act's recall pattern when act is on and the prompt not skipped,
+// else nil) picks the turn's first recall: when that call is a lookup it is the recall act asked for, never counted,
+// reminded or refused.
+func (l *LookGate) check(in CallIn, free *regexp.Regexp) (deny, note string) {
 	if in.Subagent || !in.HasTurn || !l.lookup(in.Tool, in.Input) {
 		return "", ""
 	}
-	k := 1 // this call's number among the turn's lookups
+	var calls []know.Use // the turn's calls in order, this one last (once, when the transcript has it already)
 	for _, u := range in.Turn.Uses {
-		if (u.ID == "" || u.ID != in.ToolUseID) && l.lookup(u.Name, u.Input) { // this call itself, when the transcript has it already
+		if u.ID == "" || u.ID != in.ToolUseID {
+			calls = append(calls, u)
+		}
+	}
+	calls = append(calls, know.Use{Name: in.Tool, Input: in.Input, ID: in.ToolUseID})
+	freeAt := -1 // the turn's first recall
+	for i, u := range calls {
+		if match(free, u.Name) {
+			freeAt = i
+			break
+		}
+	}
+	if freeAt == len(calls)-1 {
+		return "", ""
+	}
+	k := 0 // this call's number among the turn's lookups, the free one left out
+	for i, u := range calls {
+		if i != freeAt && l.lookup(u.Name, u.Input) {
 			k++
 		}
 	}

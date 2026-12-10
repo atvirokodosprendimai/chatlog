@@ -38,6 +38,25 @@ func jsonResult(v any, err error) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultText(string(b)), nil
 }
 
+// usesResult is jsonResult for an answer that is a JSON array: when the read also read the projects the reading one
+// uses (store.UsesKey), one line `uses: [A, C]` comes before the JSON, and when names of the note name no project the
+// line goes on ` unknown: [billng]` (with `uses: []` when none resolved); with neither the text is jsonResult's, byte
+// for byte.
+func usesResult(uses, unknown []string, v any, err error) (*mcp.CallToolResult, error) {
+	if err != nil || len(uses)+len(unknown) == 0 {
+		return jsonResult(v, err)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	line := "uses: [" + strings.Join(uses, ", ") + "]"
+	if len(unknown) > 0 {
+		line += " unknown: [" + strings.Join(unknown, ", ") + "]"
+	}
+	return mcp.NewToolResultText(line + "\n" + string(b)), nil
+}
+
 // Core is the rules of use every session follows: printed by `chatlog instructions --core` and sent as the MCP
 // server's instructions at initialize, so a session knows them before its first call.
 const Core = playbook.Rule + `
@@ -134,7 +153,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithArray("keys", mcp.WithStringItems(), mcp.Description("exact keys")),
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
-		mcp.WithString("linked_to", mcp.Description("an object (a key or a pointer, e.g. repo/webshop): also reads every key linked to it")),
+		mcp.WithString("linked_to", mcp.Description("an object (key or pointer): also reads every key linked to it")),
+		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project)")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
@@ -152,6 +172,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return jsonResult(nil, err)
 		}
+		req.Uses = true     // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
+		req.Cwd = here.Root // the server records this root and reads paths from its folder (store/projectpath_words.md)
 		switch req.Shape() {
 		case api.ShapeWalk:
 			return jsonResult(c.KVReadWalk(ctx, req))
@@ -160,7 +182,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		case api.ShapeSums:
 			return jsonResult(c.KVReadSums(ctx, req))
 		}
-		return jsonResult(c.KVRead(ctx, req))
+		out, err := c.KVReadWithUses(ctx, req)
+		return usesResult(out.Uses, out.Unknown, out.Keys, err)
 	})
 	s.AddTool(mcp.NewTool("kv_search",
 		mcp.WithReadOnlyHintAnnotation(true),
@@ -176,7 +199,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return jsonResult(c.KVSearch(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")}))
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", ""), Uses: true})
+		return usesResult(out.Uses, out.Unknown, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
 		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a rewrite without body drops it (the write warns; the history keeps it)."),
@@ -194,13 +218,15 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		req.Cwd = here.Root
 		return jsonResult(c.KVWrite(ctx, req))
 	})
 	link := map[string]any{"type": "object", "required": []string{"s", "p", "o"}, "properties": map[string]any{
-		"s":  map[string]any{"type": "string", "description": "a key that exists"},
-		"p":  map[string]any{"type": "string", "enum": store.KVPredicates},
-		"o":  map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
-		"by": map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
+		"s":         map[string]any{"type": "string", "description": "a key that exists"},
+		"p":         map[string]any{"type": "string", "enum": store.KVPredicates},
+		"o":         map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
+		"by":        map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
+		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (deployments, deployments/etar_lt, ../billing) or an alias, short sha or key; absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
 		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
@@ -216,7 +242,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError("del: " + err.Error()), nil
 		}
-		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Add: add, Del: del}))
+		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Add: add, Del: del}))
 	})
 	s.AddTool(mcp.NewTool("kv_queue",
 		mcp.WithDescription("A kv prefix as an append-only log with two readers: a queue that is a task list (claim takes an item atomically, two claimers never get the same one; done marks it and never deletes; ls counts open/claimed/done and progress k/N) and pub/sub (each subscriber reads after its own cursor, ack moves only that cursor). Items are plain notes <prefix>/<seq>, seq never reused, heads `[ ] item`, `[~] item | claimed by=..`, `[x] item | done ..`, so kv_read reads them too. Each push emits one event. archive soft-deletes a finished list (kv_read with_deleted 1 still reads it). Ops: "+kvq.Signatures()+". More: `chatlog q --help`."),
@@ -339,7 +365,7 @@ func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error
 			return api.KVReadRequest{}, fmt.Errorf("kv_read: %s %v: context is a string, rerank true or false, limit a whole number", name, v)
 		}
 	}
-	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
+	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), LinkedToProject: r.GetString("linked_to_project", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
 		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1,
 		Context: r.GetString("context", ""), Rerank: r.GetBool("rerank", false), Limit: r.GetInt("limit", 0), Sums: r.GetInt("sums", 0) == 1}, nil
 }
@@ -452,7 +478,7 @@ func stringList(r mcp.CallToolRequest, name string) ([]string, error) {
 	return out, nil
 }
 
-// links reads an array of {s, p, o, by} objects, as the client sent them; by may be left out (an older client).
+// links reads an array of {s, p, o, by, o_project} objects, as the client sent them; by and o_project may be left out (an older client).
 func links(v any) ([]store.Link, error) {
 	if v == nil {
 		return nil, nil

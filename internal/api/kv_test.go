@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
@@ -192,7 +193,8 @@ func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
-		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also", "problem_of": "has_problem", "solved_by": "solves"}
+		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also", "problem_of": "has_problem", "solved_by": "solves",
+		"uses": "used_by", "docs": "docs_of"}
 	if len(want) != len(store.KVPredicates) {
 		t.Fatalf("a predicate without its inverse: %v", store.KVPredicates)
 	}
@@ -407,7 +409,7 @@ func TestARequestWithoutAProjectResolvesLikeTheCLI(t *testing.T) {
 		t.Errorf("read with a cwd is that directory's project: %d %q", code, msg)
 	}
 	// the search has no embedder in this server: its project is resolved by the same function
-	if got := requestProject(context.Background(), st, "", ""); got != store.GlobalProject {
+	if _, got := requestProject(context.Background(), project.FromCwd, st, "", ""); got != store.GlobalProject {
 		t.Errorf("search without a project: %q", got)
 	}
 	if code, _ := post(t, srv, "/kv/write", `{"project":"*","set":{"a":"b"}}`); code != 400 {

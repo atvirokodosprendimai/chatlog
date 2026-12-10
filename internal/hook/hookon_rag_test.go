@@ -112,14 +112,14 @@ func TestRagFindWithNoPartAnsweredLeavesTheRagOut(t *testing.T) {
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return nil, errors.New("embedder down")
 	}
-	found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil)
+	found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil)
 	if _, ok := found["r"]; ok || len(errs) != 2 {
 		t.Fatalf("nothing answered: found %v errs %v", found, errs)
 	}
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return []search.KVHit{{KV: store.KV{Key: "known/x"}, Score: 0.9}}, nil
 	}
-	if found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
+	if found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
 		t.Fatalf("the meaning search answered: found %v errs %v", found, errs)
 	}
 }
@@ -130,7 +130,7 @@ func TestRagFindDoesNotCountAQueryWithNoTermsAsSearched(t *testing.T) {
 	r := newRig(t)
 	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
 	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "!! ?", Session: "s1", Notes: n}).Hits
-	if found, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil); found != nil || errs != nil {
+	if found, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil); found != nil || errs != nil {
 		t.Fatalf("no term searched: found %v errs %v", found, errs)
 	}
 }
@@ -147,7 +147,7 @@ func TestRagAsksTheMeaningSearchForMoreUnderPrefixes(t *testing.T) {
 	for _, action := range []string{"rag known/", "rag"} {
 		n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: action}}}).Notes
 		hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "rv unbound variable", Session: "s1", Notes: n}).Hits
-		r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil)
+		r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil)
 	}
 	if !slices.Equal(asked, []int{100, 30}) {
 		t.Fatalf("limits %v, want [100 30]", asked)

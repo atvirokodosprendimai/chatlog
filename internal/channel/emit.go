@@ -14,7 +14,8 @@ import (
 type RunIn struct {
 	File  File
 	Watch Watcher
-	// Send writes one notification to the session (the MCP server's stdout); an error is logged, the loop goes on.
+	// Send writes one notification to the session (the MCP server's stdout); an error is logged, the loop goes on. It
+	// must be safe for concurrent use: a knowledge batch is sent from its window's timer (the real one only queues).
 	Send func(Notification) error
 	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
 	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out
@@ -27,6 +28,10 @@ type RunIn struct {
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
 	Log func(string)
+	// Window, when set, is asked like Follows for the raw value of the KnowledgeWindowNote ("" when there is none); until
+	// it answers, and when it is empty or bad, the window is 30s. Clock times the window; nil: RealClock.
+	Window func(context.Context) (string, error)
+	Clock  Clock
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
@@ -48,9 +53,26 @@ func Run(ctx context.Context, in RunIn) error {
 			return ctx.Err()
 		}
 	}
+	send := func(n Notification) {
+		if err := in.Send(n); err != nil {
+			log("channel: send: " + err.Error())
+		}
+	}
+	clock := in.Clock
+	if clock == nil {
+		clock = RealClock{}
+	}
+	hold := &holder{clock: clock, window: defaultWindow, send: send}
+	defer func() {
+		// what is held was read past the offset already: nothing else would ever send it
+		if n, ok := hold.end(); ok {
+			send(n)
+		}
+	}()
 	filter := in.Filter
 	resolve, said := in.Projects, false
 	follows, saidFollows := in.Follows, false
+	window, saidWindow := in.Window, false
 	for {
 		if resolve != nil {
 			names, err := resolve(ctx)
@@ -74,6 +96,21 @@ func Run(ctx context.Context, in RunIn) error {
 				saidFollows = true
 			}
 		}
+		if window != nil {
+			raw, err := window(ctx)
+			switch {
+			case err == nil:
+				d, warn := parseWindow(raw)
+				if warn != "" {
+					log(warn)
+				}
+				hold.setWindow(d)
+				window = nil
+			case !saidWindow:
+				log("channel: the knowledge window note " + KnowledgeWindowNote + " is not known yet (" + err.Error() + "); until it is, the window is " + defaultWindow.String())
+				saidWindow = true
+			}
+		}
 		for more := true; more; {
 			got, err := follow.Lines(in.File)
 			if err != nil {
@@ -88,9 +125,10 @@ func Run(ctx context.Context, in RunIn) error {
 				if !out.Send {
 					continue
 				}
-				if err := in.Send(out.Note); err != nil {
-					log("channel: send: " + err.Error())
+				if out.Knowledge && !hold.take(out.Note.Meta["key"], out.Note) {
+					continue // held for its window's batch
 				}
+				send(out.Note)
 			}
 			more = got.More
 		}

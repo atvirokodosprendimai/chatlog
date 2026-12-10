@@ -56,11 +56,13 @@ type TranslateIn struct {
 	Filter Filter
 }
 
-// TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false).
+// TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false). Knowledge says
+// the note is a knowledge piece, which the emitter may hold for a batch (debounce.go).
 type TranslateOut struct {
-	Send bool
-	Note Notification
-	Skip string
+	Send      bool
+	Note      Notification
+	Skip      string
+	Knowledge bool
 }
 
 // Translate turns one event line into a notification when the filter wants it.
@@ -114,7 +116,7 @@ func knowledge(e event, f Filter) TranslateOut {
 	if item == "" {
 		item = knowpush.Line(e.Key, "")
 	}
-	return TranslateOut{Send: true, Note: Notification{
+	return TranslateOut{Send: true, Knowledge: true, Note: Notification{
 		Content: content(item),
 		Meta:    map[string]string{"key": attr(e.Key), "kind": attr(e.Kind)},
 	}}

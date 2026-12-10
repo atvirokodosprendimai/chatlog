@@ -100,3 +100,11 @@ func TestLinkCandidatesAreTheSolvedProblemAndItsSolution(t *testing.T) {
 		t.Errorf("candidates %q, want %q", got, want)
 	}
 }
+
+// A solved_by into another project's key (o_project) names no global note of that name: only its subject is a candidate.
+func TestLinkCandidatesSkipAnObjectInAnotherProject(t *testing.T) {
+	got := LinkCandidates([]NewLink{{Global: true, P: "solved_by", S: "known/f", O: "tool/f", OProject: "deployments"}})
+	if !reflect.DeepEqual(got, []string{"known/f"}) {
+		t.Errorf("candidates %q", got)
+	}
+}

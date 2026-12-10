@@ -85,7 +85,8 @@ kv_write {"set": {"now/release": "STATE build green, tag pending | repo@3f2a1c9 
 - **Relate with edges, not arrows in text**: `kv_link add [{"s": "waits/api-key", "p": "blocked_by", "o":
   "now/vault"}]`. Predicates (the list and one line of meaning each: `chatlog instructions`): `affects`, `blocked_by`,
   `fixed_by` (the older name of `solved_by`), `decided_by`, `applies_to`, `supersedes`, `see_also`, `problem_of` (a
-  problem -> its situation), `solved_by` (a problem -> its solution). **Few and exact**: a problem gets `problem_of` +
+  problem -> its situation), `solved_by` (a problem -> its solution), `uses` (a node -> one whose notes it reads),
+  `docs` (a node -> its documentation file, a path in a project). **Few and exact**: a problem gets `problem_of` +
   `solved_by`, a rule `decided_by` + `applies_to`; 2-3 links per note, each one a recall would follow, so a problem met
   again is one hop from its fix and one memory does not unfold into a big graph.
   `kv_read follow=1` lists each key's edges both ways (a problem's `solved_by` first); `linked_to=<object>` reads everything linked to it.
@@ -127,8 +128,10 @@ A project is the repository a session ran in, named by its root commit: a rename
 two folders with one name are two. Every read and write by project (`chat_tail`, the wake digest, `kv_*`, the hooks' rules)
 acts on the project of the session, and `kv_*` also on the notes under `global/`. Put a rule for every project under
 `global/` (`global/hook/prompt/1` is a line printed in every project's prompts, and `kv_read prefixes=["hook/prompt/"]`
-shows it); a rule for one project goes without the prefix. A project's own note of a key wins over a global one; deleting
-it mutes the global one there. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
+shows it); a rule for one project goes without the prefix. A project's own live note of a key wins over a global one;
+deleting it shows the global one again (mute a global note by writing your own value, `off` for a hook note). A project
+that needs another's knowledge says so once in its note `uses` (a path such as `deployments`, or an alias) or links one
+note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
 key goes wherever a project is named. A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet`:
 its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`.
 

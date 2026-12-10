@@ -9,9 +9,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
 // Edges beside the notes: a relation written as text in a value can be found only by a search and read only one way.
@@ -36,6 +40,8 @@ var KVPredicateTable = []KVPredicate{
 	{"see_also", "see_also", "related, nothing stronger fits"},
 	{"problem_of", "has_problem", "a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)"},
 	{KVSolvedBy, "solves", "a problem -> its solution (rule/, tool/, hook/, file:line, a commit)"},
+	{"uses", "used_by", "A depends on what B holds (a node -> a node), walked like any link; the note uses is what makes reads reach a project"},
+	{KVDocs, "docs_of", "A's documentation: a file path in a project (deployments/etar_lt/README.md), shown, never walked into"},
 }
 
 // KVPredicates is the names of KVPredicateTable, in its order: the list a link's predicate must come from.
@@ -93,6 +99,9 @@ func KVPredicateHelp(sep string) string {
 // KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
 const KVSupersedes = "supersedes"
 
+// KVDocs is the predicate whose object is a file path (a README in a project): a walk shows it and never reads it as a note.
+const KVDocs = "docs"
+
 const (
 	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
 	KVStaleAfter = 12 * time.Hour
@@ -127,12 +136,14 @@ func kvAge(d time.Duration) string {
 
 // Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
 // (KVBy: m the owner, me the session, src a generator reading a pointer), empty when the writer did not say; it is not
-// part of the edge's identity: (s, p, o) is.
+// part of the edge's identity: (s, p, o, o_project) is. OProject names the project the object lives in (an alias, a short
+// sha or a key as written; stored as the key): absent, the object is read in the reader's scope, as before it existed.
 type Link struct {
-	S  string `json:"s"`
-	P  string `json:"p"`
-	O  string `json:"o"`
-	By string `json:"by,omitempty"`
+	S        string `json:"s"`
+	P        string `json:"p"`
+	O        string `json:"o"`
+	By       string `json:"by,omitempty"`
+	OProject string `json:"o_project,omitempty"`
 }
 
 // Who stated a link: the owner (his word binds), a source pointer in a value (chat:<id>, file:line, repo@sha, a URL, a
@@ -147,13 +158,17 @@ const (
 var KVBy = []string{ByOwner, ByMe, BySource}
 
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
-// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty.
+// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty. OProject,
+// on an out-edge only, is the project its object lives in as people read it (projectLabel: its path under the reader's
+// workspace such as deployments/etar_lt, else its first alias, else its short key), left out when the object is in the
+// reader's scope.
 type Edge struct {
-	S       string `json:"s,omitempty"`
-	P       string `json:"p"`
-	O       string `json:"o,omitempty"`
-	Inverse string `json:"inverse,omitempty"`
-	By      string `json:"by,omitempty"`
+	S        string `json:"s,omitempty"`
+	P        string `json:"p"`
+	O        string `json:"o,omitempty"`
+	Inverse  string `json:"inverse,omitempty"`
+	By       string `json:"by,omitempty"`
+	OProject string `json:"o_project,omitempty"`
 }
 
 func kvLinkShape(l Link) error {
@@ -174,6 +189,175 @@ func kvLinkShape(l Link) error {
 func linkScope(project string, l Link) (col string, stored Link) {
 	col, l.S = scoped(project, l.S)
 	return col, l
+}
+
+// KVKeyShape is an object that reads as a key (prefix/name), not a pointer: chat:<id>, alias@sha, file:line and URLs all
+// hold a character it has no room for. A path such as docs/x.md has that shape too, so the shape alone does not make a key.
+var KVKeyShape = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
+
+// knownProject says whether key names a project the store has seen: an alias's key, a note's project or an exchange's.
+func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS(SELECT 1 FROM kv WHERE project = ?1)
+		OR EXISTS(SELECT 1 FROM exchanges WHERE pkey = ?1)`, key).Scan(&n)
+	return n != 0, err
+}
+
+// OProjectMax is the longest o_project (a path with its subfolder, an alias, a key) a link takes, in bytes.
+const OProjectMax = 256
+
+// objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
+// reader's workspace such as deployments/etar_lt, or an alias, a short sha or a key; projectpath_words.md) for a link
+// whose subject is in the scope col, read with the reader's labels (its root cache, read once per call): "" when it is
+// not named, or names col itself (the same edge as one without it, so an edge never has two identities; a subfolder of
+// it is dropped), else the project's key, /<subfolder> after it when the path named one. "*" and global name no one
+// project and are refused; so is an object under global/, which names its scope already, an object that is no key in
+// shape (a pointer has no project), a path that names no known root (the refusal lists the known ones) and a name of
+// two projects. With known (an add) a name the store knows as no project is refused too: ResolveProject takes an unknown
+// word for a project of its own, so a typo would link into an empty one. With lenient (a delete) a name that names no
+// project now (refused, or a word no project is known by: an alias removed since, a root gone from the cache) finds the
+// live edge instead (liveByLabel). l is the link as stored: its subject without global/.
+func (s *Store) objectProject(ctx context.Context, labels *labelCache, col string, l Link, known, lenient bool) (string, error) {
+	o, oproject := l.O, l.OProject
+	if oproject == "" {
+		return "", nil
+	}
+	if len(oproject) > OProjectMax {
+		return "", refuse("object %s: o_project of %d bytes: at most %d", o, len(oproject), OProjectMax)
+	}
+	if strings.ContainsFunc(oproject, unicode.IsControl) {
+		return "", refuse("object %s: o_project %q holds a control character", o, oproject)
+	}
+	if strings.HasPrefix(o, GlobalPrefix) {
+		return "", refuse("object %s: o_project %q: an object under %s is in the global notes already; leave o_project out", o, oproject, GlobalPrefix)
+	}
+	if !KVKeyShape.MatchString(o) {
+		return "", refuse("object %s: o_project %q: the object is no key (prefix/name), and a pointer lives in no project; leave o_project out", o, oproject)
+	}
+	paths, err := labels.projectPaths(ctx)
+	if err != nil {
+		return "", err
+	}
+	key, sub, found, err := s.projectNamed(ctx, paths, oproject)
+	switch {
+	case lenient && (errors.Is(err, ErrRefused) || err == nil && !found && key != AllProjects && key != GlobalProject && key != col):
+		return s.liveByLabel(ctx, labels, col, l)
+	case err != nil:
+		return "", fmt.Errorf("object %s: o_project: %w", o, err)
+	case key == AllProjects:
+		return "", refuse(`object %s: o_project "*": a link names one project`, o)
+	case key == GlobalProject:
+		return "", refuse("object %s: o_project global: write the object as %s%s instead", o, GlobalPrefix, o)
+	case key == col:
+		return "", nil
+	case sub != "" && !project.IsSha(key):
+		return "", refuse("object %s: o_project %q: a subfolder is kept only in a repository's project (its key a root commit)", o, oproject)
+	case known && !found:
+		msg := fmt.Sprintf("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
+		if paths.ws != "" {
+			msg += "; the paths under the workspace " + paths.ws + ": " + paths.known()
+		}
+		return "", refuse("%s", msg)
+	}
+	return joinOProject(key, sub), nil
+}
+
+// liveByLabel is, for a delete whose o_project names no project now, the stored o_project of the subject's live edge
+// (s, p, o) in col that reads as that name (its label, or the value as stored), so the delete cancels it. With no live
+// edge of (s, p, o) naming a project the name is kept as written (its tombstone cancels nothing); with live ones none
+// or several of which read so, it is refused, naming them.
+func (s *Store) liveByLabel(ctx context.Context, labels *labelCache, col string, l Link) (string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT o_project, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? AND o_project <> '' ORDER BY rid`,
+		l.S, l.P, l.O, col)
+	if err != nil {
+		return "", err
+	}
+	live := map[string]bool{}
+	var order []string
+	for rows.Next() {
+		var v string
+		var del int
+		if err := rows.Scan(&v, &del); err != nil {
+			rows.Close()
+			return "", err
+		}
+		if _, ok := live[v]; !ok {
+			order = append(order, v)
+		}
+		live[v] = del == 0
+	}
+	rows.Close() // closed before the labels are read: a cursor held while another connection is taken can starve the pool
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(l.OProject)
+	var shown, match []string
+	for _, v := range order {
+		if !live[v] {
+			continue
+		}
+		lb, err := labels.of(ctx, v)
+		if err != nil {
+			return "", err
+		}
+		shown = append(shown, lb)
+		if lb == name || v == name {
+			match = append(match, v)
+		}
+	}
+	switch {
+	case len(match) == 1:
+		return match[0], nil
+	case len(shown) == 0:
+		return name, nil
+	}
+	return "", refuse("link %s %s %s: o_project %q names no project now, and its live edges read as %s: name one of them", l.S, l.P, l.O, name, strings.Join(shown, ", "))
+}
+
+// labelCache keeps, for one read by reader, each stored o_project as the reader is told it (projectLabel); the root
+// cache is read at the first label asked, and each label once.
+type labelCache struct {
+	s      *Store
+	reader string
+	paths  *projectPaths
+	m      map[string]string
+}
+
+// labelsFor is an empty labelCache for a read by reader (a resolved key).
+func (s *Store) labelsFor(reader string) *labelCache {
+	return &labelCache{s: s, reader: reader, m: map[string]string{}}
+}
+
+// projectPaths is the root cache as the reader sees it, read at the first call only.
+func (c *labelCache) projectPaths(ctx context.Context) (projectPaths, error) {
+	if c.paths == nil {
+		p, err := c.s.pathsFor(ctx, c.reader)
+		if err != nil {
+			return projectPaths{}, err
+		}
+		c.paths = &p
+	}
+	return *c.paths, nil
+}
+
+// of is the label of a stored o_project, "" for "".
+func (c *labelCache) of(ctx context.Context, stored string) (string, error) {
+	if stored == "" {
+		return "", nil
+	}
+	if l, ok := c.m[stored]; ok {
+		return l, nil
+	}
+	paths, err := c.projectPaths(ctx)
+	if err != nil {
+		return "", err
+	}
+	l, err := c.s.projectLabel(ctx, paths, stored)
+	if err != nil {
+		return "", err
+	}
+	c.m[stored] = l
+	return l, nil
 }
 
 // KVLink adds and deletes links of a project in one transaction, after checking all of them: one bad link writes nothing.
@@ -215,14 +399,25 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	if err != nil {
 		return err
 	}
-	for _, l := range append(slices.Clone(add), del...) {
-		_, st := linkScope(project, l)
-		if err := kvLinkShape(st); err != nil {
-			return err
+	// the links as stored: each object's project resolved to a key ("" for the subject's own); add stays as written for New
+	sets := [2][]Link{slices.Clone(add), slices.Clone(del)}
+	labels := s.labelsFor(project) // the root cache, read once for every link of the call
+	for i, ls := range sets {
+		for j, l := range ls {
+			col, st := linkScope(project, l)
+			if err := kvLinkShape(st); err != nil {
+				return err
+			}
+			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
+				return err
+			}
 		}
 	}
-	for _, l := range del {
-		if slices.ContainsFunc(add, func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O }) {
+	for j, l := range sets[1] {
+		if slices.ContainsFunc(sets[0], func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O && a.OProject == l.OProject }) {
+			if del[j].OProject != "" {
+				return refuse("link %s %s %s (o_project %s): both added and deleted", l.S, l.P, l.O, del[j].OProject)
+			}
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
 	}
@@ -231,7 +426,7 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 		return err
 	}
 	defer tx.Rollback()
-	for _, l := range add {
+	for _, l := range sets[0] {
 		col, st := linkScope(project, l)
 		if ok, err := liveKey(ctx, tx, col, st.S); err != nil {
 			return err
@@ -240,15 +435,15 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 		}
 	}
 	now := time.Now().UTC().Format(kvStamp)
-	for i, ls := range [][]Link{add, del} {
-		for _, l := range ls {
+	for i, ls := range sets {
+		for j, l := range ls {
 			col, st := linkScope(project, l)
 			if i == 0 {
 				var gone int
-				err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`, st.S, st.P, st.O, col).Scan(&gone)
+				err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND o_project = ? AND project = ? ORDER BY rid DESC LIMIT 1`, st.S, st.P, st.O, st.OProject, col).Scan(&gone)
 				switch {
 				case errors.Is(err, sql.ErrNoRows), err == nil && gone != 0:
-					*fresh = append(*fresh, KVNewLink{Link: l, Stored: st.S, Global: col == ""})
+					*fresh = append(*fresh, KVNewLink{Link: add[j], Stored: st.S, Global: col == ""})
 				case err != nil:
 					return err
 				}
@@ -258,7 +453,7 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by) VALUES(?,?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col, st.By); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by, o_project) VALUES(?,?,?,?,?,?,?,?)`, st.S, st.P, st.O, now, i, col, st.By, st.OProject); err != nil {
 				return err
 			}
 		}
@@ -266,32 +461,30 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	return tx.Commit()
 }
 
-// liveBy is the by of the edge's last row in the scope col (or, for a project with no row of its own, the global scope)
-// when that row is live, else "" (no row, or a tombstone).
+// liveBy is the by of the edge's last live row in the scope col, or, for a project whose last row of it is missing or a
+// tombstone, in the global scope; "" when neither is live.
 func liveBy(ctx context.Context, tx *sql.Tx, col string, l Link) (string, error) {
 	scopes := []string{col}
 	if col != "" {
-		scopes = append(scopes, "") // a project reads a global edge where it has none of its own, as liveLinks does
+		scopes = append(scopes, "") // a project reads a global edge where it has no live one of its own, as liveLinks does
 	}
 	for _, c := range scopes {
 		var by string
 		var deleted int
-		switch err := tx.QueryRowContext(ctx, `SELECT stated_by, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
-			l.S, l.P, l.O, c).Scan(&by, &deleted); {
-		case errors.Is(err, sql.ErrNoRows):
-			continue
+		switch err := tx.QueryRowContext(ctx, `SELECT stated_by, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND o_project = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
+			l.S, l.P, l.O, l.OProject, c).Scan(&by, &deleted); {
+		case errors.Is(err, sql.ErrNoRows), err == nil && deleted != 0:
+			continue // no row, or a tombstone: the next scope decides
 		case err != nil:
 			return "", err
-		case deleted != 0:
-			return "", nil
 		}
 		return by, nil
 	}
 	return "", nil
 }
 
-// liveKey says whether key is live in the scope col: the column's own last row decides when it has one (a deletion
-// included), else the global notes' do.
+// liveKey says whether key is live in the scope col: the column's own last row when it is live, else (a project with no
+// row of the key or a deleted one) the global notes' last row.
 func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 	scopes := []string{col}
 	if col != "" {
@@ -300,9 +493,9 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 	for _, c := range scopes {
 		var deleted int
 		switch err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, key, c).Scan(&deleted); {
-		case err == nil:
-			return deleted == 0, nil
-		case !errors.Is(err, sql.ErrNoRows):
+		case err == nil && deleted == 0:
+			return true, nil
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return false, err
 		}
 	}
@@ -310,7 +503,8 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 }
 
 // liveLinks returns the links standing at at (zero is now) whose subject or object, as cond names it, is one of vals, in
-// the scope of project: its own and the global ones, the project's own row of a link winning (a deletion included); "*": all.
+// the scope of project: its own and the global ones, the project's own row of a link winning while it is live (a
+// project's deleted row lets a live global link show); "*": all.
 // Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
 // read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
@@ -325,15 +519,16 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	if project != AllProjects {
 		scope = `project IN (?, '')`
 		args = append(args, colOf(project))
-		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.project <> ''))`
+		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o JOIN kv_link ok ON ok.rid = o.rid
+			WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.o_project = l.o_project AND o.project <> '' AND ok.deleted = 0))`
 	}
-	q := `WITH last AS (SELECT s, p, o, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
+	q := `WITH last AS (SELECT s, p, o, o_project, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
 	if !at.IsZero() {
 		q += ` AND time <= ?`
 		args = append(args, at.UTC().Format(kvStamp))
 	}
-	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, project)
-		SELECT DISTINCT k.s, k.p, k.o, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, `+byRank, args...)
+	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, o_project, project)
+		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +536,10 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	var out []Link
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.S, &l.P, &l.O, &l.By); err != nil {
+		if err := rows.Scan(&l.S, &l.P, &l.O, &l.OProject, &l.By); err != nil {
 			return nil, err
 		}
-		if n := len(out); n > 0 && out[n-1].S == l.S && out[n-1].P == l.P && out[n-1].O == l.O {
+		if n := len(out); n > 0 && out[n-1].S == l.S && out[n-1].P == l.P && out[n-1].O == l.O && out[n-1].OProject == l.OProject {
 			continue
 		}
 		out = append(out, l)
@@ -369,11 +564,17 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 	if err != nil {
 		return nil, nil, err
 	}
+	labels := s.labelsFor(project)
 	for _, l := range links {
 		if slices.Contains(keys, l.S) {
-			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O, By: l.By})
+			oproject, err := labels.of(ctx, l.OProject)
+			if err != nil {
+				return nil, nil, err
+			}
+			out[l.S] = append(out[l.S], Edge{P: l.P, O: l.O, By: l.By, OProject: oproject})
 		}
-		if slices.Contains(keys, l.O) {
+		// a link that names its object's project points at that project's key, not at this scope's key of the name
+		if slices.Contains(keys, l.O) && l.OProject == "" {
 			in[l.O] = append(in[l.O], Edge{S: l.S, P: l.P, By: l.By})
 		}
 	}
@@ -386,17 +587,36 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 
 // KVLinkedTo returns, sorted, the subjects of the links into o standing at at (zero is now), in the scope of project.
 func (s *Store) KVLinkedTo(ctx context.Context, project, o string, at time.Time) ([]string, error) {
-	project, err := s.ResolveProject(ctx, project)
+	return s.KVLinked(ctx, KVLinkedIn{Project: project, O: o, At: at})
+}
+
+// KVLinkedIn names the object whose subjects KVLinked returns: O in the project OProject (empty: the reader's own scope,
+// as KVLinkedTo), the links read in the scope of Project as they stood at At (zero is now).
+type KVLinkedIn struct {
+	Project, O, OProject string
+	At                   time.Time
+}
+
+// KVLinked returns, sorted, the subjects of the links into in.O standing at in.At, in the scope of in.Project, whose object
+// lives in in.OProject: resolved as a link's o_project is, so naming the reader's own project is the same as naming none.
+func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
+	project, err := s.ResolveProject(ctx, in.Project)
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.liveLinks(ctx, project, `o IN (%s)`, []string{o}, at)
+	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), Link{O: in.O, OProject: in.OProject}, false, false)
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.liveLinks(ctx, project, `o IN (%s)`, []string{in.O}, in.At)
 	if err != nil {
 		return nil, err
 	}
 	var subj []string
 	for _, l := range links {
-		subj = append(subj, l.S)
+		if l.OProject == want {
+			subj = append(subj, l.S)
+		}
 	}
 	slices.Sort(subj)
 	return slices.Compact(subj), nil
@@ -420,6 +640,9 @@ func (s *Store) KVSupersededBy(ctx context.Context, project string, names []stri
 			return nil, err
 		}
 		for _, l := range links {
+			if l.OProject != "" { // a link into another project's key does not make this scope's key of the name old
+				continue
+			}
 			out[l.O] = append(out[l.O], l.S)
 		}
 	}

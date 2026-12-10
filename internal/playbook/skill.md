@@ -28,7 +28,7 @@ description: Recall from and write to the chatlog history (the chatlog MCP serve
 - A value is one line under 200 bytes: the gist, where the payload lies (`chat:<id>`, `file:line`, `repo@sha`, a URL),
   and the date. The user's words go quoted and dated; your own conclusions are marked as claims.
 - Relate notes with `kv_link` (`affects`, `blocked_by`, `fixed_by`, `decided_by`, `applies_to`, `supersedes`,
-  `see_also`, `problem_of`, `solved_by`), not with "-> X" inside a value. Link few and exact: a problem (`lesson/`,
+  `see_also`, `problem_of`, `solved_by`, `uses`, `docs`), not with "-> X" inside a value. Link few and exact: a problem (`lesson/`,
   `known/`) gets `problem_of` its situation and, once solved, `solved_by` its solution; a rule gets `decided_by` and
   `applies_to`; 2-3 links per note, each one a recall would follow.
 

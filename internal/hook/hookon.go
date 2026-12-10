@@ -156,15 +156,20 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return out, errors.Join(errs...)
 	}
 	project := d.project(in)
-	if len(hits.Resets) > 0 { // a reset of a counter at 0 (or absent) writes nothing and logs nothing: most calls succeed
-		s, err := d.Store.KVSum(ctx, store.KVSumIn{Project: project, Paths: hits.Resets})
+	before := map[string]int64{} // a note with before reads its count here, before the write
+	if pre := slices.Compact(slices.Sorted(slices.Values(slices.Concat(hits.Resets, hits.Before)))); len(pre) > 0 {
+		s, err := d.Store.KVSum(ctx, store.KVSumIn{Project: project, Paths: pre})
 		if err != nil {
 			return out, errors.Join(append(errs, fmt.Errorf("hook notes: counts not read, the call passes: %w", err))...)
 		}
+		for _, k := range hits.Before {
+			before[k] = s.Sums[k].Total
+		}
+		// a reset of a counter at 0 (or absent) writes nothing and logs nothing: most calls succeed
 		idle := func(k string) bool { return s.Sums[k].Total == 0 }
 		hits.Resets = slices.DeleteFunc(hits.Resets, idle)
 		hits.Keys = slices.DeleteFunc(hits.Keys, func(k string) bool {
-			return idle(k) && !slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Key == k && h.Note.Action != "reset" })
+			return idle(k) && slices.Contains(pre, k) && !slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Key == k && h.Note.Action != "reset" })
 		})
 		hits.Hits = slices.DeleteFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "reset" && idle(h.Key) })
 		if len(hits.Hits) == 0 {
@@ -202,13 +207,13 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		}
 		windowed[w] = hookon.Windowed(rows, since, cut)
 	}
-	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, ToolUseID: in.ToolUseID}
+	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" }) {
 		t, err := turnOf(in) // a deny passes after a recall in the actor's turn
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
-	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed)
+	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
 	act.Found, errs = found, append(errs, ferrs...)
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
@@ -234,15 +239,51 @@ const (
 	ragLimitPrefixed = 100
 )
 
+// ragSaid is how a rag says a key it found: as it is for a note of the project or a global one; key@<label> (the first
+// alias, else the short key) for a note of a project the project uses (store.UsesKey), one token as a rag line needs,
+// so the reader knows which project to read it in. Labels are looked up once per project.
+func (d Deps) ragSaid(ctx context.Context, project string) func(store.KV) string {
+	labels := map[string]string{}
+	labelOf := func(p string) string {
+		l, ok := labels[p]
+		if !ok {
+			l = d.Store.Label(ctx, p)
+			labels[p] = l
+		}
+		return l
+	}
+	own := labelOf(project)
+	return func(e store.KV) string {
+		if e.Project == "" || e.Project == store.GlobalProject {
+			return e.Key
+		}
+		if l := labelOf(e.Project); l != own {
+			return e.Key + "@" + l
+		}
+		return e.Key
+	}
+}
+
+// ragRecall marks the context of a rag's meaning search: the one Recall that also searches the projects the project
+// uses (store.UsesKey); the prompt's recall does not.
+type ragRecall struct{}
+
+// RecallAsksUses says whether a Recall call is a rag's, which also searches the used projects.
+func RecallAsksUses(ctx context.Context) bool {
+	v, _ := ctx.Value(ragRecall{}).(bool)
+	return v
+}
+
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
 // that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
 // left out of the map: it says nothing, not its miss.
-func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64) (map[string][]hookon.Found, []error) {
+func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64, before map[string]int64) (map[string][]hookon.Found, []error) {
 	var found map[string][]hookon.Found
 	var errs []error
+	said := d.ragSaid(ctx, project)
 	for _, h := range hits {
-		if h.Note.Action != "rag" || !h.Acts(counts, windowed) {
+		if h.Note.Action != "rag" || !h.Acts(counts, windowed, before) {
 			continue
 		}
 		var fs []hookon.Found
@@ -255,18 +296,18 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			prefixes = nil // KVFind would answer [] without a search: no word search ran, none answered
 		}
 		for _, p := range prefixes {
-			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
+			kvs, err := d.Store.KVFind(store.WithUses(searchCtx(ctx)), store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: words not searched under %q, the call passes: %w", h.Note.Name, p, err))
 				continue
 			}
 			answered = true
 			for _, k := range kvs {
-				fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.WordScore(h.Query, k.Key, k.Value)})
+				fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.WordScore(h.Query, k.Key, k.Value)})
 			}
 		}
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
-			rctx, cancel := context.WithTimeout(ctx, recallBudget)
+			rctx, cancel := context.WithTimeout(context.WithValue(searchCtx(ctx), ragRecall{}, true), recallBudget) // the event's shared deadline when set
 			start := time.Now()
 			limit := ragLimit
 			if len(h.Note.Rag) > 0 {
@@ -279,7 +320,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			} else {
 				answered = true
 				for _, k := range ks {
-					fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.Score32(k.Score)})
+					fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.Score32(k.Score)})
 				}
 			}
 		}

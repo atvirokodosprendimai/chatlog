@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,8 +19,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/search"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // wakeWatcher is the fake Watcher: Wait returns when the test sends on wake.
@@ -193,5 +199,32 @@ func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
 	on.EventsPath = filepath.Join(dir, "no-such-dir", "queue-events.jsonl")
 	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here}); ch != nil || err == nil {
 		t.Fatalf("a data dir that does not exist: %v %v", ch, err)
+	}
+}
+
+// The knowledge window is the global note's value read through the server; no note is "" (the channel's default).
+func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	c := api.NewClient(sock)
+	if v, err := windowNote(t.Context(), c); v != "" || err != nil {
+		t.Fatalf("no note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{channel.KnowledgeWindowNote: "45s owner 12-11"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := windowNote(t.Context(), c); v != "45s owner 12-11" || err != nil {
+		t.Fatalf("the note: %q %v", v, err)
 	}
 }
