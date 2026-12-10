@@ -174,9 +174,12 @@ func TestKVLinkOProjectOldNamesAndPathsBothTried(t *testing.T) {
 		{P: "see_also", O: "rule/d", OProject: "deployments/etar_lt"}}) {
 		t.Fatalf("../billing and dep/etar_lt: %+v", got)
 	}
-	if err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "gone/etar_lt"},
-		{S: "island/x", P: "see_also", O: "rule/d", OProject: "billing"}}); err != nil {
-		t.Fatalf("a delete is never refused by its name: %v", err)
+	// a delete whose name names no project now finds the live edge by its label, or is refused naming the live ones
+	for _, name := range []string{"gone/etar_lt", "billing"} {
+		err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: name}})
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "deployments/etar_lt") {
+			t.Fatalf("a delete naming %s: %v", name, err)
+		}
 	}
 }
 
