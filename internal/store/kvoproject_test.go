@@ -124,6 +124,8 @@ func TestKVLinkOProjectRefusesAllAndGlobal(t *testing.T) {
 		"every project": {S: "island/b", P: "see_also", O: "rule/a", OProject: AllProjects},
 		"global":        {S: "island/b", P: "see_also", O: "rule/a", OProject: GlobalProject},
 		"global/ twice": {S: "island/b", P: "see_also", O: "global/rule/a", OProject: "A"},
+		"a pointer":     {S: "island/b", P: "see_also", O: "chat:12", OProject: "A"},
+		"a commit":      {S: "island/b", P: "see_also", O: "repo@0074db3", OProject: "A"},
 	} {
 		if err := s.KVLink(ctx, "B", []Link{l}, nil); !errors.Is(err, ErrRefused) {
 			t.Fatalf("%s: %v", name, err)
@@ -136,6 +138,46 @@ func TestKVLinkOProjectRefusesAllAndGlobal(t *testing.T) {
 	}
 	if _, err := s.KVLinked(ctx, KVLinkedIn{Project: "B", O: "rule/a", OProject: AllProjects}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("linked_to_project *: %v", err)
+	}
+}
+
+// A name no project has (a typo) is refused on add, named, with the way to list the projects; a delete stays lenient, so a
+// link written wrong can always be removed.
+func TestKVLinkOProjectRefusesAnUnknownProjectOnAdd(t *testing.T) {
+	ctx, s := context.Background(), twoProjects(t)
+	typo := Link{S: "island/b", P: "see_also", O: "rule/a", OProject: "tunel"}
+	if err := s.KVLink(ctx, "B", []Link{typo}, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `"tunel"`) || !strings.Contains(err.Error(), "chatlog project ls") {
+		t.Fatalf("an unknown project on add: %v", err)
+	}
+	if got := outOf(t, s, "B", "island/b"); len(got) != 0 {
+		t.Fatalf("a refused link was written: %+v", got)
+	}
+	if err := s.KVLink(ctx, "B", nil, []Link{typo}); err != nil {
+		t.Fatalf("a delete naming an unknown project: %v", err)
+	}
+}
+
+// The refusal of an edge both added and deleted names its o_project, so the two edges of one (s, p, o) are told apart.
+func TestKVLinkOProjectBothAddedAndDeletedNamesTheProject(t *testing.T) {
+	ctx, s := context.Background(), twoProjects(t)
+	l := Link{S: "island/b", P: "see_also", O: "rule/a", OProject: "A"}
+	if err := s.KVLink(ctx, "B", []Link{l}, []Link{l}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "o_project A") {
+		t.Fatalf("both added and deleted: %v", err)
+	}
+}
+
+// linked_to with linked_to_project reads every project's links with project "*": the cross link is found by its
+// project, and is no link into a rule/a without one.
+func TestKVLinkOProjectLinkedFromEveryProject(t *testing.T) {
+	ctx, s := context.Background(), twoProjects(t)
+	if err := s.KVLink(ctx, "B", []Link{{S: "island/b", P: "applies_to", O: "rule/a", OProject: "A"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if subj, err := s.KVLinked(ctx, KVLinkedIn{Project: AllProjects, O: "rule/a", OProject: "A"}); err != nil || !slices.Equal(subj, []string{"island/b"}) {
+		t.Fatalf(`"*", linked_to_project A: %v %v`, subj, err)
+	}
+	if subj, err := s.KVLinked(ctx, KVLinkedIn{Project: AllProjects, O: "rule/a"}); err != nil || len(subj) != 0 {
+		t.Fatalf(`"*", no linked_to_project: %v %v`, subj, err)
 	}
 }
 
