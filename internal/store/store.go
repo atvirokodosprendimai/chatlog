@@ -57,7 +57,8 @@ const kvIndexes = `CREATE INDEX IF NOT EXISTS kv_key_project ON kv(key, project,
 
 // Store holds the two connection pools.
 type Store struct {
-	w, r *sql.DB
+	w, r  *sql.DB
+	roots ProjectRoots // the root cache a path is resolved through; nil: the store's own (a test sets a fake)
 }
 
 // Open makes the file private before SQLite first touches it, so its -wal and -shm take the same mode.
