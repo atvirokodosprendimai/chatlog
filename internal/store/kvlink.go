@@ -180,6 +180,7 @@ func linkScope(project string, l Link) (col string, stored Link) {
 	col, l.S = scoped(project, l.S)
 	return col, l
 }
+
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it) for a link whose subject
 // is in the scope col: "" when it is not named, or names col itself (the same edge as one without it, so an edge never
 // has two identities), else the project's key. "*" and global name no one project and are refused; so is an object under
