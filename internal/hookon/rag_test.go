@@ -49,13 +49,13 @@ func TestSimilarGivesOneKeyPerCause(t *testing.T) {
 
 func TestParseReadsRagMinscoreMissAndSimilar(t *testing.T) {
 	got := Parse(ParseIn{KVs: kvs("hook/on/posttool/rag", "on", "hook/on/posttool/rag/key", "similar", "hook/on/posttool/rag/count", "4",
-		"hook/on/posttool/rag/action", "rag known/ global/lesson/", "hook/on/posttool/rag/minscore", "0.9", "hook/on/posttool/rag/miss", " none x{count} ",
+		"hook/on/posttool/rag/action", "rag known/ lesson/", "hook/on/posttool/rag/minscore", "0.9", "hook/on/posttool/rag/miss", " none x{count} ",
 		"hook/on/prompt/all", "on", "hook/on/prompt/all/action", "rag")})
 	if len(got.Bad) != 0 || len(got.Notes) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	r, all := got.Notes[0], got.Notes[1]
-	if r.Action != "rag" || !slices.Equal(r.Rag, []string{"known/", "global/lesson/"}) || r.MinScore != 0.9 || r.Text != "none x{count}" || r.Key != "similar" || r.Count != 4 {
+	if r.Action != "rag" || !slices.Equal(r.Rag, []string{"known/", "lesson/"}) || r.MinScore != 0.9 || r.Text != "none x{count}" || r.Key != "similar" || r.Count != 4 {
 		t.Fatalf("%+v", r)
 	}
 	if all.Action != "rag" || all.Rag != nil || all.MinScore != DefaultMinScore || all.Text != "" {
@@ -99,8 +99,8 @@ func TestPickKeepsAtMostThreeKeysAtOrOverMinscore(t *testing.T) {
 	if got := Pick(found, []string{"known/"}, 0.96); got != nil {
 		t.Fatalf("none at or over minscore: %v", got)
 	}
-	if got := Pick([]Found{{"known/at", 0.7}}, []string{"global/known/"}, 0.7); !slices.Equal(got, []string{"known/at"}) {
-		t.Fatalf("a score equal to minscore passes; a global/ prefix reads bare: %v", got)
+	if got := Pick([]Found{{"known/at", 0.7}}, []string{"known/"}, 0.7); !slices.Equal(got, []string{"known/at"}) {
+		t.Fatalf("a score equal to minscore passes: %v", got)
 	}
 }
 
@@ -127,7 +127,7 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 	quiet := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/err", "yes", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/action", "rag known/")
 	errText := sample(t, "bind1.txt")
 	m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go test ./sim"), Result: errText, Failed: true, Session: "s1", Notes: rag})
-	if len(m.Hits) != 1 || m.Hits[0].Query != errText || m.Hits[0].KeyText != Similar(errText) {
+	if len(m.Hits) != 1 || m.Hits[0].Query != Similar(errText) || m.Hits[0].KeyText != Similar(errText) {
 		t.Fatalf("the query is the error, the key its similar text: %+v", m.Hits)
 	}
 	key := "counter/hook/r/s1/" + sha16(Similar(errText))
@@ -160,7 +160,7 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 	}
 	ok := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go  test ./sim"), Result: "PASS", Session: "s1",
 		Notes: notes(t, "hook/on/posttool/q", "on", "hook/on/posttool/q/key", "similar", "hook/on/posttool/q/action", "rag")})
-	if len(ok.Hits) != 1 || ok.Hits[0].Query != "go  test ./sim" || ok.Hits[0].KeyText != "go test sim" {
+	if len(ok.Hits) != 1 || ok.Hits[0].Query != "go test sim" || ok.Hits[0].KeyText != "go test sim" {
 		t.Fatalf("no failure: the query is the matched text: %+v", ok.Hits)
 	}
 	long := strings.Repeat("é", MaxQuery)
@@ -180,5 +180,80 @@ func TestActRagWithNoSearchSaysNothing(t *testing.T) {
 	}
 	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": nil}}); got.Context != "nothing in memory" {
 		t.Fatalf("searched, nothing found: the miss: %+v", got)
+	}
+}
+
+// A rag prefix under global/ is refused: the notes are read project over global and a global key counts under its bare
+// prefix already; `global/` itself would read as "every key", and `global/known/` would take a project's known/ key.
+func TestParseRefusesAGlobalRagPrefix(t *testing.T) {
+	for _, words := range []string{"rag global/", "rag known/ global/known/"} {
+		p := Parse(ParseIn{KVs: kvs("hook/on/prompt/r", "on", "hook/on/prompt/r/action", words)})
+		if len(p.Notes) != 0 || !slices.Equal(p.Bad, []string{"hook/on/prompt/r/action"}) {
+			t.Fatalf("%q: on %v bad %v", words, names(p.Notes), p.Bad)
+		}
+	}
+}
+
+// The query a rag searches with is the similar text: a mktemp name or a line number is no term a note can hold, and
+// would lower every note's WordScore (review finding 3).
+func TestRagQueryIsTheSimilarText(t *testing.T) {
+	n := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/action", "rag")
+	errText := sample(t, "missing1.txt")
+	m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go test ./sim"), Result: errText, Failed: true, Session: "s1", Notes: n})
+	if len(m.Hits) != 1 || m.Hits[0].Query != Similar(errText) || strings.Contains(m.Hits[0].Query, "td.") {
+		t.Fatalf("query %q, want %q", m.Hits[0].Query, Similar(errText))
+	}
+}
+
+// A failure with an empty error text is counted and searched by the call's own text: else every such failure of the
+// session shares one counter and searches with nothing (review finding 4).
+func TestAnEmptyErrorFallsBackToTheInput(t *testing.T) {
+	n := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/action", "rag")
+	for _, res := range []string{"", " \n "} {
+		m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go test ./x"), Result: res, Failed: true, Session: "s1", Notes: n})
+		if len(m.Hits) != 1 || m.Hits[0].Query != "go test x" || m.Hits[0].KeyText != "go test x" {
+			t.Fatalf("error %q: %+v", res, m.Hits)
+		}
+	}
+}
+
+// A path is a word that starts with /, ./, ../ or ~/, or dirs then a file with an extension; a test name with a
+// subtest or a package path is no path: two of them must not merge (review finding 5).
+func TestSimilarKeepsTestNamesAndPackagePaths(t *testing.T) {
+	for _, c := range [][2]string{{"--- FAIL: TestA/x", "--- FAIL: TestB/x"}, {"cannot find package a/store", "cannot find package b/store"}} {
+		if Similar(c[0]) == Similar(c[1]) {
+			t.Fatalf("merged: %q %q -> %q", c[0], c[1], Similar(c[0]))
+		}
+	}
+	for in, want := range map[string]string{
+		"internal/hook/hookon.go:12: bad": "hookon.go: bad",
+		"open ~/x/y.txt: denied":          "open y.txt: denied",
+		"cd ../a/b failed":                "cd b failed",
+		"--- FAIL: TestA/x (0.01s)":       "--- FAIL: TestA/x ()",
+	} {
+		if got := Similar(in); got != want {
+			t.Fatalf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A hex number written with 0x goes whole, whatever its digits; a bare hex word goes only when it holds a digit
+// (review finding 6).
+func TestSimilarTakesAHexWithItsPrefixWhole(t *testing.T) {
+	for in, want := range map[string]string{"addr 0xdeadbeef": "addr", "addr 0xc0ffee12": "addr", "id deadbeef": "id deadbeef", "id 9f8e7d6c": "id"} {
+		if got := Similar(in); got != want {
+			t.Fatalf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A minscore that does not read is not kept on the note (the note is off and named; its value stays the default).
+func TestABadMinscoreIsNotKept(t *testing.T) {
+	n, bad := read("prompt", "r", map[string]string{"action": "rag", "minscore": "1.5"})
+	if n.MinScore != DefaultMinScore || len(bad) != 1 {
+		t.Fatalf("%v %v", n.MinScore, bad)
+	}
+	if n, _ := read("prompt", "r", map[string]string{"action": "say x", "minscore": "0.8", "miss": "y"}); n.MinScore != 0 || n.Text != "x" {
+		t.Fatalf("a say keeps no minscore and no miss: %+v", n)
 	}
 }
