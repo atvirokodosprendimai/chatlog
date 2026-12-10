@@ -221,14 +221,16 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil || !(f >= 0 && f <= 1) || word != "rag" {
 			bad = append(bad, key("minscore"))
+		} else {
+			n.MinScore = f
 		}
-		n.MinScore = f
 	}
 	if v, ok := p["miss"]; ok {
 		if v == "" || word != "rag" {
 			bad = append(bad, key("miss"))
+		} else {
+			n.Text = v
 		}
-		n.Text = v
 	}
 	return n, bad
 }

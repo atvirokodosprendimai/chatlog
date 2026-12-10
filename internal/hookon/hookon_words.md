@@ -89,7 +89,9 @@ Match:
   cut; a hex number written with `0x` is cut whole; a bare hex word of 4 or more hex digits is cut when it holds at
   least one digit (`deadbeef` stays: a word, maybe); any other digit run (with
   its `.N` fractions) is cut; whitespace runs become one space, trimmed. Three sampled `go test` failures in three
-  TMPDIRs give one key; another cause gives another.
+  TMPDIRs give one key; another cause gives another. By design every number goes, so `exit status 1` and
+  `exit status 127` give one key: the words around a number name the cause, the number seldom does alone.
+- A `minscore` or `miss` that does not read is not kept on the note (the note is off and the key named anyway).
 - A deny's same-key call (passes) computes its key text the same way (Similar of the call's text for key similar).
 
 Act (a rag hit whose count holds):
