@@ -51,8 +51,7 @@ hook rag) holds; no separate tool to call.
   project: the first stays).
 - A piece that names no project (a word no project is known by, a path no known root has, an ambiguous short sha, a
   name of two projects) is not read and is SAID: Uses returns it in Unknown, in the note's order. (Resolved at every
-  read: a project that appears later is read from then on.) The api and MCP surfacing of Unknown (`uses: [..] unknown:
-  [..]`, field `uses_unknown`) is the api owner's step: Uses carries it.
+  read: a project that appears later is read from then on.) The answer says them (below: "The answer").
 
 ## Code in plain English
 usesOf(ctx, project) where project is a resolved key:
@@ -82,8 +81,12 @@ project and reads uses once for all its batches; KVFind reads uses once and pass
   carry the omitempty field `uses`. /kv/search: the header, when the prefix is not under global/.
 - The client reads the header into KVReadUsesOut.Uses / KVSearchUsesOut.Uses (new methods KVReadWithUses,
   KVSearchWithUses; KVRead and KVSearch return their rows as before). An old server sends no header: no line (it read no uses).
-- MCP kv_read (plain) and kv_search: when uses is not empty, the text is `uses: [A, C]` + newline + the JSON as before.
-- No uses note: no header, no field, every byte as before.
+- Names of the note that name no project (UsesOut.Unknown, with the "+N more names not read" entry past 20): the header
+  `Chatlog-Uses-Unknown` (a JSON array) beside `Chatlog-Uses`, the omitempty field `uses_unknown` of page, walk and
+  sums; the client's KVReadUsesOut.Unknown / KVSearchUsesOut.Unknown. Sent only when there is one.
+- MCP kv_read (plain) and kv_search: when uses is not empty, the text is `uses: [A, C]` + newline + the JSON as before;
+  with unknown names the line goes on ` unknown: [billng]` (`uses: [] unknown: [..]` when none resolved).
+- No uses note, or one whose names all resolve: no unknown header, no uses_unknown field, every byte as before.
 
 ## Hook rag
 ragFind asks KVFind with WithUses(ctx); the meaning search goes through /kv/search, which asks by itself. A found key

@@ -336,7 +336,7 @@ func Serve(in ServeIn) http.Handler {
 				walk.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
 			if err == nil {
-				walk.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+				walk.Uses, walk.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
 			}
 			reply(w, walk, err)
 		case ShapePage:
@@ -345,7 +345,7 @@ func Serve(in ServeIn) http.Handler {
 				page.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
 			if err == nil {
-				page.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+				page.Uses, page.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
 			}
 			reply(w, page, err)
 		case ShapeSums:
@@ -355,7 +355,7 @@ func Serve(in ServeIn) http.Handler {
 				out.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
 			if err == nil {
-				out.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+				out.Uses, out.UsesUnknown, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
 			}
 			reply(w, out, err)
 		default:
@@ -688,11 +688,12 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 // KVReadPage is a plain read (follow 0 or 1) that named a limit and no context: Keys are the first Limit keys in key order,
 // Total how many the read had before the cut, and Truncated says the cut dropped some.
 type KVReadPage struct {
-	Keys      []store.KV               `json:"keys"`
-	Truncated bool                     `json:"truncated,omitempty"`
-	Total     int                      `json:"total"`
-	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
-	Uses      []string                 `json:"uses,omitempty"` // the projects read beside req.Project (kvuses.go)
+	Keys        []store.KV               `json:"keys"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	Total       int                      `json:"total"`
+	Sums        map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses        []string                 `json:"uses,omitempty"`         // the projects read beside req.Project (kvuses.go)
+	UsesUnknown []string                 `json:"uses_unknown,omitempty"` // the uses names that name no project (kvuses.go)
 }
 
 // kvReadPage is kvRead cut at req.Limit; a limit the answer fits in cuts nothing.
@@ -721,15 +722,16 @@ func cutAt[T any](xs []T, limit int) ([]T, bool) {
 // a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why a way was passed over (the
 // embedder's or reranker's error), so a fallback is never silent.
 type KVReadWalk struct {
-	Keys      []store.KV               `json:"keys"`
-	Reached   []store.Reached          `json:"reached"`
-	Truncated bool                     `json:"truncated,omitempty"`
-	Cap       int                      `json:"cap,omitempty"`
-	Total     int                      `json:"total,omitempty"`
-	RankedBy  string                   `json:"ranked_by,omitempty"`
-	RankWhy   []string                 `json:"rank_why,omitempty"`
-	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
-	Uses      []string                 `json:"uses,omitempty"` // the projects read beside req.Project (kvuses.go)
+	Keys        []store.KV               `json:"keys"`
+	Reached     []store.Reached          `json:"reached"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	Cap         int                      `json:"cap,omitempty"`
+	Total       int                      `json:"total,omitempty"`
+	RankedBy    string                   `json:"ranked_by,omitempty"`
+	RankWhy     []string                 `json:"rank_why,omitempty"`
+	Sums        map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses        []string                 `json:"uses,omitempty"`         // the projects read beside req.Project (kvuses.go)
+	UsesUnknown []string                 `json:"uses_unknown,omitempty"` // the uses names that name no project (kvuses.go)
 }
 
 // kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
