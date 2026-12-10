@@ -166,7 +166,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return jsonResult(nil, err)
 		}
-		req.Uses = true // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
+		req.Uses = true     // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
+		req.Cwd = here.Root // the server records this root and reads paths from its folder (store/projectpath_words.md)
 		switch req.Shape() {
 		case api.ShapeWalk:
 			return jsonResult(c.KVReadWalk(ctx, req))
@@ -192,7 +193,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
 		return usesResult(out.Uses, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
@@ -211,6 +212,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		req.Cwd = here.Root
 		return jsonResult(c.KVWrite(ctx, req))
 	})
 	link := map[string]any{"type": "object", "required": []string{"s", "p", "o"}, "properties": map[string]any{
@@ -234,7 +236,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError("del: " + err.Error()), nil
 		}
-		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Add: add, Del: del}))
+		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Add: add, Del: del}))
 	})
 	s.AddTool(mcp.NewTool("kv_queue",
 		mcp.WithDescription("A kv prefix as an append-only log with two readers: a queue that is a task list (claim takes an item atomically, two claimers never get the same one; done marks it and never deletes; ls counts open/claimed/done and progress k/N) and pub/sub (each subscriber reads after its own cursor, ack moves only that cursor). Items are plain notes <prefix>/<seq>, seq never reused, heads `[ ] item`, `[~] item | claimed by=..`, `[x] item | done ..`, so kv_read reads them too. Each push emits one event. archive soft-deletes a finished list (kv_read with_deleted 1 still reads it). Ops: "+kvq.Signatures()+". More: `chatlog q --help`."),
