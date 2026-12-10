@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -131,5 +132,114 @@ func TestWithDeletedASearchReturnsTheGlobalRowOnlyAsAReadDoes(t *testing.T) {
 		if e.Project != GlobalProject || e.DeletedAt != nil {
 			t.Errorf("KVLatestWith with_deleted: %+v", e)
 		}
+	}
+}
+
+// lastStamp is the time of the last row written to table (kv or kv_link): an at= read is placed on a row's own stamp, so
+// the test needs no clock and no sleep.
+func lastStamp(t *testing.T, s *Store, table string) time.Time {
+	t.Helper()
+	var st string
+	if err := s.r.QueryRow(`SELECT time FROM ` + table + ` ORDER BY rid DESC LIMIT 1`).Scan(&st); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(kvStamp, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// An at= read merges the notes and links as they stood then: a project's delete after at still shows its live row; a
+// delete at or before at shows the global one.
+func TestAnAtReadMergesTheProjectOverTheGlobalAsTheyStoodThen(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	const key = "rule/gate"
+	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "global", GlobalPrefix + "rule/g": "a global rule"}, nil)
+	s.KVWrite(ctx, "alpha", map[string]string{key: "own"}, nil)
+	written := lastStamp(t, s, "kv")
+	s.KVWrite(ctx, "alpha", nil, []string{key})
+	deleted := lastStamp(t, s, "kv")
+	if !deleted.After(written) {
+		t.Fatalf("the delete %v is not stamped after the write %v: an at= read cannot tell them apart", deleted, written)
+	}
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{{written, key + "=own@alpha"}, {deleted, key + "=global@global"}} {
+		got, err := s.KVRead(ctx, "alpha", []string{key}, nil, c.at)
+		if err != nil || len(got) != 1 || got[0].Key+"="+got[0].Value+"@"+got[0].Project != c.want {
+			t.Errorf("kvLast at %v: %+v %v, want %s", c.at, got, err, c.want)
+		}
+	}
+
+	glob := Link{S: GlobalPrefix + "rule/g", P: "applies_to", O: "sit/x", By: ByOwner}
+	own := Link{S: "rule/g", P: "applies_to", O: "sit/x", By: ByMe}
+	if err := s.KVLink(ctx, "alpha", []Link{glob}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KVLink(ctx, "alpha", []Link{own}, nil); err != nil {
+		t.Fatal(err)
+	}
+	added := lastStamp(t, s, "kv_link")
+	if err := s.KVLink(ctx, "alpha", nil, []Link{own}); err != nil {
+		t.Fatal(err)
+	}
+	gone := lastStamp(t, s, "kv_link")
+	if !gone.After(added) {
+		t.Fatalf("the link delete %v is not stamped after the add %v", gone, added)
+	}
+	for _, c := range []struct {
+		at time.Time
+		by string
+	}{{added, ByMe}, {gone, ByOwner}} {
+		out, _, err := s.KVEdges(ctx, "alpha", []string{"rule/g"}, c.at)
+		if want := []Edge{{P: "applies_to", O: "sit/x", By: c.by}}; err != nil || !slices.Equal(out["rule/g"], want) {
+			t.Errorf("liveLinks at %v: %+v %v, want %+v", c.at, out, err, want)
+		}
+	}
+}
+
+// With with_deleted, where no global row is live the project's deleted row is the one read: both deleted, or the project
+// deleted and no global row at all.
+func TestWithDeletedAReadReturnsTheProjectsDeletedRowWhenNoGlobalIsLive(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + "rule/both": "global", "rule/both": "own both", "rule/alone": "own alone"}, nil)
+	s.KVWrite(ctx, "alpha", nil, []string{"rule/both", "rule/alone"})
+	s.KVWrite(ctx, "alpha", nil, []string{GlobalPrefix + "rule/both"})
+	got, err := s.KVReadFull(ctx, "alpha", nil, []string{"rule/"}, time.Time{}, true, false)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v, want rule/alone and rule/both", got, err)
+	}
+	for i, want := range []string{"rule/alone=own alone@alpha", "rule/both=own both@alpha"} {
+		if e := got[i]; e.Key+"="+e.Value+"@"+e.Project != want || e.DeletedAt == nil {
+			t.Errorf("%+v, want %s deleted", e, want)
+		}
+	}
+	if got, err := s.KVRead(ctx, "alpha", nil, []string{"rule/"}, time.Time{}); err != nil || len(got) != 0 {
+		t.Errorf("without with_deleted: %+v %v, want nothing", got, err)
+	}
+}
+
+// liveKey: a key deleted in the project and in the global notes is no key: a link from it is refused.
+func TestALinkFromAKeyDeletedInBothScopesIsRefused(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + "rule/g": "global", "rule/g": "own"}, nil)
+	s.KVWrite(ctx, "alpha", nil, []string{"rule/g", GlobalPrefix + "rule/g"})
+	if err := s.KVLink(ctx, "alpha", []Link{{S: "rule/g", P: "see_also", O: "fact/y"}}, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("a link from a key deleted in both scopes: %v, want refused", err)
+	}
+}
+
+// The merge's index is made on a file from before the project column too (after migrate adds the column).
+func TestTheMergeIndexIsMadeOnAFileFromBeforeTheProjectColumn(t *testing.T) {
+	s, err := Open(legacyDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'kv_key_project'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("kv_key_project: %d %v", n, err)
 	}
 }
