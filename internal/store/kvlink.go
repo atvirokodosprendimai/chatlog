@@ -201,14 +201,15 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
 // reader's workspace such as deployments/etar_lt, or an alias, a short sha or a key; projectpath_words.md) for a link
-// whose subject is in the scope col, written or read by reader: "" when it is not named, or names col itself (the same
-// edge as one without it, so an edge never has two identities; a subfolder of it is dropped), else the project's key,
-// /<subfolder> after it when the path named one. "*" and global name no one project and are refused; so is an object
-// under global/, which names its scope already, an object that is no key in shape (a pointer has no project), and a path
-// that names no known root (the refusal lists the known ones). With known (an add) an old name the store has seen as no
-// project is refused too: ResolveProject takes an unknown word for a project of its own, so a typo would link into an
-// empty one; a delete stays lenient, so a link written wrong can be removed.
-func (s *Store) objectProject(ctx context.Context, reader, col, o, oproject string, known bool) (string, error) {
+// whose subject is in the scope col, read with the reader's labels (its root cache, read once per call): "" when it is
+// not named, or names col itself (the same edge as one without it, so an edge never has two identities; a subfolder of
+// it is dropped), else the project's key, /<subfolder> after it when the path named one. "*" and global name no one
+// project and are refused; so is an object under global/, which names its scope already, an object that is no key in
+// shape (a pointer has no project), a path that names no known root (the refusal lists the known ones) and a name of
+// two projects. With known (an add) a name the store knows as no project is refused too: ResolveProject takes an unknown
+// word for a project of its own, so a typo would link into an empty one. With lenient (a delete) a name is never
+// refused: one that resolves to nothing is kept as written, so a link written wrong can always be removed.
+func (s *Store) objectProject(ctx context.Context, labels *labelCache, col, o, oproject string, known, lenient bool) (string, error) {
 	if oproject == "" {
 		return "", nil
 	}
@@ -218,12 +219,14 @@ func (s *Store) objectProject(ctx context.Context, reader, col, o, oproject stri
 	if !KVKeyShape.MatchString(o) {
 		return "", refuse("object %s: o_project %q: the object is no key (prefix/name), and a pointer lives in no project; leave o_project out", o, oproject)
 	}
-	paths, err := s.pathsFor(ctx, reader)
+	paths, err := labels.projectPaths(ctx)
 	if err != nil {
 		return "", err
 	}
-	key, sub, byPath, err := s.projectNamed(ctx, paths, oproject)
+	key, sub, found, err := s.projectNamed(ctx, paths, oproject)
 	switch {
+	case errors.Is(err, ErrRefused) && lenient:
+		return strings.TrimSpace(oproject), nil // the name as written
 	case err != nil:
 		return "", fmt.Errorf("object %s: o_project: %w", o, err)
 	case key == AllProjects:
@@ -234,17 +237,12 @@ func (s *Store) objectProject(ctx context.Context, reader, col, o, oproject stri
 		return "", nil
 	case sub != "" && !project.IsSha(key):
 		return "", refuse("object %s: o_project %q: a subfolder is kept only in a repository's project (its key a root commit)", o, oproject)
-	}
-	if known && !byPath {
-		if ok, err := s.knownProject(ctx, key); err != nil {
-			return "", err
-		} else if !ok {
-			msg := fmt.Sprintf("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
-			if paths.ws != "" {
-				msg += "; the paths under the workspace " + paths.ws + ": " + paths.known()
-			}
-			return "", refuse("%s", msg)
+	case known && !found:
+		msg := fmt.Sprintf("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
+		if paths.ws != "" {
+			msg += "; the paths under the workspace " + paths.ws + ": " + paths.known()
 		}
+		return "", refuse("%s", msg)
 	}
 	return joinOProject(key, sub), nil
 }
@@ -263,6 +261,18 @@ func (s *Store) labelsFor(reader string) *labelCache {
 	return &labelCache{s: s, reader: reader, m: map[string]string{}}
 }
 
+// projectPaths is the root cache as the reader sees it, read at the first call only.
+func (c *labelCache) projectPaths(ctx context.Context) (projectPaths, error) {
+	if c.paths == nil {
+		p, err := c.s.pathsFor(ctx, c.reader)
+		if err != nil {
+			return projectPaths{}, err
+		}
+		c.paths = &p
+	}
+	return *c.paths, nil
+}
+
 // of is the label of a stored o_project, "" for "".
 func (c *labelCache) of(ctx context.Context, stored string) (string, error) {
 	if stored == "" {
@@ -271,14 +281,11 @@ func (c *labelCache) of(ctx context.Context, stored string) (string, error) {
 	if l, ok := c.m[stored]; ok {
 		return l, nil
 	}
-	if c.paths == nil {
-		p, err := c.s.pathsFor(ctx, c.reader)
-		if err != nil {
-			return "", err
-		}
-		c.paths = &p
+	paths, err := c.projectPaths(ctx)
+	if err != nil {
+		return "", err
 	}
-	l, err := c.s.projectLabel(ctx, *c.paths, stored)
+	l, err := c.s.projectLabel(ctx, paths, stored)
 	if err != nil {
 		return "", err
 	}
@@ -327,13 +334,14 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	}
 	// the links as stored: each object's project resolved to a key ("" for the subject's own); add stays as written for New
 	sets := [2][]Link{slices.Clone(add), slices.Clone(del)}
+	labels := s.labelsFor(project) // the root cache, read once for every link of the call
 	for i, ls := range sets {
 		for j, l := range ls {
 			col, st := linkScope(project, l)
 			if err := kvLinkShape(st); err != nil {
 				return err
 			}
-			if ls[j].OProject, err = s.objectProject(ctx, project, col, l.O, l.OProject, i == 0); err != nil {
+			if ls[j].OProject, err = s.objectProject(ctx, labels, col, l.O, l.OProject, i == 0, i == 1); err != nil {
 				return err
 			}
 		}
@@ -529,7 +537,7 @@ func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := s.objectProject(ctx, project, colOf(project), in.O, in.OProject, false)
+	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), in.O, in.OProject, false, false)
 	if err != nil {
 		return nil, err
 	}
