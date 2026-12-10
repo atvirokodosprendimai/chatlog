@@ -376,22 +376,26 @@ func Act(in ActIn) ActOut {
 
 // passes says whether a deny lets the call through: no turn was read (no judgement without it), or a recall tool or a
 // scout agent ran after the turn's last call of the same key (any in the turn when it holds none); this call itself,
-// when the transcript has it already, is not that last call.
+// when the transcript has it already, is not that last call, and neither is a recall or scout call (a note that matches
+// every call would else count the recall as the last call and never pass). The match is the note's own (matches).
 func passes(in ActIn, h Hit) bool {
 	if !in.HasTurn {
 		return true
 	}
+	r := gate.ActRecall()
+	recall := func(uses []know.Use) bool {
+		return gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: uses}, Recall: r.Recall, Scouts: r.Scouts})
+	}
 	uses := in.Turn.Uses
 	last := -1
 	for i, u := range uses {
-		if u.ID != "" && u.ID == in.ToolUseID {
+		if u.ID != "" && u.ID == in.ToolUseID || recall(uses[i:i+1]) {
 			continue
 		}
 		t := know.ToolText(u.Name, u.Input)
-		if (h.Note.Tool == nil || h.Note.Tool.MatchString(u.Name)) && (h.Note.In == nil || h.Note.In.MatchString(t)) && keyText(h.Note, u.Name, t) == h.KeyText {
+		if h.Note.matches(MatchIn{Event: h.Note.Event, Tool: u.Name, Input: u.Input}, t) && keyText(h.Note, u.Name, t) == h.KeyText {
 			last = i
 		}
 	}
-	r := gate.ActRecall()
-	return gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: uses[last+1:]}, Recall: r.Recall, Scouts: r.Scouts})
+	return recall(uses[last+1:])
 }

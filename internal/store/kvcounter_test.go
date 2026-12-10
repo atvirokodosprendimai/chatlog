@@ -121,8 +121,8 @@ func TestKVIncRefusesWholeAndNamesWhy(t *testing.T) {
 	}
 }
 
-// Of two Store handles on one file, each adding 1 fifty times at once, the key ends exactly 100 higher: the read and the
-// insert are one BEGIN IMMEDIATE transaction, also across processes.
+// Of two Store handles on one file (two connections, as two processes hold), each adding 1 fifty times at once, the key
+// ends exactly 100 higher: the read and the insert are one BEGIN IMMEDIATE transaction. Two processes are not run here.
 func TestKVIncFromTwoStoresOnOneFileLosesNoStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "two.db")
 	a, err := Open(path)

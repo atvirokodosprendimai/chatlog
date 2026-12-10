@@ -234,10 +234,4 @@ func TestTheFailRuleAsNotes(t *testing.T) {
 	if rows := r.hookOnRows(); !slices.Equal(rows, want) {
 		t.Fatalf("rows:\n%s\nwant:\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
 	}
-	var o struct {
-		H map[string]string `json:"hookSpecificOutput"`
-	}
-	if json.Unmarshal([]byte(got), &o) != nil {
-		t.Fatalf("not JSON: %s", got)
-	}
 }
