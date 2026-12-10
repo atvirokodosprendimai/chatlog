@@ -96,6 +96,12 @@ The notes (internal/hookon), event word `denied`:
   that reads the hook notes and finds a `denied` note on prints it once, before that event's own note texts, and clears
   it with an empty `HookOnSay` row (the Check row's way). Stop and SubagentStop do not print it (a Stop's context makes
   the turn go on). A session id that is empty keeps no owed text.
+- Two hooks of one session at once (parallel tool calls; review 2026-12-10): the append (read the owed text, write it
+  with the new one under it) and the take (read it, write the empty row) are each ONE write transaction of the store
+  (store.AppendInput, store.TakeInput), so two denials at once lose neither text and of two hooks at once only one
+  prints it.
+- The cap: each text is redacted and cut to `hooks.max_field_bytes` alone; when the joined text passes the cap the
+  OLDEST texts go, whole lines first, so the newest denial's text is the one kept.
 - With no `denied` note on, no event reads the owed row: no extra read, every answer byte for byte as before.
 
 Known limits (decided here): an owed text waits while no `denied` note is on and is printed when one is turned on again;
