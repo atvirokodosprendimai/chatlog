@@ -148,7 +148,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
 		mcp.WithString("linked_to", mcp.Description("an object (key or pointer): also reads every key linked to it")),
-		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project, as written there)")),
+		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project)")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
