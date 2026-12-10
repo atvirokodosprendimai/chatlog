@@ -23,6 +23,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/rel"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -156,6 +157,9 @@ type KVWriteResponse struct {
 	Written  int              `json:"written"`
 	Warnings []string         `json:"warnings,omitempty"`
 	Counters map[string]int64 `json:"counters,omitempty"`
+	// Relations are lines from package rel: how each written rule/, known/, lesson/ or fact/ note relates to its nearest
+	// notes; only when the hook/rel note is on.
+	Relations []string `json:"relations,omitempty"`
 }
 
 // KVSearchRequest finds notes by meaning, or with Mode "fts" by their words; Prefix narrows to a subtree of keys.
@@ -229,6 +233,10 @@ type ServeIn struct {
 	// Notify takes one event per kv_queue push and one per new piece of global knowledge a kv write or link makes
 	// (package knowpush); nil: none is sent. The server passes a kvq.FileNotifier.
 	Notify kvq.Notifier
+	// Classifier makes the relation classifier named by the notes (nil: rel.HTTP{URL: url, Model: model}); RelTimer is
+	// the clock of its bound (nil: real).
+	Classifier func(url, model string) rel.Classifier
+	RelTimer   rel.Timer
 }
 
 // pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
@@ -361,9 +369,11 @@ func Serve(in ServeIn) http.Handler {
 			reply(w, nil, err)
 			return
 		}
-		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: requestProject(r.Context(), svc.Store, req.Project, req.Cwd),
+		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: project,
 			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body, Inc: inc})
 		warn = append(warn, res.Warnings...)
+		var rels []string
 		if err == nil {
 			var keys []string
 			for _, c := range res.Changed {
@@ -373,8 +383,10 @@ func Serve(in ServeIn) http.Handler {
 			}
 			// the write is committed: a client gone now must not drop the events
 			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
+			rels = kvRelations(kvRelIn{Parent: r.Context(), Svc: svc, Project: project, Changed: res.Changed, Set: req.Set,
+				Classifier: in.Classifier, Timer: in.RelTimer})
 		}
-		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters}, err)
+		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters, Relations: rels}, err)
 	})
 	mux.HandleFunc("POST /kv/link", func(w http.ResponseWriter, r *http.Request) {
 		var req KVLinkRequest
