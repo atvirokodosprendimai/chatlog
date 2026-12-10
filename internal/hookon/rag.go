@@ -6,6 +6,7 @@ package hookon
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -26,8 +27,12 @@ const MaxRag = 3
 // MaxSimilar bounds the text Similar reads, for the key and the query, in bytes.
 const MaxSimilar = 64 << 10
 
-// Score32 is a cosine as the float64 a minscore is compared with (stub: widened as is).
-func Score32(s float32) float64 { return float64(s) }
+// Score32 is a cosine as the float64 a minscore is compared with: the float32's shortest decimal, so a cosine 0.7 is 0.7
+// and not 0.69999998 (widened as is it would miss a minscore of 0.70).
+func Score32(s float32) float64 {
+	f, _ := strconv.ParseFloat(strconv.FormatFloat(float64(s), 'g', -1, 32), 64)
+	return f
+}
 
 var (
 	tmpRX   = regexp.MustCompile(`\btmp\.[A-Za-z0-9]{6,}`)                             // a mktemp name
