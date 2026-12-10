@@ -106,3 +106,30 @@ func TestAProjectsOwnLiveValueStillWinsOverTheGlobalOne(t *testing.T) {
 		t.Errorf("KVHeads: %+v %v, want the project's off only", heads, err)
 	}
 }
+
+// kv_search with with_deleted answers as kv_read with_deleted: where the project deleted a key and the global note is
+// live, the global row only, never the project's deleted row beside it.
+func TestWithDeletedASearchReturnsTheGlobalRowOnlyAsAReadDoes(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	const key = "hook/on/posttool/x"
+	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "on"}, nil)
+	s.KVWrite(ctx, "alpha", map[string]string{key: "own"}, nil)
+	s.KVWrite(ctx, "alpha", nil, []string{key})
+	found, err := s.KVFind(ctx, KVFindIn{Project: "alpha", Query: "posttool", WithDeleted: true})
+	if err != nil || len(found) != 1 || found[0].Project != GlobalProject || found[0].DeletedAt != nil {
+		t.Errorf("KVFind with_deleted: %+v %v, want the global live row only", found, err)
+	}
+	rids := make([]int64, 20)
+	for i := range rids {
+		rids[i] = int64(i + 1)
+	}
+	latest, err := s.KVLatestWith(ctx, "alpha", rids, "", true)
+	if err != nil || len(latest) != 1 {
+		t.Errorf("KVLatestWith with_deleted: %+v %v, want the global live row only", latest, err)
+	}
+	for _, e := range latest {
+		if e.Project != GlobalProject || e.DeletedAt != nil {
+			t.Errorf("KVLatestWith with_deleted: %+v", e)
+		}
+	}
+}
