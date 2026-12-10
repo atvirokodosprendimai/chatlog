@@ -79,7 +79,12 @@ func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	if limit <= 0 {
 		limit = 10
 	}
+	uses, err := s.usesCols(ctx, project)
+	if err != nil {
+		return nil, err
+	}
 	scope, sargs, prefix := kvScope(project, in.Prefix)
+	scope, sargs = usesScope(scope, sargs, in.Prefix, uses)
 	later := `n.rid > k.rid` // a later row of the key, a delete included: this one is not its last value
 	if in.WithDeleted {
 		later += ` AND n.deleted = 0` // with deleted: the last value written, though a delete came after it
@@ -107,7 +112,7 @@ func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	live, err := s.KVLatestWith(ctx, in.Project, rids, in.Prefix, in.WithDeleted)
+	live, err := s.kvLatestAll(ctx, project, uses, rids, in.Prefix, in.WithDeleted)
 	if err != nil {
 		return nil, err
 	}
