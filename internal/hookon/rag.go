@@ -55,8 +55,8 @@ type Found struct {
 	Score float64
 }
 
-// Pick is the keys a rag says: under one of the prefixes (a global/ key or prefix read bare; none: every key), at or
-// over minscore, each key once at its largest score, best first, ties by key, at most MaxRag.
+// Pick is the keys a rag says: under one of the prefixes (a global/ key read bare; none: every key), at or over
+// minscore, each key once at its largest score, best first, ties by key, at most MaxRag.
 func Pick(found []Found, prefixes []string, minscore float64) []string {
 	best := map[string]float64{}
 	for _, f := range found {
@@ -88,7 +88,7 @@ func under(key string, prefixes []string) bool {
 		return true
 	}
 	bare := strings.TrimPrefix(key, store.GlobalPrefix)
-	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(bare, strings.TrimPrefix(p, store.GlobalPrefix)) })
+	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(bare, p) })
 }
 
 // WordScore is how much of a query a note found by words holds: the share of the query's distinct terms (store.Terms,

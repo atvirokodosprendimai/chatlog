@@ -233,11 +233,12 @@ func read(event, name string, p map[string]string) (Note, []string) {
 	return n, bad
 }
 
-// prefixes says whether a rag's words are kv prefixes: each ends in "/" and, that cut, is a key the kv would take.
+// prefixes says whether a rag's words are kv prefixes: each ends in "/" and, that cut, is a key the kv would take, and
+// none is under global/ (the notes are read project over global, and a global key counts under its bare prefix).
 func prefixes(words string) bool {
 	for _, p := range strings.Fields(words) {
 		k, ok := strings.CutSuffix(p, "/")
-		if !ok || store.CheckKey(k) != nil {
+		if !ok || store.CheckKey(k) != nil || strings.HasPrefix(p, store.GlobalPrefix) {
 			return false
 		}
 	}

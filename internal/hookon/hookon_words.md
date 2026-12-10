@@ -65,8 +65,9 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 
 Parse:
 - `action = rag [PREFIX ...]`: a reading action like say (count allowed, any event). Each PREFIX ends in `/` and, the
-  `/` cut, is a key the kv would take (store.CheckKey: no space, no empty segment, at most the kv's depth); else the
-  `/action` key is bad. No PREFIX: every shelf.
+  `/` cut, is a key the kv would take (store.CheckKey: no space, no empty segment, at most the kv's depth), and does not
+  start with `global/` (the notes are read project over global and a global key counts under its bare prefix already;
+  `global/` alone would read as every key); else the `/action` key is bad. No PREFIX: every shelf.
 - `minscore`: a number from 0 to 1 (strconv.ParseFloat, NaN refused); else bad. Absent: DefaultMinScore (0.70, measured
   below). On a note whose action is not rag it is bad (it would tune nothing).
 - `miss`: a TEXT, not empty; on a note whose action is not rag it is bad. Absent or empty: an empty pick says nothing.
@@ -85,7 +86,7 @@ Match:
 
 Act (a rag hit whose count holds):
 - Found[name] are the hits the hook found for this note (key, score 0..1). Pick(found, prefixes, minscore): a hit counts
-  when its key, `global/` cut, starts with a prefix, `global/` cut (none: every key) and its score is minscore or more;
+  when its key, `global/` cut, starts with a prefix (none: every key) and its score is minscore or more;
   each key once at its largest score; best score first, ties by key; at most 3 keys.
 - One or more keys: the line `memory x{count}: k1 k2 k3` (keys joined by a space; kv_read them). None and a miss: the
   miss text with `{count}` and `{key}` expanded as say's. None and no miss: nothing is said.
