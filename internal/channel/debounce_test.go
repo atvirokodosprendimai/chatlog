@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -235,8 +236,8 @@ func TestDebounceTheWindowNote(t *testing.T) {
 	for v, want := range map[string]struct {
 		d    time.Duration
 		warn bool
-	}{"": {30 * time.Second, false}, "45s": {45 * time.Second, false}, " 2m owner 12-11": {2 * time.Minute, false},
-		"abc": {30 * time.Second, true}, "0": {30 * time.Second, true}, "-5s": {30 * time.Second, true}} {
+	}{"": {30 * time.Second, false}, "45s": {45 * time.Second, false}, " 2m owner 12-11": {2 * time.Minute, false}, "1s": {time.Second, false},
+		"abc": {30 * time.Second, true}, "0": {30 * time.Second, true}, "-5s": {30 * time.Second, true}, "500ms": {30 * time.Second, true}} {
 		d, warn := parseWindow(v)
 		if d != want.d || (warn != "") != want.warn || (want.warn && !strings.Contains(warn, v)) {
 			t.Errorf("%q: %v %q, want %v warn=%v", v, d, warn, want.d, want.warn)
@@ -265,4 +266,86 @@ func TestDebounceTheWindowNote(t *testing.T) {
 		}
 		r.stop(t)
 	}
+}
+
+// heldFixture is a holder on the fake clock whose sends are recorded.
+func heldFixture(window time.Duration) (*holder, *fakeClock, func() []string) {
+	clock := &fakeClock{}
+	var mu sync.Mutex
+	var sent []string
+	h := &holder{clock: clock, window: window, send: func(n Notification) {
+		mu.Lock()
+		defer mu.Unlock()
+		sent = append(sent, n.Content)
+	}}
+	return h, clock, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := sent
+		sent = nil
+		return out
+	}
+}
+
+// A window closed by its timer leaves the holder quiet: the next piece opens a second window and goes at once.
+func TestDebounceASecondWindowOpensAfterTheFirstCloses(t *testing.T) {
+	h, clock, sent := heldFixture(10 * time.Second)
+	if !h.take("lesson/a", single("lesson/a", "h")) || h.take("lesson/b", single("lesson/b", "h")) {
+		t.Fatal("the first piece goes at once, the second is held")
+	}
+	clock.Advance(10 * time.Second)
+	if got := sent(); !reflect.DeepEqual(got, []string{"knowledge: lesson/b - h"}) {
+		t.Fatalf("the first window's batch: %q", got)
+	}
+	if !h.take("lesson/a", single("lesson/a", "h2")) {
+		t.Fatal("after the window closed, a piece (even the first window's opener key) goes at once")
+	}
+}
+
+// A window changed while one is open applies to the next window; the open one keeps its end.
+func TestDebounceAWindowChangeKeepsTheOpenWindowsEnd(t *testing.T) {
+	h, clock, sent := heldFixture(10 * time.Second)
+	h.take("lesson/a", single("lesson/a", "h"))
+	h.take("lesson/b", single("lesson/b", "h"))
+	h.setWindow(time.Minute)
+	clock.Advance(10 * time.Second)
+	if got := sent(); len(got) != 1 {
+		t.Fatalf("the open window ends at its own end: %q", got)
+	}
+	h.take("lesson/c", single("lesson/c", "h"))
+	h.take("lesson/d", single("lesson/d", "h"))
+	clock.Advance(59 * time.Second)
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("the next window is a minute: %q", got)
+	}
+	clock.Advance(time.Second)
+	if got := sent(); !reflect.DeepEqual(got, []string{"knowledge: lesson/d - h"}) {
+		t.Fatalf("the second window's batch at a minute: %q", got)
+	}
+}
+
+// A batch in flight (its timer took the pieces and is sending) when Run ends is waited for: end returns only after the
+// send, so nothing is sent after Run returned.
+func TestDebounceEndWaitsForABatchInFlight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		clock := &fakeClock{}
+		h := &holder{clock: clock, window: time.Second, send: func(Notification) { close(entered); <-release }}
+		h.take("lesson/a", single("lesson/a", "h"))
+		h.take("lesson/b", single("lesson/b", "h"))
+		go clock.Advance(time.Second)
+		<-entered
+		ended := make(chan bool)
+		go func() { _, ok := h.end(); ended <- ok }()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Fatal("end returned while the batch was still being sent")
+		default:
+		}
+		close(release)
+		if ok := <-ended; ok {
+			t.Fatal("the batch in flight took the pieces: end has nothing left")
+		}
+	})
 }
