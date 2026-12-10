@@ -148,8 +148,8 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 			[]Fired{{"posttool", "r", "rag", h, 4}}, map[string]int{"r": 1}},
 		{"none found: the miss", ActIn{Hits: m.Hits, Counts: map[string]int64{key: 5}, Found: map[string][]Found{"r": {{"known/low", 0.5}}}},
 			"you keep failing here (5 times)", []Fired{{"posttool", "r", "miss", h, 5}}, map[string]int{"r": 0}},
-		{"none found, no miss: nothing said, the row still kept", ActIn{Hits: Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("x"), Result: errText, Failed: true, Session: "s1", Notes: quiet}).Hits},
-			"", []Fired{{"posttool", "r", "rag", h, 0}}, map[string]int{"r": 0}},
+		{"none found, no miss: nothing said, the row still kept", ActIn{Hits: Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("x"), Result: errText, Failed: true, Session: "s1", Notes: quiet}).Hits,
+			Found: map[string][]Found{"r": nil}}, "", []Fired{{"posttool", "r", "rag", h, 0}}, map[string]int{"r": 0}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Act(c.in)
@@ -166,5 +166,19 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 	long := strings.Repeat("é", MaxQuery)
 	if q := Match(MatchIn{Event: "prompt", Prompt: long, Session: "s1", Notes: notes(t, "hook/on/prompt/q", "on", "hook/on/prompt/q/action", "rag")}).Hits[0].Query; len(q) != MaxQuery || !strings.HasPrefix(long, q) {
 		t.Fatalf("the query is cut to %d bytes on a rune: %d", MaxQuery, len(q))
+	}
+}
+
+// A rag none of whose searches answered (no Found entry under its name) says neither keys nor its miss and keeps no
+// row: "no memory holds this error" would be said of a memory never read.
+func TestActRagWithNoSearchSaysNothing(t *testing.T) {
+	n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag known/", "hook/on/prompt/r/miss", "nothing in memory")
+	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound", Session: "s1", Notes: n})
+	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"other": {{"known/x", 0.9}}}})
+	if got.Context != "" || got.Fired != nil || got.Found != nil {
+		t.Fatalf("not searched: %+v", got)
+	}
+	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": nil}}); got.Context != "nothing in memory" {
+		t.Fatalf("searched, nothing found: the miss: %+v", got)
 	}
 }

@@ -89,7 +89,9 @@ Act (a rag hit whose count holds):
   each key once at its largest score; best score first, ties by key; at most 3 keys.
 - One or more keys: the line `memory x{count}: k1 k2 k3` (keys joined by a space; kv_read them). None and a miss: the
   miss text with `{count}` and `{key}` expanded as say's. None and no miss: nothing is said.
-- The hit acts either way (one Fired): action `rag` when keys were said or nothing was, `miss` when the miss was said;
+- No Found entry under the note's name (no part of the search answered): nothing is said, not the miss (it would say
+  "no memory holds this" of a memory never read), and no Fired.
+- Else the hit acts (one Fired): action `rag` when keys were said or nothing was, `miss` when the miss was said;
   ActOut.Found[name] is the number of keys said, and the row's input ends with ` found=<k>`.
 - WordScore(query, key, head): the share of the query's distinct terms (store.Terms, lower-cased) that the key's and the
   head's terms hold, 0..1; a query with no term scores 0. bm25 is never the score (it is relative to one answer).
@@ -99,7 +101,9 @@ The hook (internal/hook/hookon.go), only for rag hits that act:
   scored by WordScore. A failure is logged; that part is empty.
 - Meaning: Deps.Recall (nil: skipped) with the query, 30, inside recallBudget; each hit's cosine is its score. A failure
   or a timeout is logged; that part is empty. The call passes either way.
-- Both lists go to Act as Found[name]; Pick keeps each key once at its larger score.
+- Both lists go to Act as Found[name]; Pick keeps each key once at its larger score. When every part failed (each word
+  search and the meaning search, or the words failed and Recall is nil) the name is left out of Found: Act says nothing.
+  One part that answered is judged on.
 
 DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, cosine, limit 3 to 5):
 

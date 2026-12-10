@@ -131,7 +131,8 @@ const ragLimit = 30
 
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
-// that fails is returned for the log and that part is empty; the call passes.
+// that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
+// left out of the map: it says nothing, not its miss.
 func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64) (map[string][]hookon.Found, []error) {
 	var found map[string][]hookon.Found
 	var errs []error
@@ -140,6 +141,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			continue
 		}
 		var fs []hookon.Found
+		answered := false
 		prefixes := h.Note.Rag
 		if len(prefixes) == 0 {
 			prefixes = []string{""}
@@ -148,7 +150,9 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: words not searched under %q, the call passes: %w", h.Note.Name, p, err))
+				continue
 			}
+			answered = true
 			for _, k := range kvs {
 				fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.WordScore(h.Query, k.Key, k.Value)})
 			}
@@ -160,10 +164,15 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			cancel()
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: meaning search skipped after %d ms, the call passes: %w", h.Note.Name, time.Since(start).Milliseconds(), err))
+			} else {
+				answered = true
+				for _, k := range ks {
+					fs = append(fs, hookon.Found{Key: k.Key, Score: float64(k.Score)})
+				}
 			}
-			for _, k := range ks {
-				fs = append(fs, hookon.Found{Key: k.Key, Score: float64(k.Score)})
-			}
+		}
+		if !answered {
+			continue
 		}
 		if found == nil {
 			found = map[string][]hookon.Found{}

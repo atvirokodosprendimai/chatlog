@@ -419,7 +419,11 @@ func Act(in ActIn) ActOut {
 			}
 			out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": " + text
 		case "rag":
-			keys := Pick(in.Found[h.Note.Name], h.Note.Rag, h.Note.MinScore)
+			found, searched := in.Found[h.Note.Name]
+			if !searched {
+				continue // no search answered (the hook logged why): neither keys nor the miss, said of a memory never read
+			}
+			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
 			switch {
 			case len(keys) > 0:
 				says = append(says, "memory x"+strconv.FormatInt(count, 10)+": "+strings.Join(keys, " "))

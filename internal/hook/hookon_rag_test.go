@@ -90,3 +90,27 @@ func TestRagBelowItsCountAsksNoSearch(t *testing.T) {
 		t.Fatalf("%q %v %v", got, err, r.hookOnRows())
 	}
 }
+
+// A search none of whose parts answered (the store and the meaning search both failed) finds nothing for the rag, not
+// an empty list: the rag then says neither keys nor its miss ("no memory holds this error" would be a guess). One part
+// that answers is judged on.
+func TestRagFindWithNoPartAnsweredLeavesTheRagOut(t *testing.T) {
+	r := newRig(t)
+	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
+	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "rv unbound variable", Session: "s1", Notes: n}).Hits
+	project := r.d.project(Input{})
+	r.d.Store.Close()
+	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
+		return nil, errors.New("embedder down")
+	}
+	found, errs := r.d.ragFind(context.Background(), project, hits, nil)
+	if _, ok := found["r"]; ok || len(errs) != 2 {
+		t.Fatalf("nothing answered: found %v errs %v", found, errs)
+	}
+	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
+		return []search.KVHit{{KV: store.KV{Key: "known/x"}, Score: 0.9}}, nil
+	}
+	if found, errs := r.d.ragFind(context.Background(), project, hits, nil); len(found["r"]) != 1 || len(errs) != 1 {
+		t.Fatalf("the meaning search answered: found %v errs %v", found, errs)
+	}
+}
