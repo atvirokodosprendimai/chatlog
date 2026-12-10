@@ -6,10 +6,12 @@ package store
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
@@ -52,19 +54,48 @@ func (s *Store) rootsPort() ProjectRoots {
 	return s
 }
 
-// rootCtx marks a context with the root of the project a request came from.
+// rootCtx marks a context as one request's: the root of the project it came from, and the root cache read once for it.
 type rootCtx struct{}
 
-// WithRoot says the reads and writes of ctx come from the folder root (the root of the request's cwd): of the reading
-// project's roots in the cache, that one gives the workspace (projectpath_words.md).
+// requestRoots is one request's state: its root, and the root cache as it read it (read at the first need, then kept).
+type requestRoots struct {
+	root  string
+	mu    sync.Mutex
+	read  bool
+	roots []ProjectRoot
+}
+
+// WithRoot marks ctx as one request's that comes from the folder root (the root of the request's cwd; "" when it
+// says none): of the reading project's roots in the cache, that one gives the workspace, and every read of the request
+// reads the root cache once (projectpath_words.md).
 func WithRoot(ctx context.Context, root string) context.Context {
-	return context.WithValue(ctx, rootCtx{}, root)
+	return context.WithValue(ctx, rootCtx{}, &requestRoots{root: root})
 }
 
 // rootOf is the root WithRoot put in ctx, "" when none.
 func rootOf(ctx context.Context) string {
-	r, _ := ctx.Value(rootCtx{}).(string)
-	return r
+	if r, ok := ctx.Value(rootCtx{}).(*requestRoots); ok {
+		return r.root
+	}
+	return ""
+}
+
+// knownRoots reads the root cache: once per request marked with WithRoot, else at every call.
+func (s *Store) knownRoots(ctx context.Context) ([]ProjectRoot, error) {
+	r, ok := ctx.Value(rootCtx{}).(*requestRoots)
+	if !ok {
+		return s.rootsPort().KnownRoots(ctx)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.read {
+		roots, err := s.rootsPort().KnownRoots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.roots, r.read = roots, true
+	}
+	return r.roots, nil
 }
 
 // projectPaths is the root cache as one reader sees it: its workspace (the parent of the reader's root; "" when the cache
@@ -74,9 +105,9 @@ type projectPaths struct {
 	roots []ProjectRoot
 }
 
-// pathsFor reads the root cache once for a reader (a resolved key).
+// pathsFor is the root cache as a reader (a resolved key) sees it.
 func (s *Store) pathsFor(ctx context.Context, reader string) (projectPaths, error) {
-	roots, err := s.rootsPort().KnownRoots(ctx)
+	roots, err := s.knownRoots(ctx)
 	if err != nil {
 		return projectPaths{}, err
 	}
@@ -186,7 +217,10 @@ func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (
 		head, rest = name, "" // a key that is a path holds '/' of its own
 	}
 	okey, err := s.ResolveProject(ctx, head)
-	if err != nil {
+	switch {
+	case err != nil && byPath && errors.Is(err, ErrRefused):
+		return pkey, psub, true, nil // an ambiguous short sha names no one project: the folder is the one
+	case err != nil:
 		return "", "", false, err // an ambiguous short sha, refused as before
 	}
 	byName := false
@@ -256,4 +290,30 @@ func (s *Store) projectLabel(ctx context.Context, p projectPaths, stored string)
 		l += "/" + sub
 	}
 	return l, nil
+}
+
+// ProjectForIn names a project as a request does (Name), read by the project Reader (a resolved key; "" none).
+type ProjectForIn struct{ Reader, Name string }
+
+// ProjectForOut is the key the name gives.
+type ProjectForOut struct{ Key string }
+
+// ProjectFor is the project a request names, as the project Reader reads it (projectpath_words.md): a known path or
+// old name (projectNamed: old names and paths both tried; the subfolder dropped, a request reads a whole project) gives
+// its key; any other name, or one projectNamed refuses, is returned as given, for the read's own resolver
+// (ResolveProject: "*", global, a new project's word, or its own refusal of an ambiguous short sha). So the label a
+// used project's row shows reads back as that project.
+func (s *Store) ProjectFor(ctx context.Context, in ProjectForIn) (ProjectForOut, error) {
+	paths, err := s.pathsFor(ctx, in.Reader)
+	if err != nil {
+		return ProjectForOut{}, err
+	}
+	key, _, found, err := s.projectNamed(ctx, paths, in.Name)
+	switch {
+	case errors.Is(err, ErrRefused), err == nil && !found:
+		return ProjectForOut{Key: in.Name}, nil
+	case err != nil:
+		return ProjectForOut{}, err
+	}
+	return ProjectForOut{Key: key}, nil
 }

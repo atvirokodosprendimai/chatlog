@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
@@ -202,6 +203,9 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 	return n != 0, err
 }
 
+// OProjectMax is the longest o_project (a path with its subfolder, an alias, a key) a link takes, in bytes.
+const OProjectMax = 256
+
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
 // reader's workspace such as deployments/etar_lt, or an alias, a short sha or a key; projectpath_words.md) for a link
 // whose subject is in the scope col, read with the reader's labels (its root cache, read once per call): "" when it is
@@ -210,11 +214,19 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 // project and are refused; so is an object under global/, which names its scope already, an object that is no key in
 // shape (a pointer has no project), a path that names no known root (the refusal lists the known ones) and a name of
 // two projects. With known (an add) a name the store knows as no project is refused too: ResolveProject takes an unknown
-// word for a project of its own, so a typo would link into an empty one. With lenient (a delete) a name is never
-// refused: one that resolves to nothing is kept as written, so a link written wrong can always be removed.
-func (s *Store) objectProject(ctx context.Context, labels *labelCache, col, o, oproject string, known, lenient bool) (string, error) {
+// word for a project of its own, so a typo would link into an empty one. With lenient (a delete) a name that names no
+// project now (refused, or a word no project is known by: an alias removed since, a root gone from the cache) finds the
+// live edge instead (liveByLabel). l is the link as stored: its subject without global/.
+func (s *Store) objectProject(ctx context.Context, labels *labelCache, col string, l Link, known, lenient bool) (string, error) {
+	o, oproject := l.O, l.OProject
 	if oproject == "" {
 		return "", nil
+	}
+	if len(oproject) > OProjectMax {
+		return "", refuse("object %s: o_project of %d bytes: at most %d", o, len(oproject), OProjectMax)
+	}
+	if strings.ContainsFunc(oproject, unicode.IsControl) {
+		return "", refuse("object %s: o_project %q holds a control character", o, oproject)
 	}
 	if strings.HasPrefix(o, GlobalPrefix) {
 		return "", refuse("object %s: o_project %q: an object under %s is in the global notes already; leave o_project out", o, oproject, GlobalPrefix)
@@ -228,8 +240,8 @@ func (s *Store) objectProject(ctx context.Context, labels *labelCache, col, o, o
 	}
 	key, sub, found, err := s.projectNamed(ctx, paths, oproject)
 	switch {
-	case errors.Is(err, ErrRefused) && lenient:
-		return strings.TrimSpace(oproject), nil // the name as written
+	case lenient && (errors.Is(err, ErrRefused) || err == nil && !found && key != AllProjects && key != GlobalProject && key != col):
+		return s.liveByLabel(ctx, labels, col, l)
 	case err != nil:
 		return "", fmt.Errorf("object %s: o_project: %w", o, err)
 	case key == AllProjects:
@@ -248,6 +260,58 @@ func (s *Store) objectProject(ctx context.Context, labels *labelCache, col, o, o
 		return "", refuse("%s", msg)
 	}
 	return joinOProject(key, sub), nil
+}
+
+// liveByLabel is, for a delete whose o_project names no project now, the stored o_project of the subject's live edge
+// (s, p, o) in col that reads as that name (its label, or the value as stored), so the delete cancels it. With no live
+// edge of (s, p, o) naming a project the name is kept as written (its tombstone cancels nothing); with live ones none
+// or several of which read so, it is refused, naming them.
+func (s *Store) liveByLabel(ctx context.Context, labels *labelCache, col string, l Link) (string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT o_project, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? AND o_project <> '' ORDER BY rid`,
+		l.S, l.P, l.O, col)
+	if err != nil {
+		return "", err
+	}
+	live := map[string]bool{}
+	var order []string
+	for rows.Next() {
+		var v string
+		var del int
+		if err := rows.Scan(&v, &del); err != nil {
+			rows.Close()
+			return "", err
+		}
+		if _, ok := live[v]; !ok {
+			order = append(order, v)
+		}
+		live[v] = del == 0
+	}
+	rows.Close() // closed before the labels are read: a cursor held while another connection is taken can starve the pool
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(l.OProject)
+	var shown, match []string
+	for _, v := range order {
+		if !live[v] {
+			continue
+		}
+		lb, err := labels.of(ctx, v)
+		if err != nil {
+			return "", err
+		}
+		shown = append(shown, lb)
+		if lb == name || v == name {
+			match = append(match, v)
+		}
+	}
+	switch {
+	case len(match) == 1:
+		return match[0], nil
+	case len(shown) == 0:
+		return name, nil
+	}
+	return "", refuse("link %s %s %s: o_project %q names no project now, and its live edges read as %s: name one of them", l.S, l.P, l.O, name, strings.Join(shown, ", "))
 }
 
 // labelCache keeps, for one read by reader, each stored o_project as the reader is told it (projectLabel); the root
@@ -344,7 +408,7 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			if err := kvLinkShape(st); err != nil {
 				return err
 			}
-			if ls[j].OProject, err = s.objectProject(ctx, labels, col, l.O, l.OProject, i == 0, i == 1); err != nil {
+			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
 				return err
 			}
 		}
@@ -540,7 +604,7 @@ func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), in.O, in.OProject, false, false)
+	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), Link{O: in.O, OProject: in.OProject}, false, false)
 	if err != nil {
 		return nil, err
 	}

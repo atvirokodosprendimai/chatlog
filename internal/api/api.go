@@ -502,28 +502,59 @@ func Serve(in ServeIn) http.Handler {
 	return mux
 }
 
-// requestProject is the project a request names, and the context to serve it with. A client from before projects names
-// none: the project of its cwd when it sends one, else the global notes. A request with a cwd (the MCP server sends its
-// root) has the cwd's project named by fromCwd with the store as its root cache, even when it names its project: the
-// root is recorded, and the context says it (store.WithRoot), so paths are read from that folder
-// (store/projectpath_words.md).
+// requestProject is the project a request names, and the context to serve it with (store.WithRoot: one request, its
+// root cache read once). A client from before projects names none: the project of its cwd when it sends one, else the
+// global notes. A named project is read by store.ProjectFor: a path or an old name gives its key, so the label a used
+// project's row shows reads back as that project. A request with a cwd (the MCP server sends its root) has the cwd's
+// project named by fromCwd with the root cache for reading only; the api records the root itself, and only when the
+// cwd's project is the project the request names (by an old name) or it names none: a caller in one folder naming
+// another project never teaches the cache that folder (store/projectpath_words.md).
 func requestProject(ctx context.Context, fromCwd func(string, project.Cache) project.ID, st *store.Store, name, cwd string) (context.Context, string) {
 	named := strings.TrimSpace(name) != ""
 	if cwd == "" {
-		if named {
-			return ctx, name
+		ctx = store.WithRoot(ctx, "")
+		if !named {
+			return ctx, store.GlobalProject
 		}
-		return ctx, store.GlobalProject
+		return ctx, projectFor(ctx, st, "", name)
 	}
-	id := fromCwd(cwd, st)
-	if id.Root != "" {
-		ctx = store.WithRoot(ctx, id.Root)
-	}
+	id := fromCwd(cwd, readOnlyRoots{st})
+	own := !named
 	if named {
-		return ctx, name
+		key, err := st.ResolveProject(ctx, name)
+		own = err == nil && key == id.Key
 	}
-	return ctx, id.Key
+	root := ""
+	if own && id.Root != "" {
+		root = id.Root
+		if project.IsSha(id.Key) { // the cache holds repositories' root commits only, as project.FromCwd keeps them
+			st.PutRootKey(id.Root, id.Key)
+		}
+	}
+	ctx = store.WithRoot(ctx, root)
+	if !named {
+		return ctx, id.Key
+	}
+	return ctx, projectFor(ctx, st, id.Key, name)
 }
+
+// projectFor is the key store.ProjectFor gives a request's project name as reader reads it; the name as given when the
+// store cannot read (the read that follows then says why).
+func projectFor(ctx context.Context, st *store.Store, reader, name string) string {
+	out, err := st.ProjectFor(ctx, store.ProjectForIn{Reader: reader, Name: name})
+	if err != nil {
+		return name
+	}
+	return out.Key
+}
+
+// readOnlyRoots is the store's root cache for reading only: requestProject records a root itself, once it knows the
+// root is the request's own project's.
+type readOnlyRoots struct{ st *store.Store }
+
+func (r readOnlyRoots) RootKey(root string) (string, bool) { return r.st.RootKey(root) }
+
+func (readOnlyRoots) PutRootKey(string, string) {}
 
 // kvWriteMax bounds the body of one /kv/write: a value is at most 500 bytes and a body 8 KiB, so this is thousands of keys.
 const kvWriteMax = 4 << 20
