@@ -36,10 +36,10 @@ import (
 )
 
 // Events are the hook events chatlog handles, in the order a session meets them; `chatlog install` wires each one.
-var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "PreCompact", "SessionEnd"}
+var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "Stop", "SubagentStop", "PreCompact", "SessionEnd"}
 
 // ToolEvents are the events that take a tool matcher.
-var ToolEvents = []string{"PreToolUse", "PostToolUse", "PostToolUseFailure"}
+var ToolEvents = []string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"}
 
 // Input is the part of a hook's JSON that is read; fields an event does not send stay empty.
 type Input struct {
@@ -55,7 +55,7 @@ type Input struct {
 	ToolUseID           string          `json:"tool_use_id"`
 	Source              string          `json:"source"`           // SessionStart: startup, resume, clear, compact
 	Trigger             string          `json:"trigger"`          // PreCompact: manual, auto
-	Reason              string          `json:"reason"`           // SessionEnd
+	Reason              string          `json:"reason"`           // SessionEnd; PermissionDenied: the classifier's reason, its rule in brackets first
 	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
 	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
 	Error               string          `json:"error"`            // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
@@ -293,6 +293,33 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if on.Context != "" {
 			text = strings.TrimPrefix(text+"\n"+on.Context, "\n")
 		}
+	case "PermissionDenied":
+		// auto mode's classifier refused the call (internal/hookon/hookon_words.md, "PermissionDenied"): it never runs, so
+		// no PostToolUse closes its row: close it here with the reason. Nothing is printed: 2.1.309 reads only retry at
+		// this event (no additionalContext), and chatlog never asks for a retry; a note's say is owed to the next hook.
+		reason := in.Reason
+		if touchesEnv(in.ToolInput) {
+			reason = redact.DotenvOutput
+		}
+		out := "[denied]"
+		if reason != "" {
+			out = "[denied: " + reason + "]"
+		}
+		out = Field(out, h.Max())
+		if h.On(config.PieceTools) {
+			_, ok, err := d.Store.FinishTool(ctx, in.ToolUseID, now, out)
+			errs = append(errs, err)
+			if !ok { // no open PreToolUse row: keep the call anyway
+				ev.Tool, ev.ToolUseID, ev.Input, ev.Output = in.ToolName, in.ToolUseID, inputField(in.ToolInput, h.Max()), out
+				errs = append(errs, d.record(ctx, ev))
+			}
+		}
+		if in.ToolUseID == "" || in.Reason == "" {
+			errs = append(errs, errors.New("PermissionDenied without tool_use_id or reason (a shape this chatlog does not know): recorded as it came"))
+		}
+		on, err := d.hookOn(ctx, in, nil, false)
+		errs = append(errs, err, d.owe(ctx, in, on.Context))
+		return Out{}, errors.Join(errs...)
 	case "SessionStart":
 		ev.Input = in.Source // the digest is made below, after the transcript is pushed, so it holds the latest turn
 	case "PreCompact":
