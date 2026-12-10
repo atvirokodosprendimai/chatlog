@@ -262,3 +262,42 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a `block` action at `stop`, a
 key from a pattern's group, a compaction of old counter rows.
+
+## The notes near a written note: `hook/rel` (task/kvrel, 2026-12-11)
+
+The owner, 2026-12-11: when a note is written, the notes it repeats, replaces or contradicts must be found and linked in
+the same turn (a new way invalidates the old one). It is not a hook event: it is part of the `kv_write` answer (the
+server's `POST /kv/write`), so it reaches the model in the tool result, and a hook note can still act on it (below).
+
+- On: `hook/rel` = `on` (project or `global/`, the project's own wins; off until written; another word is named in one
+  `near` line and keeps it off). Nothing else to set: the embedder is the server's own (`--tei`).
+- When: a committed write that changed a key under `rule/ known/ lesson/ fact/` (a `global/` key too), only keys in
+  `set` (a counter's inc is no note), at most 3 keys a write by key order (the rest named in one line). Any other write
+  reads nothing more and answers as before.
+- What: each key's 3 nearest notes under the same shelves, best first, by meaning (one embed call for the write's keys,
+  the kv vectors kv_search uses); by words, one search per shelf, scored as a rag's word hit (`store.WordShare`), when
+  the embedder fails or a note's neighbours have no vector yet (the server embeds notes at its interval, so a burst of
+  writes or a fresh store has none). Never the note itself (its key in its own scope); the same key in the other scope
+  (a project `rule/x` beside `global/rule/x`) is another note and is named.
+- The answer: `near`, one line a key, then how it was found when not by meaning, then the cap:
+  ```
+  rule/b near: global/rule/a known/c lesson/d - link what applies
+  known/q near: none under rule/ known/ lesson/ fact/
+  near: by words, embed: no note with a vector near rule/b (vectors come at the server's next interval)
+  near: not looked up (at most 3 keys a write): rule/e rule/f
+  ```
+  Nothing is linked by it: the writer reads the notes and links what applies (supersedes, solved_by, problem_of,
+  see_also), and tells the owner of a contradiction.
+- The bound: the note read and the nearest lookup share one deadline of 1 s from the commit; the embed call may take 3/4
+  of what is left, so words still answer when the embedder does not. A failure is a line, never the write's error.
+- A hook note on it: the answer is the PostToolUse text of `mcp__chatlog__kv_write`, e.g.
+  `hook/on/posttool/nearsay = on`, `/tool = mcp__chatlog__kv_write`, `/out = near: [a-z]`, `/action = say read the
+  near notes before you go on: link what the new note replaces`.
+- Measured on the real binary (a temp data dir and its own server, the live embedder): off, the answer as before
+  (14 ms the write); a burst with no vector yet, by words (35 ms); after the server's interval, by meaning (27 to 29 ms;
+  a third note of one repeated lesson named both earlier ones); a `now/` key, nothing; `hook/rel = yes`, one line.
+- Why no relation label: a small classifier for the relation was built and measured the same night and taken out
+  (docs/open.md, branch task/kvrel).
+- Known limits: the meaning search queries every vector per written key (as kv_search does); a client gone mid-write
+  still costs the lookup (bounded); the hook/rel note is read on every watched write, also when off (one read).
+- Rollback: an older chatlog ignores the note; a client of an older server never sees `near`.
