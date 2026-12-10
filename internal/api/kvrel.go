@@ -47,7 +47,7 @@ func kvRelations(in kvRelIn) []string {
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(in.Parent), rel.Budget) // an OS wait: wall time is right here
 	defer cancel()
-	notes, err := in.Svc.Store.KVRead(ctx, in.Project, []string{rel.KeyOn, rel.KeyURL, rel.KeyModel}, nil, time.Time{})
+	notes, err := in.Svc.Store.KVRead(ctx, in.Project, []string{rel.KeyOn, rel.KeyURL, rel.KeyModel}, []string{rel.KeyAsk}, time.Time{})
 	if err != nil {
 		return []string{"relations: notes not read: " + err.Error()}
 	}
@@ -94,7 +94,7 @@ func kvRelations(in kvRelIn) []string {
 		}
 		asked++
 		go func() {
-			out := rel.Judge(ctx, rel.JudgeIn{New: rel.Note{Key: k, Value: in.Set[k]}, Near: old, Classifier: classifier, Timer: in.Timer})
+			out := rel.Judge(ctx, rel.JudgeIn{New: rel.Note{Key: k, Value: in.Set[k]}, Near: old, Asks: cfg.Asks, Classifier: classifier, Timer: in.Timer})
 			done <- judged{i: i, lines: rel.Lines(k, out)}
 		}()
 	}
