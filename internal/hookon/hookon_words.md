@@ -60,3 +60,50 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   whose key text equals the hit's. Else Deny = `chatlog hook/on/<event>/<name>: TEXT` expanded.
 - inc, dec, reset: they acted in the write; each is a row with the count read after it.
 - Every hit that acts is one Fired: event, name, action word, hash, count.
+
+## PermissionDenied (event word `denied`, written before the code, 2026-12-10)
+
+What the installed binary says (Claude Code 2.1.309, `strings ~/.local/share/claude/versions/2.1.309`, searched in a file):
+- The input, built in one function: `hook_event_name:"PermissionDenied",tool_name:e,tool_input:r,tool_use_id:n,reason:s,...lne(e,h)`,
+  where `lne` adds `{mcp_server:...}` only for an MCP tool. The help text: `PermissionDenied:{summary:"After auto mode
+  classifier denies a tool call",description:"Input to command is JSON with tool_name, tool_input, tool_use_id, and reason.`
+  The classifier's prompt: `The reason MUST begin with the exact name of the matching BLOCK rule in square brackets (e.g.
+  [Irreversible Local Destruction])`.
+- The output schema: `u({hookEventName:A("PermissionDenied"),retry:O().optional()})`, and the reader keeps only
+  `case"PermissionDenied":K.retry=e.hookSpecificOutput.retry`; every neighbour (PostToolUseFailure, Stop, ...) has
+  `additionalContext:o().optional()`, this one has not. So additionalContext: NO. Nothing a hook prints at this event
+  reaches the model, except `retry:true` (`Return {"hookSpecificOutput":{"hookEventName":"PermissionDenied","retry":true}}
+  to tell the model it may retry.`).
+- The matcher is the tool name (`case"PermissionDenied":return e.tool_name`), as PreToolUse's: install it with `*`.
+
+The hook (internal/hook):
+- `chatlog hook PermissionDenied` closes the call's tools row (by `tool_use_id`, the one PreToolUse opened) with
+  `[denied: <reason>]` (redacted and cut as any field; a call that touches a dotenv file keeps `[denied: ` + the dotenv
+  marker + `]`, never the reason's text); with no open row it writes the call's own row with that output, as
+  PostToolUseFailure does. Pieces off `tools`: no row. It pushes no transcript (a tool event).
+- A shape it does not know (no `tool_use_id`, or no `reason`): the row is still closed or written with what is there
+  (`[denied]` without a reason), the missing field is logged, and the call passes.
+- It prints nothing, ever: no retry (the classifier's refusal stands), no context (the event takes none).
+
+The notes (internal/hookon), event word `denied`:
+- Parameters: `tool` (a tool event), `in` (over the tool text, as pretool's), `out` (over the reason), `key` (input, tool
+  or none), `counter`, `count`, `action`; and what any event takes from the other parts (`window`, a reading action such
+  as `rag`). `err` is posttool's only: bad here.
+- Actions: say, inc, dec, reset. deny is pretool's only (the call is already denied): bad here.
+- A `say` (and any reading action's text) cannot be injected at this event (no additionalContext, above). It is kept as
+  an owed text: a `HookOnSay` row of the session holding the text (a second owed text before it is printed is joined
+  under the first, newline between). The session's next UserPromptSubmit, PreToolUse, PostToolUse or PostToolUseFailure
+  that reads the hook notes and finds a `denied` note on prints it once, before that event's own note texts, and clears
+  it with an empty `HookOnSay` row (the Check row's way). Stop and SubagentStop do not print it (a Stop's context makes
+  the turn go on). A session id that is empty keeps no owed text.
+- Two hooks of one session at once (parallel tool calls; review 2026-12-10): the append (read the owed text, write it
+  with the new one under it) and the take (read it, write the empty row) are each ONE write transaction of the store
+  (store.AppendInput, store.TakeInput), so two denials at once lose neither text and of two hooks at once only one
+  prints it.
+- The cap: each text is redacted and cut to `hooks.max_field_bytes` alone; when the joined text passes the cap the
+  OLDEST texts go, whole lines first, so the newest denial's text is the one kept.
+- With no `denied` note on, no event reads the owed row: no extra read, every answer byte for byte as before.
+
+Known limits (decided here): an owed text waits while no `denied` note is on and is printed when one is turned on again;
+a subagent's denial shares the session's owed row, so the next hook of the session (the subagent's or the main
+thread's) prints it; a PreToolUse a gate refused does not print it (it waits for the next).

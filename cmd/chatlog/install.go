@@ -375,6 +375,7 @@ func hooksFire(ctx context.Context, exe string, wakeMax int) (string, error) {
 		"PreToolUse":         `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"}`,
 		"PostToolUse":        `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"},"tool_response":{"stdout":""}`,
 		"PostToolUseFailure": `"tool_name":"Bash","tool_use_id":"doctor-t2","tool_input":{"command":"false"},"error":"Exit code 1"`,
+		"PermissionDenied":   `"tool_name":"Bash","tool_use_id":"doctor-t3","tool_input":{"command":"rm -rf /doctor"},"reason":"[Irreversible Local Destruction] doctor check"`,
 		"Stop":               `"stop_hook_active":false`,
 		"SubagentStop":       `"stop_hook_active":false`,
 		"PreCompact":         `"trigger":"manual"`,
