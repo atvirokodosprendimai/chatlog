@@ -38,6 +38,19 @@ func jsonResult(v any, err error) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultText(string(b)), nil
 }
 
+// usesResult is jsonResult for an answer that is a JSON array: when the read also read the projects the reading one
+// uses (store.UsesKey), one line `uses: [A, C]` comes before the JSON; with none the text is jsonResult's, byte for byte.
+func usesResult(uses []string, v any, err error) (*mcp.CallToolResult, error) {
+	if err != nil || len(uses) == 0 {
+		return jsonResult(v, err)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	return mcp.NewToolResultText("uses: [" + strings.Join(uses, ", ") + "]\n" + string(b)), nil
+}
+
 // Core is the rules of use every session follows: printed by `chatlog instructions --core` and sent as the MCP
 // server's instructions at initialize, so a session knows them before its first call.
 const Core = playbook.Rule + `
@@ -160,7 +173,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		case api.ShapeSums:
 			return jsonResult(c.KVReadSums(ctx, req))
 		}
-		return jsonResult(c.KVRead(ctx, req))
+		out, err := c.KVReadWithUses(ctx, req)
+		return usesResult(out.Uses, out.Keys, err)
 	})
 	s.AddTool(mcp.NewTool("kv_search",
 		mcp.WithReadOnlyHintAnnotation(true),
@@ -176,7 +190,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return jsonResult(c.KVSearch(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")}))
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
+		return usesResult(out.Uses, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
 		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a rewrite without body drops it (the write warns; the history keeps it)."),
