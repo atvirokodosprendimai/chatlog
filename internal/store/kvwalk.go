@@ -114,6 +114,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 		// The far ends of the level's links, each with the first link (in s, p, o order) that names it.
 		var cand []walkEnd
 		via := map[walkEnd]Via{}
+		docs := map[walkEnd]bool{} // the object of a docs link: a file path, shown as a pointer, never read as a note
 		for _, l := range links {
 			for _, e := range [2]struct {
 				far    walkEnd
@@ -132,6 +133,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 					v.Inverse = KVInverse[l.P]
 				}
 				via[e.far] = v
+				docs[e.far] = e.object && l.P == KVDocs
 				cand = append(cand, e.far)
 			}
 		}
@@ -145,7 +147,10 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 			for _, e := range part {
 				seen[e] = true
 				head, ok := heads[e]
-				if !ok && (!in.Objects || dead[e]) {
+				if docs[e] {
+					head, ok = "", false // a path, even where a key of that name exists: never read, never walked on
+				}
+				if !ok && (!in.Objects || dead[e] && !docs[e]) { // a docs path is shown even where a deleted key had its name
 					continue
 				}
 				if len(out.Reached) == in.Cap {
