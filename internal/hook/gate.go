@@ -117,13 +117,30 @@ const ActRecallLine = "memory (act gate recall): "
 // actRecallPrefixes are the shelves the act gate's autorecall searches.
 func actRecallPrefixes() []string { return []string{"known/", "lesson/", "rule/", "tool/"} }
 
+// searchKey carries the search context one event's searches share (withSearch, searchCtx).
+type searchKey struct{}
+
+// withSearch hands ctx's searches one shared context s: its deadline is theirs, together.
+func withSearch(ctx, s context.Context) context.Context {
+	return context.WithValue(ctx, searchKey{}, s)
+}
+
+// searchCtx is the context a search runs on: the event's shared one when withSearch set it, else ctx.
+func searchCtx(ctx context.Context) context.Context {
+	if s, ok := ctx.Value(searchKey{}).(context.Context); ok {
+		return s
+	}
+	return ctx
+}
+
 // actRecall searches memory with an action's text the way a rag does (ragFind: words in the store per prefix, scored by
 // hookon.WordScore; meaning through Recall; hookon.Pick at hookon.DefaultMinScore) and returns the one line to inject.
-// The whole search, words and meaning, runs within one recallBudget (1500 ms; the hook's own budget is 3 s): a store
-// that hangs costs the call that much, never the hook. A search that fails is returned for the log; the line then says
-// what was not searched.
+// It runs on the event's shared search context (PreToolUse: recallBudget, 1500 ms, for act and the rags together), and
+// within recallBudget when there is none; its meaning search takes at most half (750 ms), so the rags after it keep the
+// rest. It reads this project's notes and the global ones only: no store.WithUses, no RecallAsksUses. A search that
+// fails is returned for the log; the line then says what was not searched.
 func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, recallBudget)
+	ctx, cancel := context.WithTimeout(searchCtx(ctx), recallBudget)
 	defer cancel()
 	q := tei.Clip(text, hookon.MaxQuery)
 	project := d.project(in)
@@ -148,7 +165,9 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 	}
 	if d.Recall != nil && strings.TrimSpace(q) != "" {
 		start := d.Now()
-		ks, err := d.Recall(ctx, project, q, ragLimitPrefixed)
+		mctx, mcancel := context.WithTimeout(ctx, recallBudget/2)
+		ks, err := d.Recall(mctx, project, q, ragLimitPrefixed)
+		mcancel()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("act gate recall: meaning search skipped after %d ms, the call passes: %w", d.Now().Sub(start).Milliseconds(), err))
 			reasons = append(reasons, "meaning: "+err.Error())
