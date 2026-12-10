@@ -24,25 +24,21 @@ const EventHookOnSay = "HookOnSay"
 // owedAt are the events that print an owed text: they inject context, and are no Stop (whose context makes a turn go on).
 var owedAt = []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"}
 
-// owe keeps a text for the session's next hook that can inject it, under one not yet printed.
+// owe keeps a text for the session's next hook that can inject it, under one not yet printed: the read and the write
+// are one write transaction, so two denials at once lose neither text.
 func (d Deps) owe(ctx context.Context, in Input, text string) error {
 	if text == "" || in.SessionID == "" {
 		return nil
 	}
-	prev, ok, err := d.Store.LastInput(ctx, in.SessionID, EventHookOnSay)
-	if ok && prev != "" {
-		text = prev + "\n" + text
-	}
-	return errors.Join(err, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd, Input: Field(text, d.Config.Hooks.Max())}))
+	text = Field(text, d.Config.Hooks.Max())
+	return d.Store.AppendInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd},
+		func(prev string) string { return strings.TrimPrefix(prev+"\n"+text, "\n") })
 }
 
-// owed is the session's owed text, "" for none; a text returned is marked paid, so it is printed once.
+// owed is the session's owed text, "" for none; a text returned is marked paid in the same write transaction, so of
+// two hooks at once only one prints it.
 func (d Deps) owed(ctx context.Context, in Input) (string, error) {
-	text, ok, err := d.Store.LastInput(ctx, in.SessionID, EventHookOnSay)
-	if err != nil || !ok || text == "" {
-		return "", err
-	}
-	return text, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
+	return d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
 }
 
 // onOut is what the hook notes answer one event: a text for its context, a refusal (PreToolUse), and the notes that do
