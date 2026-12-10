@@ -72,11 +72,14 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   both ways, by two notes, is in both). A hit with no key (no session) asks for nothing and counts 0, as without window.
 - The read (impure, internal/hook, after the one write, beside the plain sums): for each pair, since = the hook's clock
   (Deps.Now) minus the window; store.KVRowsSince(project, key, since) gives the key's rows in the scope a write of it
-  lands in (a `global/` key the global notes, any other the project's own), in write order (rid): the last row stamped
-  before since and every row after it. The query:
-  `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE
-  key = ? AND project = ? AND time < ?), 0) ORDER BY rid`. A row stamped after the hook's now is counted (the store's
-  clock and the hook's may differ by the write's time).
+  lands in (a `global/` key the global notes, any other the project's own), in write order (rid): from the row just
+  before the first row stamped at or after since (by rid) to the last; no row stamped at or after since: none (the count
+  is 0). A row written later with an older stamp (a clock that stepped back) stays in and only sets the value the next
+  rises from. The query:
+  `WITH f AS (SELECT min(rid) AS r FROM kv WHERE key = ? AND project = ? AND time >= ?) SELECT value, time, deleted FROM
+  kv, f WHERE key = ? AND project = ? AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND
+  rid < f.r), f.r) ORDER BY rid`. A row stamped after the hook's now is counted (the store's clock and the hook's may
+  differ by the write's time).
 - The count (pure, hookon.Windowed, rows in, since in): walk the rows in order with the value before them (0 at first)
   and a count (0 at first). A row's value is its integer; a delete, a value 0 or a value that is not an integer is 0 and
   starts again: the count is 0 (whatever its time). Any other row stamped at or after since adds its value minus the

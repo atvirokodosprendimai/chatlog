@@ -212,17 +212,20 @@ func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf,
 }
 
 // KVRowsSince is one key's rows in the scope a write of it lands in (a global/ key the global notes, any other
-// Project's own), in write order: the last row stamped before since and every row after it, a delete with DeletedAt
-// set. The hook notes count a counter's events over a window from them (internal/hookon, Windowed); no row is changed.
+// Project's own), in write order: from the row just before the first row stamped at or after since to the last (none
+// when no row is stamped at or after since), a delete with DeletedAt set. A row written later with an older stamp (a
+// clock that stepped back) is kept. The hook notes count a counter's events over a window from them (internal/hookon,
+// Windowed); no row is changed.
 func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time.Time) ([]KV, error) {
 	project, err := s.writeScope(ctx, project)
 	if err != nil {
 		return nil, err
 	}
 	col, stored := scoped(project, key)
-	rows, err := s.r.QueryContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ?
-		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND time < ?), 0) ORDER BY rid`,
-		stored, col, stored, col, since.UTC().Format(kvStamp))
+	rows, err := s.r.QueryContext(ctx, `WITH f AS (SELECT min(rid) AS r FROM kv WHERE key = ? AND project = ? AND time >= ?)
+		SELECT value, time, deleted FROM kv, f WHERE key = ? AND project = ?
+		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND rid < f.r), f.r) ORDER BY rid`,
+		stored, col, since.UTC().Format(kvStamp), stored, col, stored, col)
 	if err != nil {
 		return nil, err
 	}
