@@ -19,7 +19,8 @@ import (
 // uses, a JSON array (the plain read, a search) in the header UsesHeader. No uses note: no field, no header.
 
 // UsesHeader carries, on a plain kv read's and a kv search's answer, the projects read beside the reading one: a JSON
-// array of their labels (the first alias, else the short key). An older server never sends it: it reads no uses.
+// array of their labels (the path under the reading project's workspace, else the first alias, else the short key). An
+// older server never sends it: it reads no uses.
 const UsesHeader = "Chatlog-Uses"
 
 // readsUses says whether a read asked for uses and names anything a uses project can hold: a key or prefix not under

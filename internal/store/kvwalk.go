@@ -38,7 +38,8 @@ type Via struct {
 // only when a read ranks the walk by a context (search.KVRank). Object is set, on a walk that asks for objects, when the
 // far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on. Project is set only on the
 // object of a link that named another project (o_project): the key was read there, in that project's own and global
-// notes, and is shown with that project's label (first alias, else short key); it is reached, not walked on.
+// notes, and is shown with that project's label (projectLabel: its path under the reader's workspace, else its first
+// alias, else its short key, /<subfolder> when the link named one); it is reached, not walked on.
 type Reached struct {
 	Key     string   `json:"key"`
 	Project string   `json:"project,omitempty"`
@@ -99,7 +100,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	for _, k := range in.Start {
 		seen[walkEnd{key: k}] = true
 	}
-	labels := labelCache{}
+	labels := s.labelsFor(project)
 	frontier := in.Start
 	for depth := 2; depth <= in.Depth && len(frontier) > 0; depth++ {
 		links, err := s.levelLinks(ctx, project, frontier, in)
@@ -152,7 +153,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 					return out, nil
 				}
 				r := Reached{Key: e.key, Depth: depth, Via: via[e]}
-				if r.Project, err = labels.of(ctx, s, e.project); err != nil {
+				if r.Project, err = labels.of(ctx, e.project); err != nil {
 					return out, err
 				}
 				if !ok { // a pointer: shown where it hangs, never walked on
@@ -191,7 +192,7 @@ func (s *Store) walkEndHeads(ctx context.Context, project string, ends []walkEnd
 		byProject[e.project] = append(byProject[e.project], e.key)
 	}
 	for p, names := range byProject {
-		scope := p
+		scope, _ := splitOProject(p) // a subfolder is a label: the notes are read in the whole project
 		if p == "" {
 			scope = project
 		}
