@@ -210,7 +210,10 @@ func read(event, name string, p map[string]string) (Note, []string) {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
 		}
 	case word == "rag" && prefixes(rest):
-		n.Action, n.Rag, n.MinScore = word, strings.Fields(rest), DefaultMinScore
+		n.Action, n.MinScore = word, DefaultMinScore
+		if rest != "" {
+			n.Rag = strings.Fields(rest) // none: nil, every shelf
+		}
 	default:
 		bad = append(bad, key("action"))
 	}
