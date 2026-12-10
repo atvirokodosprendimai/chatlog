@@ -88,3 +88,7 @@ ragFind asks KVFind with WithUses(ctx); the meaning search goes through /kv/sear
 whose KV.Project is not "global" and whose Label differs from the project's own Label is said as `key@<label>`
 (label = first alias, else short key): one token without spaces as Pick and the rag line need, `@` read as "at project"
 as in the alias@<sha> spelling elsewhere. A key of the project or global is said as today.
+
+Since task/tunnel-F (projectpath_words.md): a name in the note may be a path under the workspace (`deployments`,
+`../teisoraos`), and every label above (the uses list, KV.Project of a uses row, so the rag's `key@<label>`) is
+projectLabel: the path, else the first alias, else the short key.

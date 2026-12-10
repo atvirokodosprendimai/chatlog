@@ -69,3 +69,7 @@ KVWalk:
 21. A cross end that is a key: Reached{Key, Head, Depth, Via (Inverse as before), Project: label}; not added to next.
 22. A cross end that is no key: an Object (when asked) with Project set; never walked on, as every object.
 api kvReadWalk: 23. names for KVSupersededBy skip reached ends with Project != ''; their SupersededBy stays unset.
+
+Since task/tunnel-F (projectpath_words.md): o_project may be a path (`deployments/etar_lt`, `../deployments`), stored
+`<key>` or `<key>/<sub>`; an unknown path is refused listing the known ones; every label above is projectLabel (the path,
+else the first alias, else the short key).

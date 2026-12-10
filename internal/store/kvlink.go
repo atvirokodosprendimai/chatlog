@@ -153,8 +153,9 @@ var KVBy = []string{ByOwner, ByMe, BySource}
 
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
 // when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty. OProject,
-// on an out-edge only, is the project its object lives in as people read it (first alias, else short key), left out when
-// the object is in the reader's scope.
+// on an out-edge only, is the project its object lives in as people read it (projectLabel: its path under the reader's
+// workspace such as deployments/etar_lt, else its first alias, else its short key), left out when the object is in the
+// reader's scope.
 type Edge struct {
 	S        string `json:"s,omitempty"`
 	P        string `json:"p"`

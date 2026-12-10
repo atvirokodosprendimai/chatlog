@@ -38,7 +38,8 @@ type Via struct {
 // only when a read ranks the walk by a context (search.KVRank). Object is set, on a walk that asks for objects, when the
 // far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on. Project is set only on the
 // object of a link that named another project (o_project): the key was read there, in that project's own and global
-// notes, and is shown with that project's label (first alias, else short key); it is reached, not walked on.
+// notes, and is shown with that project's label (projectLabel: its path under the reader's workspace, else its first
+// alias, else its short key, /<subfolder> when the link named one); it is reached, not walked on.
 type Reached struct {
 	Key     string   `json:"key"`
 	Project string   `json:"project,omitempty"`

@@ -148,7 +148,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
 		mcp.WithString("linked_to", mcp.Description("an object (key or pointer): also reads every key linked to it")),
-		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project)")),
+		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project, as written there)")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
@@ -217,7 +217,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		"p":         map[string]any{"type": "string", "enum": store.KVPredicates},
 		"o":         map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
 		"by":        map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
-		"o_project": map[string]any{"type": "string", "description": "the project the object lives in (alias, short sha or key); absent: this project's notes and global, as today"},
+		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (deployments, deployments/etar_lt, ../teisoraos) or an alias, short sha or key; absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
 		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
