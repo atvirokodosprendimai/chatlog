@@ -59,7 +59,7 @@ func TestNotesBelongToTheirProjectAndGlobalOnesToAll(t *testing.T) {
 	}
 }
 
-func TestAProjectsOwnNoteWinsOverAGlobalOneAndItsDeletionMutesIt(t *testing.T) {
+func TestAProjectsOwnNoteWinsOverAGlobalOneAndItsDeletionShowsTheGlobalAgain(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{"global/rule/gate": "global gate"}, nil)
 	if got := valuesIn(t, s, "alpha", "rule/"); got != "rule/gate=global gate@global" {
@@ -73,8 +73,12 @@ func TestAProjectsOwnNoteWinsOverAGlobalOneAndItsDeletionMutesIt(t *testing.T) {
 		t.Fatalf("beta still reads the global one: %s", got)
 	}
 	s.KVWrite(ctx, "alpha", nil, []string{"rule/gate"})
-	if got := valuesIn(t, s, "alpha", "rule/"); got != "" {
-		t.Fatalf("a deletion in the project mutes the global note there: %s", got)
+	if got := valuesIn(t, s, "alpha", "rule/"); got != "rule/gate=global gate@global" {
+		t.Fatalf("a deletion in the project shows the global note there again: %s", got)
+	}
+	s.KVWrite(ctx, "alpha", map[string]string{"rule/gate": "off"}, nil)
+	if got := valuesIn(t, s, "alpha", "rule/"); got != "rule/gate=off@alpha" {
+		t.Fatalf("a project mutes a global note with its own live value: %s", got)
 	}
 	if got := valuesIn(t, s, "beta", "rule/"); got != "rule/gate=global gate@global" {
 		t.Fatalf("and only there: %s", got)
@@ -123,15 +127,15 @@ func TestLinksFollowTheScopeOfTheirSubject(t *testing.T) {
 	if err := s.KVLink(ctx, "beta", []Link{{S: "rule/g", P: "applies_to", O: "sit/y"}}, nil); err != nil {
 		t.Errorf("but it can link a global one: %v", err)
 	}
-	// a project's deletion of a global link, written without global/, hides it there only
+	// a project's deletion of a global link, written without global/, has no copy of its own to delete: the link stands
 	if err := s.KVLink(ctx, "alpha", nil, []Link{{S: "rule/g", P: "applies_to", O: "sit/x"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.KVLinkedTo(ctx, "beta", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/g" {
 		t.Errorf("beta keeps the global link: %v", got)
 	}
-	if got, _ := s.KVLinkedTo(ctx, "alpha", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/a" {
-		t.Errorf("alpha's own deletion of the global link: %v", got)
+	if got, _ := s.KVLinkedTo(ctx, "alpha", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/a rule/g" {
+		t.Errorf("alpha's own deletion does not hide the live global link: %v", got)
 	}
 	// written under global/ it is gone for everyone
 	if err := s.KVLink(ctx, "alpha", nil, []Link{{S: "global/rule/g", P: "applies_to", O: "sit/x"}}); err != nil {
