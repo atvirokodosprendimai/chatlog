@@ -192,7 +192,8 @@ func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"affects": "affected_by", "blocked_by": "blocks", "fixed_by": "fixes", "decided_by": "decides",
-		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also", "problem_of": "has_problem", "solved_by": "solves"}
+		"applies_to": "applied_by", "supersedes": "superseded_by", "see_also": "see_also", "problem_of": "has_problem", "solved_by": "solves",
+		"uses": "used_by", "docs": "docs_of"}
 	if len(want) != len(store.KVPredicates) {
 		t.Fatalf("a predicate without its inverse: %v", store.KVPredicates)
 	}

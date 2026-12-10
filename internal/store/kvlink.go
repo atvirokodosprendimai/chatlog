@@ -37,6 +37,8 @@ var KVPredicateTable = []KVPredicate{
 	{"see_also", "see_also", "related, nothing stronger fits"},
 	{"problem_of", "has_problem", "a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)"},
 	{KVSolvedBy, "solves", "a problem -> its solution (rule/, tool/, hook/, file:line, a commit)"},
+	{"uses", "used_by", "A reads what B holds (an island or project node -> one it depends on), walked like any link"},
+	{"docs", "docs_of", "A's documentation: a file path in a project (deployments/etar_lt/README.md), shown, never walked into"},
 }
 
 // KVPredicates is the names of KVPredicateTable, in its order: the list a link's predicate must come from.
