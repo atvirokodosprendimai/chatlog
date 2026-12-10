@@ -20,6 +20,19 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+
+## Branch task/hookcnt (2026-12-10, not pushed; on base/main-f88971b, hand-over 972627d)
+- Counters on any kv key (kv-counter.md): kv_write/`/kv/write` inc and dec in the write's transaction, kv_read `sums`,
+  CLI `chatlog kv inc|dec|get`; store `KVPlan.Inc`, `KVSum`, `CheckKey`.
+- Hook notes `hook/on/<event>/<name>` (hooks.md "Hook notes"): say, deny, inc, dec, reset, count; the fail rule as four
+  example notes; package internal/hookon (pure) + internal/hook/hookon.go. PostToolUseFailure wired (failed calls' rows
+  were never closed); needs `chatlog install` again on every host.
+- Later (the owner, 2026-12-10): `rag` and `recall` actions (prepend what memory finds, as the prompt piece), a `block`
+  action at `stop`, a key from a pattern's group, a counter's TTL, a compaction of old counter rows.
+- Known limits listed in hooks.md and kv-counter.md (not spooled, double delivery counts twice, subagent shares the
+  session's counter, transient sum overflow, the unmeasured extra read).
+- Next: main lands the branch, installs (server restart + `chatlog install` for PostToolUseFailure), then turns the
+  fail rule's notes on in one project first (rule/fail-counter-gate-2113: anchor first, deny after a week).
 ## Branch task/chatpush65 (2026-12-08, not pushed; on base/main-bff0713)
 - Knowledge lines also carry a GLOBAL `tool/*` note whose value changes (kind `tool`), to every session: a tool's how-to
   changed on every host (mrw v1.97) and no session heard it. One case in `knowpush.Classify`; channel.md says it.

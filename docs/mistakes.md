@@ -4,6 +4,15 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-10 A commit chained after go vet with `;` landed with vet red (task/hookcnt)
+- Who felt it: nobody outside the branch; f7c169d had an unused import in internal/hook/hookon_test.go, so that package's
+  tests did not build until 972627d.
+- Cause: `go vet ...; echo vet=$?; ...; git commit ...` in one command: the commit ran whatever vet said; the same shape
+  is in memory twice (lesson/mrw-chained-commit-sdltype58-0530, lesson/adr-verify-chained-commit-0225).
+- Rule: a gate and the commit it guards are two commands; the commit runs only after the gate's rc is read as 0.
+- Where it lives: note only (here, lesson/vet-chained-commit-hookcnt-1950); a hook that refuses a commit chained after a
+  gate with `;` is owed (fleet-guard is the place).
+
 ## 2026-12-08 An mrw --sub on a regex over a whole index line replaced the line with the new size (task/chatpush65)
 - Who felt it: nobody outside; docs/index.md line 9 (the open.md header) became `size=197` before the commit.
 - Cause: `--grep '^- open\.md .*size=189' --sub 'size=197'` replaces what the pattern MATCHED (the line up to the size),

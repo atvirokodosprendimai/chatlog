@@ -64,7 +64,9 @@ Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are se
 1. No gate note, no change: every hook answers byte for byte what it did before gates existed. A call that no gate looks
    at reads nothing more than the notes it already read (one read serves karma and the gates).
 2. A `kv_write` that only turns gates off (sets `hook/gate/<n>` to `off`, or deletes gate notes) is never refused: a note
-   written by a prompt-injected agent cannot lock the session out of the write that undoes it.
+   written by a prompt-injected agent cannot lock the session out of the write that undoes it. A write that also moves a
+   counter (`inc` or `dec` with a key, docs/kv-counter.md) is not only a turn-off, so a gate may judge it (2026-12-10; the
+   check is one function, `gate.Loosens`, shared with the hook notes, docs/hooks.md "Hook notes").
 3. A refused call is still recorded, its tool row closed with `[refused by chatlog gate <name>]`.
 4. A hook still exits 0; a gate's read that fails is logged and the call passes.
 

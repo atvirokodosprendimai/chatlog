@@ -18,11 +18,11 @@ import (
 // kvIncCmd is `chatlog kv inc|dec KEY [N]` (docs/kv-counter.md): one counter step through the server, as kv link; it
 // prints the new value alone.
 func kvIncCmd(name string) *cli.Command {
-	verb := map[string]string{"inc": "add", "dec": "subtract"}[name]
+	verb := map[string]string{"inc": "add N (default 1, at most %d) to", "dec": "subtract N (default 1, at most %d) from"}[name]
 	return &cli.Command{
 		Name: name, ArgsUsage: "KEY [N]",
-		Usage: fmt.Sprintf("%s N (default 1, at most %d) to KEY's integer value in one transaction, an absent key counting from 0; prints the new value",
-			verb, api.KVDeltaMax),
+		Usage: fmt.Sprintf(verb+" KEY's integer value in one transaction, an absent key counting from 0; prints the new value",
+			api.KVDeltaMax),
 		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()
