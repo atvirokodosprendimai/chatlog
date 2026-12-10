@@ -1,47 +1,42 @@
-# rel in words (written before the code, 2026-12-11; questions as notes after main's measure the same night)
+# rel in words (2026-12-11; the classifier taken out the same night)
 
-Intent. A note written to rule/, known/, lesson/ or fact/ (global/ too) is told, in the kv_write answer, how it relates
-to the 3 notes nearest it, so the writer links the old note in the same turn (global/rule/invalidate-superseded-1931)
-and a contradiction reaches the owner. Owner 2026-12-11 00:06 (global/rule/kv-relation-classifier-0006): unreachable or
-slower than 1 s -> a default without it.
+Intent. A note written to rule/, known/, lesson/ or fact/ (global/ too) is told, in the kv_write answer, the 3 notes
+nearest it, so the writer links the old note in the same turn (global/rule/invalidate-superseded-1931): a new way
+supersedes the old one, a solution solves its problem. Owner 2026-12-11 00:06 (global/rule/kv-relation-classifier-0006)
+asked for the relation itself from a small classifier, with a default without it past 1 s.
 
-Measured before the design settled (main, 2026-12-11 00:17, known/qwen3-relation-eval-0017; this agent's own 8 probes):
-qwen3-0.6b given ONE prompt with the 7 labels answers one label for every pair (`solves` 123/123 there, `same` 4/4 and
-8/8 here, also with the list reversed or as letters); yes/no questions answer differently per pair (one of three asked
-here separated an unrelated pair). So the shipped behaviour is the default (`near`, nearest by score); the questions
-are notes the owner writes and measures, one per relation, and no line claims a label is reliable.
+Why there is no classifier. Measured that night: qwen3-0.6b with one prompt of the 7 relations gave one label for every
+pair (main: `solves` 123/123, known/qwen3-relation-eval-0017; this agent: `same` 8/8, the list reversed or as letters
+too), and with one yes/no question per relation answered no to every question for 9 of 9 real pairs, a true replacement
+among them (global/known/qwen3-yesno-relation-0100; main: known/qwen3-yesno-eval-0022). The owner, 00:33: no classifier
+in the hooks. What ships is the default: the nearest notes, and the writer judges each. docs/open.md keeps the idea.
 
-Promise (what a caller may believe when kv_write returns): the write is committed exactly as before, whatever the
-classifier does; when hook/rel is on and a watched key changed, the answer's `relations` names up to 3 nearest notes of
-each such key (at most 3 keys per write), each with a label or `near`; the whole step (notes read, nearest, every
-question) adds at most 1 s; nothing is linked, nothing is written by it; a failure of any part is a line in
-`relations`, never the write's error.
+Promise (what a caller may believe when kv_write returns): the write is committed exactly as before; when hook/rel is on
+and the write changed a watched key (in set, at most 3 a write), the answer's `near` holds one line per such key, its
+nearest notes on the shelves best first (`rule/b near: rule/a known/c - link what applies`, or `near: none under ...`),
+then a line naming how they were found when not by meaning, and one naming the keys past the cap; the lookup (the note
+read and the nearest notes) ends within 1 s; nothing is linked or written by it; a failure is a line, never the write's
+error.
 
 Invariants.
-- The classifier is a port (Classifier): HTTP is the Real, Fake for tests; the timer is a port (Timer). No test reaches
-  the network or waits on a wall clock.
-- An answer is yes or no; a label is one of Labels or Near; nothing else reaches a line.
-- Off until a note turns it on (hook/rel = on); the endpoint (hook/classifier/url, hook/classifier/model) and every
-  question (hook/rel/ask/<label>) are notes, not code; the code holds only the frame ("compare two notes, answer yes or no").
-- Never a link written, never an error from the judgement.
+- Off until a note turns it on (hook/rel = on); another word is said in one line and keeps it off.
+- The nearest of a note are never the note itself (its key in its own scope); the same key in the other scope is another
+  note (a project rule/x beside global/rule/x) and is told.
+- By meaning first (one embed call, the kv vectors), with its own share of the bound; by words per shelf
+  (store.WordShare) when the embedder fails or a note's neighbours have no vector yet (the server embeds notes at its
+  interval, so a burst of writes or a fresh store has none).
+- No test reaches the network or waits on a clock: fake embedders; the bound is read from the ctx, never reached.
 
 Deferred on purpose.
-- The hook/on event: the kv_write result is the PostToolUse text of mcp__chatlog__kv_write, so an existing hook/on note
-  (tool = mcp__chatlog__kv_write, out = contradicts, action say ...) can say it; no new event kind.
-- Measuring each question (the owner's eval set per label), a cache of answers, a batch call, other uses (open.md).
-- Known costs (review 2026-12-11): one judged key asks up to 3 pairs x 6 questions = 18 calls at once, a write of 3
-  keys up to 54, all inside the one bound (past it: near); a stray hook/rel/ask/<not a label> note turns the whole
-  feature off, said in one line; the ask prefix is read on every watched write, also when hook/rel is off (one read).
+- A hook note acting on it: the answer is the PostToolUse text of mcp__chatlog__kv_write (a `hook/on/posttool/<name>`
+  note with tool and out can say something on it).
+- The relation itself: docs/open.md (the classifier and its two evals).
+- The meaning search queries every vector per written key, as kv_search does; a gone client still costs the lookup.
 
-Judge, line by line.
-1. Budget 0 -> Budget (1 s). Timer nil -> a real time.Timer.
-2. Take at most NearMax of Near, in the order given; each starts as Near.
-3. Classifier nil -> all Near, Why "no classifier"; no Asks -> all Near, Why names the question notes; no near -> return.
-4. Derive a cancellable ctx; start the timer for Budget; one goroutine per (pair, question) calls Classify with that ctx
-   and sends (pair, question, word, err) into a channel buffered for every call (a late goroutine never blocks).
-5. Loop until every call answered: an answer that comes when the caller's ctx is done ends the loop (Why ctx); an error
-   or a word that is not yes/no keeps that slot unknown and the first such reason as Why; yes/no fills the slot; the
-   timer firing or ctx done ends the loop with its Why.
-6. Each pair: decide(asks, its slots): walk the questions in the order of Asked: yes -> that label; no -> next; unknown
-   -> Near (a later yes cannot be read past an unknown earlier one); every no -> Unrelated.
-7. By = classifier when any pair got a label (Unrelated counts), else near. Stop the timer, cancel the ctx, return.
+The step, line by line (internal/api/kvrel.go).
+1. The watched keys: changed keys in set under Shelves, sorted; none -> nothing read, no field.
+2. Past 3: the first 3 are looked up, the rest named in one last line.
+3. One deadline of Budget from here (the write is committed: a gone client does not cut it).
+4. Read hook/rel (project, else global): a read error -> one line; a bad word -> one line; off -> no field.
+5. KVNear for the keys under the deadline: an error -> one line.
+6. Each key: Line(key, its nearest keys); then "near: by words, <why>" when any were found by words; then the cap line.
