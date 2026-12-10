@@ -216,10 +216,10 @@ func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf,
 // when no row is stamped at or after since), a delete with DeletedAt set. A row written later with an older stamp (a
 // clock that stepped back) is kept. The hook notes count a counter's events over a window from them (internal/hookon,
 // Windowed); no row is changed.
-func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time.Time) ([]KV, error) {
+func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time.Time, limit int) ([]KV, bool, error) {
 	project, err := s.writeScope(ctx, project)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	col, stored := scoped(project, key)
 	rows, err := s.r.QueryContext(ctx, `WITH f AS (SELECT min(rid) AS r FROM kv WHERE key = ? AND project = ? AND time >= ?)
@@ -227,7 +227,7 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND rid < f.r), f.r) ORDER BY rid`,
 		stored, col, since.UTC().Format(kvStamp), stored, col, stored, col)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var out []KV
@@ -236,7 +236,7 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 		var t string
 		var del int
 		if err := rows.Scan(&e.Value, &t, &del); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		e.Time, _ = time.Parse(kvStamp, t)
 		if del == 1 {
@@ -245,5 +245,5 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, false, rows.Err()
 }

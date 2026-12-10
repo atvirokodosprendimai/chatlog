@@ -45,7 +45,7 @@ func TestAWindowCountsOnlyTheEventsOfItsLastDuration(t *testing.T) {
 		{"a dec of an older event never goes below 0", []store.KV{row(0, "3"), row(40, "2"), row(50, "3")}, 1},
 		{"a value with spaces reads as the counter does", []store.KV{row(0, " 1 "), row(40, " 3")}, 2},
 	} {
-		if got := Windowed(c.rows, since); got != c.want {
+		if got := Windowed(c.rows, since, false); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
@@ -105,8 +105,21 @@ func TestAWindowCountHoldsAtTheEdgeOf64Bits(t *testing.T) {
 		{"the rise itself past 64 bits", []store.KV{row(0, math.MinInt64), row(40, math.MaxInt64)}},
 		{"the count past 64 bits", []store.KV{row(0, math.MinInt64), row(40, -1), row(50, 5)}},
 	} {
-		if got := Windowed(c.rows, t0.Add(30*time.Minute)); got != math.MaxInt64 {
+		if got := Windowed(c.rows, t0.Add(30*time.Minute), false); got != math.MaxInt64 {
 			t.Errorf("%s: %d, want %d", c.name, got, int64(math.MaxInt64))
 		}
+	}
+}
+
+// A cut read (store.KVRowsSince past its limit): the first row is only the value the rest rise from, even when it is
+// stamped inside the window.
+func TestACutWindowReadRisesFromItsFirstRow(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	rows := []store.KV{{Value: "3", Time: t0.Add(40 * time.Minute)}, {Value: "4", Time: t0.Add(50 * time.Minute)}, {Value: "5", Time: t0.Add(60 * time.Minute)}}
+	if got := Windowed(rows, t0, true); got != 2 {
+		t.Fatalf("cut: 2 rises over the first row, got %d", got)
+	}
+	if got := Windowed(rows, t0, false); got != 5 {
+		t.Fatalf("not cut: the first row rises from 0, got %d", got)
 	}
 }
