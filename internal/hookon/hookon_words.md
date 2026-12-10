@@ -154,19 +154,23 @@ Parse:
 - `key = similar`: any event; the key text is Similar of the query text before its cut (below), its hash as for `input`.
 
 Match:
-- The query of a hit: on a failure (posttool, Failed) the error text when it is not blank, else (a blank error, or no
-  failure) the text `in` is matched against: a blank error would give every such failure one key and no query; cut to
+- The query of a hit: on a failure (posttool, Failed) the error text when its Similar text is not empty, else (a blank
+  error, an error of only numbers or ids such as `12345`, or no failure) the text `in` is matched against: such an error
+  would give every such failure one key (the hash of "") and no query; the similar key falls back the same way; cut to
   MaxQuery (2000) bytes on a rune boundary, then made Similar (below): a mktemp name or a line number is no term a note
   holds, and would lower every note's WordScore. Every hit carries it (Hit.Query); only a rag uses it, for the word
   search, WordScore and the meaning search alike (one query: the meaning search sees the cause, not the run's noise).
+- The text Similar reads, for the key and for the query, is cut first to MaxSimilar (64 KB) on a rune boundary: a huge
+  error costs the regexes no more than that, and two errors alike in their first 64 KB are one key.
 - Similar(text), in this order: a mktemp name `tmp.XXXXXX` (6 or more letters and digits) becomes `tmp`; a path keeps
   only its base name: a word (at the start, or after a space, a quote, `(` or `=`) that starts with `/`, `./`, `../` or
   `~/` loses its directories, and a word of directories then a file with an extension (`internal/hook/hookon.go`) loses
   them too; any other word with a `/` stays whole (a subtest `TestA/x`, a package `a/store`: two causes must not merge);
   `:N` and `:N:M` after a word (line, column)
   are cut; a duration (digits, an optional fraction, then ns, us, µs, ms, s, m or h, repeated as Go prints `1m2.5s`) is
-  cut; a hex number written with `0x` is cut whole; a bare hex word of 4 or more hex digits is cut when it holds at
-  least one digit (`deadbeef` stays: a word, maybe); any other digit run (with
+  cut; a hex number written with `0x` is cut whole; a bare hex word is cut when it is 4 or more hex digits holding at
+  least one digit, or 8 or more of the letters a-f alone (`deadbeefcafe`: an id of letters only; a word of 8 such letters
+  is rare); any other digit run (with
   its `.N` fractions) is cut; whitespace runs become one space, trimmed. Three sampled `go test` failures in three
   TMPDIRs give one key; another cause gives another. By design every number goes, so `exit status 1` and
   `exit status 127` give one key: the words around a number name the cause, the number seldom does alone.
@@ -175,22 +179,30 @@ Match:
 
 Act (a rag hit whose count holds):
 - Found[name] are the hits the hook found for this note (key, score 0..1). Pick(found, prefixes, minscore): a hit counts
-  when its key, `global/` cut, starts with a prefix (none: every key) and its score is minscore or more;
+  when its key, `global/` cut, starts with a prefix (none: every key, except `hook/` and `counter/` ones: a note's own
+  miss text or a counter is no memory) and its score is minscore or more;
   each key once at its largest score; best score first, ties by key; at most 3 keys.
-- One or more keys: the line `memory x{count}: k1 k2 k3` (keys joined by a space; kv_read them). None and a miss: the
+- One or more keys: the line `memory x{count}: k1 k2 k3` (keys joined by a space; kv_read them); with a count of 0 (a
+  rag with no counter) `memory: k1 k2 k3`. None and a miss: the
   miss text with `{count}` and `{key}` expanded as say's. None and no miss: nothing is said.
 - No Found entry under the note's name (no part of the search answered): nothing is said, not the miss (it would say
   "no memory holds this" of a memory never read), and no Fired.
 - Else the hit acts (one Fired): action `rag` when keys were said or nothing was, `miss` when the miss was said;
   ActOut.Found[name] is the number of keys said, and the row's input ends with ` found=<k>`.
-- WordScore(query, key, head): the share of the query's distinct terms (store.Terms, lower-cased) that the key's and the
-  head's terms hold, 0..1; a query with no term scores 0. bm25 is never the score (it is relative to one answer).
+- WordScore(query, key, head): the terms of the query (store.Terms, lower-cased, distinct) that the key's and the head's
+  terms hold, over the number of query terms but at least MinTerms (4): `Killed` or `permission denied` alone is no
+  cause, and a note that holds those words would else score 1.0 (0.25 and 0.5 now, under 0.70); 0..1; a query with no
+  term scores 0. bm25 is never the score (it is relative to one answer).
 
 The hook (internal/hook/hookon.go), only for rag hits that act:
 - Full-text: store.KVFind with the query, once per PREFIX (once with no prefix when none), 30 each; each found note
-  scored by WordScore. A failure is logged; that part is empty.
-- Meaning: Deps.Recall (nil: skipped) with the query, 30, inside recallBudget; each hit's cosine is its score. A failure
-  or a timeout is logged; that part is empty. The call passes either way.
+  scored by WordScore. A failure is logged; that part is empty. A query with no term (store.Terms empty) is not
+  searched by words: KVFind would answer [] without a search, and that part does not count as answered.
+- Meaning: Deps.Recall (nil: skipped) with the query, inside recallBudget, asked for 30 notes when the rag names no
+  prefix and 100 when it does (the meaning search knows no prefix: thirty keys of other shelves with a higher cosine
+  would else hide every hit under the prefixes); each hit's cosine is its score, read as
+  the float32 it is (Score32: its shortest decimal, so a cosine 0.7 is 0.7, not 0.69999998, and passes a minscore of
+  0.70). A failure or a timeout is logged; that part is empty. The call passes either way.
 - Both lists go to Act as Found[name]; Pick keeps each key once at its larger score. When every part failed (each word
   search and the meaning search, or the words failed and Recall is nil) the name is left out of Found: Act says nothing.
   One part that answered is judged on.
