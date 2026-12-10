@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Atviro kodo sprendimai
 
 // Package rel tells how a note being written relates to the notes nearest it: a small classifier (an OpenAI-compatible
-// chat endpoint, named by notes) answers one label per pair, within a hard bound; past the bound, unreachable or with an
-// answer that is not a label, the pair is told as Near (by score only), never an error and never a longer wait. It is
-// pure over its ports: the classifier and the timer are passed in (internal/rel/rel_words.md says each branch in words).
-// It never writes a link: the model links, the owner hears a contradiction.
+// chat endpoint, named by notes) answers yes or no to one question per relation, each question a note too, within a
+// hard bound; the first yes in a fixed order is the label. Past the bound, unreachable, or with an answer that is not
+// yes or no, the pair is told as Near (by score only), never an error and never a longer wait. The classifier and the
+// timer are ports passed in (internal/rel/rel_words.md says each branch in words). It never writes a link: the model
+// links, the owner hears a contradiction. The labels are not measured: a line says so.
 package rel
 
 import (
@@ -22,7 +23,7 @@ import (
 	"unicode/utf8"
 )
 
-// The labels a classifier may answer: the relation of the NEW note to an OLD one.
+// The relations of the NEW note to an OLD one.
 const (
 	Same        = "same"
 	Supersedes  = "supersedes"
@@ -33,12 +34,22 @@ const (
 	Unrelated   = "unrelated"
 )
 
-// Near is the default label: the note is near by score, its relation is not known (no classifier, or it did not answer
-// a label within Budget).
+// Near is the default label: the note is near by score, its relation is not known (no classifier, no question, or no
+// answer within Budget).
 const Near = "near"
 
-// Labels are the classifier's choices, in this order (the request's structured_outputs.choice).
+// Labels are every relation a pair can be told.
 var Labels = []string{Same, Supersedes, Contradicts, Solves, ProblemOf, SeeAlso, Unrelated}
+
+// Asked are the relations that are asked, in the order their answers are read: the first yes wins, so a contradiction
+// is heard before a replacement and a replacement before a mere relation. Unrelated is never asked: it is every no.
+var Asked = []string{Contradicts, Supersedes, Same, Solves, ProblemOf, SeeAlso}
+
+// The two answers a classifier may give (the request's structured_outputs.choice).
+const (
+	Yes = "yes"
+	No  = "no"
+)
 
 // Budget is the hard bound of one judgement: every classifier call of it ends by then (the owner, 2026-12-11: "per 1s").
 const Budget = time.Second
@@ -67,14 +78,20 @@ type Note struct {
 	Score      float64
 }
 
-// ClassifyIn is one pair to judge: the written note and one nearest note.
-type ClassifyIn struct {
-	New, Old Note
+// Ask is one relation and the question that asks it (a note's value, hook/rel/ask/<label>).
+type Ask struct {
+	Label, Question string
 }
 
-// ClassifyOut is the classifier's label for one pair, as answered (Judge checks it is one of Labels).
+// ClassifyIn is one question about one pair: the written note, one nearest note, and the question.
+type ClassifyIn struct {
+	New, Old Note
+	Ask      string
+}
+
+// ClassifyOut is the classifier's answer, as given (Judge checks it is Yes or No).
 type ClassifyOut struct {
-	Label string
+	Answer string
 }
 
 // Classifier is the port: the Real one is HTTP; a test passes a Fake, so no test reaches the network.
@@ -118,32 +135,33 @@ func (h HTTP) Classify(ctx context.Context, in ClassifyIn) (ClassifyOut, error) 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return ClassifyOut{}, fmt.Errorf("classifier: status %d: %s", resp.StatusCode, cut(string(raw), maxShown))
 	}
-	l, err := Parse(raw)
-	return ClassifyOut{Label: l}, err
+	a, err := Parse(raw)
+	return ClassifyOut{Answer: a}, err
 }
 
-// Fake is a classifier a test drives: Answer is called for each pair.
+// Fake is a classifier a test drives: Answer is called for each question of each pair.
 type Fake struct {
 	Answer func(ctx context.Context, in ClassifyIn) (string, error)
 }
 
-// Classify returns Answer's label.
+// Classify returns Answer's word.
 func (f Fake) Classify(ctx context.Context, in ClassifyIn) (ClassifyOut, error) {
-	l, err := f.Answer(ctx, in)
-	return ClassifyOut{Label: l}, err
+	a, err := f.Answer(ctx, in)
+	return ClassifyOut{Answer: a}, err
 }
 
-// Body is the request body for one pair (pure): model, temperature 0, max_tokens 8, enable_thinking false, the labels
-// forced by structured_outputs.choice, a system line that defines each label and a user line with OLD and NEW.
+// Body is the request body for one question (pure): model, temperature 0, max_tokens 8, enable_thinking false, the
+// answer forced to yes or no by structured_outputs.choice, a system line that names the task only (the question is
+// the note's), and a user line with OLD, NEW and the question.
 func Body(model string, in ClassifyIn) ([]byte, error) {
 	var r request
 	r.Model = model
 	r.MaxTokens = 8
-	r.StructuredOutputs.Choice = Labels
+	r.StructuredOutputs.Choice = []string{Yes, No}
 	r.Messages = []message{
 		{Role: "system", Content: system},
 		{Role: "user", Content: "OLD: " + in.Old.Key + ": " + cut(in.Old.Value, maxValue) + "\nNEW: " + in.New.Key + ": " +
-			cut(in.New.Value, maxValue) + "\nLabel:"},
+			cut(in.New.Value, maxValue) + "\nQuestion: " + cut(in.Ask, maxValue) + "\nAnswer:"},
 	}
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -152,7 +170,7 @@ func Body(model string, in ClassifyIn) ([]byte, error) {
 	return b, nil
 }
 
-// Parse reads a chat completion answer (pure): the first choice's content, trimmed, must be one of Labels.
+// Parse reads a chat completion answer (pure): the first choice's content, trimmed, must be yes or no.
 func Parse(body []byte) (string, error) {
 	var a struct {
 		Choices []struct {
@@ -167,29 +185,22 @@ func Parse(body []byte) (string, error) {
 	if len(a.Choices) == 0 {
 		return "", fmt.Errorf("classifier answer has no choices: %s", cut(string(body), maxShown))
 	}
-	l := strings.TrimSpace(a.Choices[0].Message.Content)
-	if !slices.Contains(Labels, l) {
-		return "", notLabel(l)
+	w := strings.TrimSpace(a.Choices[0].Message.Content)
+	if w != Yes && w != No {
+		return "", notAnswer(w)
 	}
-	return l, nil
+	return w, nil
 }
 
 // The bounds of a request and of what an error repeats.
 const (
-	maxValue  = 400      // bytes of a note's value sent
+	maxValue  = 400      // bytes of a note's value (and of a question) sent
 	maxAnswer = 64 << 10 // bytes of an answer read
 	maxShown  = 80       // bytes of a foreign word repeated in an error
 )
 
-// system defines each label in one clause; the user line then names OLD and NEW.
-const system = "Classify how the NEW note relates to the OLD note. Answer one label. " +
-	"same = NEW says the same thing as OLD; " +
-	"supersedes = NEW replaces OLD, OLD is the older way; " +
-	"contradicts = NEW says the opposite of OLD and both claim to be current; " +
-	"solves = NEW is the solution of the problem OLD names; " +
-	"problem_of = NEW is a problem that belongs to OLD's situation or tool; " +
-	"see_also = related, nothing stronger; " +
-	"unrelated = not about the same thing."
+// system names the task; what is asked is the question note's alone.
+const system = "You compare two memory notes, OLD and NEW, and answer the question about them with yes or no."
 
 type message struct {
 	Role    string `json:"role"`
@@ -209,7 +220,7 @@ type request struct {
 	Messages []message `json:"messages"`
 }
 
-func notLabel(w string) error { return fmt.Errorf("not a label: %q", cut(w, maxShown)) }
+func notAnswer(w string) error { return fmt.Errorf("not yes or no: %q", cut(w, maxShown)) }
 
 // cut keeps at most n bytes of s, ending on a rune boundary.
 func cut(s string, n int) string {
@@ -230,11 +241,13 @@ func realTimer(d time.Duration) (<-chan time.Time, func() bool) {
 // Timer is the clock port of Judge: it fires once after d; stop releases it. nil uses a real time.Timer.
 type Timer func(d time.Duration) (fired <-chan time.Time, stop func() bool)
 
-// JudgeIn is one written note and its nearest notes (at most NearMax are judged). Classifier nil: every pair is Near.
-// Budget 0 is Budget. Timer nil is the real clock.
+// JudgeIn is one written note and its nearest notes (at most NearMax are judged), the questions in the order they are
+// read (Config.Asks), and the classifier that answers them. Classifier nil or no Asks: every pair is Near. Budget 0 is
+// Budget. Timer nil is the real clock.
 type JudgeIn struct {
 	New        Note
 	Near       []Note
+	Asks       []Ask
 	Classifier Classifier
 	Budget     time.Duration
 	Timer      Timer
@@ -252,26 +265,26 @@ const (
 	ByNear       = "near"       // no pair did: Why says why
 )
 
-// JudgeOut is each nearest note judged, in the order given, and how; Why names what failed (the first error, or the
-// Why says, when the timer fired first, whyBound + the bound (e.g. "no answer in 1s"); when ctx ended first, whyCtx +
-// ctx.Err().
-const (
-	whyBound = "no answer in "
-	whyCtx   = "ctx: "
-)
-
-// bound), never silent.
+// JudgeOut is each nearest note judged, in the order given, and how; Why names what failed first (an error, an answer
+// that is not yes or no, or the bound), never silent.
 type JudgeOut struct {
 	Rel []Judged
 	By  string
 	Why string
 }
 
-// Judge asks the classifier about every pair at once and returns when all answered, or when the Budget fires or ctx
-// ends, whichever is first: a pair not answered by then, answered with an error or with a word that is not a label, is
-// Near. It never returns an error and never waits past the bound. The goroutines it starts end through the ctx it
-// cancels on return, so a Classifier must honour ctx (HTTP does, through the request ctx); a late answer is dropped
-// into a buffered channel and ignored.
+// Why says, when the timer fired first, whyBound + the bound (e.g. "no answer in 1s"); when ctx ended first, whyCtx +
+// ctx.Err(); with no question, whyNoAsk.
+const (
+	whyBound = "no answer in "
+	whyCtx   = "ctx: "
+	whyNoAsk = "no question notes (" + KeyAsk + "<label>)"
+)
+
+// Judge asks every question about every pair at once and returns when all answered, or when the Budget fires or ctx
+// ends, whichever is first; then each pair's label is decide's. It never returns an error and never waits past the
+// bound. The goroutines it starts end through the ctx it cancels on return, so a Classifier must honour ctx (HTTP
+// does, through the request ctx); a late answer is dropped into a buffered channel and ignored.
 func Judge(ctx context.Context, in JudgeIn) JudgeOut {
 	budget := in.Budget
 	if budget <= 0 {
@@ -289,11 +302,14 @@ func Judge(ctx context.Context, in JudgeIn) JudgeOut {
 	for i, n := range near {
 		out.Rel[i] = Judged{Note: n, Label: Near}
 	}
-	if in.Classifier == nil {
+	switch {
+	case in.Classifier == nil:
 		out.Why = "no classifier"
 		return out
-	}
-	if len(near) == 0 {
+	case len(in.Asks) == 0:
+		out.Why = whyNoAsk
+		return out
+	case len(near) == 0:
 		return out
 	}
 	cctx, cancel := context.WithCancel(ctx)
@@ -301,25 +317,31 @@ func Judge(ctx context.Context, in JudgeIn) JudgeOut {
 	fired, stop := timer(budget)
 	defer stop()
 	type answer struct {
-		i     int
-		label string
-		err   error
+		i, k int // the pair, the question
+		word string
+		err  error
 	}
-	ch := make(chan answer, len(near)) // a slot per pair: a late goroutine never blocks
+	total := len(near) * len(in.Asks)
+	ch := make(chan answer, total) // a slot per question: a late goroutine never blocks
 	for i, n := range near {
-		go func() {
-			o, err := in.Classifier.Classify(cctx, ClassifyIn{New: in.New, Old: n})
-			ch <- answer{i: i, label: o.Label, err: err}
-		}()
+		for k, a := range in.Asks {
+			go func() {
+				o, err := in.Classifier.Classify(cctx, ClassifyIn{New: in.New, Old: n, Ask: a.Question})
+				ch <- answer{i: i, k: k, word: o.Answer, err: err}
+			}()
+		}
+	}
+	got := make([][]string, len(near)) // "" until answered yes or no
+	for i := range got {
+		got[i] = make([]string, len(in.Asks))
 	}
 	why := func(s string) {
 		if out.Why == "" {
 			out.Why = s
 		}
 	}
-	labelled := false
 wait:
-	for left := len(near); left > 0; left-- {
+	for left := total; left > 0; left-- {
 		select {
 		case a := <-ch:
 			if err := ctx.Err(); err != nil { // the caller's bound wins over an answer that came with it
@@ -329,11 +351,10 @@ wait:
 			switch {
 			case a.err != nil:
 				why(a.err.Error())
-			case !slices.Contains(Labels, a.label):
-				why(notLabel(a.label).Error())
+			case a.word != Yes && a.word != No:
+				why(notAnswer(a.word).Error())
 			default:
-				out.Rel[a.i].Label = a.label
-				labelled = true
+				got[a.i][a.k] = a.word
 			}
 		case <-fired:
 			why(whyBound + budget.String())
@@ -343,14 +364,36 @@ wait:
 			break wait
 		}
 	}
-	if labelled {
-		out.By = ByClassifier
+	for i := range out.Rel {
+		if l := decide(in.Asks, got[i]); l != Near {
+			out.Rel[i].Label = l
+			out.By = ByClassifier
+		}
 	}
 	return out
 }
 
+// decide reads one pair's answers in the order of asks (pure): the first yes is its label; a question before it not
+// answered yes or no makes the pair Near (the order cannot be read past what is not known); every no is Unrelated.
+func decide(asks []Ask, got []string) string {
+	for k, a := range asks {
+		switch got[k] {
+		case Yes:
+			return a.Label
+		case No:
+		default:
+			return Near
+		}
+	}
+	return Unrelated
+}
+
+// lineUnmeasured closes the lines of a judgement a classifier made: its labels are not measured (main, 2026-12-11).
+const lineUnmeasured = "relations: labels are the classifier's yes/no answers to the hook/rel/ask/ notes, not measured: read both notes before you link"
+
 // Lines are what the kv_write answer tells the model (pure), one per judged note, e.g.
-// "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a"; and, when By is ByNear, a last line naming Why.
+// "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a"; then, when By is ByClassifier, lineUnmeasured,
+// and when By is ByNear, a last line naming Why.
 func Lines(newKey string, out JudgeOut) []string {
 	var ls []string
 	for _, j := range out.Rel {
@@ -376,30 +419,37 @@ func Lines(newKey string, out JudgeOut) []string {
 		}
 		ls = append(ls, l)
 	}
-	if out.By == ByNear && out.Why != "" {
+	switch {
+	case out.By == ByClassifier:
+		ls = append(ls, lineUnmeasured)
+	case out.By == ByNear && out.Why != "":
 		ls = append(ls, "relations: near only, no classifier label: "+out.Why)
 	}
 	return ls
 }
 
 // Config is what the notes say: On when hook/rel is on; URL and Model of the classifier (hook/classifier/url,
-// hook/classifier/model); Bad names a key whose value does not read (the feature then stays off).
+// hook/classifier/model); Asks, the questions of hook/rel/ask/<label>, in the order of Asked; Bad names a key whose
+// value does not read (the feature then stays off).
 type Config struct {
 	On         bool
 	URL, Model string
+	Asks       []Ask
 	Bad        []string
 }
 
-// The notes that turn the judgement on and name the classifier (read for the project, global where it has none).
+// The notes that turn the judgement on, name the classifier and ask it (read for the project, global where it has none).
 const (
 	KeyOn    = "hook/rel"
 	KeyURL   = "hook/classifier/url"
 	KeyModel = "hook/classifier/model"
+	KeyAsk   = "hook/rel/ask/" // + a label of Asked: the question, e.g. "Does NEW replace OLD, the older way of the same thing?"
 )
 
-// ReadConfig reads the notes (pure): key -> value as stored, keys as KeyOn/KeyURL/KeyModel. hook/rel "on" or "off"
-// (case and spaces ignored); another word is Bad and off. On without a URL that parses as http(s) is Bad and off. An
-// empty model is Bad and off.
+// ReadConfig reads the notes (pure): key -> value as stored. hook/rel "on" or "off" (case and spaces ignored), absent
+// or empty is off; another word is Bad and off. On, these are Bad and keep it off: a URL that does not parse as http(s)
+// with a host, an empty model, a question key under KeyAsk whose label is not in Asked. A blank question is not asked.
+// No question at all is not Bad: every pair is then Near (the default, as shipped).
 func ReadConfig(notes map[string]string) Config {
 	switch strings.ToLower(strings.TrimSpace(notes[KeyOn])) {
 	case "on":
@@ -415,7 +465,19 @@ func ReadConfig(notes map[string]string) Config {
 	if c.Model == "" {
 		c.Bad = append(c.Bad, KeyModel)
 	}
+	for k := range notes {
+		if l, ok := strings.CutPrefix(k, KeyAsk); ok && !slices.Contains(Asked, l) {
+			c.Bad = append(c.Bad, k)
+		}
+	}
+	for _, l := range Asked {
+		if q := strings.TrimSpace(notes[KeyAsk+l]); q != "" {
+			c.Asks = append(c.Asks, Ask{Label: l, Question: q})
+		}
+	}
 	slices.Sort(c.Bad)
-	c.On = len(c.Bad) == 0
+	if c.On = len(c.Bad) == 0; !c.On {
+		c.Asks = nil
+	}
 	return c
 }

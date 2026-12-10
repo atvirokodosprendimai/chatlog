@@ -87,7 +87,8 @@ func relServer(t *testing.T, notes map[string]string, fake *countFake, timer rel
 }
 
 func relNotes(on string) map[string]string {
-	n := map[string]string{"rule/a": "deploy by hand", "hook/classifier/url": "http://fake/v1", "hook/classifier/model": "m"}
+	n := map[string]string{"rule/a": "deploy by hand", "hook/classifier/url": "http://fake/v1", "hook/classifier/model": "m",
+		rel.KeyAsk + rel.Supersedes: "Does NEW replace OLD?"}
 	if on != "" {
 		n["hook/rel"] = on
 	}
@@ -125,7 +126,7 @@ const writeB = `{"project":"p","set":{"rule/b":"deploy by ci"}}`
 
 // (i) a watched key written next to an existing one: the answer names the classifier's label for the pair.
 func TestKVWriteRelationsNameTheLabel(t *testing.T) {
-	fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Supersedes, nil }}
+	fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Yes, nil }}
 	never := firedTimer(nil)
 	srv, svc := relServer(t, relNotes("on"), fake, never.timer)
 	resp, raw := writeRel(t, srv, writeB)
@@ -146,7 +147,7 @@ func TestKVWriteRelationsOffAskNothing(t *testing.T) {
 		{"now key", "on", `{"project":"p","set":{"now/x":"busy"}}`, ""},
 		{"maybe", "maybe", writeB, rel.KeyOn},
 	} {
-		fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Same, nil }}
+		fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Yes, nil }}
 		srv, _ := relServer(t, relNotes(c.on), fake, never.timer)
 		resp, raw := writeRel(t, srv, c.body)
 		if fake.calls() != 0 {
