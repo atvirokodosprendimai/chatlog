@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -181,16 +182,33 @@ func linkScope(project string, l Link) (col string, stored Link) {
 	return col, l
 }
 
+// KVKeyShape is an object that reads as a key (prefix/name), not a pointer: chat:<id>, alias@sha, file:line and URLs all
+// hold a character it has no room for. A path such as docs/x.md has that shape too, so the shape alone does not make a key.
+var KVKeyShape = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
+
+// knownProject says whether key names a project the store has seen: an alias's key, a note's project or an exchange's.
+func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS(SELECT 1 FROM kv WHERE project = ?1)
+		OR EXISTS(SELECT 1 FROM exchanges WHERE pkey = ?1)`, key).Scan(&n)
+	return n != 0, err
+}
+
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it) for a link whose subject
 // is in the scope col: "" when it is not named, or names col itself (the same edge as one without it, so an edge never
 // has two identities), else the project's key. "*" and global name no one project and are refused; so is an object under
-// global/, which names its scope already.
-func (s *Store) objectProject(ctx context.Context, col, o, oproject string) (string, error) {
+// global/, which names its scope already, and an object that is no key in shape (a pointer has no project). With known
+// (an add) a name the store has seen as no project is refused too: ResolveProject takes an unknown word for a project of
+// its own, so a typo would link into an empty one; a delete stays lenient, so a link written wrong can be removed.
+func (s *Store) objectProject(ctx context.Context, col, o, oproject string, known bool) (string, error) {
 	if oproject == "" {
 		return "", nil
 	}
 	if strings.HasPrefix(o, GlobalPrefix) {
 		return "", refuse("object %s: o_project %q: an object under %s is in the global notes already; leave o_project out", o, oproject, GlobalPrefix)
+	}
+	if !KVKeyShape.MatchString(o) {
+		return "", refuse("object %s: o_project %q: the object is no key (prefix/name), and a pointer lives in no project; leave o_project out", o, oproject)
 	}
 	key, err := s.ResolveProject(ctx, oproject)
 	switch {
@@ -202,6 +220,13 @@ func (s *Store) objectProject(ctx context.Context, col, o, oproject string) (str
 		return "", refuse("object %s: o_project global: write the object as %s%s instead", o, GlobalPrefix, o)
 	case key == col:
 		return "", nil
+	}
+	if known {
+		if ok, err := s.knownProject(ctx, key); err != nil {
+			return "", err
+		} else if !ok {
+			return "", refuse("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
+		}
 	}
 	return key, nil
 }
@@ -270,19 +295,22 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	}
 	// the links as stored: each object's project resolved to a key ("" for the subject's own); add stays as written for New
 	sets := [2][]Link{slices.Clone(add), slices.Clone(del)}
-	for _, ls := range sets {
+	for i, ls := range sets {
 		for j, l := range ls {
 			col, st := linkScope(project, l)
 			if err := kvLinkShape(st); err != nil {
 				return err
 			}
-			if ls[j].OProject, err = s.objectProject(ctx, col, l.O, l.OProject); err != nil {
+			if ls[j].OProject, err = s.objectProject(ctx, col, l.O, l.OProject, i == 0); err != nil {
 				return err
 			}
 		}
 	}
-	for _, l := range sets[1] {
+	for j, l := range sets[1] {
 		if slices.ContainsFunc(sets[0], func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O && a.OProject == l.OProject }) {
+			if del[j].OProject != "" {
+				return refuse("link %s %s %s (o_project %s): both added and deleted", l.S, l.P, l.O, del[j].OProject)
+			}
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
 	}
@@ -469,7 +497,7 @@ func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := s.objectProject(ctx, colOf(project), in.O, in.OProject)
+	want, err := s.objectProject(ctx, colOf(project), in.O, in.OProject, false)
 	if err != nil {
 		return nil, err
 	}
