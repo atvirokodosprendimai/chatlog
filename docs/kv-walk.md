@@ -22,7 +22,7 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines, 2026-12-04.
 - Inverse names (owner's decision 2026-12-04, after a reader took B's in-edge `{s: A, p: supersedes}` for "B supersedes A"):
   an in-edge may carry `inverse`, the predicate as read from its own key (`store.KVInverse`: supersedes superseded_by,
   decided_by decides, blocked_by blocks, fixed_by fixes, affects affected_by, applies_to applied_by, see_also see_also,
-  problem_of has_problem, solved_by solves).
+  problem_of has_problem, solved_by solves, uses used_by, docs docs_of).
   On follow 1 only with the new flag `inverse` (MCP `1`, HTTP `true`), so follow 1 stays byte for byte; a walk (a new shape)
   always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
 - Who stated an edge (task/chatby, 2026-12-06): an edge and a `via` carry `by` (m, src, me) when the link has one, left
