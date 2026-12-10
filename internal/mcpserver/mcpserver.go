@@ -134,7 +134,8 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithArray("keys", mcp.WithStringItems(), mcp.Description("exact keys")),
 		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
-		mcp.WithString("linked_to", mcp.Description("an object (a key or a pointer, e.g. repo/webshop): also reads every key linked to it")),
+		mcp.WithString("linked_to", mcp.Description("an object (key or pointer): also reads every key linked to it")),
+		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project)")),
 		mcp.WithNumber("follow", mcp.Description(fmt.Sprintf("depth 0..%d, %d recommended; 1: kv_link edges, out {p,o}, in {s,p}; 2+ walks them: heads only",
 			store.KVWalkMaxDepth, api.FollowRecommended))),
 		mcp.WithNumber("inverse", mcp.Description("1: in-edges add inverse (superseded_by); 2+ always")),
@@ -197,10 +198,11 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return jsonResult(c.KVWrite(ctx, req))
 	})
 	link := map[string]any{"type": "object", "required": []string{"s", "p", "o"}, "properties": map[string]any{
-		"s":  map[string]any{"type": "string", "description": "a key that exists"},
-		"p":  map[string]any{"type": "string", "enum": store.KVPredicates},
-		"o":  map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
-		"by": map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
+		"s":         map[string]any{"type": "string", "description": "a key that exists"},
+		"p":         map[string]any{"type": "string", "enum": store.KVPredicates},
+		"o":         map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
+		"by":        map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
+		"o_project": map[string]any{"type": "string", "description": "the project the object lives in (alias, short sha or key); absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
 		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
@@ -339,7 +341,7 @@ func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error
 			return api.KVReadRequest{}, fmt.Errorf("kv_read: %s %v: context is a string, rerank true or false, limit a whole number", name, v)
 		}
 	}
-	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
+	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), LinkedToProject: r.GetString("linked_to_project", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
 		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1,
 		Context: r.GetString("context", ""), Rerank: r.GetBool("rerank", false), Limit: r.GetInt("limit", 0), Sums: r.GetInt("sums", 0) == 1}, nil
 }
@@ -452,7 +454,7 @@ func stringList(r mcp.CallToolRequest, name string) ([]string, error) {
 	return out, nil
 }
 
-// links reads an array of {s, p, o, by} objects, as the client sent them; by may be left out (an older client).
+// links reads an array of {s, p, o, by, o_project} objects, as the client sent them; by and o_project may be left out (an older client).
 func links(v any) ([]store.Link, error) {
 	if v == nil {
 		return nil, nil

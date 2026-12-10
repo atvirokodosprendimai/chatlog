@@ -36,14 +36,17 @@ type Via struct {
 // Reached is a key a walk met past depth 1: its head (the value, never the body), its shortest depth and the edge that
 // first reached it. A key written as a link object under global/ is named so, the way a read of it names it. Score is set
 // only when a read ranks the walk by a context (search.KVRank). Object is set, on a walk that asks for objects, when the
-// far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on.
+// far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on. Project is set only on the
+// object of a link that named another project (o_project): the key was read there, in that project's own and global
+// notes, and is shown with that project's label (first alias, else short key); it is reached, not walked on.
 type Reached struct {
-	Key    string   `json:"key"`
-	Head   string   `json:"head,omitempty"`
-	Depth  int      `json:"depth"`
-	Via    Via      `json:"via"`
-	Score  *float64 `json:"score,omitempty"`
-	Object bool     `json:"object,omitempty"`
+	Key     string   `json:"key"`
+	Project string   `json:"project,omitempty"`
+	Head    string   `json:"head,omitempty"`
+	Depth   int      `json:"depth"`
+	Via     Via      `json:"via"`
+	Score   *float64 `json:"score,omitempty"`
+	Object  bool     `json:"object,omitempty"`
 	// SupersededBy names the keys whose live supersedes link points at this one: it is old, never quote it as current.
 	SupersededBy []string `json:"superseded_by,omitempty"`
 }
@@ -74,7 +77,9 @@ type KVWalkOut struct {
 
 // KVWalk walks the links breadth first from in.Start to in.Depth. Every key appears once, at its shortest depth; a link's
 // far end that is not a key (a pointer: chat:<id>, repo@sha) is returned only when in.Objects asks, as an Object, and is
-// never walked on; a deleted one (unless WithDeleted) is neither returned nor walked on.
+// never walked on; a deleted one (unless WithDeleted) is neither returned nor walked on. The object of a link that names
+// its project (o_project) is read in that project, its own and global notes, and returned with Project set: reached, not
+// walked on (its own links are that project's); a key of one name in two projects is two ends.
 func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	out := KVWalkOut{Reached: []Reached{}}
 	if in.Depth < 2 {
@@ -90,10 +95,11 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	if err != nil {
 		return out, err
 	}
-	seen := map[string]bool{}
+	seen := map[walkEnd]bool{}
 	for _, k := range in.Start {
-		seen[k] = true
+		seen[walkEnd{key: k}] = true
 	}
+	labels := labelCache{}
 	frontier := in.Start
 	for depth := 2; depth <= in.Depth && len(frontier) > 0; depth++ {
 		links, err := s.levelLinks(ctx, project, frontier, in)
@@ -105,14 +111,16 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 			near[k] = true
 		}
 		// The far ends of the level's links, each with the first link (in s, p, o order) that names it.
-		var cand []string
-		via := map[string]Via{}
+		var cand []walkEnd
+		via := map[walkEnd]Via{}
 		for _, l := range links {
 			for _, e := range [2]struct {
-				far, near string
-				object    bool
-			}{{l.O, l.S, true}, {l.S, l.O, false}} {
-				if !near[e.near] || seen[e.far] {
+				far    walkEnd
+				near   string
+				object bool
+			}{{walkEnd{l.OProject, l.O}, l.S, true}, {walkEnd{"", l.S}, l.O, false}} {
+				// a link that names its object's project does not touch this scope's key of that name
+				if !near[e.near] || seen[e.far] || !e.object && l.OProject != "" {
 					continue
 				}
 				if _, ok := via[e.far]; ok {
@@ -129,32 +137,40 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 		// Only the far ends that are keys are returned and walked on, read part by part until the cap.
 		var next []string
 		for part := range slices.Chunk(cand, in.batch) {
-			heads, dead, err := s.walkHeads(ctx, project, part, in)
+			heads, dead, err := s.walkEndHeads(ctx, project, part, in)
 			if err != nil {
 				return out, err
 			}
-			for _, k := range part {
-				seen[k] = true
-				head, ok := heads[k]
-				if !ok && (!in.Objects || dead[k]) {
+			for _, e := range part {
+				seen[e] = true
+				head, ok := heads[e]
+				if !ok && (!in.Objects || dead[e]) {
 					continue
 				}
 				if len(out.Reached) == in.Cap {
 					out.Truncated = true
 					return out, nil
 				}
+				r := Reached{Key: e.key, Depth: depth, Via: via[e]}
+				if r.Project, err = labels.of(ctx, s, e.project); err != nil {
+					return out, err
+				}
 				if !ok { // a pointer: shown where it hangs, never walked on
-					out.Reached = append(out.Reached, Reached{Key: k, Depth: depth, Via: via[k], Object: true})
+					r.Object = true
+					out.Reached = append(out.Reached, r)
 					continue
 				}
-				if in.KeysOnly {
-					head = ""
+				if !in.KeysOnly {
+					r.Head = head
 				}
-				out.Reached = append(out.Reached, Reached{Key: k, Head: head, Depth: depth, Via: via[k]})
-				next = append(next, k)
+				out.Reached = append(out.Reached, r)
+				if e.project != "" { // another project's key: reached, not walked on
+					continue
+				}
+				next = append(next, e.key)
 				// a global note is linked from as its stored name, without the prefix
-				if g, ok := strings.CutPrefix(k, GlobalPrefix); ok && !seen[g] {
-					seen[g] = true
+				if g, ok := strings.CutPrefix(e.key, GlobalPrefix); ok && !seen[walkEnd{key: g}] {
+					seen[walkEnd{key: g}] = true
 					next = append(next, g)
 				}
 			}
@@ -162,6 +178,35 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 		frontier = next
 	}
 	return out, nil
+}
+
+// walkEnd is one end a walk meets: a key and the project a link named for it (o_project), "" for the walk's own scope.
+type walkEnd struct{ project, key string }
+
+// walkEndHeads is walkHeads for ends: each group of ends is read in its project, the walk's own scope for "".
+func (s *Store) walkEndHeads(ctx context.Context, project string, ends []walkEnd, in KVWalkIn) (map[walkEnd]string, map[walkEnd]bool, error) {
+	heads, dead := map[walkEnd]string{}, map[walkEnd]bool{}
+	byProject := map[string][]string{}
+	for _, e := range ends {
+		byProject[e.project] = append(byProject[e.project], e.key)
+	}
+	for p, names := range byProject {
+		scope := p
+		if p == "" {
+			scope = project
+		}
+		h, d, err := s.walkHeads(ctx, scope, names, in)
+		if err != nil {
+			return nil, nil, err
+		}
+		for k, v := range h {
+			heads[walkEnd{p, k}] = v
+		}
+		for k := range d {
+			dead[walkEnd{p, k}] = true
+		}
+	}
+	return heads, dead, nil
 }
 
 // levelLinks returns the links into or out of any frontier key, read in parts, sorted by (s, p, o) with each once, so the
@@ -177,7 +222,7 @@ func (s *Store) levelLinks(ctx context.Context, project string, frontier []strin
 		links = append(links, l...)
 	}
 	cmpLink := func(a, b Link) int {
-		return cmp.Or(cmp.Compare(a.S, b.S), cmp.Compare(kvPredRank(a.P), kvPredRank(b.P)), cmp.Compare(a.P, b.P), cmp.Compare(a.O, b.O))
+		return cmp.Or(cmp.Compare(a.S, b.S), cmp.Compare(kvPredRank(a.P), kvPredRank(b.P)), cmp.Compare(a.P, b.P), cmp.Compare(a.O, b.O), cmp.Compare(a.OProject, b.OProject))
 	}
 	slices.SortFunc(links, cmpLink)
 	return slices.CompactFunc(links, func(a, b Link) bool { return cmpLink(a, b) == 0 }), nil
