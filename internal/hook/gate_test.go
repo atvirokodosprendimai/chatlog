@@ -45,7 +45,7 @@ func TestNoGateOnLeavesEveryAnswerAsItWas(t *testing.T) {
 
 func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 	r := newRig(t)
-	r.kv("hook/gate/act", "on")
+	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	tp := r.transcript(userLine, editLine)
 	got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{"file_path":"b"},"transcript_path":%q}`, tp))
 	var o struct {
@@ -70,7 +70,7 @@ func TestTheActGateRefusesInTheShapeClaudeCodeReads(t *testing.T) {
 
 func TestASubagentIsJudgedByItsOwnTurn(t *testing.T) {
 	r := newRig(t)
-	r.kv("hook/gate/act", "on")
+	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	main := r.transcript(userLine, editLine) // main made no recall: a fallback to main's turn would refuse
 	sub := filepath.Join(strings.TrimSuffix(main, ".jsonl"), "subagents")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
@@ -208,7 +208,9 @@ func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
 		t.Fatalf("off: the refusal of before:\n got %s\nwant %s", got, want)
 	}
 	r.kv("hook/gate/act/autorecall", "ON")
-	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) { return nil, errors.New("embedder down") }
+	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
+		return nil, errors.New("embedder down")
+	}
 	var out bytes.Buffer
 	err := Run(context.Background(), "PreToolUse", strings.NewReader(pre), &out, r.d)
 	if !strings.Contains(out.String(), `"additionalContext":"memory (act gate recall): not searched (meaning: embedder down)"`) || strings.Contains(out.String(), "deny") {
