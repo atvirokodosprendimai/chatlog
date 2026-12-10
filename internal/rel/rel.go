@@ -51,7 +51,7 @@ const (
 	No  = "no"
 )
 
-// Budget is the hard bound of one judgement: every classifier call of it ends by then (the owner, 2026-12-11: "per 1s").
+// Budget is the hard bound of one judgement: every classifier call of it ends by then; past it the default answers.
 const Budget = time.Second
 
 // NearMax is how many nearest notes a written note is judged against.
@@ -374,7 +374,8 @@ wait:
 }
 
 // decide reads one pair's answers in the order of asks (pure): the first yes is its label; a question before it not
-// answered yes or no makes the pair Near (the order cannot be read past what is not known); every no is Unrelated.
+// answered yes or no makes the pair Near (the order cannot be read past what is not known); every no is Unrelated only
+// when every relation of Asked was asked (an unasked contradiction is not a no), else Near.
 func decide(asks []Ask, got []string) string {
 	for k, a := range asks {
 		switch got[k] {
@@ -385,17 +386,23 @@ func decide(asks []Ask, got []string) string {
 			return Near
 		}
 	}
+	if len(asks) < len(Asked) {
+		return Near
+	}
 	return Unrelated
 }
 
-// lineUnmeasured closes the lines of a judgement a classifier made: its labels are not measured (main, 2026-12-11).
+// lineUnmeasured opens the lines of a judgement a classifier made: its labels are not measured (main, 2026-12-11).
 const lineUnmeasured = "relations: labels are the classifier's yes/no answers to the hook/rel/ask/ notes, not measured: read both notes before you link"
 
-// Lines are what the kv_write answer tells the model (pure), one per judged note, e.g.
-// "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a"; then, when By is ByClassifier, lineUnmeasured
-// and, when some pair was cut to near, a line naming Why; when By is ByNear, a last line naming Why.
+// Lines are what the kv_write answer tells the model (pure): when By is ByClassifier, lineUnmeasured first (before any
+// advice it qualifies), then one line per judged note, e.g. "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes
+// rule/a", then, when some pair was cut to near, a line naming Why; when By is ByNear, the notes, then a line naming Why.
 func Lines(newKey string, out JudgeOut) []string {
 	var ls []string
+	if out.By == ByClassifier {
+		ls = append(ls, lineUnmeasured)
+	}
 	for _, j := range out.Rel {
 		n, o, s := newKey, j.Key, fmt.Sprintf("%.2f", j.Score)
 		var l string
@@ -420,11 +427,8 @@ func Lines(newKey string, out JudgeOut) []string {
 		ls = append(ls, l)
 	}
 	switch {
-	case out.By == ByClassifier:
-		ls = append(ls, lineUnmeasured)
-		if out.Why != "" { // a pair cut to near by the bound or a bad answer is never silent
-			ls = append(ls, "relations: some pairs near, no classifier label: "+out.Why)
-		}
+	case out.By == ByClassifier && out.Why != "": // a pair cut to near by the bound or a bad answer is never silent
+		ls = append(ls, "relations: some pairs near, no classifier label: "+out.Why)
 	case out.By == ByNear && out.Why != "":
 		ls = append(ls, "relations: near only, no classifier label: "+out.Why)
 	}

@@ -146,7 +146,7 @@ func TestDecide(t *testing.T) {
 		got  []string
 		want string
 	}{
-		{[]string{No, No, No}, Unrelated},
+		{[]string{No, No, No}, Near}, // every no, but three relations were never asked: not unrelated
 		{[]string{No, Yes, Yes}, Supersedes},
 		{[]string{Yes, "", ""}, Contradicts}, // a yes decides though later questions did not answer
 		{[]string{No, "", Yes}, Near},        // an unanswered question before the first yes: not known
@@ -157,19 +157,29 @@ func TestDecide(t *testing.T) {
 			t.Errorf("decide(%q) = %q, want %q", c.got, got, c.want)
 		}
 	}
+	all := make([]string, len(Asked))
+	for i := range all {
+		all[i] = No
+	}
+	if got := decide(asks(), all); got != Unrelated {
+		t.Errorf("decide(every relation asked, every no) = %q, want unrelated", got)
+	}
 }
 
 func TestJudgeTimeoutIsNear(t *testing.T) {
 	clk := newClock()
 	clk.c <- time.Time{} // the bound has passed: the test fires the timer
-	var cancelled atomic.Int32
+	ended := make(chan struct{}, 3*len(Asked))
 	f := Fake{Answer: func(ctx context.Context, in ClassifyIn) (string, error) {
 		<-ctx.Done() // answers only after Judge cancelled its ctx
-		cancelled.Add(1)
+		ended <- struct{}{}
 		return Yes, ctx.Err()
 	}}
 	out := Judge(context.Background(), JudgeIn{New: Note{Key: "rule/new"}, Near: near("rule/a", "rule/b", "rule/c"),
 		Asks: asks(), Classifier: f, Timer: clk.timer})
+	for range 3 * len(Asked) { // every goroutine ends through the ctx Judge cancels on return (else this waits forever)
+		<-ended
+	}
 	if out.By != ByNear || out.Why != whyBound+"1s" {
 		t.Fatalf("out = %+v, want by near, why %q", out, whyBound+"1s")
 	}
@@ -425,6 +435,7 @@ func TestLines(t *testing.T) {
 		row("rule/a", Unrelated, 0.7), row("rule/a", Near, 0.7),
 	}}
 	want := []string{
+		lineUnmeasured, // first: before any advice it qualifies
 		"rule/b same as rule/a (0.91): a duplicate: keep one (delete it, or kv_link rule/b supersedes rule/a)",
 		"rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a",
 		"rule/b contradicts rule/a (0.80): tell the owner; link nothing until he decides",
@@ -433,7 +444,6 @@ func TestLines(t *testing.T) {
 		"rule/b see_also rule/a (0.72): kv_link rule/b see_also rule/a",
 		"rule/b unrelated to rule/a (0.70)",
 		"rule/b near rule/a (0.70)",
-		lineUnmeasured,
 	}
 	if got := Lines("rule/b", out); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Lines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -446,8 +456,8 @@ func TestLines(t *testing.T) {
 	}
 
 	out = JudgeOut{By: ByClassifier, Why: "no answer in 1s", Rel: []Judged{row("known/x", Same, 0.5), row("known/z", Near, 0.4)}}
-	want = []string{"known/y same as known/x (0.50): a duplicate: keep one (delete it, or kv_link known/y supersedes known/x)",
-		"known/y near known/z (0.40)", lineUnmeasured, "relations: some pairs near, no classifier label: no answer in 1s"}
+	want = []string{lineUnmeasured, "known/y same as known/x (0.50): a duplicate: keep one (delete it, or kv_link known/y supersedes known/x)",
+		"known/y near known/z (0.40)", "relations: some pairs near, no classifier label: no answer in 1s"}
 	if got := Lines("known/y", out); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Lines(partial) = %q, want %q", got, want)
 	}
