@@ -288,3 +288,14 @@ hook/on/posttool/fixsay = on   /tool = Bash  /err = no   /counter = fixed  /coun
                                /action = say fixed? write the solution + solved_by (the problem's known/ key)
 hook/on/posttool/fixok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
 ```
+
+Known limits (review of 2026-12-10, accepted):
+- The race: the before read and the reset write are two transactions, not one. Two successes of one command at once
+  (parallel calls) can both read the count before either resets it, and both say. A failure's inc that lands between
+  the read and the reset to 0 is lost. The real fix is a compare-and-reset in the store: DEFERRED.
+- A failing pre-write read (KVSum) skips the whole event's moves, logged, and the call passes. Before, only an event
+  with a reset read before the write; now an event with a before note on does too.
+- No session id: a when note passes (it hits nothing). A before note with no count stays a hit with an empty key: its
+  count and `{count}` are 0.
+- An older binary marks fixsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
+  keeps fixinc and fixok running: nothing is said, the counters still move.
