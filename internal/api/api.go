@@ -317,11 +317,17 @@ func Serve(in ServeIn) http.Handler {
 			if err == nil {
 				walk.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
+			if err == nil {
+				walk.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+			}
 			reply(w, walk, err)
 		case ShapePage:
 			page, err := kvReadPage(r.Context(), svc.Store, req, at)
 			if err == nil {
 				page.Sums, err = kvSums(r.Context(), svc.Store, req, at)
+			}
+			if err == nil {
+				page.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
 			}
 			reply(w, page, err)
 		case ShapeSums:
@@ -330,10 +336,13 @@ func Serve(in ServeIn) http.Handler {
 			if err == nil {
 				out.Sums, err = kvSums(r.Context(), svc.Store, req, at)
 			}
+			if err == nil {
+				out.Uses, err = kvUses(r.Context(), svc.Store, req.Project, readsUses(req))
+			}
 			reply(w, out, err)
 		default:
 			kv, err := kvRead(r.Context(), svc.Store, req, at)
-			reply(w, kv, err)
+			replyUses(r.Context(), w, svc.Store, req.Project, readsUses(req), kv, err)
 		}
 	})
 	mux.HandleFunc("POST /kv/write", func(w http.ResponseWriter, r *http.Request) {
@@ -400,17 +409,18 @@ func Serve(in ServeIn) http.Handler {
 			return
 		}
 		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, reads := store.WithUses(r.Context()), !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
 		switch req.Mode {
 		case "", KVModeSemantic:
-			hits, err := svc.KVSearch(r.Context(), project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
-			reply(w, hits, err)
+			hits, err := svc.KVSearch(ctx, project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
+			replyUses(ctx, w, svc.Store, project, reads, hits, err)
 		case KVModeFTS:
-			found, err := svc.Store.KVFind(r.Context(), store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
+			found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
 			hits := make([]search.KVHit, len(found))
 			for i, f := range found {
 				hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
 			}
-			reply(w, hits, err)
+			replyUses(ctx, w, svc.Store, project, reads, hits, err)
 		default:
 			http.Error(w, fmt.Sprintf("mode %q: %s or %s", req.Mode, KVModeSemantic, KVModeFTS), http.StatusBadRequest)
 		}
@@ -558,7 +568,8 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		}
 		keys = append(slices.Clone(keys), subj...)
 	}
-	kv, err := st.KVReadFull(ctx, req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
+	// the one read that also reads the projects req.Project uses (store.WithUses): the walk, rank and sums act per project
+	kv, err := st.KVReadFull(store.WithUses(ctx), req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
 	if req.Stale == 1 {
 		kv = slices.DeleteFunc(kv, func(e store.KV) bool { return !e.Stale })
 	}
@@ -599,6 +610,7 @@ type KVReadPage struct {
 	Truncated bool                     `json:"truncated,omitempty"`
 	Total     int                      `json:"total"`
 	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses      []string                 `json:"uses,omitempty"` // the projects read beside req.Project (kvuses.go)
 }
 
 // kvReadPage is kvRead cut at req.Limit; a limit the answer fits in cuts nothing.
@@ -635,6 +647,7 @@ type KVReadWalk struct {
 	RankedBy  string                   `json:"ranked_by,omitempty"`
 	RankWhy   []string                 `json:"rank_why,omitempty"`
 	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
+	Uses      []string                 `json:"uses,omitempty"` // the projects read beside req.Project (kvuses.go)
 }
 
 // kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
@@ -760,11 +773,17 @@ func NewClient(path string) *Client {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, into any) error {
+	_, err := c.doHead(ctx, method, path, body, into)
+	return err
+}
+
+// doHead is do that also returns the answer's header (nil when no answer came).
+func (c *Client) doHead(ctx context.Context, method, path string, body, into any) (http.Header, error) {
 	var b []byte
 	if body != nil {
 		var err error
 		if b, err = json.Marshal(body); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	send := func() (*http.Response, error) {
@@ -791,14 +810,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, into any) er
 		resp, err = send()
 	}
 	if err != nil {
-		return fmt.Errorf("the chatlog server does not answer, is `chatlog server` running? %w", err)
+		return nil, fmt.Errorf("the chatlog server does not answer, is `chatlog server` running? %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
-		return errors.New(string(bytes.TrimSpace(msg)))
+		return nil, errors.New(string(bytes.TrimSpace(msg)))
 	}
-	return json.NewDecoder(resp.Body).Decode(into)
+	return resp.Header, json.NewDecoder(resp.Body).Decode(into)
 }
 
 // Search runs a search.
@@ -838,11 +857,8 @@ func (c *Client) Project(ctx context.Context, in ProjectIn) (ProjectOut, error) 
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
 // without a context: KVReadPage reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
-	if err := readsWith(r, ShapePlain); err != nil {
-		return nil, err
-	}
-	out := []store.KV{}
-	return out, c.do(ctx, http.MethodPost, "/kv/read", r, &out)
+	out, err := c.KVReadWithUses(ctx, r)
+	return out.Keys, err
 }
 
 // KVReadPage reads the session's notes with follow 0 or 1 and a limit: the first Limit keys, the total and whether it cut.
@@ -919,8 +935,8 @@ func stated(r KVLinkRequest) int {
 
 // KVSearch finds the session's notes by meaning.
 func (c *Client) KVSearch(ctx context.Context, r KVSearchRequest) ([]search.KVHit, error) {
-	out := []search.KVHit{}
-	return out, c.do(ctx, http.MethodPost, "/kv/search", r, &out)
+	out, err := c.KVSearchWithUses(ctx, r)
+	return out.Hits, err
 }
 
 // Info asks what the server can do; a server from before /info fails it (404).
