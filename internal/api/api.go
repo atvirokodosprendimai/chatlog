@@ -74,6 +74,9 @@ type KVReadRequest struct {
 	// Sums also answers, per prefix, the sum of the counters under it (store.KVSum; a path without a trailing / is one
 	// key): the plain read becomes {keys, sums}, a page or a walk carries sums beside its fields.
 	Sums bool `json:"sums,omitempty"`
+	// Uses also reads the projects the project's own note store.UsesKey names, read-only, each row marked with its
+	// project, and the answer names them (kvuses.go). Off: the project's and the global notes only, as before.
+	Uses bool `json:"uses,omitempty"`
 }
 
 // The shapes a kv_read answers, by its request (Shape): the walk {keys, reached} (KVReadWalk), the page {keys, truncated,
@@ -172,6 +175,8 @@ type KVSearchRequest struct {
 	// Mode is KVModeSemantic (the default, "" too: by meaning, through the embedder) or KVModeFTS (by words, in the
 	// full-text index: milliseconds, no embedder). A server from before Mode ignores it and searches by meaning.
 	Mode string `json:"mode,omitempty"`
+	// Uses also searches the projects the project uses (KVReadRequest.Uses); their notes fill what the project's leave.
+	Uses bool `json:"uses,omitempty"`
 }
 
 // The modes of a kv search.
@@ -411,7 +416,10 @@ func Serve(in ServeIn) http.Handler {
 			return
 		}
 		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
-		ctx, reads := store.WithUses(r.Context()), !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
+		ctx, reads := r.Context(), req.Uses && !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
+		if req.Uses {
+			ctx = store.WithUses(ctx)
+		}
 		switch req.Mode {
 		case "", KVModeSemantic:
 			hits, err := svc.KVSearch(ctx, project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
@@ -572,8 +580,13 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		}
 		keys = append(slices.Clone(keys), subj...)
 	}
-	// the one read that also reads the projects req.Project uses (store.WithUses): the walk, rank and sums act per project
-	kv, err := st.KVReadFull(store.WithUses(ctx), req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
+	// the one read that also reads the projects req.Project uses, when it asks (store.WithUses): the walk, rank and sums
+	// act per project, and edges are added below to the project's own and the global rows only
+	rctx := ctx
+	if req.Uses {
+		rctx = store.WithUses(ctx)
+	}
+	kv, err := st.KVReadFull(rctx, req.Project, keys, req.Prefixes, at, req.WithDeleted, req.Full && !req.KeysOnly)
 	if req.Stale == 1 {
 		kv = slices.DeleteFunc(kv, func(e store.KV) bool { return !e.Stale })
 	}
@@ -588,15 +601,20 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 	if err != nil || req.Follow == 0 {
 		return kv, err
 	}
-	names := make([]string, len(kv))
-	for i, e := range kv {
-		names[i] = e.Key
+	var names []string
+	for _, e := range kv {
+		if !e.Used {
+			names = append(names, e.Key)
+		}
 	}
 	out, in, err := st.KVEdges(ctx, req.Project, names, at)
 	if err != nil {
 		return nil, err
 	}
 	for i := range kv {
+		if kv[i].Used {
+			continue // the edges are the reading project's, by key name: not about a used project's note
+		}
 		kv[i].Out, kv[i].In = out[kv[i].Key], in[kv[i].Key]
 		if req.Inverse || req.Follow >= 2 {
 			for j := range kv[i].In {
@@ -665,9 +683,11 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if err != nil {
 		return KVReadWalk{}, err
 	}
-	start := make([]string, len(kv))
-	for i, e := range kv {
-		start[i] = e.Key
+	var start []string // the project's own and the global rows: a used project's are read, never walked from
+	for _, e := range kv {
+		if !e.Used {
+			start = append(start, e.Key)
+		}
 	}
 	w, err := svc.Store.KVWalk(ctx, store.KVWalkIn{Project: req.Project, Start: start, Depth: req.Follow, At: at, WithDeleted: req.WithDeleted, KeysOnly: req.KeysOnly})
 	if err != nil {
@@ -686,7 +706,9 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 		return KVReadWalk{}, err
 	}
 	for i := range kv {
-		kv[i].SupersededBy = old[kv[i].Key]
+		if !kv[i].Used {
+			kv[i].SupersededBy = old[kv[i].Key]
+		}
 	}
 	for i := range w.Reached {
 		if w.Reached[i].Project == "" {

@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // A note is found by its words as well as by meaning: kv_fts indexes every row's key and head (the set value; a body is
@@ -89,11 +90,20 @@ func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	if in.WithDeleted {
 		later += ` AND n.deleted = 0` // with deleted: the last value written, though a delete came after it
 	}
-	args := append(append([]any{ftsMatch(terms, "")}, sargs...), prefix, limit)
+	// the limit goes to the project's own and global notes first, the used projects' fill what is left: a used project
+	// that matches better never pushes the project's own note out
+	order := `bm25(kv_fts, 1.0, 2.0), kv_fts.rowid DESC`
+	args := append(append([]any{ftsMatch(terms, "")}, sargs...), prefix)
+	if len(uses) > 0 {
+		order = `k.project IN (` + strings.TrimSuffix(strings.Repeat("?,", len(uses)), ",") + `), ` + order
+		for _, c := range uses {
+			args = append(args, c)
+		}
+	}
 	rows, err := s.r.QueryContext(ctx, `SELECT kv_fts.rowid, -bm25(kv_fts, 1.0, 2.0) FROM kv_fts JOIN kv k ON k.rid = kv_fts.rowid
 		WHERE kv_fts MATCH ? AND `+scope+` AND instr(k.key, ?) = 1 AND k.deleted = 0
 		AND NOT EXISTS (SELECT 1 FROM kv n WHERE n.key = k.key AND n.project = k.project AND `+later+`)
-		ORDER BY bm25(kv_fts, 1.0, 2.0), kv_fts.rowid DESC LIMIT ?`, args...)
+		ORDER BY `+order+` LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
