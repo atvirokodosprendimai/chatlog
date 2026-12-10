@@ -8,17 +8,11 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
-
-// keyShapeRE is an object that reads as a key (prefix/name), not a pointer: chat:<id>, alias@sha, file:line and URLs all
-// hold a character it has no room for. A path such as docs/x.md has that shape too: an object is taken for a key only
-// when its first segment is the first segment of a live key (or it is global/ and the rest is).
-var keyShapeRE = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
 
 // The fixes a dangling edge gets.
 const (
@@ -50,7 +44,7 @@ type DangleIn struct {
 }
 
 // Dangle returns, in the order of the edges and once each, the edges whose subject is no live key or whose object reads
-// as a key (keyShapeRE, under a live key's first segment) and is no live key, each with its fix: a missing global/X
+// as a key (store.KVKeyShape, under a live key's first segment) and is no live key, each with its fix: a missing global/X
 // whose X is live is repointed to X; a missing key whose family (stemOf) has a live member is repointed to the newest of
 // them; anything else is deleted. A repoint that would point under NeverTarget or at the other end itself is a delete.
 func Dangle(in DangleIn) []DanglingFix {
@@ -67,9 +61,11 @@ func Dangle(in DangleIn) []DanglingFix {
 		}
 	}
 	live := func(k string) bool { _, ok := in.Live[k]; return ok }
+	// a path such as docs/x.md has the key shape too: an object is taken for a key only when its first segment is the first
+	// segment of a live key (or it is global/ and the rest is)
 	keyLike := func(o string) bool {
 		o = strings.TrimPrefix(o, store.GlobalPrefix)
-		return keyShapeRE.MatchString(o) && firsts[strings.SplitN(o, "/", 2)[0]]
+		return store.KVKeyShape.MatchString(o) && firsts[strings.SplitN(o, "/", 2)[0]]
 	}
 	to := func(k string) (string, string) {
 		if g, ok := strings.CutPrefix(k, store.GlobalPrefix); ok && live(g) {
@@ -145,6 +141,9 @@ func Dangling(ctx context.Context, in DanglingIn) (DanglingOut, error) {
 		}
 		for _, k := range keys {
 			for _, e := range eo[k] {
+				if e.OProject != "" {
+					continue // an edge into another project's key is not judged by this project's keys, nor fixed here
+				}
 				dl.Edges = append(dl.Edges, store.Link{S: k, P: e.P, O: e.O})
 			}
 			for _, e := range ei[k] {

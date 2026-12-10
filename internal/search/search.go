@@ -92,13 +92,18 @@ type Response struct {
 	Until string `json:"until,omitempty"`
 }
 
-// Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI.
+// Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI. NearReads and
+// NearShare, when set, stand in for what KVNear reads of Store and for its meaning search's share of the bound (a test's
+// fakes); nil uses Store and meaningCtx. NearShare must return a ctx derived from its argument (it ends when that one
+// does) and a non-nil cancel, which KVNear calls once the meaning search returns.
 type Service struct {
-	Store  *store.Store
-	Vec    *vector.Index
-	KVVec  *vector.Index
-	TEI    *tei.Client
-	Models Models
+	Store     *store.Store
+	Vec       *vector.Index
+	KVVec     *vector.Index
+	TEI       *tei.Client
+	Models    Models
+	NearReads NearReads
+	NearShare func(context.Context) (context.Context, context.CancelFunc)
 }
 
 // KVHit is a note found by meaning: its last value, and the cosine similarity of "key: value" to the query.
@@ -138,13 +143,16 @@ func (s *Service) KVSearch(ctx context.Context, project, q, prefix string, limit
 	if err != nil {
 		return nil, err
 	}
-	out := []KVHit{}
+	// the limit goes to the project's own and global notes first, a used project's (store.KV.Used) fill what is left
+	out, used := []KVHit{}, []KVHit{}
 	for _, h := range hits {
-		if e, ok := live[h.ID]; ok && len(out) < limit {
+		if e, ok := live[h.ID]; ok && e.Used {
+			used = append(used, KVHit{KV: e, Score: h.Score})
+		} else if ok && len(out) < limit {
 			out = append(out, KVHit{KV: e, Score: h.Score})
 		}
 	}
-	return out, nil
+	return append(out, used[:min(len(used), limit-len(out))]...), nil
 }
 
 // Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats.

@@ -152,15 +152,17 @@ type CollectIn struct {
 }
 
 // NewLink is one link a kv_link added that was not live before: its predicate, subject (as stored, no global/), object
-// (as written), and whether it landed in the global notes.
+// (as written), the project the object lives in (o_project as written; empty: this scope), and whether it landed in the
+// global notes.
 type NewLink struct {
-	Global  bool
-	P, S, O string
+	Global            bool
+	P, S, O, OProject string
 }
 
 // LinkCandidates are the notes a link call may have made knowledge: for each new global solved_by (or fixed_by), its
 // subject when that is a known/ or fact/ (a rule, lesson or tool was knowledge already, when written) and its object
-// (the solution; Collect skips it when it names no global note).
+// (the solution; Collect skips it when it names no global note). An object in another project (OProject) is no global
+// note of that name: it is not a candidate.
 func LinkCandidates(links []NewLink) []string {
 	var keys []string
 	for _, l := range links {
@@ -170,7 +172,9 @@ func LinkCandidates(links []NewLink) []string {
 		if first, _, _ := strings.Cut(l.S, "/"); first == KindKnown || first == KindFact {
 			keys = append(keys, l.S)
 		}
-		keys = append(keys, strings.TrimPrefix(l.O, store.GlobalPrefix))
+		if l.OProject == "" {
+			keys = append(keys, strings.TrimPrefix(l.O, store.GlobalPrefix))
+		}
 	}
 	return keys
 }

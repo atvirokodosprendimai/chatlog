@@ -107,6 +107,7 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 		}}
 	if in.Channel.Knowledge {
 		run.Follows = func(ctx context.Context) ([]string, error) { return followPrefixes(ctx, in.Client, in.Here.Key) }
+		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client) }
 	}
 	return run, nil
 }
@@ -123,6 +124,16 @@ func followPrefixes(ctx context.Context, c *api.Client, project string) ([]strin
 		return nil, err
 	}
 	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project}).FollowPrefixes(), nil
+}
+
+// windowNote reads the knowledge window note (channel.KnowledgeWindowNote) through the server: its value, or "" when
+// there is no such note (the channel then keeps its default window).
+func windowNote(ctx context.Context, c *api.Client) (string, error) {
+	kvs, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Keys: []string{channel.KnowledgeWindowNote}})
+	if err != nil || len(kvs) == 0 {
+		return "", err
+	}
+	return kvs[0].Value, nil
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.

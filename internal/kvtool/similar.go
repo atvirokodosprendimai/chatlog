@@ -203,7 +203,11 @@ func neighbours(ctx context.Context, st Notes, project string, subjects []store.
 		}
 		for _, key := range keys {
 			for _, e := range eo[key] {
-				out[key] = append(out[key], e.O)
+				o := e.O
+				if e.OProject != "" {
+					o += "@" + e.OProject // a link all the same, but not to this project's key of the name
+				}
+				out[key] = append(out[key], o)
 			}
 			for _, e := range ei[key] {
 				out[key] = append(out[key], e.S)

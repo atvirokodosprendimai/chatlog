@@ -23,7 +23,9 @@ import (
 //
 // A note belongs to a project (the column project; '' is global, seen by every project). A key written under "global/" is
 // global, and its stored key drops that prefix. A read for a project sees its own notes and the global ones; where both
-// hold a key the project's own wins, a deletion of it included, so a project can mute a global note. "*" reads every project.
+// hold a key the project's own wins while its last row is live. A deletion in a project means it has no note of its own
+// there, so the global note shows again; to mute a global note a project writes its own live value (a hook note "off").
+// "*" reads every project.
 
 const (
 	// KVSoft is the length a value should stay under: past it the write is kept and a warning names the key.
@@ -71,6 +73,9 @@ type KV struct {
 	In        []Edge     `json:"in,omitempty"`
 	// SupersededBy, set only by a walk (follow 2 or more), names the keys whose live supersedes link points at this one.
 	SupersededBy []string `json:"superseded_by,omitempty"`
+	// Used marks a row of a project the reading project uses (uses.go), read beside its own: its edges and supersedes
+	// marks are that project's, never the reader's (both are keyed by key name in the reader's scope). Not sent.
+	Used bool `json:"-"`
 }
 
 // mark sets Age, Stale and HasBody as of ref. A note with an expiry is stale once it has passed; one without follows its
@@ -544,30 +549,57 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 		if q.sel.empty() {
 			continue
 		}
-		got, err := s.kvLast(ctx, project, q.globalOnly, q.sel, at, withDeleted, full)
+		got, err := s.kvLast(ctx, project, q.globalOnly, false, q.sel, at, withDeleted, full)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, got...)
+	}
+	if !plain.empty() { // the projects a read that asks reads beside (uses.go), each its own rows only
+		uses, err := s.usesCols(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range uses {
+			got, err := s.kvLast(ctx, u.col, false, true, plain, at, withDeleted, full)
+			if err != nil {
+				return nil, err
+			}
+			for i := range got {
+				got[i].Project, got[i].Used = u.label, true // marked as people name that project (projectpath_words.md)
+			}
+			out = append(out, got...)
+		}
 	}
 	slices.SortStableFunc(out, func(a, b KV) int { return strings.Compare(a.Key+"\x00"+a.Project, b.Key+"\x00"+b.Project) })
 	return slices.CompactFunc(out, func(a, b KV) bool { return a.Key == b.Key && a.Project == b.Project }), nil
 }
 
 // kvLast reads each selected key's last row in the scope of project: its own and the global ones, the project's winning
-// where both hold the key (a deletion wins too); globalOnly reads the global ones; "*" reads every project's, none winning.
-// A key whose last row is a delete is left out, or with withDeleted returned at the last value it had.
-func (s *Store) kvLast(ctx context.Context, project string, globalOnly bool, sel kvSel, at time.Time, withDeleted, full bool) ([]KV, error) {
+// where both hold the key while its last row is live (a project's delete falls through to a live global row); globalOnly
+// reads the global ones; only reads project's own rows, none winning (a project another uses); "*" reads every
+// project's, none winning. A key whose last row is a delete is left out, or with withDeleted returned at the last value
+// it had: where the project deleted the key and the global row is live, that is the global row only; where neither is
+// live, the project's deleted row.
+func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only bool, sel kvSel, at time.Time, withDeleted, full bool) ([]KV, error) {
 	cond, args := sel.cond()
 	in, pick := `1`, `1`
 	switch {
 	case globalOnly:
 		in = `project = ''`
+	case only:
+		in = `project = ?`
+		args = append(args, colOf(project))
 	case project == AllProjects:
 	default:
 		in = `project IN (?, '')`
 		args = append(args, colOf(project))
-		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o WHERE o.key = l.key AND o.project <> ''))`
+		// a project row wins when it is live or no global row is; a global row when no project row is live and, if it is
+		// itself deleted, no project row exists (then the project's deleted row is the one, for withDeleted)
+		pick = `((l.project <> '' AND (k.deleted = 0 OR NOT EXISTS (SELECT 1 FROM last o JOIN kv ok ON ok.rid = o.rid
+			WHERE o.key = l.key AND o.project = '' AND ok.deleted = 0)))
+			OR (l.project = '' AND NOT EXISTS (SELECT 1 FROM last o JOIN kv ok ON ok.rid = o.rid
+			WHERE o.key = l.key AND o.project <> '' AND (ok.deleted = 0 OR k.deleted = 1))))`
 	}
 	q := `WITH last AS (SELECT key, project, max(rid) AS rid FROM kv WHERE (` + cond + `) AND ` + in
 	if !at.IsZero() {
@@ -700,10 +732,26 @@ func (s *Store) KVLatest(ctx context.Context, project string, rids []int64, pref
 
 // KVLatestWith is KVLatest that can, with withDeleted, also return a key whose last row is a delete, at the last value it had.
 func (s *Store) KVLatestWith(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+	if len(rids) == 0 {
+		return map[int64]KV{}, nil
+	}
+	project, err := s.ResolveProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	uses, err := s.usesCols(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return s.kvLatestAll(ctx, project, uses, rids, prefix, withDeleted)
+}
+
+// kvLatestAll is KVLatestWith for a resolved project and the uses projects its read adds, read once for all the batches.
+func (s *Store) kvLatestAll(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
 	out := map[int64]KV{}
 	for len(rids) > 0 { // a statement binds at most 32766 values
 		n := min(len(rids), 500)
-		got, err := s.kvLatest(ctx, project, rids[:n], prefix, withDeleted)
+		got, err := s.kvLatest(ctx, project, uses, rids[:n], prefix, withDeleted)
 		if err != nil {
 			return nil, err
 		}
@@ -715,17 +763,11 @@ func (s *Store) KVLatestWith(ctx context.Context, project string, rids []int64, 
 	return out, nil
 }
 
-func (s *Store) kvLatest(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
 	out := map[int64]KV{}
-	if len(rids) == 0 {
-		return out, nil
-	}
-	project, err := s.ResolveProject(ctx, project)
-	if err != nil {
-		return nil, err
-	}
-	scope, args, prefix := kvScope(project, prefix)
-	args = append(args, prefix)
+	scope, args, under := kvScope(project, prefix)
+	scope, args = usesScope(scope, args, prefix, uses)
+	args = append(args, under)
 	last := latestLive
 	if withDeleted {
 		last = `SELECT max(rid) FROM kv WHERE deleted = 0 GROUP BY key, project`
@@ -750,7 +792,8 @@ func (s *Store) kvLatest(ctx context.Context, project string, rids []int64, pref
 		if err := rows.Scan(&rid, &e.Key, &col, &e.Value, &t, &exp, &e.BodyLen, &dt); err != nil {
 			return nil, err
 		}
-		e.Project = label(col)
+		e.Project = usesLabel(uses, col)
+		e.Used = slices.ContainsFunc(uses, func(u usesProject) bool { return u.col == col })
 		e.Time, _ = time.Parse(kvStamp, t)
 		if dt.Valid {
 			d, _ := time.Parse(kvStamp, dt.String)
@@ -798,8 +841,9 @@ func (s *Store) KVHeads(ctx context.Context, project, prefix string) ([]KVHead, 
 }
 
 // kvScope is the condition on a kv row k that it is in the scope of a resolved project: its own notes and the global ones,
-// its own winning; every project's for AllProjects; the global notes only for a prefix under global/, which is returned
-// without it. One rule for every read by rid (kvLatest) and by words (KVFind).
+// its own winning while its last row of the key is live (a project's delete lets the global row show); every project's
+// for AllProjects; the global notes only for a prefix under global/, which is returned without it. One rule for every
+// read by rid (kvLatest) and by words (KVFind).
 func kvScope(project, prefix string) (string, []any, string) {
 	switch p, globalOnly := strings.CutPrefix(prefix, GlobalPrefix); {
 	case globalOnly:
@@ -807,8 +851,19 @@ func kvScope(project, prefix string) (string, []any, string) {
 	case project == AllProjects:
 		return `1`, nil, prefix
 	}
-	return `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ?)))`,
-		[]any{colOf(project), colOf(project)}, prefix
+	// a project row passes unless the project's last row of the key is a delete and a live global note stands in for it
+	// (that bites only with withDeleted); a global row unless the project's last row of the key is live, or the global
+	// last row is a delete too while the project has rows of the key (then the project's tombstone is the one, as kvLast)
+	return `((k.project = ? AND NOT (EXISTS (SELECT 1 FROM kv d WHERE d.key = k.key AND d.project = k.project AND d.deleted = 1
+			AND d.rid = (SELECT max(rid) FROM kv m WHERE m.key = d.key AND m.project = d.project))
+		AND EXISTS (SELECT 1 FROM kv g WHERE g.key = k.key AND g.project = '' AND g.deleted = 0
+			AND g.rid = (SELECT max(rid) FROM kv m WHERE m.key = g.key AND m.project = ''))))
+		OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ? AND o.deleted = 0
+		AND o.rid = (SELECT max(rid) FROM kv m WHERE m.key = o.key AND m.project = o.project))
+		AND (EXISTS (SELECT 1 FROM kv g WHERE g.key = k.key AND g.project = '' AND g.deleted = 0
+			AND g.rid = (SELECT max(rid) FROM kv m WHERE m.key = g.key AND m.project = ''))
+			OR NOT EXISTS (SELECT 1 FROM kv p WHERE p.key = k.key AND p.project = ?))))`,
+		[]any{colOf(project), colOf(project), colOf(project)}, prefix
 }
 
 // KVHas returns which of keys have ever been written in exactly this project's scope (global for a key under global/), a

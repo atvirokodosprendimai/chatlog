@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(rid INTEGER PRIMARY KEY, key TEXT NOT NULL, value TEXT NOT NULL, time TEXT NOT NULL, deleted INTEGER NOT NULL, project TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS kv_key ON kv(key, rid);
 CREATE TABLE IF NOT EXISTS kv_vec(rid INTEGER PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS kv_link(rid INTEGER PRIMARY KEY, s TEXT NOT NULL, p TEXT NOT NULL, o TEXT NOT NULL, time TEXT NOT NULL, deleted INTEGER NOT NULL, project TEXT NOT NULL DEFAULT '', stated_by TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS kv_link(rid INTEGER PRIMARY KEY, s TEXT NOT NULL, p TEXT NOT NULL, o TEXT NOT NULL, time TEXT NOT NULL, deleted INTEGER NOT NULL, project TEXT NOT NULL DEFAULT '', stated_by TEXT NOT NULL DEFAULT '', o_project TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS kv_link_s ON kv_link(s, rid);
 CREATE INDEX IF NOT EXISTS kv_link_o ON kv_link(o, rid);
 CREATE TABLE IF NOT EXISTS project_alias(alias TEXT PRIMARY KEY, key TEXT NOT NULL);
@@ -50,9 +50,15 @@ CREATE TABLE IF NOT EXISTS row_ref(row INTEGER NOT NULL, ref TEXT NOT NULL, PRIM
 CREATE INDEX IF NOT EXISTS row_ref_ref ON row_ref(ref);
 `
 
+// kvIndexes run after migrate: they name columns a file from before them lacks until migrate adds them. kv_key_project
+// makes "the last row of a key in one project" (max(rid) WHERE key = ? AND project = ?, the merge of a project over the
+// global notes) one seek instead of a walk over every project's rows of the key.
+const kvIndexes = `CREATE INDEX IF NOT EXISTS kv_key_project ON kv(key, project, rid);`
+
 // Store holds the two connection pools.
 type Store struct {
-	w, r *sql.DB
+	w, r  *sql.DB
+	roots ProjectRoots // the root cache a path is resolved through; nil: the store's own (a test sets a fake)
 }
 
 // Open makes the file private before SQLite first touches it, so its -wal and -shm take the same mode.
@@ -84,6 +90,10 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 	if err := migrate(w); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if _, err := w.Exec(kvIndexes); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("kv indexes: %w", err)
 	}
 	if err := kvFTS(w); err != nil {
 		w.Close()

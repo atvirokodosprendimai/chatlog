@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -100,7 +102,95 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		errs = append(errs, err)
 		call.Turn, call.HasTurn = t.Turn, t.OK
 	}
-	return g.PreToolUse(call), errors.Join(errs...)
+	dec := g.PreToolUse(call)
+	if dec.Recall != "" {
+		line, err := d.actRecall(ctx, in, dec.Recall)
+		errs = append(errs, err)
+		dec.Context = strings.TrimSuffix(line+"\n"+dec.Context, "\n")
+	}
+	return dec, errors.Join(errs...)
+}
+
+// ActRecallLine opens the line the act gate's autorecall injects (internal/gate/autorecall_words.md).
+const ActRecallLine = "memory (act gate recall): "
+
+// actRecallPrefixes are the shelves the act gate's autorecall searches.
+func actRecallPrefixes() []string { return []string{"known/", "lesson/", "rule/", "tool/"} }
+
+// searchKey carries the search context one event's searches share (withSearch, searchCtx).
+type searchKey struct{}
+
+// withSearch hands ctx's searches one shared context s: its deadline is theirs, together.
+func withSearch(ctx, s context.Context) context.Context {
+	return context.WithValue(ctx, searchKey{}, s)
+}
+
+// searchCtx is the context a search runs on: the event's shared one when withSearch set it, else ctx.
+func searchCtx(ctx context.Context) context.Context {
+	if s, ok := ctx.Value(searchKey{}).(context.Context); ok {
+		return s
+	}
+	return ctx
+}
+
+// actRecall searches memory with an action's text the way a rag does (ragFind: words in the store per prefix, scored by
+// hookon.WordScore; meaning through Recall; hookon.Pick at hookon.DefaultMinScore) and returns the one line to inject.
+// It runs on the event's shared search context (PreToolUse: recallBudget, 1500 ms, for act and the rags together), and
+// within recallBudget when there is none; its meaning search takes at most half (750 ms), so the rags after it keep the
+// rest. It reads this project's notes and the global ones only: no store.WithUses, no RecallAsksUses. A search that
+// fails is returned for the log; the line then says what was not searched.
+func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, error) {
+	ctx, cancel := context.WithTimeout(searchCtx(ctx), recallBudget)
+	defer cancel()
+	q := tei.Clip(text, hookon.MaxQuery)
+	project := d.project(in)
+	prefixes := actRecallPrefixes()
+	var found []hookon.Found
+	var errs []error
+	var reasons []string
+	answered := false
+	if len(store.Terms(q)) > 0 {
+		for _, p := range prefixes {
+			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: q, Prefix: p, Limit: ragLimit})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("act gate recall: words not searched under %q, the call passes: %w", p, err))
+				reasons = append(reasons, "words: "+err.Error())
+				continue
+			}
+			answered = true
+			for _, k := range kvs {
+				found = append(found, hookon.Found{Key: k.Key, Score: hookon.WordScore(q, k.Key, k.Value)})
+			}
+		}
+	}
+	if d.Recall != nil && strings.TrimSpace(q) != "" {
+		start := d.Now()
+		mctx, mcancel := context.WithTimeout(ctx, recallBudget/2)
+		ks, err := d.Recall(mctx, project, q, ragLimitPrefixed)
+		mcancel()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("act gate recall: meaning search skipped after %d ms, the call passes: %w", d.Now().Sub(start).Milliseconds(), err))
+			reasons = append(reasons, "meaning: "+err.Error())
+		} else {
+			answered = true
+			for _, k := range ks {
+				found = append(found, hookon.Found{Key: k.Key, Score: hookon.Score32(k.Score)})
+			}
+		}
+	}
+	err := errors.Join(errs...)
+	if !answered {
+		reason := "no words in the action"
+		if len(reasons) > 0 {
+			reason = tei.Clip(reasons[0], 100)
+		}
+		return ActRecallLine + "not searched (" + reason + ")", err
+	}
+	keys := hookon.Pick(found, prefixes, hookon.DefaultMinScore)
+	if len(keys) == 0 {
+		return ActRecallLine + "none found for this action", err
+	}
+	return ActRecallLine + strings.Join(keys, " "), err
 }
 
 // stopGates answers the Stop gates: a reason to block the turn's end, or "".
