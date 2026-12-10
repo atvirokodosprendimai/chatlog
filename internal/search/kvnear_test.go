@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -160,5 +161,36 @@ func TestKVNearByWordsSearchesEachShelf(t *testing.T) {
 	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "zebra quartz"}}})
 	if got := nearKeys(out.Near["rule/new"]); err != nil || !slices.Contains(got, "rule/zq") {
 		t.Fatalf("rule/zq is found past 40 better now/ matches: %v %v", got, err)
+	}
+}
+
+// deadlineModels records the deadline of the ctx each embed call gets, and answers nothing useful.
+type deadlineModels struct{ got []time.Time }
+
+func (d *deadlineModels) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	dl, _ := ctx.Deadline()
+	d.got = append(d.got, dl)
+	return nil, errors.New("embedder slow")
+}
+
+func (d *deadlineModels) Rerank(context.Context, string, []string) ([]float32, error) {
+	return nil, errors.New("no reranker")
+}
+
+// the step's one bound: the embed call gets a deadline before the caller's, so the word fallback still has time; no
+// test waits for it (the deadline is read, never reached).
+func TestKVNearEmbedEndsBeforeTheBound(t *testing.T) {
+	s, _ := nearFixture(t)
+	m := &deadlineModels{}
+	s.Models = m
+	bound := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	ctx, cancel := context.WithDeadline(context.Background(), bound)
+	defer cancel()
+	out, err := s.KVNear(ctx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err != nil || out.By != RankedByFTS || len(out.Near["rule/new"]) == 0 {
+		t.Fatalf("by words after the embed failed: %v %+v", err, out)
+	}
+	if len(m.got) != 1 || m.got[0].IsZero() || !m.got[0].Before(bound) {
+		t.Fatalf("embed deadlines %v, want one before %v", m.got, bound)
 	}
 }
