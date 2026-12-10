@@ -41,11 +41,13 @@ type Note struct {
 	Event, Name   string
 	Tool, In, Out *regexp.Regexp // nil: any
 	Err           string         // posttool: "yes" (the call failed), "no", or "" (any)
-	Key           string         // what the counter is kept by: input, tool or none
+	Key           string         // what the counter is kept by: input, tool, none or similar
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
-	Action        string         // say, deny, inc, dec or reset
-	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter
+	Action        string         // say, deny, inc, dec, reset or rag
+	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none
+	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
+	MinScore      float64        // rag: the least score a key is said with
 }
 
 // ParseIn is the notes a hook read (any keys; only hook/on/ ones are looked at).
@@ -139,7 +141,7 @@ func takes(event, param string) bool {
 		return toolEvent(event)
 	case "out", "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "action":
+	case "in", "key", "counter", "count", "action", "minscore", "miss":
 		return true
 	}
 	return false
@@ -172,7 +174,7 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		}
 	}
 	if v, ok := p["key"]; ok {
-		if v == "input" || v == "none" || v == "tool" && toolEvent(event) {
+		if v == "input" || v == "none" || v == "similar" || v == "tool" && toolEvent(event) {
 			n.Key = v
 		} else {
 			bad = append(bad, key("key"))
@@ -207,10 +209,36 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		if n.Count > 0 {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
 		}
+	case word == "rag" && prefixes(rest):
+		n.Action, n.Rag, n.MinScore = word, strings.Fields(rest), DefaultMinScore
 	default:
 		bad = append(bad, key("action"))
 	}
+	if v, ok := p["minscore"]; ok { // only a rag reads it: elsewhere it would tune nothing
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || !(f >= 0 && f <= 1) || word != "rag" {
+			bad = append(bad, key("minscore"))
+		}
+		n.MinScore = f
+	}
+	if v, ok := p["miss"]; ok {
+		if v == "" || word != "rag" {
+			bad = append(bad, key("miss"))
+		}
+		n.Text = v
+	}
 	return n, bad
+}
+
+// prefixes says whether a rag's words are kv prefixes: each ends in "/" and, that cut, is a key the kv would take.
+func prefixes(words string) bool {
+	for _, p := range strings.Fields(words) {
+		k, ok := strings.CutSuffix(p, "/")
+		if !ok || store.CheckKey(k) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func sorted(set map[string]bool) []string {
@@ -234,12 +262,14 @@ type MatchIn struct {
 	Notes   []Note
 }
 
-// Hit is one note that matched: its key text, the text's hash and the kv key it reads or moves ("" none).
+// Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
+// rag searches with (the error text of a failure, else the matched text, cut to MaxQuery bytes).
 type Hit struct {
 	Note    Note
 	KeyText string
 	Hash    string
 	Key     string
+	Query   string
 }
 
 // MatchOut is what one event's notes ask: the hits by name, the counter moves and resets for the one write, and the
@@ -268,8 +298,12 @@ func Match(in MatchIn) MatchOut {
 		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && free {
 			continue
 		}
-		kt := keyText(n, in.Tool, text)
-		h := Hit{Note: n, KeyText: kt, Hash: hash(kt)}
+		q := text
+		if in.Failed {
+			q = in.Result
+		}
+		kt := keyText(n, in.Tool, text, q)
+		h := Hit{Note: n, KeyText: kt, Hash: hash(kt), Query: tei.Clip(q, MaxQuery)}
 		switch {
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
@@ -312,14 +346,16 @@ func (n Note) matches(in MatchIn, text string) bool {
 	return n.Out == nil || n.Out.MatchString(in.Result)
 }
 
-// keyText is what a note's counter is kept by: the matched text with whitespace runs made one space, the tool name, or
-// nothing (one counter per session).
-func keyText(n Note, tool, text string) string {
+// keyText is what a note's counter is kept by: the matched text with whitespace runs made one space, the tool name,
+// nothing (one counter per session), or the similar text of the query (Similar).
+func keyText(n Note, tool, text, query string) string {
 	switch n.Key {
 	case "tool":
 		return tool
 	case "none":
 		return ""
+	case "similar":
+		return Similar(query)
 	}
 	return strings.Join(strings.Fields(text), " ")
 }
@@ -330,13 +366,15 @@ func hash(s string) string {
 	return hex.EncodeToString(h[:])[:16]
 }
 
-// ActIn is the hits, the counts read after the write, and the turn so far (for a deny).
+// ActIn is the hits, the counts read after the write, the turn so far (for a deny), and what the hook found for each
+// rag that acts, by the note's name.
 type ActIn struct {
 	Hits      []Hit
 	Counts    map[string]int64
 	Turn      know.Turn
 	HasTurn   bool
 	ToolUseID string
+	Found     map[string][]Found
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -345,10 +383,17 @@ type Fired struct {
 	Count                     int64
 }
 
-// ActOut is what the hits answer: the say texts joined, the first deny, the notes that acted.
+// ActOut is what the hits answer: the say texts joined, the first deny, the notes that acted, and how many keys each
+// rag that acted said, by name (its row's found=).
 type ActOut struct {
 	Context, Deny string
 	Fired         []Fired
+	Found         map[string]int
+}
+
+// Acts says whether a hit's count holds: no threshold, or its counter at the threshold or over.
+func (h Hit) Acts(counts map[string]int64) bool {
+	return h.Note.Count == 0 || counts[h.Key] >= h.Note.Count
 }
 
 // Act answers the hits.
@@ -357,11 +402,12 @@ func Act(in ActIn) ActOut {
 	var says []string
 	for _, h := range in.Hits {
 		count := in.Counts[h.Key]
-		if h.Note.Count > 0 && count < h.Note.Count {
+		if !h.Acts(in.Counts) {
 			continue
 		}
 		text := strings.NewReplacer("{count}", strconv.FormatInt(count, 10), "{key}", tei.Clip(h.KeyText, 200)).Replace(h.Note.Text)
-		switch h.Note.Action {
+		action := h.Note.Action
+		switch action {
 		case "say":
 			says = append(says, text)
 		case "deny":
@@ -369,8 +415,20 @@ func Act(in ActIn) ActOut {
 				continue
 			}
 			out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": " + text
+		case "rag":
+			keys := Pick(in.Found[h.Note.Name], h.Note.Rag, h.Note.MinScore)
+			switch {
+			case len(keys) > 0:
+				says = append(says, "memory x"+strconv.FormatInt(count, 10)+": "+strings.Join(keys, " "))
+			case h.Note.Text != "":
+				says, action = append(says, text), "miss"
+			}
+			if out.Found == nil {
+				out.Found = map[string]int{}
+			}
+			out.Found[h.Note.Name] = len(keys)
 		}
-		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: h.Note.Action, Hash: h.Hash, Count: count})
+		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: action, Hash: h.Hash, Count: count})
 	}
 	out.Context = strings.Join(says, "\n")
 	return out
@@ -395,7 +453,7 @@ func passes(in ActIn, h Hit) bool {
 			continue
 		}
 		t := know.ToolText(u.Name, u.Input)
-		if h.Note.matches(MatchIn{Event: h.Note.Event, Tool: u.Name, Input: u.Input}, t) && keyText(h.Note, u.Name, t) == h.KeyText {
+		if h.Note.matches(MatchIn{Event: h.Note.Event, Tool: u.Name, Input: u.Input}, t) && keyText(h.Note, u.Name, t, t) == h.KeyText {
 			last = i
 		}
 	}
