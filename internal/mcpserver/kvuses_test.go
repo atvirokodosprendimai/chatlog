@@ -70,7 +70,7 @@ func TestKVReadAndSearchToolsNameTheUsedProjects(t *testing.T) {
 		text, isErr := callTool(t, srv, c.tool, c.args)
 		head, body, _ := strings.Cut(text, "\n")
 		var rows []store.KV
-		if isErr || head != "uses: [A]" || json.Unmarshal([]byte(body), &rows) != nil || len(rows) != 2 || !strings.Contains(body, `"project":"[aaaa111]"`) {
+		if isErr || head != "uses: [A]" || json.Unmarshal([]byte(body), &rows) != nil || len(rows) != 2 || !strings.Contains(body, `"project":"A"`) {
 			t.Fatalf("%s with b uses A: %v %s", c.tool, isErr, text)
 		}
 	}
