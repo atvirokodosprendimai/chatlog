@@ -19,29 +19,31 @@ import (
 // The example of hookrag_words.md end to end: a failure counted by its similar text; at the 4th the rag reads what
 // memory holds by words (the store) and by meaning (a fake of the server's search), and says the keys, or the miss.
 func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
-	const errText = "bash: rv: unbound variable"
+	// the error holds a mktemp dir that Similar takes out; the hashes below are literal, of its similar text
+	const errText = "/tmp/tmp.Q1w2E3r4T5/run.sh: rv: unbound variable"
+	const query = "run.sh: rv: unbound variable"
 	hit := func(k string, s float32) search.KVHit { return search.KVHit{KV: store.KV{Key: k}, Score: s} }
 	for _, c := range []struct {
-		name, err string
-		recall    func(ctx context.Context, project, query string, limit int) ([]search.KVHit, error)
-		want      string
-		found     int
-		logged    string
+		name, err, hash string
+		recall          func(ctx context.Context, project, query string, limit int) ([]search.KVHit, error)
+		want            string
+		found           int
+		logged          string
 	}{
-		{name: "by meaning and by words, the larger score each, under the prefixes", err: errText,
-			recall: func(ctx context.Context, _, query string, _ int) ([]search.KVHit, error) {
-				if _, ok := ctx.Deadline(); !ok || query != errText {
-					return nil, fmt.Errorf("no budget or another query: %q", query)
+		{name: "by meaning and by words, the larger score each, under the prefixes", err: errText, hash: "0e9991742f90cb98",
+			recall: func(ctx context.Context, _, q string, _ int) ([]search.KVHit, error) {
+				if _, ok := ctx.Deadline(); !ok || q != query {
+					return nil, fmt.Errorf("no budget or another query: %q", q)
 				}
 				return []search.KVHit{hit("sit/x", 0.95), hit("known/meaning", 0.8), hit("known/far", 0.6), hit("lesson/human-sync-rv-unbound", 0.5)}, nil
 			},
 			want: "memory x4: known/meaning lesson/human-sync-rv-unbound", found: 2},
-		{name: "the meaning search fails: logged, the words still answer", err: errText,
+		{name: "the meaning search fails: logged, the words still answer", err: errText, hash: "0e9991742f90cb98",
 			recall: func(context.Context, string, string, int) ([]search.KVHit, error) {
 				return nil, errors.New("embedder down")
 			},
 			want: "memory x4: lesson/human-sync-rv-unbound", found: 1, logged: "embedder down"},
-		{name: "nothing found: the miss", err: "zzz: qqq broke",
+		{name: "nothing found: the miss", err: "zzz: qqq broke at 0x7f3a", hash: "2ae7a8efb6baa052",
 			want: "you keep failing here (4 times): no memory holds this error yet", found: 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -56,7 +58,7 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 				"hook/on/posttool/failrag/miss", "you keep failing here ({count} times): no memory holds this error yet",
 				"lesson/human-sync-rv-unbound", "set -u: 'rv: unbound variable' in human-sync.sh",
 				"known/vars", "a variable")
-			h := sha16(hookon.Similar(c.err))
+			h := c.hash
 			r.kv("counter/hook/failsim/s1/"+h, "3")
 			got, err := r.run("PostToolUseFailure", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"./x.sh"},"error":%q}`, c.err))
 			lines := strings.Split(got, "\n")
@@ -119,5 +121,35 @@ func TestRagFindWithNoPartAnsweredLeavesTheRagOut(t *testing.T) {
 	}
 	if found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
 		t.Fatalf("the meaning search answered: found %v errs %v", found, errs)
+	}
+}
+
+// A query with no term is not searched by words (KVFind answers [] without a search): with no meaning search either,
+// the rag is left out, never told "nothing found" (adversary review).
+func TestRagFindDoesNotCountAQueryWithNoTermsAsSearched(t *testing.T) {
+	r := newRig(t)
+	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
+	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "!! ?", Session: "s1", Notes: n}).Hits
+	if found, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil); found != nil || errs != nil {
+		t.Fatalf("no term searched: found %v errs %v", found, errs)
+	}
+}
+
+// The meaning search knows no prefix: a rag that names prefixes asks it for more, so that keys of other shelves with a
+// higher cosine do not hide every hit under its prefixes (Sonnet review).
+func TestRagAsksTheMeaningSearchForMoreUnderPrefixes(t *testing.T) {
+	r := newRig(t)
+	var asked []int
+	r.d.Recall = func(_ context.Context, _, _ string, limit int) ([]search.KVHit, error) {
+		asked = append(asked, limit)
+		return nil, nil
+	}
+	for _, action := range []string{"rag known/", "rag"} {
+		n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: action}}}).Notes
+		hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "rv unbound variable", Session: "s1", Notes: n}).Hits
+		r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil)
+	}
+	if !slices.Equal(asked, []int{100, 30}) {
+		t.Fatalf("limits %v, want [100 30]", asked)
 	}
 }

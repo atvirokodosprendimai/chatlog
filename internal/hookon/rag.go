@@ -23,6 +23,12 @@ const MaxQuery = 2000
 // MaxRag is the most keys one rag says.
 const MaxRag = 3
 
+// MaxSimilar bounds the text Similar reads, for the key and the query, in bytes.
+const MaxSimilar = 64 << 10
+
+// Score32 is a cosine as the float64 a minscore is compared with (stub: widened as is).
+func Score32(s float32) float64 { return float64(s) }
+
 var (
 	tmpRX   = regexp.MustCompile(`\btmp\.[A-Za-z0-9]{6,}`)                             // a mktemp name
 	absRX   = regexp.MustCompile(`(^|[\s'"(=])(?:~|\.\.?)?/(?:[\w.@+-]+/)*`)           // the directories of a path from /, ./, ../, ~/

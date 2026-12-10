@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sample(t *testing.T, name string) string {
@@ -39,8 +40,8 @@ func TestSimilarGivesOneKeyPerCause(t *testing.T) {
 	if obj != "fatal: Not a valid object name" || Similar(sample(t, "object2.txt")) != obj {
 		t.Fatalf("a hex id is taken out: %q %q", obj, Similar(sample(t, "object2.txt")))
 	}
-	if miss := Similar(sample(t, "missing1.txt")); miss == bind || miss == obj {
-		t.Fatalf("another cause, the same key: %q", miss)
+	if miss := Similar(sample(t, "missing1.txt")); miss != "--- FAIL: TestMissing () sim_test.go: open conf.json: no such file or directory FAIL FAIL sim FAIL" {
+		t.Fatalf("another cause, its own key: %q", miss)
 	}
 	if got := Similar("took 1m2.5s at main.go:12:3 from /tmp/tmp.Ab12Cd34Ef/x.txt pid 4242"); got != "took at main.go from x.txt pid" {
 		t.Fatalf("durations, line:col, paths, digits: %q", got)
@@ -110,8 +111,8 @@ func TestWordScoreIsTheShareOfTheQueryTermsHeld(t *testing.T) {
 		want         float64
 	}{
 		{"bash: rv: unbound variable", "lesson/human-sync-rv-unbound-1111", "set -u: 'rv: unbound variable'", 0.75},
-		{"RV Unbound", "x/y", "rv unbound", 1},
-		{"rv unbound rv", "x/rv", "nothing", 0.5},
+		{"RV Unbound", "x/y", "rv unbound", 0.5},
+		{"rv unbound rv", "x/rv", "nothing", 0.25},
 		{"!!", "x/y", "z", 0},
 		{"exit", "x/y", "nothing", 0},
 	} {
@@ -200,8 +201,9 @@ func TestRagQueryIsTheSimilarText(t *testing.T) {
 	n := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/action", "rag")
 	errText := sample(t, "missing1.txt")
 	m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go test ./sim"), Result: errText, Failed: true, Session: "s1", Notes: n})
-	if len(m.Hits) != 1 || m.Hits[0].Query != Similar(errText) || strings.Contains(m.Hits[0].Query, "td.") {
-		t.Fatalf("query %q, want %q", m.Hits[0].Query, Similar(errText))
+	want := "--- FAIL: TestMissing () sim_test.go: open conf.json: no such file or directory FAIL FAIL sim FAIL"
+	if len(m.Hits) != 1 || m.Hits[0].Query != want {
+		t.Fatalf("query %q, want %q", m.Hits[0].Query, want)
 	}
 }
 
@@ -240,7 +242,7 @@ func TestSimilarKeepsTestNamesAndPackagePaths(t *testing.T) {
 // A hex number written with 0x goes whole, whatever its digits; a bare hex word goes only when it holds a digit
 // (review finding 6).
 func TestSimilarTakesAHexWithItsPrefixWhole(t *testing.T) {
-	for in, want := range map[string]string{"addr 0xdeadbeef": "addr", "addr 0xc0ffee12": "addr", "id deadbeef": "id deadbeef", "id 9f8e7d6c": "id"} {
+	for in, want := range map[string]string{"addr 0xdeadbeef": "addr", "addr 0xc0ffee12": "addr", "id deadbeef": "id", "id 9f8e7d6c": "id", "a decade": "a decade"} {
 		if got := Similar(in); got != want {
 			t.Fatalf("%q: %q, want %q", in, got, want)
 		}
@@ -255,5 +257,92 @@ func TestABadMinscoreIsNotKept(t *testing.T) {
 	}
 	if n, _ := read("prompt", "r", map[string]string{"action": "say x", "minscore": "0.8", "miss": "y"}); n.MinScore != 0 || n.Text != "x" {
 		t.Fatalf("a say keeps no minscore and no miss: %+v", n)
+	}
+}
+
+// An error whose Similar text is empty (only numbers or ids) is keyed and searched by the call's own text: else every
+// such error shares the hash of "" and searches with nothing (adversary review).
+func TestAnErrorOfOnlyNumbersFallsBackToTheInput(t *testing.T) {
+	n := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/action", "rag")
+	for _, res := range []string{"12345", "0xdeadbeef 42"} {
+		m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("go test ./x"), Result: res, Failed: true, Session: "s1", Notes: n})
+		if len(m.Hits) != 1 || m.Hits[0].Query != "go test x" || m.Hits[0].KeyText != "go test x" {
+			t.Fatalf("error %q: %+v", res, m.Hits)
+		}
+	}
+}
+
+// A query of one or two words is no cause: a note holding them scores under 0.70; a real error's words still pass
+// (adversary review: 'Killed', 'permission denied').
+func TestWordScoreCountsAtLeastFourTerms(t *testing.T) {
+	if got := WordScore("Killed", "known/oom", "Killed by the OOM killer"); got != 0.25 {
+		t.Fatalf("Killed: %v", got)
+	}
+	if got := WordScore("permission denied", "known/perm", "permission denied on /var/run"); got != 0.5 {
+		t.Fatalf("permission denied: %v", got)
+	}
+	// sampled 2026-12-10: ls /tmp/hrA/nope/app.conf
+	q := Similar("ls: cannot access '/tmp/hrA/nope/app.conf': No such file or directory")
+	if got := WordScore(q, "known/app-conf-missing", "ls cannot access app.conf: no such file or directory, the deploy did not copy it"); got < DefaultMinScore {
+		t.Fatalf("%q: %v", q, got)
+	}
+}
+
+// An id of hex letters only is an id too when it is long: two runs of one cause with such ids give one key.
+func TestSimilarTakesALetterOnlyHexIdOfEight(t *testing.T) {
+	a, b := Similar("ERROR request failed id=ab12cd34ef"), Similar("ERROR request failed id=deadbeefcafe")
+	if a != b || a != "ERROR request failed id=" {
+		t.Fatalf("%q %q", a, b)
+	}
+}
+
+// A cosine comes as float32; widened as is, 0.7 is 0.69999998 and misses a minscore of 0.70.
+func TestScore32KeepsTheCosineAsWritten(t *testing.T) {
+	if got := Pick([]Found{{"known/x", Score32(0.7)}}, nil, 0.70); !slices.Equal(got, []string{"known/x"}) {
+		t.Fatalf("a cosine 0.7 at minscore 0.70: %v (%v)", got, Score32(0.7))
+	}
+}
+
+// minscore at its two ends reads; a window on a deny note (a reading note) reads.
+func TestParseTakesMinscoreAtItsEndsAndAWindowOnADeny(t *testing.T) {
+	for _, v := range []string{"0", "1"} {
+		if n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag", "hook/on/prompt/r/minscore", v); len(n) != 1 || n[0].MinScore != map[string]float64{"0": 0, "1": 1}[v] {
+			t.Fatalf("minscore %s: %+v", v, n)
+		}
+	}
+	d := notes(t, "hook/on/pretool/d", "on", "hook/on/pretool/d/count", "3", "hook/on/pretool/d/window", "1h", "hook/on/pretool/d/action", "deny no")
+	if len(d) != 1 || d[0].Window != time.Hour {
+		t.Fatalf("window on a deny: %+v", d)
+	}
+}
+
+// With no prefix (every shelf) a rag never says a hook note or a counter: its own miss text or a counter is no memory
+// (Sonnet review); under a prefix the note's author chose the shelf.
+func TestPickWithNoPrefixSaysNoHookNoteOrCounter(t *testing.T) {
+	found := []Found{{"hook/on/posttool/r/miss", 0.99}, {"counter/hook/fail/s1/ab", 0.98}, {"global/hook/on/x", 0.97}, {"known/x", 0.8}}
+	if got := Pick(found, nil, 0.7); !slices.Equal(got, []string{"known/x"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A rag with no counter (count 0) says `memory: k1 k2`, not `memory x0: ...`.
+func TestARagLineWithNoCountOmitsIt(t *testing.T) {
+	n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag")
+	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound variable", Notes: n})
+	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/x", 0.9}}}}).Context; got != "memory: known/x" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Similar reads at most MaxSimilar bytes of a text, for the key and the query: two errors alike in their first 64 KB
+// are one key, and a huge error costs the regexes no more than that (Sonnet review).
+func TestSimilarReadsAtMost64KB(t *testing.T) {
+	head := strings.Repeat("panic: boom ", MaxSimilar/12+1)
+	n := notes(t, "hook/on/posttool/r", "on", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/action", "rag")
+	key := func(tail string) string {
+		return Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("x"), Result: head + tail, Failed: true, Session: "s1", Notes: n}).Hits[0].KeyText
+	}
+	if a, b := key(" tail one"), key(" another tail"); a != b || len(a) > MaxSimilar {
+		t.Fatalf("keys differ past %d bytes or too long: %d %d", MaxSimilar, len(a), len(b))
 	}
 }
