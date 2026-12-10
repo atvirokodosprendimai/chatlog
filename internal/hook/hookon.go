@@ -12,9 +12,11 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"time"
 )
 
-// EventHookOn is a hook note that acted: tool = <event>/<name>, input = "<action> key=<hash> count=<n>".
+// EventHookOn is a hook note that acted: tool = <event>/<name>, input = "<action> key=<hash> count=<n>", and for a rag
+// (action rag or miss) " found=<keys said>".
 const EventHookOn = "HookOn"
 
 // EventHookOnSay is a text a note said at an event that cannot inject it (PermissionDenied), owed to the session's next
@@ -168,14 +170,76 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
+	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed)
+	act.Found, errs = found, append(errs, ferrs...)
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
+		input := fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)
+		if k, ok := a.Found[f.Name]; ok {
+			input += fmt.Sprintf(" found=%d", k)
+		}
 		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOn, Session: in.SessionID, Cwd: in.Cwd,
-			Tool: f.Event + "/" + f.Name, Input: fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)}))
+			Tool: f.Event + "/" + f.Name, Input: input}))
 	}
 	out.Deny = a.Deny
 	if a.Context != "" {
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
 	return out, errors.Join(errs...)
+}
+
+// ragLimit is how many notes each search of a rag reads (a word search per prefix, the meaning search once).
+const ragLimit = 30
+
+// ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
+// by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
+// that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
+// left out of the map: it says nothing, not its miss.
+func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64) (map[string][]hookon.Found, []error) {
+	var found map[string][]hookon.Found
+	var errs []error
+	for _, h := range hits {
+		if h.Note.Action != "rag" || !h.Acts(counts, windowed) {
+			continue
+		}
+		var fs []hookon.Found
+		answered := false
+		prefixes := h.Note.Rag
+		if len(prefixes) == 0 {
+			prefixes = []string{""}
+		}
+		for _, p := range prefixes {
+			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("hook notes: rag %s: words not searched under %q, the call passes: %w", h.Note.Name, p, err))
+				continue
+			}
+			answered = true
+			for _, k := range kvs {
+				fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.WordScore(h.Query, k.Key, k.Value)})
+			}
+		}
+		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
+			rctx, cancel := context.WithTimeout(ctx, recallBudget)
+			start := time.Now()
+			ks, err := d.Recall(rctx, project, h.Query, ragLimit)
+			cancel()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("hook notes: rag %s: meaning search skipped after %d ms, the call passes: %w", h.Note.Name, time.Since(start).Milliseconds(), err))
+			} else {
+				answered = true
+				for _, k := range ks {
+					fs = append(fs, hookon.Found{Key: k.Key, Score: float64(k.Score)})
+				}
+			}
+		}
+		if !answered {
+			continue
+		}
+		if found == nil {
+			found = map[string][]hookon.Found{}
+		}
+		found[h.Note.Name] = fs
+	}
+	return found, errs
 }
