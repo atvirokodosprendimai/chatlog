@@ -1,0 +1,62 @@
+# hookon in words (written before the code)
+
+The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file says each branch of the code in plain words.
+
+## Parse (notes in, notes on and bad keys out)
+
+- Look only at keys that start with `hook/on/` (the read already merged a project's own over `global/`, keys come bare).
+- Split the rest on `/`: exactly 2 parts is an on note `<event>/<name>`, exactly 3 is a parameter `<event>/<name>/<param>`;
+  any other count is bad.
+- `<event>` must be one of prompt, pretool, posttool, stop, substop, else the key is bad.
+- `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
+- An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
+- A parameter name not in {tool, in, out, err, key, counter, count, action} is bad and keeps its note off (whether or not
+  the note is on). A parameter the event does not have is the same: `tool` only on pretool/posttool, `out` and `err` only
+  on posttool, `key=tool` only on pretool/posttool, `deny` only on pretool.
+- Values are checked only for notes that are on (an off note's patterns are not compiled):
+  - `tool`: compiled as the gates' tool form (whole name); a compile error is bad.
+  - `in`, `out`: the gates' input form (case-insensitive, per line); a compile error is bad.
+  - `err`: yes, no or any (any = no condition), else bad.
+  - `key`: input (default), tool or none, else bad.
+  - `counter`: the name shape `^[a-z0-9-]{1,32}$`, else bad; default the note's own name.
+  - `count`: a base-10 integer from 1 to 1000000000, else bad; absent = no threshold (0).
+  - `action`: the first word is say, deny, inc, dec or reset. say and deny need a TEXT (the rest, trimmed, not empty).
+    inc, dec and reset take at most one more word, a kv KEY. Anything else is bad. A note on with no action is bad
+    (the `/action` key is named): it could do nothing.
+  - `count` on inc, dec or reset is bad: the count is read after the one write, so a moving note cannot be conditioned
+    on it without a second read (the contract's order: moves first, then the counts of say and deny).
+- A note with any bad key stays off; the bad keys are returned sorted, each once. The notes on are returned sorted by
+  event, then name.
+
+## Match (one event in: which notes hit, the counter keys, the moves)
+
+- A note hits when its event is the event given AND
+  - its `tool` is nil or matches the tool name (tool events only),
+  - its `in` is nil or matches the text: the tool's text (Bash: the command; else the input JSON compacted) for
+    pretool/posttool, the prompt for prompt/stop/substop,
+  - posttool only: `err` yes needs Failed true, `err` no needs Failed false; `out` nil or matching the result text.
+- A pretool deny note does not hit a call that only turns hook/on notes off or deletes them (gate.Loosens with the
+  prefix `hook/on/` and 2 segments): never locked out.
+- The key text: `input` the text above with every whitespace run made one space and trimmed; `tool` the tool name;
+  `none` the empty text. Its hash: the first 16 hex of sha256 of the key text.
+- The counter key: `counter/hook/<counter>/<session>/<hash>`, only when the session matches `^[A-Za-z0-9-]{1,64}$`;
+  else there is none. A moving note with an explicit KEY moves that KEY (session or not).
+- A hit that needs its own counter (a count threshold, or a move without KEY) and has none is dropped: it passes.
+- Moves: inc adds 1, dec subtracts 1 to the key; deltas on one key add up; a key whose deltas sum to 0 is left out.
+  Resets: each reset key once. A key both reset and moved: the reset wins, the move is left out (one write cannot
+  hold both; a reset means start again).
+- Keys: every hit's key (counter or explicit), each once, sorted, to read the counts after the write.
+- Hits are returned sorted by name.
+
+## Act (hits and counts after the moves in: context, deny, the rows)
+
+- For each hit in name order: count = Counts[key] (0 when absent).
+- A hit with a threshold N acts only when count >= N.
+- say: the TEXT with `{count}` and `{key}` (key text cut to 200 bytes) replaced; the texts are joined with a newline.
+- deny: only while no deny is chosen yet. It passes (does not act) when the turn was not read (HasTurn false: like the
+  gates, no turn no judgement), or when a recall tool (the act gate's default recall pattern) or a scout agent ran in
+  the turn after the last same-key call of the turn; with no same-key call in the turn, any recall in the turn passes.
+  A same-key call is a call of the turn, not this one (its id is not ToolUseID), that the note's tool and in match and
+  whose key text equals the hit's. Else Deny = `chatlog hook/on/<event>/<name>: TEXT` expanded.
+- inc, dec, reset: they acted in the write; each is a row with the count read after it.
+- Every hit that acts is one Fired: event, name, action word, hash, count.

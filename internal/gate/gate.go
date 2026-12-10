@@ -207,8 +207,8 @@ func Parse(in ParseIn) ParseOut {
 			return defaults[name][k]
 		}
 		var bad []string
-		tool := func(k string) *regexp.Regexp { return compile(k, p(k), toolRX, &bad, name) }
-		input := func(k string) *regexp.Regexp { return compile(k, p(k), inRX, &bad, name) }
+		tool := func(k string) *regexp.Regexp { return compile(k, p(k), ToolRX, &bad, name) }
+		input := func(k string) *regexp.Regexp { return compile(k, p(k), InputRX, &bad, name) }
 		num := func(k string) int {
 			n, err := strconv.Atoi(p(k))
 			if err != nil || n < 0 || (k == "below" || k == "high") && n > 100 { // a percent: over 100 would gate a full context too
@@ -263,16 +263,17 @@ func compile(param, v string, rx func(string) (*regexp.Regexp, error), bad *[]st
 	return r
 }
 
-// toolRX and inRX are know's two pattern forms: a whole tool name, and an input read line by line, case-insensitive. A
-// tool pattern is compiled alone first: a value that closes its own group would escape the whole-name wrapper.
-func toolRX(s string) (*regexp.Regexp, error) {
+// ToolRX and InputRX are know's two pattern forms: a whole tool name, and an input read line by line, case-insensitive. A
+// tool pattern is compiled alone first: a value that closes its own group would escape the whole-name wrapper. The hook
+// notes (internal/hookon) compile their patterns with the same two.
+func ToolRX(s string) (*regexp.Regexp, error) {
 	if _, err := regexp.Compile(s); err != nil {
 		return nil, err
 	}
 	return know.ToolPattern(s)
 }
 
-func inRX(s string) (*regexp.Regexp, error) { return know.InputPattern(s) }
+func InputRX(s string) (*regexp.Regexp, error) { return know.InputPattern(s) }
 
 func list(s string) []string {
 	var out []string
@@ -399,6 +400,29 @@ func recalled(t know.Turn, rx *regexp.Regexp, scouts []string) bool {
 	return false
 }
 
+// RecalledIn is a turn (or a part of one) and what counts as a recall in it: a tool whose whole name Recall matches, or
+// an agent of a type in Scouts.
+type RecalledIn struct {
+	Turn   know.Turn
+	Recall *regexp.Regexp
+	Scouts []string
+}
+
+// Recalled says whether the turn made a recall call or started a scout agent: the act gate's test, for the hook notes.
+func Recalled(in RecalledIn) bool { return recalled(in.Turn, in.Recall, in.Scouts) }
+
+// ActRecallOut is the act gate's default recall pattern and scout types, compiled.
+type ActRecallOut struct {
+	Recall *regexp.Regexp
+	Scouts []string
+}
+
+// ActRecall is what the act gate counts as a recall when no note tunes it: the hook notes' deny passes on the same.
+func ActRecall() ActRecallOut {
+	rx, _ := ToolRX(defaults[Act]["recall"]) // a constant that compiles (the act gate's tests use it)
+	return ActRecallOut{Recall: rx, Scouts: list(defaults[Act]["scout"])}
+}
+
 // check refuses a changing call while a wake is owed and the context is small. A subagent's call is not the wake's: the
 // wake is the main session's load, and a subagent has its own context.
 func (w *WakeGate) check(in CallIn) string {
@@ -502,31 +526,45 @@ func (l *LookGate) check(in CallIn) (deny, note string) {
 	return fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: start a scout agent (the question and the intent) in the background first (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name), ""
 }
 
-// loosens says whether a call only turns gates off: a kv_write whose every set key is a gate's on note (hook/gate/<n>,
-// global/ too) set to off, and whose every deleted key is a gate note. Such a write can only loosen the gates, so no gate
-// refuses it, whatever its patterns say.
+// LoosensIn is a call and the notes it may loosen: the on notes are Prefix followed by Segments path segments
+// (hook/gate/<n>: 1; hook/on/<event>/<name>: 2), global/ too.
+type LoosensIn struct {
+	Tool     string
+	Input    json.RawMessage
+	Prefix   string
+	Segments int
+}
+
+// loosens says whether a call only turns gates off.
 func loosens(tool string, input json.RawMessage) bool {
-	if !strings.HasSuffix(tool, "__kv_write") {
+	return Loosens(LoosensIn{Tool: tool, Input: input, Prefix: Prefix, Segments: 1})
+}
+
+// Loosens says whether a call only turns notes off: a kv_write whose every set key is an on note (Prefix and exactly
+// Segments segments, global/ too) set to off, and whose every deleted key is under Prefix. Such a write can only loosen,
+// so nothing refuses it, whatever its patterns say.
+func Loosens(in LoosensIn) bool {
+	if !strings.HasSuffix(in.Tool, "__kv_write") {
 		return false
 	}
 	var w struct {
 		Set map[string]any `json:"set"`
 		Del []string       `json:"del"`
 	}
-	if json.Unmarshal(input, &w) != nil || len(w.Set)+len(w.Del) == 0 {
+	if json.Unmarshal(in.Input, &w) != nil || len(w.Set)+len(w.Del) == 0 {
 		return false
 	}
-	gateKey := func(k string) (string, bool) {
-		return strings.CutPrefix(strings.TrimPrefix(k, store.GlobalPrefix), Prefix)
+	noteKey := func(k string) (string, bool) {
+		return strings.CutPrefix(strings.TrimPrefix(k, store.GlobalPrefix), in.Prefix)
 	}
 	for k, v := range w.Set {
-		name, ok := gateKey(k)
-		if s, isStr := v.(string); !ok || strings.Contains(name, "/") || !isStr || !strings.EqualFold(strings.TrimSpace(s), "off") {
+		name, ok := noteKey(k)
+		if s, isStr := v.(string); !ok || strings.Count(name, "/") != in.Segments-1 || !isStr || !strings.EqualFold(strings.TrimSpace(s), "off") {
 			return false
 		}
 	}
 	for _, k := range w.Del {
-		if _, ok := gateKey(k); !ok {
+		if _, ok := noteKey(k); !ok {
 			return false
 		}
 	}
