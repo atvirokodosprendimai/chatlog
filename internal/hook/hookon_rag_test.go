@@ -59,8 +59,15 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 			h := sha16(hookon.Similar(c.err))
 			r.kv("counter/hook/failsim/s1/"+h, "3")
 			got, err := r.run("PostToolUseFailure", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"./x.sh"},"error":%q}`, c.err))
-			if !strings.Contains(got, c.want) || strings.Contains(got, "known/vars") || strings.Contains(got, "sit/x") || strings.Contains(got, "known/far") {
-				t.Fatalf("context %q, want %q", got, c.want)
+			lines := strings.Split(got, "\n")
+			rag := 0
+			for _, l := range lines {
+				if strings.HasPrefix(l, "memory x") || strings.HasPrefix(l, "you keep failing") {
+					rag++
+				}
+			}
+			if lines[len(lines)-1] != c.want || rag != 1 {
+				t.Fatalf("context %q, want its last line exactly %q, one rag line", got, c.want)
 			}
 			if c.logged == "" && err != nil || c.logged != "" && (err == nil || !strings.Contains(err.Error(), c.logged)) {
 				t.Fatalf("logged %v, want %q", err, c.logged)
