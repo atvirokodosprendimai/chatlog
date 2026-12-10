@@ -21,6 +21,7 @@ type KVNearIn struct {
 	Notes    []KVNearNote
 	Limit    int
 	Prefixes []string
+	global   bool // set by KVNear: the project resolves to the global notes
 }
 
 // KVNearNote is one written note: its key as written and its value.
@@ -58,6 +59,11 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if len(in.Notes) == 0 {
 		return KVNearOut{Near: map[string][]KVNearHit{}, By: RankedByNone}, nil
 	}
+	project, err := s.Store.ResolveProject(ctx, in.Project)
+	if err != nil {
+		return KVNearOut{}, err
+	}
+	in.global = project == store.GlobalProject
 	if in.Limit <= 0 {
 		in.Limit = kvNearDefault
 	}
@@ -79,7 +85,9 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if len(none) == 0 {
 		return KVNearOut{Near: near, By: RankedByEmbed}, nil
 	}
-	words, err := s.kvNearByWords(ctx, KVNearIn{Project: in.Project, Notes: none, Limit: in.Limit, Prefixes: in.Prefixes})
+	sub := in
+	sub.Notes = none
+	words, err := s.kvNearByWords(ctx, sub)
 	if err != nil {
 		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, err)
 	}
@@ -133,15 +141,25 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 }
 
 func (s *Service) kvNearByWords(ctx context.Context, in KVNearIn) (map[string][]KVNearHit, error) {
+	prefixes := in.Prefixes
+	if len(prefixes) == 0 {
+		prefixes = []string{""}
+	}
 	out := map[string][]KVNearHit{}
 	for _, n := range in.Notes {
-		found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Limit: kvNearFTSFetch})
-		if err != nil {
-			return nil, err
-		}
 		var cand []KVNearHit
-		for _, f := range found {
-			cand = append(cand, KVNearHit{Key: nearKey(f.KV), Value: f.Value, Score: store.WordShare(n.Value, f.Key, f.Value)})
+		seen := map[string]bool{}
+		for _, p := range prefixes { // a search per shelf: better matches on other shelves never crowd its notes out
+			found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Prefix: p, Limit: kvNearFTSFetch})
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range found {
+				if k := nearKey(f.KV); !seen[k] {
+					seen[k] = true
+					cand = append(cand, KVNearHit{Key: k, Value: f.Value, Score: store.WordShare(n.Value, f.Key, f.Value)})
+				}
+			}
 		}
 		out[n.Key] = nearCut(n.Key, cand, in)
 	}
@@ -156,13 +174,19 @@ func nearKey(e store.KV) string {
 	return e.Key
 }
 
-// nearCut drops the written key (either form) and keys outside the prefixes, then keeps the best Limit (a tie by key).
+// nearCut drops the written note itself and keys outside the prefixes, then keeps the best Limit (a tie by key). The
+// written note is its key in its own scope, named as nearKey names it: global/<key> when the key is written under
+// global/ or into the global project, else <key>; the same bare key in the other scope is another note (a project
+// rule/x beside global/rule/x may contradict it).
 func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
-	self := strings.TrimPrefix(written, store.GlobalPrefix)
+	self := written
+	if in.global && !strings.HasPrefix(written, store.GlobalPrefix) {
+		self = store.GlobalPrefix + written
+	}
 	var keep []KVNearHit
 	for _, c := range cand {
 		bare := strings.TrimPrefix(c.Key, store.GlobalPrefix)
-		if bare == self || !slices.ContainsFunc(in.Prefixes, func(p string) bool { return strings.HasPrefix(bare, p) }) {
+		if c.Key == self || !slices.ContainsFunc(in.Prefixes, func(p string) bool { return strings.HasPrefix(bare, p) }) {
 			continue
 		}
 		keep = append(keep, c)

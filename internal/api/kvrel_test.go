@@ -42,7 +42,8 @@ func (c *countFake) classifier() rel.Classifier {
 	}}
 }
 
-// firedTimer is a rel.Timer whose channel the test fires (a send); it never fires by itself, so no test waits on a clock.
+// firedTimer is a rel.Timer whose channel the test fires (a send); it never fires by itself. The handler's own 1 s deadline
+// (an OS wait, wall time) stays real: every fake here answers at once or when its ctx ends, so none reaches it.
 type firedTimer chan time.Time
 
 func (f firedTimer) timer(time.Duration) (<-chan time.Time, func() bool) {
@@ -105,23 +106,8 @@ func writeRel(t *testing.T, srv *httptest.Server, body string) (KVWriteResponse,
 	return resp, raw
 }
 
-// wantLines is what the answer must say for rule/b: its nearest as KVNear reads them, judged by the same fake.
-func wantLines(t *testing.T, svc *search.Service, fake *countFake, timer rel.Timer) []string {
-	t.Helper()
-	ctx := context.Background()
-	near, err := svc.KVNear(ctx, search.KVNearIn{Project: "p", Notes: []search.KVNearNote{{Key: "rule/b", Value: "deploy by ci"}},
-		Limit: rel.NearMax, Prefixes: rel.Shelves})
-	if err != nil || len(near.Near["rule/b"]) == 0 {
-		t.Fatalf("rule/a is nearest rule/b: %v %+v", err, near)
-	}
-	var notes []rel.Note
-	for _, h := range near.Near["rule/b"] {
-		notes = append(notes, rel.Note{Key: h.Key, Value: h.Value, Score: h.Score})
-	}
-	asks := rel.ReadConfig(relNotes("on")).Asks // the questions the handler reads from the same notes
-	return rel.Lines("rule/b", rel.Judge(ctx, rel.JudgeIn{New: rel.Note{Key: "rule/b", Value: "deploy by ci"}, Near: notes,
-		Asks: asks, Classifier: fake.classifier(), Timer: timer}))
-}
+// unmeasured is the line rel.Lines opens a classifier's judgement with (pinned here as the answer's contract).
+const unmeasured = "relations: labels are the classifier's yes/no answers to the hook/rel/ask/ notes, not measured: read both notes before you link"
 
 const writeB = `{"project":"p","set":{"rule/b":"deploy by ci"}}`
 
@@ -129,13 +115,31 @@ const writeB = `{"project":"p","set":{"rule/b":"deploy by ci"}}`
 func TestKVWriteRelationsNameTheLabel(t *testing.T) {
 	fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Yes, nil }}
 	never := firedTimer(nil)
-	srv, svc := relServer(t, relNotes("on"), fake, never.timer)
+	srv, _ := relServer(t, relNotes("on"), fake, never.timer)
 	resp, raw := writeRel(t, srv, writeB)
-	if fake.calls() == 0 || len(resp.Relations) == 0 || !strings.Contains(resp.Relations[0], "rule/b "+rel.Supersedes+" rule/a") {
-		t.Fatalf("calls=%d %s", fake.calls(), raw)
+	want := []string{unmeasured, "rule/b supersedes rule/a (1.00): kv_link rule/b supersedes rule/a"}
+	if fake.calls() != 1 || !slices.Equal(resp.Relations, want) {
+		t.Fatalf("calls=%d relations %q, want %q (%s)", fake.calls(), resp.Relations, want, raw)
 	}
-	if want := wantLines(t, svc, fake, never.timer); !slices.Equal(resp.Relations, want) {
-		t.Fatalf("relations %q, want %q", resp.Relations, want)
+}
+
+// more watched keys than a write judges: the first three by key are judged, the rest named in one line.
+func TestKVWriteRelationsNameTheKeysPastTheCap(t *testing.T) {
+	fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.No, nil }}
+	never := firedTimer(nil)
+	srv, _ := relServer(t, relNotes("on"), fake, never.timer)
+	code, raw := post(t, srv, "/kv/write", `{"project":"p","set":{"rule/b":"x","rule/c":"x","rule/d":"x","rule/e":"x","rule/f":"x"}}`)
+	var resp KVWriteResponse
+	if err := json.Unmarshal([]byte(raw), &resp); code != 200 || err != nil || resp.Written != 5 {
+		t.Fatalf("the write is committed as before: %d %v %s", code, err, raw)
+	}
+	if last := resp.Relations[len(resp.Relations)-1]; last != "relations: not judged (at most 3 keys a write): rule/e rule/f" {
+		t.Fatalf("last line %q (%s)", last, raw)
+	}
+	for _, l := range resp.Relations {
+		if strings.HasPrefix(l, "rule/e") || strings.HasPrefix(l, "rule/f") {
+			t.Fatalf("a key past the cap was judged: %q", l)
+		}
 	}
 }
 
@@ -163,18 +167,16 @@ func TestKVWriteRelationsOffAskNothing(t *testing.T) {
 	}
 }
 
-// (iv) an answer that is not a label, (v) a classifier that blocks until its ctx ends while the bound fires: the pair
-// is near, and the handler returns.
+// (iv) an answer that is not yes or no, (v) a classifier that blocks until its ctx ends while the bound fires: the pair
+// is near with the reason, and the handler returns.
 func TestKVWriteRelationsNearWhenNoLabel(t *testing.T) {
 	garbage := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return "banana", nil }}
 	never := firedTimer(nil)
-	srv, svc := relServer(t, relNotes("on"), garbage, never.timer)
+	srv, _ := relServer(t, relNotes("on"), garbage, never.timer)
 	resp, raw := writeRel(t, srv, writeB)
-	if len(resp.Relations) == 0 || !strings.Contains(resp.Relations[0], " "+rel.Near+" ") {
-		t.Fatalf("garbage: %s", raw)
-	}
-	if want := wantLines(t, svc, garbage, never.timer); !slices.Equal(resp.Relations, want) {
-		t.Fatalf("garbage: relations %q, want %q", resp.Relations, want)
+	want := []string{"rule/b near rule/a (1.00)", `relations: near only, no classifier label: not yes or no: "banana"`}
+	if !slices.Equal(resp.Relations, want) {
+		t.Fatalf("garbage: relations %q, want %q (%s)", resp.Relations, want, raw)
 	}
 	fired := make(firedTimer, 8)
 	block := &countFake{answer: func(ctx context.Context, _ rel.ClassifyIn) (string, error) {
@@ -182,16 +184,14 @@ func TestKVWriteRelationsNearWhenNoLabel(t *testing.T) {
 		case fired <- time.Time{}:
 		default:
 		}
-		<-ctx.Done()
+		<-ctx.Done() // it answers only when Judge gives up on it
 		return "", ctx.Err()
 	}}
-	srv, svc = relServer(t, relNotes("on"), block, fired.timer)
+	srv, _ = relServer(t, relNotes("on"), block, fired.timer)
 	resp, raw = writeRel(t, srv, writeB)
-	if block.calls() == 0 || len(resp.Relations) == 0 || !strings.Contains(resp.Relations[0], " "+rel.Near+" ") {
-		t.Fatalf("blocked: calls=%d %s", block.calls(), raw)
-	}
-	if want := wantLines(t, svc, block, fired.timer); !slices.Equal(resp.Relations, want) {
-		t.Fatalf("blocked: relations %q, want %q", resp.Relations, want)
+	want = []string{"rule/b near rule/a (1.00)", "relations: near only, no classifier label: no answer in 1s"}
+	if block.calls() == 0 || !slices.Equal(resp.Relations, want) {
+		t.Fatalf("blocked: calls=%d relations %q, want %q (%s)", block.calls(), resp.Relations, want, raw)
 	}
 }
 

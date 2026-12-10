@@ -6,6 +6,7 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,7 +57,8 @@ func nearKeys(hits []KVNearHit) []string {
 }
 
 // by meaning: one embed call for every written note; each note's nearest under the prefixes, best first (a tie by key),
-// cut at Limit; the written key itself (its global/ form too) and keys outside the prefixes never come back.
+// cut at Limit; the written note itself and keys outside the prefixes never come back; the same key in the other scope
+// (global/rule/new beside a project rule/new) is another note and does.
 func TestKVNearByMeaningOneEmbedForAllNotes(t *testing.T) {
 	s, fake := nearFixture(t)
 	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
@@ -64,7 +66,7 @@ func TestKVNearByMeaningOneEmbedForAllNotes(t *testing.T) {
 	if err != nil || out.By != RankedByEmbed || fake.embeds != 1 {
 		t.Fatalf("%v %+v embeds=%d", err, out, fake.embeds)
 	}
-	if got := nearKeys(out.Near["rule/new"]); !slices.Equal(got, []string{"global/rule/gapple", "rule/apple1"}) {
+	if got := nearKeys(out.Near["rule/new"]); !slices.Equal(got, []string{"global/rule/gapple", "global/rule/new"}) {
 		t.Fatalf("rule/new: %v", got)
 	}
 	if got := nearKeys(out.Near["fact/car"]); len(got) == 0 || got[0] != "fact/vehicle" || slices.Contains(got, "fact/car") {
@@ -92,12 +94,15 @@ func TestKVNearFallsBackToWords(t *testing.T) {
 		t.Fatalf("%v %+v", err, out)
 	}
 	got := nearKeys(out.Near["rule/new"])
-	if len(got) != 3 || slices.Contains(got, "now/apple") || slices.Contains(got, "rule/new") || slices.Contains(got, "global/rule/new") {
+	if len(got) != 3 || slices.Contains(got, "now/apple") || slices.Contains(got, "rule/new") || !slices.Contains(got, "global/rule/new") {
 		t.Fatalf("by words: %v", got)
 	}
 	for _, h := range out.Near["rule/new"] {
 		if h.Score <= 0 || h.Score > 1 {
 			t.Fatalf("a word score is 0..1: %+v", h)
+		}
+		if h.Key == "rule/apple1" && h.Score != 0.25 { // "apple cake": 1 of 2 terms held, over at least 4
+			t.Fatalf("rule/apple1 scores %v, want 0.25", h.Score)
 		}
 	}
 	s.KVVec = nil
@@ -122,5 +127,38 @@ func TestKVNearNoVectorYetFallsBackToWords(t *testing.T) {
 	}
 	if got := nearKeys(out.Near["rule/new"]); len(got) != 3 || slices.Contains(got, "rule/new") {
 		t.Fatalf("by words: %v", got)
+	}
+}
+
+// the same bare key in the other scope is another note (a project rule/x beside global/rule/x may contradict it): only
+// the written note itself, in its own scope, is dropped.
+func TestKVNearKeepsTheOtherScopesNoteOfTheSameKey(t *testing.T) {
+	s, fake := nearFixture(t)
+	fake.embedErr = errors.New("embedder down") // by words: the fixture's global/rule/new holds "apple"
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
+	if got := nearKeys(out.Near["rule/new"]); err != nil || !slices.Contains(got, "global/rule/new") {
+		t.Fatalf("project rule/new: the global note of the same key is near: %v %v", got, err)
+	}
+	out, err = s.KVNear(context.Background(), KVNearIn{Project: "global", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
+	if got := nearKeys(out.Near["rule/new"]); err != nil || slices.Contains(got, "global/rule/new") {
+		t.Fatalf("written in the global project: rule/new is global/rule/new itself: %v %v", got, err)
+	}
+}
+
+// words: each prefix is its own search, so notes of other shelves matching better never crowd the shelf's notes out.
+func TestKVNearByWordsSearchesEachShelf(t *testing.T) {
+	s, fake := nearFixture(t)
+	fake.embedErr = errors.New("embedder down")
+	crowd := map[string]string{}
+	for i := range 40 {
+		crowd[fmt.Sprintf("now/crowd%02d", i)] = "zebra quartz zebra quartz"
+	}
+	crowd["rule/zq"] = "a zebra rule"
+	if _, err := s.Store.KVWrite(context.Background(), "p", crowd, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "zebra quartz"}}})
+	if got := nearKeys(out.Near["rule/new"]); err != nil || !slices.Contains(got, "rule/zq") {
+		t.Fatalf("rule/zq is found past 40 better now/ matches: %v %v", got, err)
 	}
 }

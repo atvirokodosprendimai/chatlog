@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -43,7 +44,10 @@ func kvRelations(in kvRelIn) []string {
 		return nil
 	}
 	slices.Sort(keys)
-	keys = keys[:min(len(keys), kvRelMaxKeys)]
+	var skipped []string // past the cap: named in a line, never dropped in silence
+	if len(keys) > kvRelMaxKeys {
+		keys, skipped = keys[:kvRelMaxKeys], keys[kvRelMaxKeys:]
+	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(in.Parent), rel.Budget) // an OS wait: wall time is right here
 	defer cancel()
@@ -57,7 +61,8 @@ func kvRelations(in kvRelIn) []string {
 	}
 	cfg := rel.ReadConfig(byKey)
 	if len(cfg.Bad) > 0 {
-		return []string{"relations: off, these notes do not read: " + strings.Join(cfg.Bad, ", ")}
+		return []string{"relations: off, these notes do not read: " + strings.Join(cfg.Bad, ", ") + " (" + rel.KeyOn + ": on or off; " +
+			rel.KeyURL + ": http(s)://host/v1; " + rel.KeyModel + ": a name; " + rel.KeyAsk + "<label>, label one of " + strings.Join(rel.Asked, " ") + ")"}
 	}
 	if !cfg.On {
 		return nil
@@ -83,10 +88,12 @@ func kvRelations(in kvRelIn) []string {
 	}
 	done := make(chan judged, len(keys)) // buffered for every key: a judge never blocks on its send
 	asked := 0
+	byIndex := make([][]string, len(keys))
 	for i, k := range keys {
 		hits := near.Near[k]
-		if len(hits) == 0 {
-			continue // no nearest note: nothing to tell
+		if len(hits) == 0 { // said, so an empty answer never reads as a step that did not run
+			byIndex[i] = []string{k + ": no note near it under " + strings.Join(rel.Shelves, " ")}
+			continue
 		}
 		old := make([]rel.Note, len(hits))
 		for j, h := range hits {
@@ -98,7 +105,6 @@ func kvRelations(in kvRelIn) []string {
 			done <- judged{i: i, lines: rel.Lines(k, out)}
 		}()
 	}
-	byIndex := make([][]string, len(keys))
 	for range asked {
 		j := <-done
 		byIndex[j.i] = j.lines
@@ -107,8 +113,11 @@ func kvRelations(in kvRelIn) []string {
 	for _, l := range byIndex {
 		lines = append(lines, l...)
 	}
-	if len(lines) > 0 && near.By == search.RankedByFTS {
+	if near.By == search.RankedByFTS {
 		lines = append(lines, "relations: nearest by words, "+strings.Join(near.Why, "; "))
+	}
+	if len(skipped) > 0 {
+		lines = append(lines, fmt.Sprintf("relations: not judged (at most %d keys a write): %s", kvRelMaxKeys, strings.Join(skipped, " ")))
 	}
 	return lines
 }
