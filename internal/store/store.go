@@ -431,6 +431,32 @@ func Terms(q string) []string {
 	return out
 }
 
+// WordShare is how much of a query a note's key and head hold: the query's distinct terms (Terms, lower-cased) that
+// the key and head hold, over their number but at least WordShareMin, from 0 to 1; 0 for a query with no term. bm25 is
+// not used: it compares the notes of one answer only, and a threshold needs one scale. The one measure of a word hit
+// (a hook note's rag, the nearest notes of a write).
+func WordShare(query, key, head string) float64 {
+	terms := Terms(strings.ToLower(query))
+	if len(terms) == 0 {
+		return 0
+	}
+	has := map[string]bool{}
+	for _, w := range termRE.FindAllString(strings.ToLower(key+" "+head), -1) {
+		has[w] = true
+	}
+	held := 0
+	for _, t := range terms {
+		if has[t] {
+			held++
+		}
+	}
+	return float64(held) / float64(max(len(terms), WordShareMin))
+}
+
+// WordShareMin is the fewest terms a word share is over: `Killed` or `permission denied` alone is no cause, and a note
+// that holds those words would else score 1.0.
+const WordShareMin = 4
+
 // FTS returns ids by bm25: each word quoted, OR between them, because short questions rarely hold every word of the answer.
 // The user's words count most, the tool output least.
 // It ranks in the full-text index alone, then keeps, batch by batch in rank order, the ids whose rows pass the filter:
