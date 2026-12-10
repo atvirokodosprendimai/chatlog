@@ -1,0 +1,5 @@
+--- FAIL: TestBind (0.00s)
+    sim_test.go:15: listen unix /tmp/hrA/td.LHnZnQ07D4/TestBind2066696774/001/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock: bind: invalid argument
+FAIL
+FAIL	sim	0.007s
+FAIL

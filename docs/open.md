@@ -21,6 +21,20 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Remote branch `fix/embed-batch`: not read yet.
 
 
+## Branch task/hookrag (2026-12-10, not pushed; on base/main-8068a78, hand-over 616d582)
+- Hook notes (hooks.md): action `rag [PREFIX ...]` (top 3 keys at or over minscore 0.70 by one 0..1 score, words always,
+  meaning when the embedder answers), `key=similar` (errors of one cause, one counter), `miss` (said when nothing
+  passes), `window DUR` (a count of the last DUR from the counter's own rows; no schema change); Claude Code's
+  PermissionDenied wired (row `[denied: reason]`, event word `denied`, its say owed to the next hook).
+- Built as three parts side by side (rag, window, denied) and joined: one count, `CountIn`, for Act and the search.
+- Needs `chatlog install` again on every host (the new event); the notes stay off until written.
+- Decision for the owner: the miss is said when only the word search answered (embedder down).
+- Found, not fixed: the store stamps kv rows with the wall clock (no clock port), so a hook test of the window leans on
+  the machine's date (internal/hook/hookwindow_test.go); kv.go drops a row time that does not read in three display
+  reads (:607, :638, :754).
+- Next: main lands the branch, installs (server restart + `chatlog install`), writes the failsim/failrag notes in one
+  project, and checks the miss and the keys on a real repeated failure with the embedder up.
+
 ## Branch task/hookcnt (2026-12-10, not pushed; on base/main-f88971b, hand-over 972627d)
 - Counters on any kv key (kv-counter.md): kv_write/`/kv/write` inc and dec in the write's transaction, kv_read `sums`,
   CLI `chatlog kv inc|dec|get`; store `KVPlan.Inc`, `KVSum`, `CheckKey`.
