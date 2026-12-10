@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package hook
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
+	"github.com/atvirokodosprendimai/chatlog/internal/search"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
+// The example of hookrag_words.md end to end: a failure counted by its similar text; at the 4th the rag reads what
+// memory holds by words (the store) and by meaning (a fake of the server's search), and says the keys, or the miss.
+func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
+	const errText = "bash: rv: unbound variable"
+	hit := func(k string, s float32) search.KVHit { return search.KVHit{KV: store.KV{Key: k}, Score: s} }
+	for _, c := range []struct {
+		name, err string
+		recall    func(ctx context.Context, project, query string, limit int) ([]search.KVHit, error)
+		want      string
+		found     int
+		logged    string
+	}{
+		{name: "by meaning and by words, the larger score each, under the prefixes", err: errText,
+			recall: func(ctx context.Context, _, query string, _ int) ([]search.KVHit, error) {
+				if _, ok := ctx.Deadline(); !ok || query != errText {
+					return nil, fmt.Errorf("no budget or another query: %q", query)
+				}
+				return []search.KVHit{hit("sit/x", 0.95), hit("known/meaning", 0.8), hit("known/far", 0.6), hit("lesson/human-sync-rv-unbound", 0.5)}, nil
+			},
+			want: "memory x4: known/meaning lesson/human-sync-rv-unbound", found: 2},
+		{name: "the meaning search fails: logged, the words still answer", err: errText,
+			recall: func(context.Context, string, string, int) ([]search.KVHit, error) {
+				return nil, errors.New("embedder down")
+			},
+			want: "memory x4: lesson/human-sync-rv-unbound", found: 1, logged: "embedder down"},
+		{name: "nothing found: the miss", err: "zzz: qqq broke",
+			want: "you keep failing here (4 times): no memory holds this error yet", found: 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.off("ingest")
+			r.d.Recall = c.recall
+			r.kv("hook/on/posttool/failsim", "on", "hook/on/posttool/failsim/tool", "Bash", "hook/on/posttool/failsim/err", "yes",
+				"hook/on/posttool/failsim/key", "similar", "hook/on/posttool/failsim/action", "inc",
+				"hook/on/posttool/failrag", "on", "hook/on/posttool/failrag/tool", "Bash", "hook/on/posttool/failrag/err", "yes",
+				"hook/on/posttool/failrag/key", "similar", "hook/on/posttool/failrag/counter", "failsim", "hook/on/posttool/failrag/count", "4",
+				"hook/on/posttool/failrag/action", "rag known/ lesson/",
+				"hook/on/posttool/failrag/miss", "you keep failing here ({count} times): no memory holds this error yet",
+				"lesson/human-sync-rv-unbound", "set -u: 'rv: unbound variable' in human-sync.sh",
+				"known/vars", "a variable")
+			h := sha16(hookon.Similar(c.err))
+			r.kv("counter/hook/failsim/s1/"+h, "3")
+			got, err := r.run("PostToolUseFailure", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"./x.sh"},"error":%q}`, c.err))
+			if !strings.Contains(got, c.want) || strings.Contains(got, "known/vars") || strings.Contains(got, "sit/x") || strings.Contains(got, "known/far") {
+				t.Fatalf("context %q, want %q", got, c.want)
+			}
+			if c.logged == "" && err != nil || c.logged != "" && (err == nil || !strings.Contains(err.Error(), c.logged)) {
+				t.Fatalf("logged %v, want %q", err, c.logged)
+			}
+			action := "rag"
+			if c.found == 0 {
+				action = "miss"
+			}
+			want := []string{"posttool/failrag | " + action + " key=" + h + " count=4 found=" + fmt.Sprint(c.found), "posttool/failsim | inc key=" + h + " count=4"}
+			if rows := r.hookOnRows(); !slices.Equal(rows, want) {
+				t.Fatalf("rows %v, want %v", rows, want)
+			}
+		})
+	}
+}
+
+// A rag whose count does not hold searches nothing: the meaning search is never asked.
+func TestRagBelowItsCountAsksNoSearch(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
+		t.Fatal("searched below the count")
+		return nil, nil
+	}
+	r.kv("hook/on/posttool/failrag", "on", "hook/on/posttool/failrag/err", "yes", "hook/on/posttool/failrag/count", "4", "hook/on/posttool/failrag/action", "rag")
+	if got, err := r.run("PostToolUseFailure", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"x"},"error":"boom"}`); err != nil || strings.Contains(got, "memory") || len(r.hookOnRows()) != 0 {
+		t.Fatalf("%q %v %v", got, err, r.hookOnRows())
+	}
+}
