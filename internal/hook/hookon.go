@@ -156,15 +156,20 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return out, errors.Join(errs...)
 	}
 	project := d.project(in)
-	if len(hits.Resets) > 0 { // a reset of a counter at 0 (or absent) writes nothing and logs nothing: most calls succeed
-		s, err := d.Store.KVSum(ctx, store.KVSumIn{Project: project, Paths: hits.Resets})
+	before := map[string]int64{} // a note with before reads its count here, before the write
+	if pre := slices.Compact(slices.Sorted(slices.Values(slices.Concat(hits.Resets, hits.Before)))); len(pre) > 0 {
+		s, err := d.Store.KVSum(ctx, store.KVSumIn{Project: project, Paths: pre})
 		if err != nil {
 			return out, errors.Join(append(errs, fmt.Errorf("hook notes: counts not read, the call passes: %w", err))...)
 		}
+		for _, k := range hits.Before {
+			before[k] = s.Sums[k].Total
+		}
+		// a reset of a counter at 0 (or absent) writes nothing and logs nothing: most calls succeed
 		idle := func(k string) bool { return s.Sums[k].Total == 0 }
 		hits.Resets = slices.DeleteFunc(hits.Resets, idle)
 		hits.Keys = slices.DeleteFunc(hits.Keys, func(k string) bool {
-			return idle(k) && !slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Key == k && h.Note.Action != "reset" })
+			return idle(k) && slices.Contains(pre, k) && !slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Key == k && h.Note.Action != "reset" })
 		})
 		hits.Hits = slices.DeleteFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "reset" && idle(h.Key) })
 		if len(hits.Hits) == 0 {
@@ -202,13 +207,13 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		}
 		windowed[w] = hookon.Windowed(rows, since, cut)
 	}
-	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, ToolUseID: in.ToolUseID}
+	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" }) {
 		t, err := turnOf(in) // a deny passes after a recall in the actor's turn
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
-	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed)
+	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
 	act.Found, errs = found, append(errs, ferrs...)
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
@@ -238,11 +243,11 @@ const (
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
 // that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
 // left out of the map: it says nothing, not its miss.
-func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64) (map[string][]hookon.Found, []error) {
+func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64, before map[string]int64) (map[string][]hookon.Found, []error) {
 	var found map[string][]hookon.Found
 	var errs []error
 	for _, h := range hits {
-		if h.Note.Action != "rag" || !h.Acts(counts, windowed) {
+		if h.Note.Action != "rag" || !h.Acts(counts, windowed, before) {
 			continue
 		}
 		var fs []hookon.Found
