@@ -50,8 +50,10 @@ type KVReadRequest struct {
 	Prefixes []string `json:"prefixes,omitempty"`
 	At       string   `json:"at,omitempty"`
 	LinkedTo string   `json:"linked_to,omitempty"`
-	Follow   int      `json:"follow,omitempty"`
-	Stale    int      `json:"stale,omitempty"` // 1 returns only the keys that are stale
+	// LinkedToProject names the project LinkedTo lives in, for links that named it (o_project); absent: this scope's, as before.
+	LinkedToProject string `json:"linked_to_project,omitempty"`
+	Follow          int    `json:"follow,omitempty"`
+	Stale           int    `json:"stale,omitempty"` // 1 returns only the keys that are stale
 	// WithDeleted also returns the deleted keys, each with its last value and deleted_at.
 	WithDeleted bool `json:"with_deleted,omitempty"`
 	// Full also returns each note's body, the long text kept with its head; without it a note has has_body and no body.
@@ -543,13 +545,15 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
 	case req.Limit < 0:
 		return nil, fmt.Errorf("%w: limit is 1 or more (with context: default %d ranked keys; without: leave it out to read every key)", store.ErrRefused, search.KVRankLimit)
+	case req.LinkedToProject != "" && req.LinkedTo == "":
+		return nil, fmt.Errorf("%w: linked_to_project names the project of linked_to: give linked_to too", store.ErrRefused)
 	}
 	if req.Stale != 0 && req.Stale != 1 {
 		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
 	}
 	keys := req.Keys
 	if req.LinkedTo != "" {
-		subj, err := st.KVLinkedTo(ctx, req.Project, req.LinkedTo, at)
+		subj, err := st.KVLinked(ctx, store.KVLinkedIn{Project: req.Project, O: req.LinkedTo, OProject: req.LinkedToProject, At: at})
 		if err != nil {
 			return nil, err
 		}
@@ -656,10 +660,13 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	if err != nil {
 		return KVReadWalk{}, err
 	}
-	// a key a live supersedes link points at is old: marked on the named keys and the reached ones, before any rank
+	// a key a live supersedes link points at is old: marked on the named keys and the reached ones, before any rank; a key
+	// reached in another project (Project) is not marked: this scope's supersedes links are not about it
 	names := slices.Clone(start)
 	for _, r := range w.Reached {
-		names = append(names, r.Key)
+		if r.Project == "" {
+			names = append(names, r.Key)
+		}
 	}
 	old, err := svc.Store.KVSupersededBy(ctx, req.Project, names, at)
 	if err != nil {
@@ -669,7 +676,9 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 		kv[i].SupersededBy = old[kv[i].Key]
 	}
 	for i := range w.Reached {
-		w.Reached[i].SupersededBy = old[w.Reached[i].Key]
+		if w.Reached[i].Project == "" {
+			w.Reached[i].SupersededBy = old[w.Reached[i].Key]
+		}
 	}
 	out := KVReadWalk{Keys: kv, Reached: w.Reached, Truncated: w.Truncated}
 	if w.Truncated {
