@@ -166,6 +166,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return jsonResult(nil, err)
 		}
+		req.Uses = true // the tool is the read people make: it also reads the projects this one uses (store.UsesKey)
 		switch req.Shape() {
 		case api.ShapeWalk:
 			return jsonResult(c.KVReadWalk(ctx, req))

@@ -22,8 +22,12 @@ import (
 // array of their labels (the first alias, else the short key). An older server never sends it: it reads no uses.
 const UsesHeader = "Chatlog-Uses"
 
-// readsUses says whether a read names anything a uses project can hold: a key or prefix not under global/, or linked_to.
+// readsUses says whether a read asked for uses and names anything a uses project can hold: a key or prefix not under
+// global/, or linked_to.
 func readsUses(req KVReadRequest) bool {
+	if !req.Uses {
+		return false
+	}
 	if req.LinkedTo != "" {
 		return true
 	}
@@ -87,6 +91,7 @@ func (c *Client) KVReadWithUses(ctx context.Context, r KVReadRequest) (KVReadUse
 	if err := readsWith(r, ShapePlain); err != nil {
 		return KVReadUsesOut{}, err
 	}
+	r.Uses = true
 	h, err := c.doHead(ctx, http.MethodPost, "/kv/read", r, &out.Keys)
 	if err != nil {
 		return out, err
@@ -104,6 +109,7 @@ type KVSearchUsesOut struct {
 // KVSearchWithUses is KVSearch that also says which projects the search used (UsesHeader).
 func (c *Client) KVSearchWithUses(ctx context.Context, r KVSearchRequest) (KVSearchUsesOut, error) {
 	out := KVSearchUsesOut{Hits: []search.KVHit{}}
+	r.Uses = true
 	h, err := c.doHead(ctx, http.MethodPost, "/kv/search", r, &out.Hits)
 	if err != nil {
 		return out, err
