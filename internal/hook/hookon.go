@@ -239,6 +239,31 @@ const (
 	ragLimitPrefixed = 100
 )
 
+// ragSaid is how a rag says a key it found: as it is for a note of the project or a global one; key@<label> (the first
+// alias, else the short key) for a note of a project the project uses (store.UsesKey), one token as a rag line needs,
+// so the reader knows which project to read it in. Labels are looked up once per project.
+func (d Deps) ragSaid(ctx context.Context, project string) func(store.KV) string {
+	labels := map[string]string{}
+	labelOf := func(p string) string {
+		l, ok := labels[p]
+		if !ok {
+			l = d.Store.Label(ctx, p)
+			labels[p] = l
+		}
+		return l
+	}
+	own := labelOf(project)
+	return func(e store.KV) string {
+		if e.Project == "" || e.Project == store.GlobalProject {
+			return e.Key
+		}
+		if l := labelOf(e.Project); l != own {
+			return e.Key + "@" + l
+		}
+		return e.Key
+	}
+}
+
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
 // that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
@@ -246,6 +271,7 @@ const (
 func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64, before map[string]int64) (map[string][]hookon.Found, []error) {
 	var found map[string][]hookon.Found
 	var errs []error
+	said := d.ragSaid(ctx, project)
 	for _, h := range hits {
 		if h.Note.Action != "rag" || !h.Acts(counts, windowed, before) {
 			continue
@@ -260,14 +286,14 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			prefixes = nil // KVFind would answer [] without a search: no word search ran, none answered
 		}
 		for _, p := range prefixes {
-			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
+			kvs, err := d.Store.KVFind(store.WithUses(ctx), store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: words not searched under %q, the call passes: %w", h.Note.Name, p, err))
 				continue
 			}
 			answered = true
 			for _, k := range kvs {
-				fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.WordScore(h.Query, k.Key, k.Value)})
+				fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.WordScore(h.Query, k.Key, k.Value)})
 			}
 		}
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
@@ -284,7 +310,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			} else {
 				answered = true
 				for _, k := range ks {
-					fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.Score32(k.Score)})
+					fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.Score32(k.Score)})
 				}
 			}
 		}

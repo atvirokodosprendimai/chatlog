@@ -51,6 +51,7 @@ func KVDeltas(inc, dec map[string]json.Number) (map[string]int64, error) {
 type KVReadSums struct {
 	Keys []store.KV               `json:"keys"`
 	Sums map[string]store.KVSumOf `json:"sums"`
+	Uses []string                 `json:"uses,omitempty"` // the projects read beside req.Project (kvuses.go)
 }
 
 // kvSums is store.KVSum over the request's prefixes at its moment, or nil when it did not ask for sums.

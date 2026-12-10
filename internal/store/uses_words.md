@@ -1,0 +1,90 @@
+# uses: a project reads the notes of the projects it names (words before code)
+
+## Intent
+A project declares once, in its own note `uses`, which other projects it reads. Its kv_read, kv_search and hook rag then
+also see those projects' notes, read-only, each row marked with its project. Nothing is copied; nothing is written there.
+
+## Invariants
+- Only the project's OWN live `uses` row counts (project column = the project's key). `global/uses` is never read for it.
+- Not transitive: B uses A, A uses C: B reads A only (A's own `uses` is not followed).
+- A uses project's rows are added beside the project's and the global ones; they never win over, hide or replace a row of
+  the same key: the reader gets both, told apart by KV.Project. Which row wins between project and global is untouched
+  (kvLast's pick, kvScope's NOT EXISTS arm): the uses rows come from their own query (kvLast) or their own OR arm (kvScope).
+- project "*", project "global", and a read under `global/` read no uses projects.
+- Writes never go to a uses project: kv_write, kv_link and counters are unchanged.
+
+## The reach is asked for, per read (where this differs from the brief, and why)
+The brief puts the reach in every KVRead/KVReadFull/kvScope read. Those are also read by code that then WRITES or ACTS:
+kvtool.Sweep reads with KVRead and soft-deletes each stale note in `e.Project` (it would delete in A: a write to a uses
+project), the hook gates and hook notes (hook/check, hook/on, sit/) would apply A's rules to B's tool calls, wake and
+autolink would print and link A's keys as B's. So the store reads uses projects only when the read's context asks:
+`store.WithUses(ctx)`. The three normal reads ask: the api handlers of /kv/read (its plain read, every shape) and
+/kv/search (both modes; the hook's meaning search goes through it), and the hook rag's word search (ragFind -> KVFind).
+Everything else reads exactly as before. The owner's rule (the reach inside the normal reads, kv_read, kv_search, the
+hook rag) holds; no separate tool to call.
+
+## PROMISE (what a caller may believe on success)
+- `Uses(ctx, UsesIn{Project})` returns the labels (first alias, else short key) of the projects the project's own live
+  `uses` note names and that resolve to a known project other than itself, in the note's order, each once; empty when
+  there is no note, the project is "*" or "global", or nothing in it resolves.
+- A read with WithUses(ctx) returns every row it returned before, unchanged, plus the selected live (or, with deleted,
+  deleted) rows of each uses project, KV.Project = that project's label as every row has it (the short key).
+- A read without WithUses(ctx) returns exactly what it returned before.
+
+## DEFERRED on purpose
+- A read at a past moment (`at`) uses the uses note as it stands now, not as it stood then.
+- Store.Label, used by the rag for both labels, answers the name it was given when the store fails: a failing store
+  could then mark the project's own key with @. The rag's searches fail on such a store too.
+- No transitive uses, no per-key filter of a uses project's notes (its hook/ and sit/ keys show in a kv_read too: a
+  read is harmless; the hook reads that act on them do not ask for uses).
+- KVHeads (kvtool similar/dangling) and the walk/rank/sums parts of kv_read do not ask for uses: they act per project.
+- The answer's uses list is read once more by the api for the answer (a second read of one note; a write between the two
+  could make the line disagree with the rows by that write).
+
+## The note's value, read
+- Split on commas and white space; each piece a name.
+- Skip a piece that is "*" or "global" (after trimming [ ]).
+- Resolve it with ResolveProject. A refusal (an ambiguous short sha) skips it: it names no one project. Any other error
+  is returned.
+- Skip it when it resolves to the project itself, to "*" or "global".
+- Unknown names: ResolveProject returns a plain word unchanged, as the key of a project of that name. It is kept only
+  when it is known: it has an alias, or at least one kv row is stored under it. Else skipped: a typo would else show in
+  `uses:` as a project read, and it holds no notes to read anyway. (Resolved at every read: a project that appears later
+  is read from then on.)
+- Skip a key already taken (two spellings of one project).
+
+## Code in plain English
+usesOf(ctx, project) where project is a resolved key:
+ 1. if project is "*" or "global": return none.
+ 2. read the last row of key `uses` with project column = project (exactly; '' is never read). None, or the last row is a
+    delete: return none.
+ 3. for each piece of the value split by `,` and white space, in order: apply "The note's value, read" above; for a kept
+    key compute its label: first alias, else short key. Append (key, label).
+ 4. return the list.
+
+WithUses(ctx) returns ctx carrying a private marker; usesWanted(ctx) says whether the marker is there.
+
+KVReadFull: after the plain and global reads, if usesWanted(ctx) and the plain selection is not empty and project is
+not "*" or "global": for each uses key, kvLast with mode "only this project" (project = ?, no pick); append its rows.
+Sorting and compaction as before (by key, then project: rows of different projects never compact).
+kvLast gets a parameter `only bool`: when true, the condition is `project = ?` with the uses key; nothing else changes.
+
+kvScope users (kvLatest through KVLatestWith, KVFind): usesScope(ctx, project, prefix, scope, args): when usesWanted(ctx),
+project is not "*" or "global" and the prefix is not under global/, and usesOf names at least one key, the scope becomes
+`(<scope> OR k.project IN (?, ...))` with the keys appended to its arguments; else unchanged. KVLatestWith resolves the
+project and reads uses once for all its batches; KVFind reads uses once and passes them to the same inner read.
+
+## The answer
+- api /kv/read: the plain array answer carries the labels in the response header `Chatlog-Uses` (a JSON array) when
+  there is at least one and the read named a non-global key, prefix or linked_to; page, walk and sums (JSON objects)
+  carry the omitempty field `uses`. /kv/search: the header, when the prefix is not under global/.
+- The client reads the header into KVReadUsesOut.Uses / KVSearchUsesOut.Uses (new methods KVReadWithUses,
+  KVSearchWithUses; KVRead and KVSearch return their rows as before). An old server sends no header: no line (it read no uses).
+- MCP kv_read (plain) and kv_search: when uses is not empty, the text is `uses: [A, C]` + newline + the JSON as before.
+- No uses note: no header, no field, every byte as before.
+
+## Hook rag
+ragFind asks KVFind with WithUses(ctx); the meaning search goes through /kv/search, which asks by itself. A found key
+whose KV.Project is not "global" and whose Label differs from the project's own Label is said as `key@<label>`
+(label = first alias, else short key): one token without spaces as Pick and the rag line need, `@` read as "at project"
+as in the alias@<sha> spelling elsewhere. A key of the project or global is said as today.
