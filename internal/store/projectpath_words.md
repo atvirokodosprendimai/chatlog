@@ -63,22 +63,28 @@ workspace root (`deployments`, `billing`, `deployments/etar_lt`) instead of a hi
 projectpath.go:
 - ProjectRoot{Root, Key, Alias}; port ProjectRoots{KnownRoots(ctx)}: the Store's reads
   `SELECT root, key, first alias FROM project_root`; a test sets the store's roots to a fake.
-- pathsFor(ctx, reader): read the roots; the reader's root = best root of the reader's key (alias name, shortest, by
-  name); workspace = its parent, "" when none.
+- pathsFor(ctx, reader): read the roots; the reader's root = the ctx's root (WithRoot) when a cached root of the
+  reader's key equals it, else the best root of the reader's key (alias name, shortest, by name); workspace = its
+  parent, "" when none.
 - resolve(name): "" workspace -> not found. Drop one leading `../`; abs = Clean(workspace/name); not inside the
-  workspace -> not found. Longest root r with abs == r or abs under r/: key r.Key, sub = the rest. None -> not found.
-- isPath(name): starts with `../` or holds '/' and is not `path:`.
+  workspace -> not found. Longest root r inside the workspace with abs == r or abs under r/: key r.Key, sub = the rest.
 - known(): each root under the workspace (not the workspace itself), relative, sorted, unique, the first 20.
-- label(key): the best root of key under the workspace, relative; else the first alias; else the short key.
+- projectLabel(key): the best root of key under the workspace, relative; else the first alias; else the short key.
 - splitOProject(v) / joinOProject(key, sub).
-- resolveName(ctx, paths, name) -> (key, sub, err): isPath: resolve or refuse with known(); bare: resolve as path when
-  found, else ResolveProject.
-objectProject: the reader is passed; resolveName instead of ResolveProject; a path-found key skips the known check;
-key == col -> ''; a sub with a key that is no whole sha -> refuse; store joinOProject.
-labelCache: built per read with the reader; of(stored) = label(key) + "/" + sub.
+- projectNamed(ctx, paths, name) -> (key, sub, found, err): `*`/global as they are; `../P`: resolve or refuse (unknown:
+  the known paths, or no workspace); else byPath = resolve(name), byName = ResolveProject(head before '/') is a known
+  project (knownProject), sub = the rest; both on two keys: refuse naming both and `../name`; one: it, found; none:
+  with '/' refuse as unknown, bare: ResolveProject's word, found false.
+objectProject(labels, col, o, oproject, known, lenient): the root cache from labels (once per call); a refused name
+with lenient (a delete) -> the name as written; key == col -> ''; a sub with a key that is no whole sha -> refuse; known
+and not found -> refuse naming `chatlog project ls` and the known paths; store joinOProject.
+labelCache: built per call with the reader; projectPaths read once; of(stored) = label(key) + "/" + sub.
 walkEndHeads: the scope of an end is the key part of its project.
-uses.go usesOf: each piece through resolveName (refusals skipped as before); label = paths label + sub.
+uses.go usesOf: each piece through projectNamed (refusals and not found skipped; a key seen keeps its first spelling).
 usesCols returns the uses projects (col + label); kvLast rows and kvLatest rows of a uses project take its label.
+api requestProject(ctx, fromCwd, st, name, cwd): with a cwd, id = fromCwd(cwd, st) (records the root), ctx =
+WithRoot(id.Root); the project is the name when given, else id.Key; no cwd: the name, else global.
+mcpserver: kv_read, kv_search, kv_write, kv_link send Cwd = here.Root ("" under CHATLOG_PROJECT: nothing sent).
 
 ## Round 2 (review of F)
 - The sub is not checked: no file system port reaches the project's folder from the store (the server may not even run
