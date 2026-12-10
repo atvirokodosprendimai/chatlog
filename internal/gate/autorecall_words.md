@@ -64,7 +64,14 @@ The transcript is already per actor and per turn.
   gate or a hook note's deny refused, or whose search failed (`not searched`), still marks the turn: the next acting
   call of that turn is not searched. The transcript does not say why a call did not run; reading the tool results would.
 - The search runs within one recallBudget, 1500 ms, words and meaning together (review 3): a store or an embedder that
-  hangs ends as `not searched (...)` and the call passes.
+  hangs ends as `not searched (...)` and the call passes. One PreToolUse shares that one deadline between act's
+  autorecall and the hook notes' rags (R2 2, withSearch/searchCtx in internal/hook): the split is act's meaning search
+  at most half (750 ms), the rags (words and meaning, every hit) what is left until the shared 1500 ms end. A slow
+  embedder costs the event 1500 ms at most, within the hook's 3 s; a rag after a hung act search may find little time
+  left and is logged as skipped.
+- act's autorecall never reaches a project this one uses (store.UsesKey): its word search runs without
+  store.WithUses and its meaning search without RecallAsksUses, so no key of another project is said and no key@label
+  is needed (R2 4, pinned by TestActRecallDoesNotReachUsedProjects).
 - The hook notes' deny (`hook/on/...` action deny) still passes only after a recall in the transcript: the autorecall
   line does not satisfy it (internal/hookon is another agent's).
 - The autorecall is not recorded as a row (the line is not stored either): the hook log has its errors only.
@@ -99,8 +106,9 @@ The transcript is already per actor and per turn.
   - autorecall on, no tool_use_id: ("", actionText) (no mark).
   - autorecall on: for each use of the turn, in order, until the one whose id is this call's: if it is acting, ("", "")
     (searched already this turn). After the loop: ("", actionText(tool, input)).
-- actionText adds a part only while the text so far is under MaxActionText (2000, hookon.MaxQuery's number; a hook test
-  checks they agree); the edits stop there too.
+- actionText returns at most MaxActionText bytes (2000, hookon.MaxQuery's number; a hook test checks they agree): each
+  part is cut on a rune boundary (tei.Clip) to what is left after the parts and newlines before it; once nothing is left
+  no part is added and the edits stop; the JSON fallback is cut the same way.
 - PreToolUse: act's deny wins as before; else its recall goes to Decision.Recall and the look gates still run.
 - PreToolUse passes the look gates `free`: act's Recall pattern when act is on and the prompt does not match skip, else nil.
 - LookGate.check(in, free): calls = the uses whose id is "" or not this call's, then this call. freeAt = the index of the
@@ -111,7 +119,8 @@ The transcript is already per actor and per turn.
 
 - preGates: after g.PreToolUse, when Decision.Recall is not "": line, err := d.actRecall(ctx, in, Recall); the error is
   added to the others (the log); Context = line, then a newline and the old Context when it is not "".
-- actRecall: one context with recallBudget (1500 ms) over everything below; q = tei.Clip(text, hookon.MaxQuery);
+- actRecall: one context with recallBudget (1500 ms) on the event's shared search context (searchCtx) over everything
+  below; the meaning search within half of recallBudget; q = tei.Clip(text, hookon.MaxQuery);
   project = d.project(in); prefixes known/ lesson/ rule/ tool/.
   - when store.Terms(q) is not empty: for each prefix, KVFind{project, q, prefix, ragLimit}; an error: one log error
     and one reason "words: <err>", that prefix skipped; else answered, each note found scored hookon.WordScore(q, key,

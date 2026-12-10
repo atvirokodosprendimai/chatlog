@@ -240,6 +240,11 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			text, err = d.karma(ctx, in, kvs)
 			errs = append(errs, err)
 		}
+		// one search deadline for the event: act's autorecall and the hook notes' rags share recallBudget from here
+		// (searchCtx), so together they never outlast it, whatever the embedder does
+		sctx, cancel := context.WithTimeout(ctx, recallBudget)
+		defer cancel()
+		ctx = withSearch(ctx, sctx)
 		var o Out
 		{
 			dec, err := d.preGates(ctx, in, kvs)

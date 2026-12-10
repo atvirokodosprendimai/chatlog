@@ -296,7 +296,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			prefixes = nil // KVFind would answer [] without a search: no word search ran, none answered
 		}
 		for _, p := range prefixes {
-			kvs, err := d.Store.KVFind(store.WithUses(ctx), store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
+			kvs, err := d.Store.KVFind(store.WithUses(searchCtx(ctx)), store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: words not searched under %q, the call passes: %w", h.Note.Name, p, err))
 				continue
@@ -307,7 +307,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			}
 		}
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
-			rctx, cancel := context.WithTimeout(context.WithValue(ctx, ragRecall{}, true), recallBudget)
+			rctx, cancel := context.WithTimeout(context.WithValue(searchCtx(ctx), ragRecall{}, true), recallBudget) // the event's shared deadline when set
 			start := time.Now()
 			limit := ragLimit
 			if len(h.Note.Rag) > 0 {
