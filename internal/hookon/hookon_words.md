@@ -75,7 +75,9 @@ Parse:
 
 Match:
 - The query of a hit: on a failure (posttool, Failed) the error text, else the text `in` is matched against; cut to
-  MaxQuery (2000) bytes on a rune boundary. Every hit carries it (Hit.Query); only a rag uses it.
+  MaxQuery (2000) bytes on a rune boundary, then made Similar (below): a mktemp name or a line number is no term a note
+  holds, and would lower every note's WordScore. Every hit carries it (Hit.Query); only a rag uses it, for the word
+  search, WordScore and the meaning search alike (one query: the meaning search sees the cause, not the run's noise).
 - Similar(text), in this order: a mktemp name `tmp.XXXXXX` (6 or more letters and digits) becomes `tmp`; every run of
   path segments ending in `/` is cut, so a path keeps only its base name; `:N` and `:N:M` after a word (line, column)
   are cut; a duration (digits, an optional fraction, then ns, us, µs, ms, s, m or h, repeated as Go prints `1m2.5s`) is
