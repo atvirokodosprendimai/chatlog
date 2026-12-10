@@ -42,25 +42,26 @@ hook rag) holds; no separate tool to call.
   could make the line disagree with the rows by that write).
 
 ## The note's value, read
-- Split on commas and white space; each piece a name.
-- Skip a piece that is "*" or "global" (after trimming [ ]).
-- Resolve it with ResolveProject. A refusal (an ambiguous short sha) skips it: it names no one project. Any other error
-  is returned.
-- Skip it when it resolves to the project itself, to "*" or "global".
-- Unknown names: ResolveProject returns a plain word unchanged, as the key of a project of that name. It is kept only
-  when it is known: it has an alias, or at least one kv row is stored under it. Else skipped: a typo would else show in
-  `uses:` as a project read, and it holds no notes to read anyway. (Resolved at every read: a project that appears later
-  is read from then on.)
-- Skip a key already taken (two spellings of one project).
+- Split on commas and white space; each piece a name. Only the first 20 (usesMax) are read: one read reads at most so
+  many projects beside its own; the rest are counted in Unknown ("+N more names not read").
+- Resolve each with projectNamed (projectpath_words.md): a path under the project's workspace, or an old name (alias,
+  short sha, key) the store knows.
+- Skip silently a piece that is the project itself, "*", "global", or a project already named (two spellings of one
+  project: the first stays).
+- A piece that names no project (a word no project is known by, a path no known root has, an ambiguous short sha, a
+  name of two projects) is not read and is SAID: Uses returns it in Unknown, in the note's order. (Resolved at every
+  read: a project that appears later is read from then on.) The api and MCP surfacing of Unknown (`uses: [..] unknown:
+  [..]`, field `uses_unknown`) is the api owner's step: Uses carries it.
 
 ## Code in plain English
 usesOf(ctx, project) where project is a resolved key:
  1. if project is "*" or "global": return none.
  2. read the last row of key `uses` with project column = project (exactly; '' is never read). None, or the last row is a
     delete: return none.
- 3. for each piece of the value split by `,` and white space, in order: apply "The note's value, read" above; for a kept
-    key compute its label: first alias, else short key. Append (key, label).
- 4. return the list.
+ 3. for each of the first usesMax pieces of the value split by `,` and white space, in order: apply "The note's value,
+    read" above; for a kept key compute its label (projectLabel: path, else first alias, else short key). Append (key,
+    label); a piece naming no project goes to unknown.
+ 4. return the list and unknown (with "+N more names not read" when past usesMax).
 
 WithUses(ctx) returns ctx carrying a private marker; usesWanted(ctx) says whether the marker is there.
 
@@ -101,7 +102,8 @@ as in the alias@<sha> spelling elsewhere. A key of the project or global is said
 - A limit goes to the project's own and global notes first; the used projects' fill what is left (KVFind orders own
   first, then bm25; KVSearch keeps own hits up to the limit, then fills with used ones in cosine order). The answer is
   then own first, used after: scores are comparable within each part only.
-- The rag's `key@label` is what the rag SAYS, not a key kv_read takes: read it with kv_read project=<label> keys=[key].
+- The rag's `key@label` is what the rag SAYS, not a key kv_read takes: read it with kv_read project=<label> keys=[key]
+  (the api reads a project name through store.ProjectFor, so a path label is that project).
   A key may itself hold `@`, so `x@y` can be a key of the project or key x of project y; the rag line does not tell them
   apart (deferred: no spelling without spaces is free of this).
 - The `uses` header and field name the projects the read COVERED (the note's resolved projects), whether or not any of

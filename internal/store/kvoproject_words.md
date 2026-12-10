@@ -45,7 +45,8 @@ Write (kvLink):
 7. If the result equals the subject's scope column (scoped(project, s)), store '' (the subject's own project).
 8. Else, on an add only: if the key names no project the store knows (no alias key, no note's project, no exchange's
    pkey), refuse, naming the name and `chatlog project ls` (ResolveProject takes an unknown word for a new project, so a
-   typo would link into an empty one); a delete is not checked, so a link written wrong can be removed. Store the key.
+   typo would link into an empty one); a delete whose name names no project now finds the live edge by its label
+   (projectpath_words.md, PROMISE), so a link written wrong can be removed. Store the key.
 9. The shape check, "both added and deleted" check (now also comparing OProject, and naming o_project when set), the
    live-subject check run on the copies.
 10. The "is it new" query and liveBy match o_project = copy's OProject besides s, p, o, project.
