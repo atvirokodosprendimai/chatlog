@@ -51,11 +51,12 @@ const kvNearDefault = 3
 // kvNearFTSFetch is how many word matches the fallback reads for one note.
 const kvNearFTSFetch = 30
 
-// KVNear finds, for each written note, the live notes nearest it: by meaning (one embed call for every note's
-// "key: value", the text kv_search indexes), or by the value's words when the embedder or the index is missing or
-// fails, and for each note the meaning search answered nothing for (its neighbours have no vector yet: the server gives
-// notes their vectors at its next interval). The written key itself, in either form, is never its own nearest. ctx
-// bounds the whole lookup.
+// KVNear finds, for each written note, the live notes nearest it (kvnear_words.md): by meaning (one embed call for
+// every note's "key: value", the text kv_search indexes) and, started beside it, by the value's words. The words are
+// the answer when the embedder or the index is missing, fails or does not answer within its share of ctx, and for each
+// note the meaning search answered nothing for (its neighbours have no vector yet: the server gives notes their
+// vectors at its next interval). The written key itself, in either form, is never its own nearest. ctx bounds the
+// whole lookup; the word search is always waited for, so nothing it started outlives the call.
 func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if len(in.Notes) == 0 {
 		return KVNearOut{Near: map[string][]KVNearHit{}, By: RankedByNone}, nil
@@ -68,39 +69,65 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if in.Limit <= 0 {
 		in.Limit = kvNearDefault
 	}
-	near, err := s.kvNearByMeaning(ctx, in)
-	if err != nil {
-		why := []string{"embed: " + err.Error()}
-		near, err = s.kvNearByWords(ctx, in)
-		if err != nil {
-			return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], err)
-		}
-		return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
-	}
+	wctx, stop := context.WithCancel(ctx)
+	defer stop()
+	words := make(chan nearPart, 1) // one send, never blocked: the goroutine ends whether or not it is read
+	go func(in KVNearIn) {
+		near, err := s.kvNearByWords(wctx, in)
+		words <- nearPart{near: near, err: err}
+	}(in)
+	mctx, cancel := meaningCtx(ctx)
+	near, err := s.kvNearByMeaning(mctx, in)
+	cancel()
 	var none []KVNearNote
-	for _, n := range in.Notes {
-		if len(near[n.Key]) == 0 {
-			none = append(none, n)
+	if err == nil {
+		for _, n := range in.Notes {
+			if len(near[n.Key]) == 0 {
+				none = append(none, n)
+			}
+		}
+		if len(none) == 0 {
+			stop()
+			<-words // stopped because the meaning search answered every note: its result and error are not needed
+			return KVNearOut{Near: near, By: RankedByEmbed}, nil
 		}
 	}
-	if len(none) == 0 {
-		return KVNearOut{Near: near, By: RankedByEmbed}, nil
-	}
-	sub := in
-	sub.Notes = none
-	words, err := s.kvNearByWords(ctx, sub)
+	w := <-words
 	if err != nil {
-		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, err)
+		why := []string{meaningWhy(err)}
+		if w.err != nil {
+			return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], w.err)
+		}
+		return KVNearOut{Near: w.near, By: RankedByFTS, Why: why}, nil
+	}
+	if w.err != nil {
+		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, w.err)
 	}
 	var why []string
 	for _, n := range none {
-		near[n.Key] = words[n.Key]
+		near[n.Key] = w.near[n.Key]
 		why = append(why, "embed: no note with a vector near "+n.Key+" (vectors come at the server's next interval)")
 	}
 	return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
 }
 
+// nearPart is one search's answer, sent once over its own channel.
+type nearPart struct {
+	near map[string][]KVNearHit
+	err  error
+}
+
+// meaningWhy is why the meaning search was passed over, as the answer says it: its time running out is said plainly
+// (the words answered: no "deadline exceeded"), any other failure by its error.
+func meaningWhy(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "by meaning: no answer within its share of the bound"
+	}
+	return "embed: " + err.Error()
+}
+
 func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string][]KVNearHit, error) {
+	// ctx is the meaning search's own share of the bound (meaningCtx): the embed, the vector query and the live read.
 	m := s.models()
 	if m == nil || s.KVVec == nil {
 		return nil, errors.New("no embedder or vector index configured")
@@ -109,9 +136,7 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	for i, n := range in.Notes {
 		texts[i] = n.Key + ": " + n.Value
 	}
-	ectx, cancel := embedCtx(ctx)
-	defer cancel()
-	vecs, err := m.Embed(ectx, texts)
+	vecs, err := m.Embed(ctx, texts)
 	if err != nil {
 		return nil, err
 	}
@@ -203,13 +228,14 @@ func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
 	return keep[:min(len(keep), in.Limit)]
 }
 
-// embedShare is the part of the caller's remaining time the embed call may take: the word fallback (local, milliseconds)
-// keeps the rest, so an embedder that does not answer still leaves the nearest notes by words inside the one bound.
+// embedShare is the part of the caller's remaining time the meaning search (the embed call, the vector query and the
+// live read) may take, in quarters: the word search runs beside it for the whole time, and the answer is not held for
+// a meaning search that will not come.
 const embedShare = 3
 
-// embedCtx bounds the embed call to embedShare quarters of the time ctx has left (an OS wait: wall time); a ctx with no
-// deadline gives it none of its own.
-func embedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+// meaningCtx bounds the meaning search to embedShare quarters of the time ctx has left (an OS wait: wall time); a ctx
+// with no deadline gives it none of its own.
+func meaningCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	dl, ok := ctx.Deadline()
 	if !ok {
 		return context.WithCancel(ctx)

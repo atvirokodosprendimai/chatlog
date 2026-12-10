@@ -22,9 +22,10 @@ Invariants.
 - Off until a note turns it on (hook/rel = on); another word is said in one line and keeps it off.
 - The nearest of a note are never the note itself (its key in its own scope); the same key in the other scope is another
   note (a project rule/x beside global/rule/x) and is told.
-- By meaning first (one embed call, the kv vectors), with its own share of the bound; by words per shelf
-  (store.WordShare) when the embedder fails or a note's neighbours have no vector yet (the server embeds notes at its
-  interval, so a burst of writes or a fresh store has none).
+- By meaning first (one embed call, the kv vectors), within 3/4 of the bound; by words per shelf (store.WordShare),
+  started beside it with the whole bound, the answer when the embedder fails or runs out of its share, or a note's
+  neighbours have no vector yet (the server embeds notes at its interval, so a burst of writes or a fresh store has
+  none). The measure and the step: internal/search/kvnear_words.md.
 - No test reaches the network or waits on a clock: fake embedders; the bound is read from the ctx, never reached.
 
 Deferred on purpose.
