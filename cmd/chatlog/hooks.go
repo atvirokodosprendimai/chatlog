@@ -58,7 +58,7 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			// the notes' search by meaning needs the server's embedder; a server that is not running is not started for a hook
 			client := api.NewClient(socketPath(cmd))
 			recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
-				return client.KVSearch(ctx, api.KVSearchRequest{Project: project, Query: q, Limit: limit})
+				return client.KVSearch(ctx, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
 			}
 			// the knowledge lines: a session without a channel (claude -p) hears new global knowledge at its next prompt
 			d := hook.Deps{Store: st, Config: cfg, Now: time.Now, Spool: spool, Recall: recall,

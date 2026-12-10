@@ -138,13 +138,16 @@ func (s *Service) KVSearch(ctx context.Context, project, q, prefix string, limit
 	if err != nil {
 		return nil, err
 	}
-	out := []KVHit{}
+	// the limit goes to the project's own and global notes first, a used project's (store.KV.Used) fill what is left
+	out, used := []KVHit{}, []KVHit{}
 	for _, h := range hits {
-		if e, ok := live[h.ID]; ok && len(out) < limit {
+		if e, ok := live[h.ID]; ok && e.Used {
+			used = append(used, KVHit{KV: e, Score: h.Score})
+		} else if ok && len(out) < limit {
 			out = append(out, KVHit{KV: e, Score: h.Score})
 		}
 	}
-	return out, nil
+	return append(out, used[:min(len(used), limit-len(out))]...), nil
 }
 
 // Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats.

@@ -73,6 +73,9 @@ type KV struct {
 	In        []Edge     `json:"in,omitempty"`
 	// SupersededBy, set only by a walk (follow 2 or more), names the keys whose live supersedes link points at this one.
 	SupersededBy []string `json:"superseded_by,omitempty"`
+	// Used marks a row of a project the reading project uses (uses.go), read beside its own: its edges and supersedes
+	// marks are that project's, never the reader's (both are keyed by key name in the reader's scope). Not sent.
+	Used bool `json:"-"`
 }
 
 // mark sets Age, Stale and HasBody as of ref. A note with an expiry is stale once it has passed; one without follows its
@@ -562,6 +565,9 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 			if err != nil {
 				return nil, err
 			}
+			for i := range got {
+				got[i].Used = true
+			}
 			out = append(out, got...)
 		}
 	}
@@ -786,7 +792,7 @@ func (s *Store) kvLatest(ctx context.Context, project string, uses []string, rid
 		if err := rows.Scan(&rid, &e.Key, &col, &e.Value, &t, &exp, &e.BodyLen, &dt); err != nil {
 			return nil, err
 		}
-		e.Project = label(col)
+		e.Project, e.Used = label(col), slices.Contains(uses, col)
 		e.Time, _ = time.Parse(kvStamp, t)
 		if dt.Valid {
 			d, _ := time.Parse(kvStamp, dt.String)
