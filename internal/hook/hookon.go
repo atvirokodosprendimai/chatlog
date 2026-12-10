@@ -264,6 +264,16 @@ func (d Deps) ragSaid(ctx context.Context, project string) func(store.KV) string
 	}
 }
 
+// ragRecall marks the context of a rag's meaning search: the one Recall that also searches the projects the project
+// uses (store.UsesKey); the prompt's recall does not.
+type ragRecall struct{}
+
+// RecallAsksUses says whether a Recall call is a rag's, which also searches the used projects.
+func RecallAsksUses(ctx context.Context) bool {
+	v, _ := ctx.Value(ragRecall{}).(bool)
+	return v
+}
+
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
 // that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
@@ -297,7 +307,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			}
 		}
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
-			rctx, cancel := context.WithTimeout(ctx, recallBudget)
+			rctx, cancel := context.WithTimeout(context.WithValue(ctx, ragRecall{}, true), recallBudget)
 			start := time.Now()
 			limit := ragLimit
 			if len(h.Note.Rag) > 0 {
