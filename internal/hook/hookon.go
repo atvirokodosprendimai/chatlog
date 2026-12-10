@@ -28,7 +28,7 @@ type onOut struct {
 // reads nothing more and answers nothing. A read or a write that fails is returned for the log and the call passes.
 func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (onOut, error) {
 	event := hookon.Events[in.Event]
-	if event == "" {
+	if event == "" || in.IsInterrupt { // an interrupt is the person's stop, not the call's failure: no note sees it
 		return onOut{}, nil
 	}
 	if !read {
@@ -65,6 +65,21 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return out, errors.Join(errs...)
 	}
 	project := d.project(in)
+	if len(hits.Resets) > 0 { // a reset of a counter at 0 (or absent) writes nothing and logs nothing: most calls succeed
+		s, err := d.Store.KVSum(ctx, store.KVSumIn{Project: project, Paths: hits.Resets})
+		if err != nil {
+			return out, errors.Join(append(errs, fmt.Errorf("hook notes: counts not read, the call passes: %w", err))...)
+		}
+		idle := func(k string) bool { return s.Sums[k].Total == 0 }
+		hits.Resets = slices.DeleteFunc(hits.Resets, idle)
+		hits.Keys = slices.DeleteFunc(hits.Keys, func(k string) bool {
+			return idle(k) && !slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Key == k && h.Note.Action != "reset" })
+		})
+		hits.Hits = slices.DeleteFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "reset" && idle(h.Key) })
+		if len(hits.Hits) == 0 {
+			return out, errors.Join(errs...)
+		}
+	}
 	if len(hits.Moves)+len(hits.Resets) > 0 {
 		var set map[string]string
 		for _, k := range hits.Resets {

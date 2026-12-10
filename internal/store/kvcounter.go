@@ -22,6 +22,12 @@ func kvInt(v string) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 }
 
+// CheckKey says whether k can be written as a kv key ("global/" first names the global notes): the one check every write
+// makes, for a caller that keeps a key to write later (a hook note's inc KEY).
+func CheckKey(k string) error {
+	return kvKey(strings.TrimPrefix(k, GlobalPrefix))
+}
+
 // addInt adds b to a; ok is false when the sum passes 64 bits.
 func addInt(a, b int64) (sum int64, ok bool) {
 	sum = a + b

@@ -548,10 +548,10 @@ func Loosens(in LoosensIn) bool {
 		return false
 	}
 	var w struct {
-		Set map[string]any  `json:"set"`
-		Del []string        `json:"del"`
-		Inc json.RawMessage `json:"inc"`
-		Dec json.RawMessage `json:"dec"`
+		Set map[string]any `json:"set"`
+		Del []string       `json:"del"`
+		Inc map[string]any `json:"inc"` // null and {} move nothing
+		Dec map[string]any `json:"dec"`
 	}
 	if json.Unmarshal(in.Input, &w) != nil || len(w.Set)+len(w.Del) == 0 || len(w.Inc)+len(w.Dec) > 0 {
 		return false

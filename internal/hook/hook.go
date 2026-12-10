@@ -59,6 +59,7 @@ type Input struct {
 	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
 	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
 	Error               string          `json:"error"`            // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
+	IsInterrupt         bool            `json:"is_interrupt"`     // PostToolUseFailure: the person stopped the call (Esc), no failure of its own
 }
 
 // Deps is what a handler works with, so a test can give its own store and clock.
