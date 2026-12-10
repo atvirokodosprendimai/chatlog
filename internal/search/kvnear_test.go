@@ -183,14 +183,16 @@ func TestKVNearEmbedEndsBeforeTheBound(t *testing.T) {
 	s, _ := nearFixture(t)
 	m := &deadlineModels{}
 	s.Models = m
-	bound := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := time.Now() // read, never waited on: the share is checked against it with a minute's slack
+	bound := start.Add(4 * time.Hour)
 	ctx, cancel := context.WithDeadline(context.Background(), bound)
 	defer cancel()
 	out, err := s.KVNear(ctx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err != nil || out.By != RankedByFTS || len(out.Near["rule/new"]) == 0 {
 		t.Fatalf("by words after the embed failed: %v %+v", err, out)
 	}
-	if len(m.got) != 1 || m.got[0].IsZero() || !m.got[0].Before(bound) {
-		t.Fatalf("embed deadlines %v, want one before %v", m.got, bound)
+	want := start.Add(3 * time.Hour) // 3/4 of the 4 hours left
+	if len(m.got) != 1 || m.got[0].Before(want.Add(-time.Minute)) || m.got[0].After(want.Add(time.Minute)) {
+		t.Fatalf("embed deadlines %v, want one at 3/4 of the time left, about %v", m.got, want)
 	}
 }

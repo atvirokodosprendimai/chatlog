@@ -10,9 +10,11 @@ package rel
 import (
 	"strings"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// Budget is the bound of the whole lookup a write makes (the notes read and the nearest notes); past it nothing is said.
+// Budget is the bound of the whole lookup a write makes (the notes read and the nearest notes); past it a line says why.
 const Budget = time.Second
 
 // NearMax is how many nearest notes a written note is told.
@@ -27,7 +29,7 @@ var shelfList = strings.Join(Shelves, " ")
 
 // Watched says whether a key (as written, global/ or not) is under one of Shelves.
 func Watched(key string) bool {
-	k := strings.TrimPrefix(key, "global/")
+	k := strings.TrimPrefix(key, store.GlobalPrefix)
 	for _, s := range Shelves {
 		if strings.HasPrefix(k, s) {
 			return true
