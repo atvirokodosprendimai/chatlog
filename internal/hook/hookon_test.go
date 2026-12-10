@@ -7,11 +7,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -58,6 +58,29 @@ func TestPostToolUseFailureClosesTheCallsRowWithTheError(t *testing.T) {
 	evs := r.events()
 	if len(evs) != 1 || evs[0].Event != "PreToolUse" || evs[0].DurationMs == nil || evs[0].Output != "Exit code 1" {
 		t.Fatalf("the call's row is closed with the error: %+v", evs)
+	}
+}
+
+// An interrupt (the person pressed Esc) is no failure of the command: no posttool note sees it (Sonnet review 2026-12-10).
+func TestAnInterruptIsNoFailureForTheNotes(t *testing.T) {
+	r := newRig(t)
+	r.kv("hook/on/posttool/fail", "on", "hook/on/posttool/fail/tool", "Bash", "hook/on/posttool/fail/err", "yes", "hook/on/posttool/fail/action", "inc")
+	r.raw("PostToolUseFailure", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"go test ./x"},"error":"Interrupted by user","is_interrupt":true}`)
+	if n := r.counter("counter/hook/fail/s1/" + sha16("go test ./x")); n != 0 || len(r.hookOnRows()) != 0 {
+		t.Fatalf("an interrupt counted: %d %v", n, r.hookOnRows())
+	}
+}
+
+// A reset of a counter that is 0 or absent writes nothing and logs nothing: every successful Bash call would else add a
+// kv row and an events row (Sonnet review 2026-12-10).
+func TestAResetOfAnIdleCounterWritesNothing(t *testing.T) {
+	r := newRig(t)
+	r.kv("hook/on/posttool/ok", "on", "hook/on/posttool/ok/tool", "Bash", "hook/on/posttool/ok/err", "no", "hook/on/posttool/ok/counter", "fail", "hook/on/posttool/ok/action", "reset")
+	r.raw("PostToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}`)
+	key := "counter/hook/fail/s1/" + sha16("ls")
+	kv, err := r.d.Store.KVReadFull(context.Background(), r.d.project(Input{}), []string{key}, nil, time.Time{}, true, false)
+	if err != nil || len(kv) != 0 || len(r.hookOnRows()) != 0 {
+		t.Fatalf("an idle reset wrote: %v %v %v", kv, r.hookOnRows(), err)
 	}
 }
 

@@ -64,6 +64,7 @@ func TestParseTurnsOnWhatReadsAndNamesWhatDoesNot(t *testing.T) {
 		{"no action", kvs("hook/on/prompt/hi", "on"), nil, []string{"hook/on/prompt/hi/action"}},
 		{"say without text", kvs("hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say "), nil, []string{"hook/on/prompt/hi/action"}},
 		{"inc with two keys", kvs("hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "inc a b"), nil, []string{"hook/on/prompt/hi/action"}},
+		{"inc of a key the kv refuses", kvs("hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "inc a/b/c/d/e/f"), nil, []string{"hook/on/prompt/hi/action"}},
 		{"unknown action", kvs("hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "shout x"), nil, []string{"hook/on/prompt/hi/action"}},
 		{"bad counter name", kvs("hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "inc", "hook/on/prompt/hi/counter", "A/B"), nil, []string{"hook/on/prompt/hi/counter"}},
 		{"an off note's values are not read", kvs("hook/on/prompt/hi", "off", "hook/on/prompt/hi/in", "(a"), nil, nil},
@@ -155,6 +156,10 @@ func TestMatchFindsTheNotesTheirKeysAndMoves(t *testing.T) {
 		{"a write that turns a note off and also moves a counter is not a loosening one", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
 			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no":"off"},"inc":{"a/b":1}}`), Session: "s1"},
 			[]string{"no"}, nil, nil, []string{"counter/hook/no/s1/" + sha16(`{"inc":{"a/b":1},"set":{"hook/on/pretool/no":"off"}}`)}},
+		{"a deny never hits a recall call: the way out of it", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
+			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_search", Input: json.RawMessage(`{"query":"x"}`), Session: "s1"}, nil, nil, nil, nil},
+		{"inc null is no counter move: still a turn-off", notes(t, "hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny no"),
+			MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hook/on/pretool/no":"off"},"inc":null,"dec":{}}`), Session: "s1"}, nil, nil, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.in.Notes = c.notes

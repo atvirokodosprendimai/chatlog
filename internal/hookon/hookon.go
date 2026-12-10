@@ -202,7 +202,7 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		bad = append(bad, key("action")) // a note with nothing to do is named, not kept doing nothing
 	case word == "say" && rest != "", word == "deny" && rest != "" && event == "pretool":
 		n.Action, n.Text = word, rest
-	case moving(word) && len(strings.Fields(rest)) <= 1:
+	case moving(word) && len(strings.Fields(rest)) <= 1 && (rest == "" || store.CheckKey(rest) == nil):
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
@@ -258,12 +258,14 @@ func Match(in MatchIn) MatchOut {
 	if toolEvent(in.Event) {
 		text = know.ToolText(in.Tool, in.Input)
 	}
-	// a write that only turns hook notes off is never refused by one: a note cannot lock the session out of undoing it
-	loosens := in.Event == "pretool" && gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: Prefix, Segments: 2})
+	// a write that only turns hook notes off, and a recall or a scout (the way a deny lets go), is never refused by a
+	// note: a note cannot lock the session out of undoing it or of the recall it asks for
+	free := in.Event == "pretool" && (gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: Prefix, Segments: 2}) ||
+		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: gate.ActRecall().Recall, Scouts: gate.ActRecall().Scouts}))
 	session := sessionRX.MatchString(in.Session)
 	reset, keys := map[string]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
-		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && loosens {
+		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && free {
 			continue
 		}
 		kt := keyText(n, in.Tool, text)
