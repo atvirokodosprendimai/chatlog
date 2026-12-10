@@ -240,7 +240,9 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 		if err := rows.Scan(&e.Value, &t, &del); err != nil {
 			return nil, false, err
 		}
-		e.Time, _ = time.Parse(kvStamp, t)
+		if e.Time, err = time.Parse(kvStamp, t); err != nil { // a zero time would read as older than any window: refused, not guessed
+			return nil, false, fmt.Errorf("kv %s: a row's time %q does not read: %w", key, t, err)
+		}
 		if del == 1 {
 			at := e.Time
 			e.DeletedAt = &at

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,5 +121,21 @@ func TestKVRowsSinceReadsAtMostLimitRows(t *testing.T) {
 		if err != nil || cut != c.cut || !slices.Equal(values, c.want) {
 			t.Errorf("limit %d: %v cut %v %v, want %v cut %v", c.limit, values, cut, err, c.want, c.cut)
 		}
+	}
+}
+
+// A row whose time does not read is a refusal naming it, never the zero time: Windowed would read a zero time as older
+// than any window and leave an event of the window uncounted, with nothing logged (rv-correctness, 2026-12-10).
+func TestKVRowsSinceRefusesARowTimeThatDoesNotRead(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	p, err := s.ResolveProject(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.Exec(`INSERT INTO kv(key, value, time, deleted, project) VALUES('f', '1', 'zz', 0, ?)`, p); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, err := s.KVRowsSince(ctx, "p", "f", time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC), 100); err == nil || !strings.Contains(err.Error(), `"zz"`) {
+		t.Fatalf("rows %+v err %v, want a refusal naming the time", rows, err)
 	}
 }
