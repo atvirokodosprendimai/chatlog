@@ -322,7 +322,7 @@ func Match(in MatchIn) MatchOut {
 			continue
 		}
 		q := text
-		if in.Failed && strings.TrimSpace(in.Result) != "" { // a blank error: every such failure would share one key
+		if in.Failed && Similar(in.Result) != "" { // a blank error, or one of only numbers: every such failure would share one key
 			q = in.Result
 		}
 		kt := keyText(n, in.Tool, text, q)

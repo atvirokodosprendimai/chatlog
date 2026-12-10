@@ -208,6 +208,9 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 		if len(prefixes) == 0 {
 			prefixes = []string{""}
 		}
+		if len(store.Terms(h.Query)) == 0 {
+			prefixes = nil // KVFind would answer [] without a search: no word search ran, none answered
+		}
 		for _, p := range prefixes {
 			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
