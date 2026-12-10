@@ -23,6 +23,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
@@ -35,10 +36,10 @@ import (
 )
 
 // Events are the hook events chatlog handles, in the order a session meets them; `chatlog install` wires each one.
-var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "PreCompact", "SessionEnd"}
+var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "PreCompact", "SessionEnd"}
 
 // ToolEvents are the events that take a tool matcher.
-var ToolEvents = []string{"PreToolUse", "PostToolUse"}
+var ToolEvents = []string{"PreToolUse", "PostToolUse", "PostToolUseFailure"}
 
 // Input is the part of a hook's JSON that is read; fields an event does not send stay empty.
 type Input struct {
@@ -57,6 +58,7 @@ type Input struct {
 	Reason              string          `json:"reason"`           // SessionEnd
 	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
 	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
+	Error               string          `json:"error"`            // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
 }
 
 // Deps is what a handler works with, so a test can give its own store and clock.
@@ -208,12 +210,17 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if h.On(config.PieceTime) {
 			parts = append(parts, clock(now, d.Config.Location(), prev, ok)+" | "+playbook.FirstLine)
 		}
-		more, kerrs := d.promptParts(ctx, in)
+		on, err := d.hookOn(ctx, in, nil, false) // first: its bad notes are named with the others'
+		errs = append(errs, err)
+		more, kerrs := d.promptParts(ctx, in, on.Bad)
 		errs = append(errs, kerrs...)
 		know, err := d.knowledge(ctx, in)
 		errs = append(errs, err)
 		if know != "" {
 			more = append(more, know)
+		}
+		if on.Context != "" {
+			more = append(more, on.Context)
 		}
 		text = strings.Join(append(parts, more...), "\n")
 		ev.Input = Field(in.Prompt, h.Max())
@@ -223,9 +230,9 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			ev.Tool, ev.ToolUseID, ev.Input = in.ToolName, in.ToolUseID, inputField(in.ToolInput, h.Max())
 			errs = append(errs, d.record(ctx, ev))
 		}
-		// one read serves both: karma's situations, the gates' notes and the owed wakes. The gates have no piece of their
-		// own (an older chatlog would refuse its name in hooks.off): with no hook/gate/ note on, they answer nothing.
-		kvs, err := d.kv(ctx, in, know.SitPrefix, gate.Prefix)
+		// one read serves all: karma's situations, the gates' and the hook notes, the owed wakes. The gates have no piece of
+		// their own (an older chatlog would refuse its name in hooks.off): with no hook/gate/ note on, they answer nothing.
+		kvs, err := d.kv(ctx, in, know.SitPrefix, gate.Prefix, hookon.Prefix)
 		errs = append(errs, err)
 		if h.On(config.PieceKarma) {
 			var err error
@@ -240,6 +247,14 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			if dec.Context != "" {
 				text = strings.TrimPrefix(text+"\n"+dec.Context, "\n")
 			}
+			if o.Deny == "" { // a call a gate refused never runs: the hook notes do not see it
+				on, err := d.hookOn(ctx, in, kvs, true)
+				errs = append(errs, err)
+				o.Deny = on.Deny
+				if on.Context != "" {
+					text = strings.TrimPrefix(text+"\n"+on.Context, "\n")
+				}
+			}
 			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {
 				// a refused call never runs, so no PostToolUse closes its row: close it here, saying why
 				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field("[refused by "+strings.SplitN(o.Deny, ":", 2)[0]+"]", h.Max()))
@@ -248,8 +263,12 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		}
 		o.Context = text
 		return o, errors.Join(errs...)
-	case "PostToolUse":
-		out := outputField(in.ToolResponse, in.ToolInput, h.Max())
+	case "PostToolUse", "PostToolUseFailure":
+		resp := in.ToolResponse
+		if in.Event == "PostToolUseFailure" { // the call failed: its error is its output
+			resp, _ = json.Marshal(in.Error)
+		}
+		out := outputField(resp, in.ToolInput, h.Max())
 		var start time.Time
 		ok := false
 		if h.On(config.PieceTools) {
@@ -268,6 +287,11 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 				text += fmt.Sprintf(" | call started %s %s, took %.3f s", start.In(loc).Format("15:04:05"), zone(start, loc), now.Sub(start).Seconds())
 			}
 		}
+		on, err := d.hookOn(ctx, in, nil, false)
+		errs = append(errs, err)
+		if on.Context != "" {
+			text = strings.TrimPrefix(text+"\n"+on.Context, "\n")
+		}
 	case "SessionStart":
 		ev.Input = in.Source // the digest is made below, after the transcript is pushed, so it holds the latest turn
 	case "PreCompact":
@@ -283,11 +307,18 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			errs = append(errs, err)
 			block = b
 		}
+		on, err := d.hookOn(ctx, in, nil, false)
+		errs = append(errs, err)
+		text = on.Context
 	case "SubagentStop":
+		on, err := d.hookOn(ctx, in, nil, false)
+		errs = append(errs, err)
+		text = on.Context
 	default:
 		return Out{}, fmt.Errorf("unknown hook event %q", in.Event)
 	}
-	if in.Event != "PostToolUse" {
+	post := in.Event == "PostToolUse" || in.Event == "PostToolUseFailure" // its row was closed or written above
+	if !post {
 		errs = append(errs, d.record(ctx, ev))
 	}
 	if in.Event == "SessionStart" && h.On(config.PiecePrompt) {
@@ -299,7 +330,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	}
 	// The transcript is read once a turn, not at every tool call: re-reading a growing exchange re-indexes its whole text
 	// (measured 150 ms for a turn of a few MB), while the tool rows above already hold each call as it happens.
-	if h.On(config.PieceIngest) && in.Event != "PostToolUse" {
+	if h.On(config.PieceIngest) && !post {
 		since, err := search.ParseSince(d.Config.Since)
 		errs = append(errs, err, push(ctx, d.Store, since, in.TranscriptPath), push(ctx, d.Store, since, in.AgentTranscriptPath))
 	}

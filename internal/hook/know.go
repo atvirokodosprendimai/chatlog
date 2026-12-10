@@ -35,7 +35,8 @@ func (d Deps) kv(ctx context.Context, in Input, prefixes ...string) ([]store.KV,
 }
 
 // promptParts are what the knowledge pieces add to a prompt, in their order: notes, last turn's misses, context, recall.
-func (d Deps) promptParts(ctx context.Context, in Input) (parts []string, errs []error) {
+// onBad are the hook notes that do not read (the prompt's own read of hook/on/), named with the other rules that do not.
+func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts []string, errs []error) {
 	h := d.Config.Hooks
 	var kvs []store.KV
 	if h.On(config.PieceNotes) || h.On(config.PiecePrompt) {
@@ -81,7 +82,7 @@ func (d Deps) promptParts(ctx context.Context, in Input) (parts []string, errs [
 		}
 	}
 	if h.On(config.PiecePrompt) {
-		p, es := d.recall(ctx, in, kvs, printed)
+		p, es := d.recall(ctx, in, kvs, printed, onBad)
 		parts = append(parts, p...)
 		errs = append(errs, es...)
 	}
@@ -90,7 +91,7 @@ func (d Deps) promptParts(ctx context.Context, in Input) (parts []string, errs [
 
 // recall is the notes found by the prompt's words, then the situations its words name. The search needs the embedder
 // and so the server: when that does not answer in time it is skipped and logged, the situations stay.
-func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[string]bool) (parts []string, errs []error) {
+func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[string]bool, onBad []string) (parts []string, errs []error) {
 	if d.Recall != nil && know.WantRecall(in.Prompt) {
 		rctx, cancel := context.WithTimeout(ctx, recallBudget)
 		start := time.Now()
@@ -124,7 +125,7 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		}
 	}
 	badG := gate.Parse(gate.ParseIn{KVs: kvs}).Bad
-	if bad := append(append(append(append(badW, badS...), badC...), badO...), badG...); len(bad) > 0 {
+	if bad := append(append(append(append(append(badW, badS...), badC...), badO...), badG...), onBad...); len(bad) > 0 {
 		parts = append(parts, "kv rules NOT read (a pattern Go's regexp rejects, or the wrong shape; fix or delete): "+strings.Join(bad, " "))
 	}
 	return parts, errs
