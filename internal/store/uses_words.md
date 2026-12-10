@@ -88,3 +88,22 @@ ragFind asks KVFind with WithUses(ctx); the meaning search goes through /kv/sear
 whose KV.Project is not "global" and whose Label differs from the project's own Label is said as `key@<label>`
 (label = first alias, else short key): one token without spaces as Pick and the rag line need, `@` read as "at project"
 as in the alias@<sha> spelling elsewhere. A key of the project or global is said as today.
+
+## Review fixes (part A2)
+- Asked per request, not per endpoint: /kv/read and /kv/search read uses only when the request says `uses: true`
+  (KVReadRequest.Uses, KVSearchRequest.Uses, omitempty). The MCP kv_read (every shape) and kv_search tools set it;
+  KVReadWithUses and KVSearchWithUses set it; KVRead and KVSearch leave it as the caller gave it, so channel.go's wake/
+  read and every other client read as before. The rag's meaning search asks through hook.RecallAsksUses(ctx) (set by
+  ragFind, read by cmd/chatlog/hooks.go); the prompt's recall does not ask.
+- KV.Used (not sent) marks a used project's row. Edges (follow 1) and supersedes marks (follow 2+) are keyed by key name
+  in the reader's scope, so they go to the project's own and global rows only; a walk starts from those rows only (no
+  duplicate start names).
+- A limit goes to the project's own and global notes first; the used projects' fill what is left (KVFind orders own
+  first, then bm25; KVSearch keeps own hits up to the limit, then fills with used ones in cosine order). The answer is
+  then own first, used after: scores are comparable within each part only.
+- The rag's `key@label` is what the rag SAYS, not a key kv_read takes: read it with kv_read project=<label> keys=[key].
+  A key may itself hold `@`, so `x@y` can be a key of the project or key x of project y; the rag line does not tell them
+  apart (deferred: no spelling without spaces is free of this).
+- The `uses` header and field name the projects the read COVERED (the note's resolved projects), whether or not any of
+  their rows matched: "searched in", not "found in". Telling which ones returned rows would need KVReadFull to report
+  it (deferred: its signature is shared by many callers; F's label work may change the labels anyway).
