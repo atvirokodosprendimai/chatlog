@@ -142,3 +142,54 @@ func TestWhenNeedsASession(t *testing.T) {
 		t.Fatalf("gate 1: said %q, want x", a.Context)
 	}
 }
+
+// The gate reset in the same event as the before read: the gate is read after the write, so nothing is said. Two notes
+// sharing one before key with a reset: the key is read once, and both say once.
+func TestBeforeWithAResetInTheSameEvent(t *testing.T) {
+	fix := func(name string, extra ...string) []string {
+		p := "hook/on/posttool/" + name
+		return append([]string{p, "on", p + "/tool", "Bash", p + "/counter", "fixed"}, extra...)
+	}
+	base := slices.Concat(
+		fix("fixinc", "hook/on/posttool/fixinc/err", "yes", "hook/on/posttool/fixinc/action", "inc"),
+		fix("fixok", "hook/on/posttool/fixok/err", "no", "hook/on/posttool/fixok/action", "reset"),
+		fix("fixsay", "hook/on/posttool/fixsay/err", "no", "hook/on/posttool/fixsay/count", "1", "hook/on/posttool/fixsay/before", "yes",
+			"hook/on/posttool/fixsay/action", "say fixed x{count}"))
+	bash := `{"command":"go test ./x"}`
+	t.Run("the gate reset in the same event", func(t *testing.T) {
+		p := Parse(ParseIn{KVs: kvs(slices.Concat(base,
+			[]string{"hook/on/posttool/fixsay/when", "pending"},
+			[]string{"hook/on/posttool/pendinc", "on", "hook/on/posttool/pendinc/tool", "Bash", "hook/on/posttool/pendinc/err", "yes",
+				"hook/on/posttool/pendinc/key", "none", "hook/on/posttool/pendinc/counter", "pending", "hook/on/posttool/pendinc/action", "inc"},
+			[]string{"hook/on/posttool/pendclr", "on", "hook/on/posttool/pendclr/tool", "Bash", "hook/on/posttool/pendclr/err", "no",
+				"hook/on/posttool/pendclr/key", "none", "hook/on/posttool/pendclr/counter", "pending", "hook/on/posttool/pendclr/action", "reset"})...)})
+		if len(p.Bad) > 0 || len(p.Notes) != 5 {
+			t.Fatalf("notes on %v bad %v", names(p.Notes), p.Bad)
+		}
+		kv := map[string]int64{}
+		event(t, p.Notes, kv, "Bash", bash, true)
+		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "" {
+			t.Fatalf("pending reset in this event: nothing said, said %q", got)
+		}
+	})
+	t.Run("two notes share one before key", func(t *testing.T) {
+		p := Parse(ParseIn{KVs: kvs(slices.Concat(base, fix("fixsay2", "hook/on/posttool/fixsay2/err", "no", "hook/on/posttool/fixsay2/count", "1",
+			"hook/on/posttool/fixsay2/before", "yes", "hook/on/posttool/fixsay2/action", "say again x{count}"))...)})
+		if len(p.Bad) > 0 || len(p.Notes) != 4 {
+			t.Fatalf("notes on %v bad %v", names(p.Notes), p.Bad)
+		}
+		kv := map[string]int64{}
+		event(t, p.Notes, kv, "Bash", bash, true)
+		event(t, p.Notes, kv, "Bash", bash, true)
+		m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: json.RawMessage(bash), Session: "s1", Notes: p.Notes})
+		if want := []string{"counter/hook/fixed/s1/" + sha16("go test ./x")}; !slices.Equal(m.Before, want) {
+			t.Fatalf("before %v, want the one key %v", m.Before, want)
+		}
+		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "again x2\nfixed x2" {
+			t.Fatalf("the success: said %q, want both at the count before the reset", got)
+		}
+		if got := event(t, p.Notes, kv, "Bash", bash, false); got != "" {
+			t.Fatalf("a second success: nothing said, said %q", got)
+		}
+	})
+}
