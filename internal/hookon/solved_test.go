@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
