@@ -6,6 +6,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -186,7 +187,10 @@ func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (
 		head, rest = name, "" // a key that is a path holds '/' of its own
 	}
 	okey, err := s.ResolveProject(ctx, head)
-	if err != nil {
+	switch {
+	case err != nil && byPath && errors.Is(err, ErrRefused):
+		return pkey, psub, true, nil // an ambiguous short sha names no one project: the folder is the one
+	case err != nil:
 		return "", "", false, err // an ambiguous short sha, refused as before
 	}
 	byName := false
