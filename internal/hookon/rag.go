@@ -24,19 +24,21 @@ const MaxQuery = 2000
 const MaxRag = 3
 
 var (
-	tmpRX   = regexp.MustCompile(`\btmp\.[A-Za-z0-9]{6,}`)                      // a mktemp name
-	pathRX  = regexp.MustCompile(`(?:[\w.~@+-]*/)+`)                            // the directories of a path
-	lineRX  = regexp.MustCompile(`(\w)(?::\d+)+`)                               // :line and :line:column after a word
-	durRX   = regexp.MustCompile(`\b(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|h|m|s))+\b`) // a duration as Go prints it
-	hexRX   = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{4,}\b`)                  // a hex word: an id when it holds a digit
-	digitRX = regexp.MustCompile(`\d+(?:\.\d+)*`)                               // any other number
+	tmpRX   = regexp.MustCompile(`\btmp\.[A-Za-z0-9]{6,}`)                             // a mktemp name
+	absRX   = regexp.MustCompile(`(^|[\s'"(=])(?:~|\.\.?)?/(?:[\w.@+-]+/)*`)           // the directories of a path from /, ./, ../, ~/
+	relRX   = regexp.MustCompile(`(^|[\s'"(=])(?:[\w.@+-]+/)+([\w@+-]+\.[A-Za-z]\w*)`) // dirs/ then a file with an extension
+	lineRX  = regexp.MustCompile(`(\w)(?::\d+)+`)                                      // :line and :line:column after a word
+	durRX   = regexp.MustCompile(`\b(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|h|m|s))+\b`)        // a duration as Go prints it
+	hexRX   = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{4,}\b`)                         // a hex word: an id when it holds a digit
+	digitRX = regexp.MustCompile(`\d+(?:\.\d+)*`)                                      // any other number
 )
 
 // Similar is a text with what changes between two runs of one cause taken out (hookon_words.md, the order): mktemp
 // names, the directories of paths, line and column numbers, durations, hex ids, other numbers; whitespace made one.
 func Similar(s string) string {
 	s = tmpRX.ReplaceAllString(s, "tmp")
-	s = pathRX.ReplaceAllString(s, "")
+	s = absRX.ReplaceAllString(s, "${1}")
+	s = relRX.ReplaceAllString(s, "${1}${2}")
 	s = lineRX.ReplaceAllString(s, "$1")
 	s = durRX.ReplaceAllString(s, "")
 	s = hexRX.ReplaceAllStringFunc(s, func(w string) string {

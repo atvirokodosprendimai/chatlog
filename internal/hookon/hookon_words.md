@@ -80,8 +80,11 @@ Match:
   MaxQuery (2000) bytes on a rune boundary, then made Similar (below): a mktemp name or a line number is no term a note
   holds, and would lower every note's WordScore. Every hit carries it (Hit.Query); only a rag uses it, for the word
   search, WordScore and the meaning search alike (one query: the meaning search sees the cause, not the run's noise).
-- Similar(text), in this order: a mktemp name `tmp.XXXXXX` (6 or more letters and digits) becomes `tmp`; every run of
-  path segments ending in `/` is cut, so a path keeps only its base name; `:N` and `:N:M` after a word (line, column)
+- Similar(text), in this order: a mktemp name `tmp.XXXXXX` (6 or more letters and digits) becomes `tmp`; a path keeps
+  only its base name: a word (at the start, or after a space, a quote, `(` or `=`) that starts with `/`, `./`, `../` or
+  `~/` loses its directories, and a word of directories then a file with an extension (`internal/hook/hookon.go`) loses
+  them too; any other word with a `/` stays whole (a subtest `TestA/x`, a package `a/store`: two causes must not merge);
+  `:N` and `:N:M` after a word (line, column)
   are cut; a duration (digits, an optional fraction, then ns, us, µs, ms, s, m or h, repeated as Go prints `1m2.5s`) is
   cut; a hex word of 4 or more hex digits holding at least one digit (`0x` allowed) is cut; any other digit run (with
   its `.N` fractions) is cut; whitespace runs become one space, trimmed. Three sampled `go test` failures in three
