@@ -17,6 +17,7 @@ a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `co
 | UserPromptSubmit | a row with the prompt | `time`: `now <UTC> UTC \| <local> <zone> \| previous prompt 3m12s ago \| CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL...` (the rule's first line); then `notes` (the `hook/prompt/*` lines), the last turn's misses (`check`), the `context` meter, and `prompt` (notes found by the words, situations the words name) | yes: the previous turn closes | ~20 ms, plus the turn's read; ~60 ms with the search |
 | PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Karma` row per situation recognised, a `KarmaKey` row per linked note printed whole | `karma`: the situation, its rules by key, a linked library once a session, the linked notes whole (below); `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
+| PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
 | PreCompact | a row with `trigger` (manual, auto) | nothing | yes: nothing is lost to the compaction | as Stop |
@@ -100,3 +101,71 @@ and N more: kv_read changed_since <RFC3339 UTC at of the first line printed>
   `off` (0, false, no) off; another word is off with a `hooks.log` line at each call. `hooks.off: ["knowledge"]` turns it
   off too, but an older chatlog refuses a `config.json` naming a piece it does not know: use the variable while one runs.
 **The project of a hook**: the rules a hook reads (`hook/`, `sit/`, `lib/`) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.
+
+## Hook notes: `hook/on/<event>/<name>` (written before the code, 2026-12-10)
+
+The owner, 2026-12-10: hooks configurable from memory, one generic note-driven mechanism (not another hard-coded gate),
+for experiments; the first use is the fail rule below. A note does what a script hook would, and is a `kv_write`.
+
+- `hook/on/<event>/<name>` = `on` | `off` (off until on; a value that is neither, a parameter it does not have, a
+  pattern that does not compile, a number out of range, or an action the event cannot take keeps that note off and is
+  named at the next prompt in `kv rules NOT read`, as the gates are). `<event>`: `prompt` (UserPromptSubmit), `pretool`
+  (PreToolUse), `posttool` (PostToolUse and PostToolUseFailure), `stop` (Stop), `substop` (SubagentStop). `<name>`:
+  `[a-z0-9-]`, 1 to 32. Project notes and `global/` ones are read as the gates' are (the project's own wins).
+- Parameters, `hook/on/<event>/<name>/<param>`, each optional:
+  - `tool`: a pattern over the whole tool name (the gates' tool form); default any tool. Tool events only.
+  - `in`: a pattern, case-insensitive, per line (the gates' input form), over the Bash command, any other tool's input
+    JSON, the prompt (`prompt`), or the turn's prompt (`stop`, `substop`); default any.
+  - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
+  - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
+  - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
+    space, trimmed), `tool` (the tool name), `none` (one counter per session).
+  - `counter`: the name whose counter this note reads and moves; default its own. Two notes of one name under two events
+    share one counter, as `posttool/fail` and `pretool/fail` below.
+  - `count`: N, 1 or more: the note acts only when the counter for this key is N or more.
+  - `action`: `say TEXT` (added to the event's context) | `deny TEXT` (`pretool` only: the call is refused with TEXT,
+    until a recall tool or a scout agent ran in the turn after the last call of the same key; the act gate's recall
+    pattern and scout list) | `inc [KEY]` | `dec [KEY]` | `reset [KEY]`. Without KEY the note's own counter
+    `counter/hook/<counter>/<session>/<16 hex of sha256 of the key>`; with KEY that kv key (any shape, docs/kv-counter.md).
+    TEXT may hold `{count}` (the counter) and `{key}` (the key text, cut to 200 bytes).
+- One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
+  transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
+  in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
+  `chatlog events` (event `HookOn`, tool `<event>/<name>`, input the action, the key's hash and the count).
+- Never locked out: a `kv_write` that only turns `hook/on/` notes off or deletes them is never refused by a note. A read
+  or a write that fails is logged and the call passes; a session id that is not `[A-Za-z0-9-]{1,64}` has no counter and
+  its counted notes pass. No `hook/on/` note on: every hook answers byte for byte what it did (the PreToolUse read of
+  `sit/` and `hook/gate/` also reads `hook/on/`; the other events read `hook/on/` once).
+- PostToolUseFailure: Claude Code (2.1.309 checked) sends a failed call (a Bash exit not 0 among them) to this event, not
+  to PostToolUse, with `error`; `chatlog install` wires it and its row closes the call with the error text. A call the
+  person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before 2026-12-10 lacks
+  the event until `chatlog install` runs again (`chatlog doctor` names it); an older binary given the event logs
+  `unknown hook event` and answers nothing.
+- Decided in the code (2026-12-10): a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
+  write); a `reset` and a move of the same key in one event: the reset wins; a reset of a counter that is 0 or absent
+  writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
+  a recall tool or a scout call (the way out it asks for) and a recall or scout call is never the "last call of the key";
+  the recall pattern and scout list are the act gate's defaults (`hook/gate/act/recall` does not change them); a deny
+  reads `chatlog hook/on/pretool/<name>: TEXT` and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
+  gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
+- Known limits (reviews of 2026-12-10, not fixed): the counter write is not spooled (a lock held past the wait loses that
+  event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
+  counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
+  subagent's calls share the session's counter (its deny reads its own turn); `out` on PostToolUse is matched against the
+  response's text as JSON (`stdout`, `stderr` fields), on PostToolUseFailure against the `error` text; deleting a
+  parameter note (`/count`) counts as a turn-off write though it can make a deny stricter; the extra `hook/on/` read on
+  events with no note is not measured yet.
+
+The fail rule (rule/fail-counter-gate-2113) as notes:
+
+```
+hook/on/posttool/fail = on            /tool = Bash   /err = yes   /action = inc
+hook/on/posttool/failsay = on         /tool = Bash   /err = yes   /counter = fail   /count = 2
+                                      /action = say fail x{count}: problems_and_solutions step 1: recall this error before the next try
+hook/on/posttool/failok = on          /tool = Bash   /err = no    /counter = fail   /action = reset
+hook/on/pretool/fail = on             /tool = Bash   /count = 3
+                                      /action = deny fail x{count}: this command failed {count} times; recall (kv_search the error, chat_search) or start a scout first
+```
+
+Not now (later, docs/open.md): `rag` and `recall` actions (prepend what memory finds, as the prompt piece does), a
+`block` action at `stop`, a key from a pattern's group, a counter's TTL.

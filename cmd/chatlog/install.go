@@ -370,14 +370,15 @@ func hooksFire(ctx context.Context, exe string, wakeMax int) (string, error) {
 	}
 	base := fmt.Sprintf(`"session_id":"doctor","cwd":"/doctor","transcript_path":%q`, tr)
 	inputs := map[string]string{
-		"SessionStart":     `"source":"compact"`,
-		"UserPromptSubmit": `"prompt":"doctor check"`,
-		"PreToolUse":       `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"}`,
-		"PostToolUse":      `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"},"tool_response":{"stdout":""}`,
-		"Stop":             `"stop_hook_active":false`,
-		"SubagentStop":     `"stop_hook_active":false`,
-		"PreCompact":       `"trigger":"manual"`,
-		"SessionEnd":       `"reason":"other"`,
+		"SessionStart":       `"source":"compact"`,
+		"UserPromptSubmit":   `"prompt":"doctor check"`,
+		"PreToolUse":         `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"}`,
+		"PostToolUse":        `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"},"tool_response":{"stdout":""}`,
+		"PostToolUseFailure": `"tool_name":"Bash","tool_use_id":"doctor-t2","tool_input":{"command":"false"},"error":"Exit code 1"`,
+		"Stop":               `"stop_hook_active":false`,
+		"SubagentStop":       `"stop_hook_active":false`,
+		"PreCompact":         `"trigger":"manual"`,
+		"SessionEnd":         `"reason":"other"`,
 	}
 	var slow []string
 	digest := 0
@@ -422,7 +423,7 @@ func hooksFire(ctx context.Context, exe string, wakeMax int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if want := len(hook.Events) - 1; len(evs) != want { // PreToolUse and PostToolUse share the call's row
+	if want := len(hook.Events) - 1; len(evs) != want { // PreToolUse and PostToolUse share the call's row; the failed call has its own
 		return "", fmt.Errorf("%d rows recorded, want %d", len(evs), want)
 	}
 	s, err := st.Stats(ctx)
