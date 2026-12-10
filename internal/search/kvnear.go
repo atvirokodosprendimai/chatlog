@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
 // KVNearIn asks for the notes nearest each written note of Project: at most Limit per note (0: 3), only keys under
@@ -143,22 +144,30 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	if len(vecs) != len(texts) {
 		return nil, fmt.Errorf("%d vectors for %d notes", len(vecs), len(texts))
 	}
+	hits := make([][]vector.Hit, len(in.Notes)) // each note's nearest vectors, then one read of the live notes for all
+	seen := map[int64]bool{}
+	var rids []int64
+	for i := range in.Notes {
+		h, err := s.KVVec.Query(ctx, vecs[i], s.KVVec.Count())
+		if err != nil {
+			return nil, err
+		}
+		hits[i] = h
+		for _, x := range h {
+			if !seen[x.ID] {
+				seen[x.ID] = true
+				rids = append(rids, x.ID)
+			}
+		}
+	}
+	live, err := s.nearReads().KVLatestWith(ctx, in.Project, rids, "", false)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]KVNearHit{}
 	for i, n := range in.Notes {
-		hits, err := s.KVVec.Query(ctx, vecs[i], s.KVVec.Count())
-		if err != nil {
-			return nil, err
-		}
-		rids := make([]int64, len(hits))
-		for j, h := range hits {
-			rids[j] = h.ID
-		}
-		live, err := s.nearReads().KVLatestWith(ctx, in.Project, rids, "", false)
-		if err != nil {
-			return nil, err
-		}
 		var cand []KVNearHit
-		for _, h := range hits {
+		for _, h := range hits[i] {
 			if e, ok := live[h.ID]; ok {
 				cand = append(cand, KVNearHit{Key: nearKey(e), Value: e.Value, Score: float64(h.Score)})
 			}
