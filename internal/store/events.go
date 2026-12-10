@@ -208,5 +208,8 @@ func (s *Store) TakeInput(ctx context.Context, e Event) (string, error) {
 		e.Time.UTC().Format(eventStamp), e.Event, e.Session, e.Cwd, e.Tool, e.ToolUseID, e.DurationMs, "", e.Output); err != nil {
 		return "", err
 	}
-	return in, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err // not taken: the text stays owed, printed by a later hook, never twice
+	}
+	return in, nil
 }
