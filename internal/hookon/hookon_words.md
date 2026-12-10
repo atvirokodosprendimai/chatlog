@@ -7,20 +7,22 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - Look only at keys that start with `hook/on/` (the read already merged a project's own over `global/`, keys come bare).
 - Split the rest on `/`: exactly 2 parts is an on note `<event>/<name>`, exactly 3 is a parameter `<event>/<name>/<param>`;
   any other count is bad.
-- `<event>` must be one of prompt, pretool, posttool, stop, substop, else the key is bad.
+- `<event>` must be one of prompt, pretool, posttool, denied, stop, substop, else the key is bad.
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
-- A parameter name not in {tool, in, out, err, key, counter, count, window, action} is bad and keeps its note off (whether or not
-  the note is on). A parameter the event does not have is the same: `tool` only on pretool/posttool, `out` and `err` only
-  on posttool, `key=tool` only on pretool/posttool, `deny` only on pretool.
+- A parameter name not in {tool, in, out, err, key, counter, count, window, action, minscore, miss} is bad and keeps its
+  note off (whether or not the note is on). A parameter the event does not have is the same: `tool` only on
+  pretool/posttool/denied, `out` only on posttool/denied, `err` only on posttool, `key=tool` only on a tool event,
+  `deny` only on pretool; `minscore` and `miss` only on a rag note.
 - Values are checked only for notes that are on (an off note's patterns are not compiled):
   - `tool`: compiled as the gates' tool form (whole name); a compile error is bad.
   - `in`, `out`: the gates' input form (case-insensitive, per line); a compile error is bad.
   - `err`: yes, no or any (any = no condition), else bad.
-  - `key`: input (default), tool or none, else bad.
+  - `key`: input (default), tool, none or similar, else bad.
   - `counter`: the name shape `^[a-z0-9-]{1,32}$`, else bad; default the note's own name.
   - `count`: a base-10 integer from 1 to 1000000000, else bad; absent = no threshold (0).
-  - `action`: the first word is say, deny, inc, dec or reset. say and deny need a TEXT (the rest, trimmed, not empty).
+  - `action`: the first word is say, deny, inc, dec, reset or rag. say and deny need a TEXT (the rest, trimmed, not
+    empty); rag takes prefixes (below, "rag, similar, minscore, miss").
     inc, dec and reset take at most one more word, a kv KEY. Anything else is bad. A note on with no action is bad
     (the `/action` key is named): it could do nothing.
   - `count` on inc, dec or reset is bad: the count is read after the one write, so a moving note cannot be conditioned
