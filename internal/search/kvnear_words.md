@@ -29,18 +29,26 @@ Invariants.
 - One deadline: ctx's. The meaning part's share is derived from it; nothing waits past it.
 - The two searches share nothing mutable: each returns its own map; the words come back over a channel of size 1.
 - A words error is dropped only when the words were stopped because the meaning search answered every note.
+- The live notes behind the nearest vectors are read once a call, for the union of every written note's ids
+  (TestKVNearReadsTheLiveNotesOnceForAllNotes counts the reads): 3 notes cost one ~170 ms read at 5000 notes, not 3.
 
-Deferred.
-- The live read after the vector query (KVLatestWith over every vector's id, once per written key: ~170 ms each at
-  5000 notes, growing with the store). A cheap cut exists (the ids are the same for every key: read once), not taken
-  here; an index of live ids per shelf is the real fix.
-- The word search reads each key's last value through latestLive (a GROUP BY over the kv table) per KVFind: ~17 ms
-  a shelf at 5000 notes; it grows with the table too.
+Ports (Service fields; nil is the real thing). NearReads: what KVNear reads of the store (KVFind, KVLatestWith);
+*store.Store is one; a test counts the reads or sees the 4 shelves searched. NearShare: the meaning search's ctx from
+the caller's; nil is meaningCtx (3/4 of what ctx has left, wall clock). The caller's bound is ctx itself (api: 1 s,
+rel.Budget); a test passes a bound it ends on demand (fakeBound), so no test waits on a clock. internal/channel's
+Clock shape (Now/AfterFunc) is not on this branch; a func field is the smallest port that fits a ctx-shaped bound.
+
+DEFERRED (measured 2026-12-10, 5000 notes, see the measure above).
+- An index of live ids: the one live read is still KVLatestWith over every vector's id (~170 ms at 5000 notes,
+  growing with the store), because the vector query returns every vector (Count) before the shelf and scope filters.
+- KVFind's growth: the word search reads each key's last value through latestLive (a GROUP BY over the kv table) per
+  KVFind: ~17 ms a shelf at 5000 notes (208-221 ms for 3 notes x 4 shelves); it grows with the table too.
 
 The code, line by line (KVNear).
 1. No notes: an empty answer. Resolve the project; Limit 0 is 3.
 2. A cancellable ctx for the words from ctx; a channel of size 1; start the word search for every note into it.
-3. The meaning search under its share of ctx (meaningCtx), in this goroutine.
+3. The meaning search under its share of ctx (NearShare, else meaningCtx), in this goroutine: one embed, each note's
+   vector query, then one live read for the union of their ids.
 4. Meaning answered every note: stop the words, wait for them, drop their result: By embed.
 5. Otherwise wait for the words. Meaning failed: words failed -> error naming both; else By fts, Why from meaningWhy.
 6. Meaning answered some: words failed -> error; else the notes without a meaning hit take the words', Why each.
