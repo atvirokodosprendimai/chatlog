@@ -51,6 +51,13 @@ A new piece of global knowledge reaches every live session, not only the next wa
   prefix list does not hold `knowledge`).
 - The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (rule, lesson, tool, known, fact or solution).
   Read the note with `kv_read keys [<key>]`.
+- Debounce (internal/channel/debounce.go, task/tunnel-G 2026-12-10; a batch writer once made ~150 wakes in 4 minutes):
+  the first knowledge piece of a quiet session goes at once in the form above and opens a window (default 30s); the
+  pieces that come in it are held and go as ONE event at its end: `knowledge: N new/changed notes: k1 k2 ... (+M more)`,
+  meta `kind=batch`, `count=N`, ten keys named in the order they came, no heads (read them with `kv_read keys`). A held
+  batch of one piece goes in the single form with its newest head. A key counts once per window (the opener's key
+  written again is not sent again). Queue pushes are never held. What is held when the loop ends is sent then.
+  Time is the `Clock` port (clock.go); the tests run on a fake clock (debounce_test.go).
 - Islands: a note with `applies_to island/<name>` (or `global/island/<name>`, `island/common`) is that island's: it goes
   only to sessions whose project's wake follows the node, i.e. a follow line (`global/wake/follow/<n>` or the project's
   `wake/follow/<n>`, `PREFIX DEPTH`, after the project's `off` keys) whose prefix the node `island/<name>` starts with
@@ -64,6 +71,10 @@ A new piece of global knowledge reaches every live session, not only the next wa
   Another word is off with one stderr line: a word the server cannot read never stops the MCP server and its tools.
 - `--channel-knowledge off` or `CHATLOG_CHANNEL_KNOWLEDGE=off` (same words, same rule for another word): no knowledge lines.
   Default on. `--channel off` turns them off too.
+- The knowledge window: the global note `global/hook/channel/knowledge/window`, its first word a Go duration (`45s`, `2m`;
+  the rest may say why). Read through the server at the start and at each turn until it answers, like the follow lines;
+  counts from the next window. No note: 30s. A bad value (not a duration, zero, negative): 30s and one stderr line.
+  A note, not a flag: one write changes every session's window, no MCP config edited per session.
 - `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
 
