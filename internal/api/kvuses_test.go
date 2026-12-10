@@ -6,11 +6,45 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
+
+// Through the client, as channel.go's wake/ read, the hook's recall and the act gate's recall ask: KVRead and KVSearch
+// with Uses unset return none of a used project's rows, and the *WithUses calls keep Uses as the caller set it.
+func TestClientReadAndSearchReachUsedProjectsOnlyWhenTheCallerAsks(t *testing.T) {
+	st, _ := usesServer(t)
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	c, ctx := NewClient(sock), context.Background()
+	if kv, err := c.KVRead(ctx, KVReadRequest{Project: "b", Prefixes: []string{"wake/"}}); err != nil || len(kv) != 0 {
+		t.Fatalf("client KVRead of wake/, uses unset: %+v %v", kv, err)
+	}
+	if out, err := c.KVReadWithUses(ctx, KVReadRequest{Project: "b", Prefixes: []string{"wake/"}}); err != nil || len(out.Keys) != 0 || out.Uses != nil {
+		t.Fatalf("KVReadWithUses, uses unset: %+v %v", out, err)
+	}
+	if hits, err := c.KVSearch(ctx, KVSearchRequest{Project: "b", Query: "rule", Mode: KVModeFTS}); err != nil || len(hits) != 2 ||
+		hits[0].Project != "b" || hits[1].Project != "b" {
+		t.Fatalf("client KVSearch, uses unset: %+v %v", hits, err)
+	}
+	out, err := c.KVReadWithUses(ctx, KVReadRequest{Project: "b", Prefixes: []string{"wake/"}, Uses: true})
+	if err != nil || len(out.Keys) != 1 || len(out.Uses) != 1 {
+		t.Fatalf("KVReadWithUses, uses set: %+v %v", out, err)
+	}
+}
 
 // usesServer: project b uses A; A holds wake/x and rule/a; b holds its own rule/a, which rule/new supersedes.
 func usesServer(t *testing.T) (*store.Store, func(body string) (int, string)) {
