@@ -118,8 +118,9 @@ func wantLines(t *testing.T, svc *search.Service, fake *countFake, timer rel.Tim
 	for _, h := range near.Near["rule/b"] {
 		notes = append(notes, rel.Note{Key: h.Key, Value: h.Value, Score: h.Score})
 	}
+	asks := rel.ReadConfig(relNotes("on")).Asks // the questions the handler reads from the same notes
 	return rel.Lines("rule/b", rel.Judge(ctx, rel.JudgeIn{New: rel.Note{Key: "rule/b", Value: "deploy by ci"}, Near: notes,
-		Classifier: fake.classifier(), Timer: timer}))
+		Asks: asks, Classifier: fake.classifier(), Timer: timer}))
 }
 
 const writeB = `{"project":"p","set":{"rule/b":"deploy by ci"}}`
