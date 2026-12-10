@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -56,12 +57,12 @@ func TestKVRowsSinceGivesTheLastRowBeforeAndEveryRowAfter(t *testing.T) {
 		{"no row stamped at or after since: none", "c", at(10, 11), nil},
 		{"an absent key", "e", at(8, 0), nil},
 	} {
-		got, err := s.KVRowsSince(ctx, "p", c.key, c.since)
+		got, _, err := s.KVRowsSince(ctx, "p", c.key, c.since, 100)
 		if err != nil || !slices.Equal(show(got), c.want) {
 			t.Errorf("%s: %v %v, want %v", c.name, show(got), err, c.want)
 		}
 	}
-	if _, err := s.KVRowsSince(ctx, AllProjects, "c", at(8, 0)); err == nil {
+	if _, _, err := s.KVRowsSince(ctx, AllProjects, "c", at(8, 0), 100); err == nil {
 		t.Errorf("every project (*) is no scope a counter is written in: refused")
 	}
 }
@@ -81,12 +82,43 @@ func TestKVRowsSinceAfterAClockStepBackKeepsTheWindowRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.KVRowsSince(ctx, "p", "s", time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC))
+	got, _, err := s.KVRowsSince(ctx, "p", "s", time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC), 100)
 	var values []string
 	for _, r := range got {
 		values = append(values, r.Value)
 	}
 	if err != nil || !slices.Equal(values, []string{"1", "2", "3"}) {
 		t.Fatalf("the 09:50 row is in the window, 09:00 before it: %v %v", values, err)
+	}
+}
+
+// A hot key's window is read in at most limit+1 rows, the latest: a 720h window of a key moved on every call reads a
+// bounded number of rows (Sonnet review 2026-12-10). Cut, the first row returned is the value the rest rise from.
+func TestKVRowsSinceReadsAtMostLimitRows(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	p, err := s.ResolveProject(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m := 1; m <= 5; m++ {
+		stamp := time.Date(2026, 12, 10, 9, 10*m, 0, 0, time.UTC).Format(kvStamp)
+		if _, err := s.w.Exec(`INSERT INTO kv(key, value, time, deleted, project) VALUES('h', ?, ?, 0, ?)`, fmt.Sprint(m), stamp, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		limit int
+		want  []string
+		cut   bool
+	}{{2, []string{"3", "4", "5"}, true}, {4, []string{"1", "2", "3", "4", "5"}, true}, {5, []string{"1", "2", "3", "4", "5"}, false}} {
+		got, cut, err := s.KVRowsSince(ctx, "p", "h", since, c.limit)
+		var values []string
+		for _, r := range got {
+			values = append(values, r.Value)
+		}
+		if err != nil || cut != c.cut || !slices.Equal(values, c.want) {
+			t.Errorf("limit %d: %v cut %v %v, want %v cut %v", c.limit, values, cut, err, c.want, c.cut)
+		}
 	}
 }

@@ -18,6 +18,10 @@ const (
 	maxWindow = 720 * time.Hour
 )
 
+// WindowRows is the most rows of one key a windowed count reads: past it only the latest are counted (an undercount),
+// so a hot key with a long window costs a bounded read on every event.
+const WindowRows = 10000
+
 // Read is one windowed count a hit asks for: a counter key over the last Window by the hook's clock.
 type Read struct {
 	Key    string
@@ -29,7 +33,7 @@ type Read struct {
 // value that is not an integer starts again; a row stamped at or after since adds its rise over the value before it
 // (a dec takes back), the count never below 0 and held at the largest int64 past it; an older row only sets the value
 // the next one rises from.
-func Windowed(rows []store.KV, since time.Time) int64 {
+func Windowed(rows []store.KV, since time.Time, cut bool) int64 {
 	var count, prev int64
 	for _, r := range rows {
 		v, err := strconv.ParseInt(strings.TrimSpace(r.Value), 10, 64)
