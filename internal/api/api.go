@@ -236,6 +236,9 @@ type ServeIn struct {
 	// Notify takes one event per kv_queue push and one per new piece of global knowledge a kv write or link makes
 	// (package knowpush); nil: none is sent. The server passes a kvq.FileNotifier.
 	Notify kvq.Notifier
+	// FromCwd names the project of a request's cwd with the store as its root cache, so the root is recorded even when
+	// the request names its project (store/projectpath_words.md); nil: project.FromCwd. A test passes a fake.
+	FromCwd func(cwd string, c project.Cache) project.ID
 }
 
 // pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a

@@ -52,6 +52,21 @@ func (s *Store) rootsPort() ProjectRoots {
 	return s
 }
 
+// rootCtx marks a context with the root of the project a request came from.
+type rootCtx struct{}
+
+// WithRoot says the reads and writes of ctx come from the folder root (the root of the request's cwd): of the reading
+// project's roots in the cache, that one gives the workspace (projectpath_words.md).
+func WithRoot(ctx context.Context, root string) context.Context {
+	return context.WithValue(ctx, rootCtx{}, root)
+}
+
+// rootOf is the root WithRoot put in ctx, "" when none.
+func rootOf(ctx context.Context) string {
+	r, _ := ctx.Value(rootCtx{}).(string)
+	return r
+}
+
 // projectPaths is the root cache as one reader sees it: its workspace (the parent of the reader's root; "" when the cache
 // does not hold that root) and every known root.
 type projectPaths struct {
