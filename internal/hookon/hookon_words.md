@@ -139,3 +139,77 @@ thread's) prints it; a PreToolUse a gate refused does not print it (it waits for
   absent; the threshold, the texts, the deny and the Fired row are as above with that count.
 - The plain total is never touched: no write, no new table or column; `kv_read sums` and `chatlog kv get` answer as
   before. Old rows stay (the window is how they are read, not a delete).
+
+## rag, similar, minscore, miss (Part A of hookrag_words.md)
+
+Parse:
+- `action = rag [PREFIX ...]`: a reading action like say (count allowed, any event). Each PREFIX ends in `/` and, the
+  `/` cut, is a key the kv would take (store.CheckKey: no space, no empty segment, at most the kv's depth), and does not
+  start with `global/` (the notes are read project over global and a global key counts under its bare prefix already;
+  `global/` alone would read as every key); else the `/action` key is bad. No PREFIX: every shelf.
+- `minscore`: a number from 0 to 1 (strconv.ParseFloat, NaN refused); else bad. Absent: DefaultMinScore (0.70, measured
+  below). On a note whose action is not rag it is bad (it would tune nothing).
+- `miss`: a TEXT, not empty; on a note whose action is not rag it is bad (empty is bad too). Absent: an empty pick says
+  nothing.
+- `key = similar`: any event; the key text is Similar of the query text before its cut (below), its hash as for `input`.
+
+Match:
+- The query of a hit: on a failure (posttool, Failed) the error text when it is not blank, else (a blank error, or no
+  failure) the text `in` is matched against: a blank error would give every such failure one key and no query; cut to
+  MaxQuery (2000) bytes on a rune boundary, then made Similar (below): a mktemp name or a line number is no term a note
+  holds, and would lower every note's WordScore. Every hit carries it (Hit.Query); only a rag uses it, for the word
+  search, WordScore and the meaning search alike (one query: the meaning search sees the cause, not the run's noise).
+- Similar(text), in this order: a mktemp name `tmp.XXXXXX` (6 or more letters and digits) becomes `tmp`; a path keeps
+  only its base name: a word (at the start, or after a space, a quote, `(` or `=`) that starts with `/`, `./`, `../` or
+  `~/` loses its directories, and a word of directories then a file with an extension (`internal/hook/hookon.go`) loses
+  them too; any other word with a `/` stays whole (a subtest `TestA/x`, a package `a/store`: two causes must not merge);
+  `:N` and `:N:M` after a word (line, column)
+  are cut; a duration (digits, an optional fraction, then ns, us, µs, ms, s, m or h, repeated as Go prints `1m2.5s`) is
+  cut; a hex number written with `0x` is cut whole; a bare hex word of 4 or more hex digits is cut when it holds at
+  least one digit (`deadbeef` stays: a word, maybe); any other digit run (with
+  its `.N` fractions) is cut; whitespace runs become one space, trimmed. Three sampled `go test` failures in three
+  TMPDIRs give one key; another cause gives another. By design every number goes, so `exit status 1` and
+  `exit status 127` give one key: the words around a number name the cause, the number seldom does alone.
+- A `minscore` or `miss` that does not read is not kept on the note (the note is off and the key named anyway).
+- A deny's same-key call (passes) computes its key text the same way (Similar of the call's text for key similar).
+
+Act (a rag hit whose count holds):
+- Found[name] are the hits the hook found for this note (key, score 0..1). Pick(found, prefixes, minscore): a hit counts
+  when its key, `global/` cut, starts with a prefix (none: every key) and its score is minscore or more;
+  each key once at its largest score; best score first, ties by key; at most 3 keys.
+- One or more keys: the line `memory x{count}: k1 k2 k3` (keys joined by a space; kv_read them). None and a miss: the
+  miss text with `{count}` and `{key}` expanded as say's. None and no miss: nothing is said.
+- No Found entry under the note's name (no part of the search answered): nothing is said, not the miss (it would say
+  "no memory holds this" of a memory never read), and no Fired.
+- Else the hit acts (one Fired): action `rag` when keys were said or nothing was, `miss` when the miss was said;
+  ActOut.Found[name] is the number of keys said, and the row's input ends with ` found=<k>`.
+- WordScore(query, key, head): the share of the query's distinct terms (store.Terms, lower-cased) that the key's and the
+  head's terms hold, 0..1; a query with no term scores 0. bm25 is never the score (it is relative to one answer).
+
+The hook (internal/hook/hookon.go), only for rag hits that act:
+- Full-text: store.KVFind with the query, once per PREFIX (once with no prefix when none), 30 each; each found note
+  scored by WordScore. A failure is logged; that part is empty.
+- Meaning: Deps.Recall (nil: skipped) with the query, 30, inside recallBudget; each hit's cosine is its score. A failure
+  or a timeout is logged; that part is empty. The call passes either way.
+- Both lists go to Act as Found[name]; Pick keeps each key once at its larger score. When every part failed (each word
+  search and the meaning search, or the words failed and Recall is nil) the name is left out of Found: Act says nothing.
+  One part that answered is judged on.
+
+DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, cosine, limit 3 to 5):
+
+| query (real error words) | best true hit | best false hit |
+|---|---|---|
+| `scripts/fleet-agent.sh: line 179: d: unbound variable` | known/fleet-agent-stop-d 0.874 | sit/使/sig/2 0.626 |
+| `go: flag must be first: go test -C` | known/go-test-C-goq 0.763 | sit/試/sig/1 0.670 (a pattern, not the cause) |
+| `kernel unix socket bind invalid argument long TMPDIR` | lesson/memq58-tmpdir-long-0553 0.730 | none in top 3 |
+| `bash: rv: unbound variable` | lesson/human-sync-rv-unbound-1111 0.685 (missed) | known/fleet-agent-stop-d 0.662 (another script) |
+| `listen unix /tmp/x/chatlog.sock: bind: invalid argument` | lesson/memq58-tmpdir-long-0553 0.611 (missed) | sit/記/sig/1 0.575 |
+| `Exit code 1 --- FAIL: TestBind listen unix: bind: invalid argument FAIL` | not in top 5 | known/adr-done-needs-locked-red 0.594 |
+| `fatal: not a git repository ...` (no note) | none | known/go-test-C-goq 0.591 |
+| `npm ERR! code ERESOLVE ...` (no note) | none | audit/tools/0034/... 0.565 |
+| `ModuleNotFoundError: No module named 'pandas'` (no note) | none | audit/tools/0012/... 0.550 |
+| `panic: runtime error: invalid memory address ...` (no note) | none | now/etarqw2b 0.563 |
+| `pthread_create SIGABRT` (no note) | none | map/tools/web/flare 0.538 |
+
+The largest false score seen is 0.670; 0.70 is above it, so no false hit above passes; two true hits (0.685, 0.611)
+are lost: a miss costs a recall the agent can still make, a false key costs trust in every later line.
