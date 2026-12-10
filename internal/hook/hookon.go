@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -15,6 +16,47 @@ import (
 
 // EventHookOn is a hook note that acted: tool = <event>/<name>, input = "<action> key=<hash> count=<n>".
 const EventHookOn = "HookOn"
+
+// EventHookOnSay is a text a note said at an event that cannot inject it (PermissionDenied), owed to the session's next
+// hook that can: input = the text; an empty input is the same paid (the Check row's way).
+const EventHookOnSay = "HookOnSay"
+
+// owedAt are the events that print an owed text: they inject context, and are no Stop (whose context makes a turn go on).
+var owedAt = []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"}
+
+// owe keeps a text for the session's next hook that can inject it, under one not yet printed: the read and the write
+// are one write transaction, so two denials at once lose neither text.
+func (d Deps) owe(ctx context.Context, in Input, text string) error {
+	if text == "" || in.SessionID == "" {
+		return nil
+	}
+	text = Field(text, d.Config.Hooks.Max())
+	return d.Store.AppendInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd},
+		func(prev string) string { return owedJoin(prev, text, d.Config.Hooks.Max()) })
+}
+
+// owedJoin puts text under the owed text prev; past max the oldest lines go first, never the newest text's own (it is
+// cut alone by Field already), so the newest denial's text is the one kept.
+func owedJoin(prev, text string, max int) string {
+	s := text
+	if prev != "" {
+		s = prev + "\n" + text
+	}
+	for len(s) > max && len(s) > len(text) {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			break
+		}
+		s = s[i+1:]
+	}
+	return s
+}
+
+// owed is the session's owed text, "" for none; a text returned is marked paid in the same write transaction, so of
+// two hooks at once only one prints it.
+func (d Deps) owed(ctx context.Context, in Input) (string, error) {
+	return d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
+}
 
 // onOut is what the hook notes answer one event: a text for its context, a refusal (PreToolUse), and the notes that do
 // not read, for the prompt to name.
@@ -39,6 +81,14 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	}
 	p := hookon.Parse(hookon.ParseIn{KVs: kvs})
 	out := onOut{Bad: p.Bad}
+	var errs []error
+	// a denied note's say waits for this event when it can inject it; with no denied note on nothing is read
+	if in.SessionID != "" && slices.Contains(owedAt, in.Event) &&
+		slices.ContainsFunc(p.Notes, func(n hookon.Note) bool { return n.Event == hookon.Events["PermissionDenied"] }) {
+		text, err := d.owed(ctx, in)
+		errs = append(errs, err)
+		out.Context = text
+	}
 	var notes []hookon.Note
 	for _, n := range p.Notes {
 		if n.Event == event {
@@ -46,15 +96,16 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		}
 	}
 	if len(notes) == 0 {
-		return out, nil
+		return out, errors.Join(errs...)
 	}
-	var errs []error
 	m := hookon.MatchIn{Event: event, Tool: in.ToolName, Input: in.ToolInput, Prompt: in.Prompt, Session: in.SessionID, Notes: notes}
 	switch in.Event {
 	case "PostToolUse":
 		m.Result = text(in.ToolResponse)
 	case "PostToolUseFailure":
 		m.Result, m.Failed = in.Error, true
+	case "PermissionDenied":
+		m.Result = in.Reason
 	case "Stop", "SubagentStop":
 		t, err := turnOf(in) // the turn's prompt is what in is matched against
 		errs = append(errs, err)
@@ -113,6 +164,9 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOn, Session: in.SessionID, Cwd: in.Cwd,
 			Tool: f.Event + "/" + f.Name, Input: fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)}))
 	}
-	out.Context, out.Deny = a.Context, a.Deny
+	out.Deny = a.Deny
+	if a.Context != "" {
+		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
+	}
 	return out, errors.Join(errs...)
 }

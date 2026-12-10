@@ -32,6 +32,7 @@ var Events = map[string]string{
 	"PreToolUse":         "pretool",
 	"PostToolUse":        "posttool",
 	"PostToolUseFailure": "posttool",
+	"PermissionDenied":   "denied",
 	"Stop":               "stop",
 	"SubagentStop":       "substop",
 }
@@ -118,7 +119,7 @@ func Parse(in ParseIn) ParseOut {
 }
 
 // The event words, in the order a turn meets them.
-var eventWords = []string{"prompt", "pretool", "posttool", "stop", "substop"}
+var eventWords = []string{"prompt", "pretool", "denied", "posttool", "stop", "substop"}
 
 var (
 	nameRX    = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)    // a note's and a counter's name
@@ -128,7 +129,7 @@ var (
 // maxCount is the largest threshold, the largest inc of a counter (docs/kv-counter.md).
 const maxCount = 1000000000
 
-func toolEvent(e string) bool { return e == "pretool" || e == "posttool" }
+func toolEvent(e string) bool { return e == "pretool" || e == "posttool" || e == "denied" }
 
 func moving(action string) bool { return action == "inc" || action == "dec" || action == "reset" }
 
@@ -137,7 +138,9 @@ func takes(event, param string) bool {
 	switch param {
 	case "tool":
 		return toolEvent(event)
-	case "out", "err":
+	case "out":
+		return event == "posttool" || event == "denied"
+	case "err":
 		return event == "posttool"
 	case "in", "key", "counter", "count", "action":
 		return true
@@ -228,7 +231,7 @@ type MatchIn struct {
 	Tool    string          // tool events: the tool name
 	Input   json.RawMessage // tool events: the tool's input
 	Prompt  string          // prompt: the prompt; stop, substop: the turn's prompt
-	Result  string          // posttool: the result text, or the failure's error
+	Result  string          // posttool: the result text, or the failure's error; denied: the classifier's reason
 	Failed  bool            // posttool: the call failed (PostToolUseFailure)
 	Session string
 	Notes   []Note
