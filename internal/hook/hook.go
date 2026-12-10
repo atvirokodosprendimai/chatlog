@@ -318,7 +318,13 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			errs = append(errs, errors.New("PermissionDenied without tool_use_id or reason (a shape this chatlog does not know): recorded as it came"))
 		}
 		on, err := d.hookOn(ctx, in, nil, false)
-		errs = append(errs, err, d.owe(ctx, in, on.Context))
+		owed := on.Context
+		if kt := tei.Clip(strings.Join(strings.Fields(know.ToolText(in.ToolName, in.ToolInput)), " "), 200); kt != "" && touchesEnv(in.ToolInput) {
+			// the owed text is stored: a say's {key} (the command, cut as {key} expands it) names a dotenv file, so it
+			// keeps only the file names, as the call's own row does
+			owed = strings.ReplaceAll(owed, kt, envNames(in.ToolInput))
+		}
+		errs = append(errs, err, d.owe(ctx, in, owed))
 		return Out{}, errors.Join(errs...)
 	case "SessionStart":
 		ev.Input = in.Source // the digest is made below, after the transcript is pushed, so it holds the latest turn
