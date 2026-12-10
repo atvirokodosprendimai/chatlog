@@ -101,9 +101,9 @@ func under(key string, prefixes []string) bool {
 	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(bare, p) })
 }
 
-// WordScore is how much of a query a note found by words holds: the share of the query's distinct terms (store.Terms,
-// lower-cased) that the note's key and head hold, from 0 to 1; 0 for a query with no term. bm25 is not used: it compares
-// the notes of one answer only, and a minscore needs one scale.
+// WordScore is how much of a query a note found by words holds: the query's distinct terms (store.Terms, lower-cased)
+// that the note's key and head hold, over their number but at least MinTerms, from 0 to 1; 0 for a query with no term.
+// bm25 is not used: it compares the notes of one answer only, and a minscore needs one scale.
 func WordScore(query, key, head string) float64 {
 	terms := store.Terms(strings.ToLower(query))
 	if len(terms) == 0 {
@@ -119,5 +119,9 @@ func WordScore(query, key, head string) float64 {
 			held++
 		}
 	}
-	return float64(held) / float64(len(terms))
+	return float64(held) / float64(max(len(terms), MinTerms))
 }
+
+// MinTerms is the fewest terms a word score is over: `Killed` or `permission denied` alone is no cause, and a note that
+// holds those words would else score 1.0.
+const MinTerms = 4
