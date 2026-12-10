@@ -322,7 +322,7 @@ func Match(in MatchIn) MatchOut {
 			continue
 		}
 		q := text
-		if in.Failed && strings.TrimSpace(in.Result) != "" { // a blank error: every such failure would share one key
+		if in.Failed && Similar(tei.Clip(in.Result, MaxSimilar)) != "" { // a blank error, or one of only numbers: every such failure would share one key
 			q = in.Result
 		}
 		kt := keyText(n, in.Tool, text, q)
@@ -387,7 +387,7 @@ func keyText(n Note, tool, text, query string) string {
 	case "none":
 		return ""
 	case "similar":
-		return Similar(query)
+		return Similar(tei.Clip(query, MaxSimilar)) // the regexes read at most 64 KB of a huge error
 	}
 	return strings.Join(strings.Fields(text), " ")
 }
@@ -465,7 +465,11 @@ func Act(in ActIn) ActOut {
 			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
 			switch {
 			case len(keys) > 0:
-				says = append(says, "memory x"+strconv.FormatInt(count, 10)+": "+strings.Join(keys, " "))
+				head := "memory"
+				if count != 0 { // a rag with no counter says no count
+					head += " x" + strconv.FormatInt(count, 10)
+				}
+				says = append(says, head+": "+strings.Join(keys, " "))
 			case h.Note.Text != "":
 				says, action = append(says, text), "miss"
 			}

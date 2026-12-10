@@ -226,8 +226,13 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	return out, errors.Join(errs...)
 }
 
-// ragLimit is how many notes each search of a rag reads (a word search per prefix, the meaning search once).
-const ragLimit = 30
+// ragLimit is how many notes each search of a rag reads (a word search per prefix, the meaning search once);
+// ragLimitPrefixed is the meaning search's when the rag names prefixes: it knows none, and thirty keys of other shelves
+// with a higher cosine would else hide every hit under them.
+const (
+	ragLimit         = 30
+	ragLimitPrefixed = 100
+)
 
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
@@ -246,6 +251,9 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 		if len(prefixes) == 0 {
 			prefixes = []string{""}
 		}
+		if len(store.Terms(h.Query)) == 0 {
+			prefixes = nil // KVFind would answer [] without a search: no word search ran, none answered
+		}
 		for _, p := range prefixes {
 			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: h.Query, Prefix: p, Limit: ragLimit})
 			if err != nil {
@@ -260,14 +268,18 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
 			rctx, cancel := context.WithTimeout(ctx, recallBudget)
 			start := time.Now()
-			ks, err := d.Recall(rctx, project, h.Query, ragLimit)
+			limit := ragLimit
+			if len(h.Note.Rag) > 0 {
+				limit = ragLimitPrefixed
+			}
+			ks, err := d.Recall(rctx, project, h.Query, limit)
 			cancel()
 			if err != nil {
 				errs = append(errs, fmt.Errorf("hook notes: rag %s: meaning search skipped after %d ms, the call passes: %w", h.Note.Name, time.Since(start).Milliseconds(), err))
 			} else {
 				answered = true
 				for _, k := range ks {
-					fs = append(fs, hookon.Found{Key: k.Key, Score: float64(k.Score)})
+					fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.Score32(k.Score)})
 				}
 			}
 		}
