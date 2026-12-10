@@ -244,3 +244,18 @@ func TestTheKeyTextIsCutAt200Bytes(t *testing.T) {
 		t.Fatalf("%d bytes", len(got))
 	}
 }
+
+// A note that matches every call (key none, no tool, no in): the recall call itself is no call of the key, else no recall
+// could ever clear the deny (rv-adversary, 2026-12-10).
+func TestADenyOfEveryCallPassesAfterARecall(t *testing.T) {
+	n := notes(t, "hook/on/pretool/d", "on", "hook/on/pretool/d/key", "none", "hook/on/pretool/d/action", "deny stop")
+	m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(`{"command":"x"}`), Session: "s1", Notes: n})
+	turn := know.Turn{Prompt: "go", Uses: []know.Use{use("Bash", `{"command":"x"}`), use("mcp__chatlog__kv_search", `{}`)}}
+	if got := Act(ActIn{Hits: m.Hits, Turn: turn, HasTurn: true, ToolUseID: "this"}).Deny; got != "" {
+		t.Fatalf("a recall after the last call: denied %q", got)
+	}
+	turn.Uses = turn.Uses[:1]
+	if got := Act(ActIn{Hits: m.Hits, Turn: turn, HasTurn: true, ToolUseID: "this"}).Deny; got != "chatlog hook/on/pretool/d: stop" {
+		t.Fatalf("no recall: %q", got)
+	}
+}
