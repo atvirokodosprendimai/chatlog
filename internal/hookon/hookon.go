@@ -52,6 +52,8 @@ type Note struct {
 	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
+	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
+	When          string         // a counter name: the note acts only while that counter's session key (key none) is 1 or more
 }
 
 // ParseIn is the notes a hook read (any keys; only hook/on/ ones are looked at).
@@ -147,7 +149,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "window", "action", "minscore", "miss":
+	case "in", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when":
 		return true
 	}
 	return false
@@ -248,6 +250,21 @@ func read(event, name string, p map[string]string) (Note, []string) {
 			n.Text = v
 		}
 	}
+	if v, ok := p["before"]; ok {
+		switch {
+		case v != "yes" && v != "no", v == "yes" && (moving(word) || n.Window != 0):
+			bad = append(bad, key("before")) // a move is the write itself; a window reads rows, not the sum before
+		default:
+			n.Before = v == "yes"
+		}
+	}
+	if v, ok := p["when"]; ok {
+		if !nameRX.MatchString(v) || moving(word) {
+			bad = append(bad, key("when")) // a move cannot wait on a read, as with count
+		} else {
+			n.When = v
+		}
+	}
 	return n, bad
 }
 
@@ -292,6 +309,7 @@ type Hit struct {
 	Hash    string
 	Key     string
 	Query   string
+	When    string // a note with when: the gate counter key, read after the write ("" none)
 }
 
 // MatchOut is what one event's notes ask: the hits by name, the counter moves and resets for the one write, and the
@@ -302,6 +320,7 @@ type MatchOut struct {
 	Resets  []string
 	Keys    []string
 	Windows []Read
+	Before  []string // the keys of the hits with before, read before the write
 }
 
 // Match finds the notes that match one event.
@@ -316,7 +335,7 @@ func Match(in MatchIn) MatchOut {
 	free := in.Event == "pretool" && (gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: Prefix, Segments: 2}) ||
 		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: gate.ActRecall().Recall, Scouts: gate.ActRecall().Scouts}))
 	session := sessionRX.MatchString(in.Session)
-	reset, keys, windows := map[string]bool{}, map[string]bool{}, map[Read]bool{}
+	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
 		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && free {
 			continue
@@ -335,10 +354,19 @@ func Match(in MatchIn) MatchOut {
 		case n.Count > 0 || moving(n.Action):
 			continue // it needs its own counter and has none: it passes
 		}
+		if n.When != "" {
+			if !session {
+				continue // its gate is the session's counter: with no session it passes
+			}
+			h.When = "counter/hook/" + n.When + "/" + in.Session + "/" + hash("")
+			keys[h.When] = true
+		}
 		out.Hits = append(out.Hits, h)
 		switch {
 		case h.Key != "" && n.Window > 0:
 			windows[Read{Key: h.Key, Window: n.Window}] = true
+		case h.Key != "" && n.Before:
+			before[h.Key] = true
 		case h.Key != "":
 			keys[h.Key] = true
 		}
@@ -356,7 +384,7 @@ func Match(in MatchIn) MatchOut {
 			delete(out.Moves, k) // one write cannot both set and move a key: a reset means start again
 		}
 	}
-	out.Resets, out.Keys = sorted(reset), sorted(keys)
+	out.Resets, out.Keys, out.Before = sorted(reset), sorted(keys), sorted(before)
 	for w := range windows {
 		out.Windows = append(out.Windows, w)
 	}
@@ -398,13 +426,15 @@ func hash(s string) string {
 	return hex.EncodeToString(h[:])[:16]
 }
 
-// ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window), the turn so far (for a
-// deny), and what the hook found for each rag that acts, by the note's name.
+// ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window) and before it (Before,
+// by key, for the notes with before), the turn so far (for a deny), and what the hook found for each rag that acts, by
+// the note's name.
 type ActIn struct {
 	Hits      []Hit
 	Counts    map[string]int64
 	Windowed  map[Read]int64
 	Turn      know.Turn
+	Before    map[string]int64
 	HasTurn   bool
 	ToolUseID string
 	Found     map[string][]Found
@@ -425,17 +455,24 @@ type ActOut struct {
 }
 
 // CountIn is a hit's count: the events of its window when the note has one (windowed, by key and window), else the
-// counter's whole total (counts, by key).
-func (h Hit) CountIn(counts map[string]int64, windowed map[Read]int64) int64 {
+// count before the write when the note reads before (before, by key), else the counter's whole total (counts, by key).
+func (h Hit) CountIn(counts map[string]int64, windowed map[Read]int64, before map[string]int64) int64 {
 	if h.Note.Window > 0 {
 		return windowed[Read{Key: h.Key, Window: h.Note.Window}]
+	}
+	if h.Note.Before {
+		return before[h.Key]
 	}
 	return counts[h.Key]
 }
 
-// Acts says whether a hit's count holds: no threshold, or its count (CountIn) at the threshold or over.
-func (h Hit) Acts(counts map[string]int64, windowed map[Read]int64) bool {
-	return h.Note.Count == 0 || h.CountIn(counts, windowed) >= h.Note.Count
+// Acts says whether a hit's count holds: its when gate (if any) is 1 or more after the write, and it has no threshold or
+// its count (CountIn) is at the threshold or over.
+func (h Hit) Acts(counts map[string]int64, windowed map[Read]int64, before map[string]int64) bool {
+	if h.When != "" && counts[h.When] < 1 {
+		return false
+	}
+	return h.Note.Count == 0 || h.CountIn(counts, windowed, before) >= h.Note.Count
 }
 
 // Act answers the hits.
@@ -443,8 +480,8 @@ func Act(in ActIn) ActOut {
 	var out ActOut
 	var says []string
 	for _, h := range in.Hits {
-		count := h.CountIn(in.Counts, in.Windowed)
-		if !h.Acts(in.Counts, in.Windowed) {
+		count := h.CountIn(in.Counts, in.Windowed, in.Before)
+		if !h.Acts(in.Counts, in.Windowed, in.Before) {
 			continue
 		}
 		text := strings.NewReplacer("{count}", strconv.FormatInt(count, 10), "{key}", tei.Clip(h.KeyText, 200)).Replace(h.Note.Text)
