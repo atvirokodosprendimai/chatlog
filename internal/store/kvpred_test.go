@@ -45,3 +45,27 @@ func TestKVLinkTakesUsesAndDocsWithTheirInverses(t *testing.T) {
 		t.Fatalf("island/a is used by island/b: %+v %v", in, err)
 	}
 }
+
+// A docs object is a file path, never a note: even when a key of that name exists, a walk shows it as an object (no head)
+// and never walks into it; without objects it is not reached at all.
+func TestKVWalkNeverReadsADocsObjectAsAKey(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	seed(t, s, map[string]string{"island/b": "B", "alpha/README.md": "a note that happens to share the path", "rule/r": "R"})
+	if err := s.KVLink(ctx, "p", []Link{
+		{S: "island/b", P: "docs", O: "alpha/README.md"},
+		{S: "alpha/README.md", P: "see_also", O: "rule/r"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.KVWalk(ctx, KVWalkIn{Project: "p", Start: []string{"island/b"}, Depth: 4, Objects: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Reached) != 1 || w.Reached[0].Key != "alpha/README.md" || !w.Reached[0].Object || w.Reached[0].Head != "" {
+		t.Fatalf("the docs path is an object, not walked into (rule/r not reached): %+v", w.Reached)
+	}
+	w, err = s.KVWalk(ctx, KVWalkIn{Project: "p", Start: []string{"island/b"}, Depth: 4})
+	if err != nil || len(w.Reached) != 0 {
+		t.Fatalf("without objects nothing is reached: %+v %v", w.Reached, err)
+	}
+}
