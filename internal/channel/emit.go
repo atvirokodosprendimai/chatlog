@@ -14,7 +14,8 @@ import (
 type RunIn struct {
 	File  File
 	Watch Watcher
-	// Send writes one notification to the session (the MCP server's stdout); an error is logged, the loop goes on.
+	// Send writes one notification to the session (the MCP server's stdout); an error is logged, the loop goes on. It
+	// must be safe for concurrent use: a knowledge batch is sent from its window's timer (the real one only queues).
 	Send func(Notification) error
 	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
 	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out

@@ -56,7 +56,10 @@ A new piece of global knowledge reaches every live session, not only the next wa
   pieces that come in it are held and go as ONE event at its end: `knowledge: N new/changed notes: k1 k2 ... (+M more)`,
   meta `kind=batch`, `count=N`, ten keys named in the order they came, no heads (read them with `kv_read keys`). A held
   batch of one piece goes in the single form with its newest head. A key counts once per window (the opener's key
-  written again is not sent again). Queue pushes are never held. What is held when the loop ends is sent then.
+  written again inside its window is not announced again). A steady stream is at most two events per window (opener,
+  batch); the batch never comes before its opener. Queue pushes are never held. What is held when the loop returns
+  normally is sent then, and a batch its timer is sending is waited for; a killed process loses what it held.
+  Send is called from the loop and from a window's timer (the real one only queues).
   Time is the `Clock` port (clock.go); the tests run on a fake clock (debounce_test.go).
 - Islands: a note with `applies_to island/<name>` (or `global/island/<name>`, `island/common`) is that island's: it goes
   only to sessions whose project's wake follows the node, i.e. a follow line (`global/wake/follow/<n>` or the project's
@@ -73,7 +76,8 @@ A new piece of global knowledge reaches every live session, not only the next wa
   Default on. `--channel off` turns them off too.
 - The knowledge window: the global note `global/hook/channel/knowledge/window`, its first word a Go duration (`45s`, `2m`;
   the rest may say why). Read through the server at the start and at each turn until it answers, like the follow lines;
-  counts from the next window. No note: 30s. A bad value (not a duration, zero, negative): 30s and one stderr line.
+  counts from the next window. No note: 30s. A bad value (not a duration, or under the 1s minimum): 30s and one stderr
+  line (not clamped to 1s).
   A note, not a flag: one write changes every session's window, no MCP config edited per session.
 - `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
