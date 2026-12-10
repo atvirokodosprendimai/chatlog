@@ -232,7 +232,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			} else {
 				answered = true
 				for _, k := range ks {
-					fs = append(fs, hookon.Found{Key: k.Key, Score: float64(k.Score)})
+					fs = append(fs, hookon.Found{Key: k.Key, Score: hookon.Score32(k.Score)})
 				}
 			}
 		}
