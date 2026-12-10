@@ -36,7 +36,7 @@ var (
 	lineRX  = regexp.MustCompile(`(\w)(?::\d+)+`)                                      // :line and :line:column after a word
 	durRX   = regexp.MustCompile(`\b(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|h|m|s))+\b`)        // a duration as Go prints it
 	hex0xRX = regexp.MustCompile(`\b0[xX][0-9a-fA-F]+\b`)                              // a hex number written with 0x: always a value
-	hexRX   = regexp.MustCompile(`\b[0-9a-fA-F]{4,}\b`)                                // a bare hex word: an id when it holds a digit
+	hexRX   = regexp.MustCompile(`\b[0-9a-fA-F]{4,}\b`)                                // a bare hex word: an id with a digit, or of 8 or more letters
 	digitRX = regexp.MustCompile(`\d+(?:\.\d+)*`)                                      // any other number
 )
 
@@ -50,7 +50,7 @@ func Similar(s string) string {
 	s = durRX.ReplaceAllString(s, "")
 	s = hex0xRX.ReplaceAllString(s, "")
 	s = hexRX.ReplaceAllStringFunc(s, func(w string) string {
-		if strings.ContainsAny(w, "0123456789") {
+		if strings.ContainsAny(w, "0123456789") || len(w) >= 8 {
 			return ""
 		}
 		return w
