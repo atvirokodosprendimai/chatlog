@@ -23,7 +23,9 @@ import (
 //
 // A note belongs to a project (the column project; '' is global, seen by every project). A key written under "global/" is
 // global, and its stored key drops that prefix. A read for a project sees its own notes and the global ones; where both
-// hold a key the project's own wins, a deletion of it included, so a project can mute a global note. "*" reads every project.
+// hold a key the project's own wins while its last row is live. A deletion in a project means it has no note of its own
+// there, so the global note shows again; to mute a global note a project writes its own live value (a hook note "off").
+// "*" reads every project.
 
 const (
 	// KVSoft is the length a value should stay under: past it the write is kept and a warning names the key.
@@ -555,8 +557,10 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 }
 
 // kvLast reads each selected key's last row in the scope of project: its own and the global ones, the project's winning
-// where both hold the key (a deletion wins too); globalOnly reads the global ones; "*" reads every project's, none winning.
-// A key whose last row is a delete is left out, or with withDeleted returned at the last value it had.
+// where both hold the key while its last row is live (a project's delete falls through to a live global row); globalOnly
+// reads the global ones; "*" reads every project's, none winning. A key whose last row is a delete is left out, or with
+// withDeleted returned at the last value it had: where the project deleted the key and the global row is live, that is
+// the global row only; where neither is live, the project's deleted row.
 func (s *Store) kvLast(ctx context.Context, project string, globalOnly bool, sel kvSel, at time.Time, withDeleted, full bool) ([]KV, error) {
 	cond, args := sel.cond()
 	in, pick := `1`, `1`
@@ -567,7 +571,12 @@ func (s *Store) kvLast(ctx context.Context, project string, globalOnly bool, sel
 	default:
 		in = `project IN (?, '')`
 		args = append(args, colOf(project))
-		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o WHERE o.key = l.key AND o.project <> ''))`
+		// a project row wins when it is live or no global row is; a global row when no project row is live and, if it is
+		// itself deleted, no project row exists (then the project's deleted row is the one, for withDeleted)
+		pick = `((l.project <> '' AND (k.deleted = 0 OR NOT EXISTS (SELECT 1 FROM last o JOIN kv ok ON ok.rid = o.rid
+			WHERE o.key = l.key AND o.project = '' AND ok.deleted = 0)))
+			OR (l.project = '' AND NOT EXISTS (SELECT 1 FROM last o JOIN kv ok ON ok.rid = o.rid
+			WHERE o.key = l.key AND o.project <> '' AND (ok.deleted = 0 OR k.deleted = 1))))`
 	}
 	q := `WITH last AS (SELECT key, project, max(rid) AS rid FROM kv WHERE (` + cond + `) AND ` + in
 	if !at.IsZero() {
@@ -798,8 +807,9 @@ func (s *Store) KVHeads(ctx context.Context, project, prefix string) ([]KVHead, 
 }
 
 // kvScope is the condition on a kv row k that it is in the scope of a resolved project: its own notes and the global ones,
-// its own winning; every project's for AllProjects; the global notes only for a prefix under global/, which is returned
-// without it. One rule for every read by rid (kvLatest) and by words (KVFind).
+// its own winning while its last row of the key is live (a project's delete lets the global row show); every project's
+// for AllProjects; the global notes only for a prefix under global/, which is returned without it. One rule for every
+// read by rid (kvLatest) and by words (KVFind).
 func kvScope(project, prefix string) (string, []any, string) {
 	switch p, globalOnly := strings.CutPrefix(prefix, GlobalPrefix); {
 	case globalOnly:
@@ -807,7 +817,8 @@ func kvScope(project, prefix string) (string, []any, string) {
 	case project == AllProjects:
 		return `1`, nil, prefix
 	}
-	return `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ?)))`,
+	return `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ? AND o.deleted = 0
+		AND o.rid = (SELECT max(rid) FROM kv m WHERE m.key = o.key AND m.project = o.project))))`,
 		[]any{colOf(project), colOf(project)}, prefix
 }
 
