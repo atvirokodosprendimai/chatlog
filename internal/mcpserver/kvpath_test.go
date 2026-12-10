@@ -19,8 +19,8 @@ import (
 )
 
 // Projects named by path through the store's own root cache (store/projectpath_words.md): chatlog, projd and
-// corerepo side by side under /ws. kv_read of chatlog that uses "projd, corerepo" starts `uses: [projd,
-// corerepo]` and marks their rows so; kv_link o_project projd/island_a reads back by that path.
+// billing side by side under /ws. kv_read of chatlog that uses "projd, billing" starts `uses: [projd,
+// billing]` and marks their rows so; kv_link o_project projd/island_a reads back by that path.
 func TestKVToolsNameProjectsByPath(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
@@ -41,10 +41,10 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 	if err := st.AddAlias(ctx, keyC, "chatlog"); err != nil {
 		t.Fatal(err)
 	}
-	for root, key := range map[string]string{"/ws/chatlog": keyC, "/ws/projd": keyD, "/ws/corerepo": keyT} {
+	for root, key := range map[string]string{"/ws/chatlog": keyC, "/ws/projd": keyD, "/ws/billing": keyT} {
 		st.PutRootKey(root, key)
 	}
-	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "island/x": "X", store.UsesKey: "projd, corerepo"},
+	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "island/x": "X", store.UsesKey: "projd, billing"},
 		keyD: {"rule/d": "D"}, keyT: {"rule/t": "T"}} {
 		if _, err := st.KVWrite(ctx, key, set, nil); err != nil {
 			t.Fatal(err)
@@ -52,7 +52,7 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 	}
 	text, isErr := callTool(t, srv, "kv_read", map[string]any{"project": "chatlog", "prefixes": []any{"rule/"}})
 	head, body, _ := strings.Cut(text, "\n")
-	if isErr || head != "uses: [projd, corerepo]" || !strings.Contains(body, `"project":"projd"`) || !strings.Contains(body, `"project":"corerepo"`) {
+	if isErr || head != "uses: [projd, billing]" || !strings.Contains(body, `"project":"projd"`) || !strings.Contains(body, `"project":"billing"`) {
 		t.Fatalf("kv_read with uses by path: %v %s", isErr, text)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "chatlog", "add": []any{
