@@ -27,6 +27,10 @@ type RunIn struct {
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
 	Log func(string)
+	// Window, when set, is asked like Follows for the raw value of the KnowledgeWindowNote ("" when there is none); until
+	// it answers, and when it is empty or bad, the window is 30s. Clock times the window; nil: RealClock.
+	Window func(context.Context) (string, error)
+	Clock  Clock
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
