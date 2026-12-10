@@ -6,13 +6,16 @@ package hook
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/redact"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -284,6 +287,12 @@ func TestPermissionDeniedClosesTheCallsRowWithTheReason(t *testing.T) {
 	if ctx != "" || err == nil || !strings.Contains(err.Error(), "PermissionDenied") || len(evs) != 3 || evs[2].Output != "[denied]" {
 		t.Fatalf("unknown shape: %q %v %+v", ctx, err, evs)
 	}
+	// a call that names a dotenv file: the row keeps the dotenv marker, never the reason's text (rv-tests-design)
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u4","tool_input":{"command":"cat .env"},"reason":"[Credential Exposure] reads X=othervalue7"}`)
+	evs = r.events()
+	if len(evs) != 4 || evs[3].Output != "[denied: "+redact.DotenvOutput+"]" {
+		t.Fatalf("a dotenv call keeps the marker: %+v", evs)
+	}
 }
 
 // A denied note: out over the reason, its counter moves, and its say (which the event cannot inject) is printed at the
@@ -305,7 +314,7 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 		t.Fatalf("the counter moved: %d", n)
 	}
 	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
-	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied x1: ask the owner about rm -rf /tmp/x"`) {
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: denied x1: ask the owner about rm -rf /tmp/x"`) {
 		t.Fatalf("the owed say at the next PreToolUse: %s", got)
 	}
 	if got := r.raw("PreToolUse", strings.Replace(pre, "u2", "u3", 1)); got != "" {
@@ -315,7 +324,10 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 	if rows, want := r.hookOnRows(), []string{"denied/n | inc key=" + h + " count=1", "denied/s | say key=" + h + " count=1"}; !slices.Equal(rows, want) {
 		t.Fatalf("rows %v, want %v", rows, want)
 	}
-	got, _ := r.prompt("s1", "go on", "")
+	got, err := r.prompt("s1", "go on", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(got, "hook/on/denied/e/err") || !strings.Contains(got, "hook/on/denied/d/action") {
 		t.Fatalf("err and deny on denied are named bad: %s", got)
 	}
@@ -336,5 +348,95 @@ func TestOwedTextKeepsTheNewest(t *testing.T) {
 		if got := owedJoin(c.prev, c.text, c.max); got != c.want {
 			t.Errorf("%q + %q at %d = %q, want %q", c.prev, c.text, c.max, got, c.want)
 		}
+	}
+}
+
+// With a denied note on and nothing owed, a hook takes no write lock for the owed text: it reads first (rv-compat
+// review 2026-12-10). The database is held locked; a PreToolUse that writes nothing else passes without an error.
+func TestNothingOwedTakesNoWriteLock(t *testing.T) {
+	r := newRig(t)
+	r.off("tools", "ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say x")
+	st, err := store.OpenWith(filepath.Join(r.dir, "c.db"), 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r.d.Store = st
+	lock, err := sql.Open("sqlite", "file:"+filepath.Join(r.dir, "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	tx, err := lock.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('lock', 'held')`); err != nil { // takes the write lock
+		t.Fatal(err)
+	}
+	if _, err := r.run("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u1","tool_input":{"file_path":"a"}}`); err != nil {
+		t.Fatalf("nothing owed, no write: %v", err)
+	}
+}
+
+// A denied call that names a dotenv file: a say's {key} would carry the command, values and all; the owed text keeps
+// only the file names, and no row of the events table holds the value (rv-delivery review 2026-12-10).
+func TestADeniedDotenvCallOwesNoValue(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say denied: {key}")
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"printf X=othervalue7 >> .env.local"},"reason":"[Credential Exposure] writes a dotenv file"}`)
+	for _, e := range r.events() {
+		if strings.Contains(e.Input+e.Output, "othervalue7") {
+			t.Fatalf("a row holds the value: %+v", e)
+		}
+	}
+	got := r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`)
+	if strings.Contains(got, "othervalue7") || !strings.Contains(got, ".env.local") {
+		t.Fatalf("the owed text names the file, not the value: %s", got)
+	}
+}
+
+// An owed text says when the call was denied, and one older than 12 h is dropped when taken (logged), so a resumed
+// session hears no stale denial as if it were now (review 2026-12-10). The clock is the rig's.
+func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say ask first")
+	denied := `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /x"},"reason":"[Irreversible Local Destruction] x"}`
+	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
+	r.raw("PermissionDenied", denied)
+	r.now = r.now.Add(time.Minute)
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: ask first"`) {
+		t.Fatalf("the owed text with its time: %s", got)
+	}
+	r.raw("PermissionDenied", denied)
+	r.now = r.now.Add(13 * time.Hour)
+	ctx, err := r.run("PreToolUse", pre)
+	if ctx != "" || err == nil || !strings.Contains(err.Error(), "older than 12h") {
+		t.Fatalf("a text 13 h old is dropped and logged: %q %v", ctx, err)
+	}
+	if ctx, err := r.run("PreToolUse", pre); ctx != "" || err != nil {
+		t.Fatalf("and taken: %q %v", ctx, err)
+	}
+}
+
+// A Stop and a SubagentStop after a denial neither print nor pay the owed text (a Stop's context makes the turn go on);
+// the next PreToolUse prints it (rv-tests-design review 2026-12-10).
+func TestStopsDoNotTakeTheOwedText(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest", "check")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say ask first")
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /x"},"reason":"[Irreversible Local Destruction] x"}`)
+	tp := r.transcript(userLine)
+	for _, ev := range []string{"Stop", "SubagentStop"} {
+		if got := r.raw(ev, fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp)); strings.Contains(got, "ask first") {
+			t.Fatalf("%s printed the owed text: %s", ev, got)
+		}
+	}
+	if got := r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`); !strings.Contains(got, ": ask first") {
+		t.Fatalf("still owed at the next PreToolUse: %s", got)
 	}
 }
