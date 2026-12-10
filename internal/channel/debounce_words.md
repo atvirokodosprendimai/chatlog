@@ -12,13 +12,19 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
   The heads are left out: the session reads the notes it wants with `kv_read keys [..]`.
 - A held batch of exactly one piece goes in the single-piece form (its own notification, the newest one for its key).
 - A key counts once per window: a key already sent at the window's opening, or already held, is not counted again;
-  a held key written again keeps its first place and takes the newest notification.
+  a held key written again keeps its first place and takes the newest notification. So a rewrite of the opener's key
+  inside its window is not announced again (the session reads the note's newest value when it reads the key).
 - Every other event (queue pushes agent/..., global/core/..., a queue a user named knowledge) is sent at once, as before.
-- At Run's end (context ended, watcher failed) a held batch is sent, not dropped: the pieces were already read from the
-  file past the offset, nothing else would ever send them.
+- At Run's normal end (context ended, watcher failed) a held batch is sent, not dropped: the pieces were already read
+  from the file past the offset, nothing else would ever send them. A batch its timer is already sending is waited
+  for, so nothing is sent after Run returned. A killed process loses what it held (only a normal return flushes).
 
 ## Invariants
-- At most two knowledge events per window: the opener and the batch.
+- At most two knowledge events per window: the opener and the batch; a steady stream is two events per window.
+- The batch never comes before its opener: Run is the only one who takes pieces, and it takes the next piece only
+  after it sent the opener, so a timer that fires earlier finds nothing held. The 1s minimum window is for the
+  debounce's sake, not the order's.
+- Send is called from Run and from a window's timer: it must be safe for concurrent use (the real one queues).
 - The held state (open, the window's keys, the held pieces, the timer's stop, a generation) is one struct owning its
   unexported mutex; every critical section is a closure run under it with a deferred unlock; no send under the lock:
   the decision is made under the lock, the send after it.
@@ -32,8 +38,9 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
   the server answers. Until then, and when there is no such note, the default 30s.
 - Why a note and not a flag: one write changes it for every session on the host from the next session on, without an
   edit of each session's MCP config; the channel already reads its island filter from notes the same way.
-- A bad value (not a duration, zero or negative) is the default and one log line (stderr), never a stop: a knob the
-  server cannot read must not take the channel or the MCP server down (lesson/bool-env-flag-stops-mcp-2300).
+- A bad value (not a duration, or under the 1s minimum) is the default and one log line (stderr), never a stop: a knob
+  the server cannot read must not take the channel or the MCP server down (lesson/bool-env-flag-stops-mcp-2300). Not
+  clamped to 1s: a value that low is a mistake, and the default is the tested behaviour.
 - A window changed by the note counts from the next window opened.
 
 ## Why 10 keys named
