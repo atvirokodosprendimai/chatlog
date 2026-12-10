@@ -418,3 +418,53 @@ func TestTheRecallActAsksForIsFreeForLookMCP(t *testing.T) {
 		t.Fatalf("act off: nothing is free: %+v", d)
 	}
 }
+
+// The turn's mark is an acting call BEFORE this one (review 1): of two acting calls in one assistant message the first
+// is searched, the second is not; a call with no id is searched; a call not in the transcript yet comes after all of it.
+func TestActAutoRecallMarkCountsOnlyEarlierCalls(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on")
+	a := know.Use{Name: "Agent", Input: json.RawMessage(`{"description":"one","subagent_type":"general-purpose"}`), ID: "t1"}
+	b := know.Use{Name: "Edit", Input: json.RawMessage(`{"file_path":"f","new_string":"two"}`), ID: "t2"}
+	for _, order := range [][]know.Use{{a, b}, {b, a}} {
+		turn := know.Turn{Prompt: "go", Uses: order}
+		call := func(u know.Use, id string) Decision {
+			return g.PreToolUse(CallIn{Tool: u.Name, Input: u.Input, Turn: turn, HasTurn: true, ToolUseID: id})
+		}
+		first, second := order[0], order[1]
+		if d := call(first, first.ID); d.Recall != actionText(first.Name, first.Input) || d.Recall == "" {
+			t.Errorf("%s first of two: searched: %+v", first.ID, d)
+		}
+		if d := call(second, second.ID); d != (Decision{}) {
+			t.Errorf("%s second of two: the first marks the turn: %+v", second.ID, d)
+		}
+		if d := call(second, ""); d.Recall == "" {
+			t.Errorf("no id: no mark, searched: %+v", d)
+		}
+		if d := g.PreToolUse(CallIn{Tool: "Write", Input: json.RawMessage(`{"file_path":"g"}`), Turn: turn, HasTurn: true, ToolUseID: "t3"}); d != (Decision{}) {
+			t.Errorf("a call not in the transcript yet comes after it all: marked: %+v", d)
+		}
+	}
+}
+
+// A documented limit (review 2, adversary b): an earlier acting call that never reached act's search (another gate or
+// the permission system refused it) still marks the turn: the next acting call is not searched.
+func TestActAutoRecallLimitARefusedEarlierCallStillMarksTheTurn(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on")
+	refused := know.Use{Name: "Edit", Input: json.RawMessage(`{"file_path":"f"}`), ID: "t1"} // the wake gate refused it
+	if d := g.PreToolUse(CallIn{Tool: "Write", Input: json.RawMessage(`{"file_path":"g"}`), Turn: know.Turn{Prompt: "go", Uses: []know.Use{refused}}, HasTurn: true, ToolUseID: "t2"}); d != (Decision{}) {
+		t.Fatalf("the limit as documented: %+v", d)
+	}
+}
+
+// The free lookup is the turn's first recall only (review 5): after a kv_read (a recall, not a lookup) nothing is free,
+// and a prompt act skips frees nothing.
+func TestTheFreeLookupIsTheTurnsFirstRecall(t *testing.T) {
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/skip", "^fleet tick:", "hook/gate/lookmcp", "on")
+	read := know.Turn{Prompt: "q", Uses: []know.Use{use("mcp__chatlog__kv_read", `{}`)}}
+	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_search", Turn: read, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Context, "lookup #1") {
+		t.Errorf("a recall came first: this lookup is counted: %+v", d)
+	}
+	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_search", Turn: know.Turn{Prompt: "fleet tick: x"}, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Context, "lookup #1") {
+		t.Errorf("a skipped prompt: act needs no recall, nothing is free: %+v", d)
+	}
+}
