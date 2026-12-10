@@ -32,6 +32,9 @@ hook rag) holds; no separate tool to call.
 - A read without WithUses(ctx) returns exactly what it returned before.
 
 ## DEFERRED on purpose
+- A read at a past moment (`at`) uses the uses note as it stands now, not as it stood then.
+- Store.Label, used by the rag for both labels, answers the name it was given when the store fails: a failing store
+  could then mark the project's own key with @. The rag's searches fail on such a store too.
 - No transitive uses, no per-key filter of a uses project's notes (its hook/ and sit/ keys show in a kv_read too: a
   read is harmless; the hook reads that act on them do not ask for uses).
 - KVHeads (kvtool similar/dangling) and the walk/rank/sums parts of kv_read do not ask for uses: they act per project.
@@ -75,8 +78,8 @@ project and reads uses once for all its batches; KVFind reads uses once and pass
 - api /kv/read: the plain array answer carries the labels in the response header `Chatlog-Uses` (a JSON array) when
   there is at least one and the read named a non-global key, prefix or linked_to; page, walk and sums (JSON objects)
   carry the omitempty field `uses`. /kv/search: the header, when the prefix is not under global/.
-- The client reads the header into KVPlain.Uses / KVFound.Uses (new methods KVReadPlain, KVSearchOut; KVRead and
-  KVSearch return their rows as before). An old server sends no header: no line (it read no uses).
+- The client reads the header into KVReadUsesOut.Uses / KVSearchUsesOut.Uses (new methods KVReadWithUses,
+  KVSearchWithUses; KVRead and KVSearch return their rows as before). An old server sends no header: no line (it read no uses).
 - MCP kv_read (plain) and kv_search: when uses is not empty, the text is `uses: [A, C]` + newline + the JSON as before.
 - No uses note: no header, no field, every byte as before.
 
