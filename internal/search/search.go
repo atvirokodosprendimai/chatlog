@@ -92,13 +92,17 @@ type Response struct {
 	Until string `json:"until,omitempty"`
 }
 
-// Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI.
+// Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI. NearReads and
+// NearShare, when set, stand in for what KVNear reads of Store and for its meaning search's share of the bound (a test's
+// fakes); nil uses Store and meaningCtx.
 type Service struct {
-	Store  *store.Store
-	Vec    *vector.Index
-	KVVec  *vector.Index
-	TEI    *tei.Client
-	Models Models
+	Store     *store.Store
+	Vec       *vector.Index
+	KVVec     *vector.Index
+	TEI       *tei.Client
+	Models    Models
+	NearReads NearReads
+	NearShare func(context.Context) (context.Context, context.CancelFunc)
 }
 
 // KVHit is a note found by meaning: its last value, and the cosine similarity of "key: value" to the query.
