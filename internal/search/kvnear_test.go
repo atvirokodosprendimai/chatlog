@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,22 +198,81 @@ func TestKVNearEmbedEndsBeforeTheBound(t *testing.T) {
 	}
 }
 
-// boundModels is a meaning search that runs to the end of the caller's bound, as the live one did (thousands of notes:
-// the embed and the live reads past its share): its embed answers only when bound is over.
-type boundModels struct{ bound context.Context }
-
-func (b boundModels) Embed(context.Context, []string) ([][]float32, error) {
-	<-b.bound.Done()
-	return nil, b.bound.Err()
+// fakeBound is a caller's bound the test ends: no deadline (no wall clock is read), Done when end is called, then
+// DeadlineExceeded, as a bound that ran out.
+type fakeBound struct {
+	context.Context
+	done chan struct{}
 }
 
-func (b boundModels) Rerank(context.Context, string, []string) ([]float32, error) {
+func newFakeBound() *fakeBound {
+	return &fakeBound{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (b *fakeBound) Done() <-chan struct{} { return b.done }
+
+func (b *fakeBound) Err() error {
+	select {
+	case <-b.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (b *fakeBound) end() { close(b.done) }
+
+// blockModels is an embedder that never answers: it says it was called (blocked closes), then waits for its ctx.
+type blockModels struct{ blocked chan struct{} }
+
+func (b blockModels) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	close(b.blocked)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b blockModels) Rerank(context.Context, string, []string) ([]float32, error) {
 	return nil, errors.New("no reranker")
 }
 
-// a store of live size and a meaning search that runs to the end of the bound: the word search, started beside it,
-// still answers (it reads the store under the same ctx, so an answer means it ended before the bound), and Why says
-// how without "deadline exceeded". The bound (1 s, rel.Budget) is reached once: a search that runs to it is the case.
+// countReads is the store's reads, counted: finds (KVFind calls) and lives (KVLatestWith calls); found, when set, is
+// closed when finds reaches findsAt.
+type countReads struct {
+	st           *store.Store
+	findsAt      int
+	found        chan struct{}
+	mu           sync.Mutex
+	finds, lives int
+}
+
+func (c *countReads) KVFind(ctx context.Context, in store.KVFindIn) ([]store.KVFound, error) {
+	out, err := c.st.KVFind(ctx, in)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.finds++
+	if c.found != nil && c.finds == c.findsAt {
+		close(c.found)
+	}
+	return out, err
+}
+
+func (c *countReads) KVLatestWith(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]store.KV, error) {
+	c.mu.Lock()
+	c.lives++
+	c.mu.Unlock()
+	return c.st.KVLatestWith(ctx, project, rids, prefix, withDeleted)
+}
+
+func (c *countReads) livesRead() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lives
+}
+
+// a store of live size and a meaning search that does not answer before the bound ends: the word search, started
+// beside it, answers while it waits, and Why says how without "deadline exceeded". No wall clock: the test ends the
+// bound once the embedder waits and the 4 shelves were searched. The minute is only reached by code that never starts
+// the words beside the meaning search (they would then read under an ended bound and fail).
 func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
 	s, _ := nearFixture(t)
 	big := map[string]string{"known/zq": "a zebra quartz note"}
@@ -223,15 +283,48 @@ func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
 	if _, err := s.Store.KVWrite(context.Background(), "p", big, nil); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	s.Models = boundModels{bound: ctx}
-	out, err := s.KVNear(ctx, KVNearIn{Project: "p", Prefixes: []string{"rule/", "known/", "lesson/", "fact/"},
-		Notes: []KVNearNote{{Key: "known/new", Value: "zebra quartz"}}})
-	if err != nil || out.By != RankedByFTS || !slices.Contains(nearKeys(out.Near["known/new"]), "known/zq") {
-		t.Fatalf("by words beside a meaning search that runs to the bound: %v %+v", err, out)
+	reads := &countReads{st: s.Store, findsAt: 4, found: make(chan struct{})}
+	m := blockModels{blocked: make(chan struct{})}
+	s.Models, s.NearReads = m, reads
+	s.NearShare = func(ctx context.Context) (context.Context, context.CancelFunc) { return context.WithCancel(ctx) } // its share: the whole bound
+	bound := newFakeBound()
+	type answer struct {
+		out KVNearOut
+		err error
 	}
-	if why := strings.Join(out.Why, "; "); strings.Contains(why, "deadline exceeded") || !strings.Contains(why, "share of the bound") {
+	got := make(chan answer, 1)
+	go func() {
+		out, err := s.KVNear(bound, KVNearIn{Project: "p", Prefixes: []string{"rule/", "known/", "lesson/", "fact/"},
+			Notes: []KVNearNote{{Key: "known/new", Value: "zebra quartz"}}})
+		got <- answer{out, err}
+	}()
+	<-m.blocked
+	select {
+	case <-reads.found:
+	case <-time.After(time.Minute):
+	}
+	bound.end()
+	a := <-got
+	if a.err != nil || a.out.By != RankedByFTS || !slices.Contains(nearKeys(a.out.Near["known/new"]), "known/zq") {
+		t.Fatalf("by words beside a meaning search that runs to the bound: %v %+v", a.err, a.out)
+	}
+	if why := strings.Join(a.out.Why, "; "); strings.Contains(why, "deadline exceeded") || !strings.Contains(why, "share of the bound") {
 		t.Fatalf("why: %q", why)
+	}
+}
+
+// by meaning, the live notes behind the vectors are read once for all written notes, never once a note (each read
+// is every vector's id: ~170 ms at 5000 notes, kvnear_words.md).
+func TestKVNearReadsTheLiveNotesOnceForAllNotes(t *testing.T) {
+	s, _ := nearFixture(t)
+	reads := &countReads{st: s.Store}
+	s.NearReads = reads
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
+		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}, {Key: "rule/x", Value: "apple x"}}})
+	if err != nil || out.By != RankedByEmbed || len(out.Near["rule/x"]) == 0 || len(out.Near["fact/car"]) == 0 {
+		t.Fatalf("%v %+v", err, out)
+	}
+	if n := reads.livesRead(); n != 1 {
+		t.Fatalf("the live notes read %d times for 3 notes, want 1", n)
 	}
 }
