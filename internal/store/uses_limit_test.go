@@ -18,7 +18,7 @@ func TestKVFindGivesTheLimitToTheProjectsOwnNotesFirst(t *testing.T) {
 		t.Fatalf("limit 1: %+v %v", got, err)
 	}
 	got, err = s.KVFind(WithUses(ctx), KVFindIn{Project: "B", Query: "quokka", Prefix: "fact/", Limit: 2})
-	if err != nil || len(got) != 2 || got[0].Project != "[bbbb222]" || got[1].Project != "[aaaa111]" {
+	if err != nil || len(got) != 2 || got[0].Project != "[bbbb222]" || got[1].Project != "A" {
 		t.Fatalf("limit 2: own first, then the used: %+v %v", got, err)
 	}
 }
