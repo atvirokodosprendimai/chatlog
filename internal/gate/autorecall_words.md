@@ -65,7 +65,9 @@ The transcript is already per actor and per turn.
 - Bash: the command.
 - Any other tool: the path fields `file_path`, `notebook_path`, `path`, then the content fields `content`, `new_string`,
   `new_source`, `plan`, then each `edits[].new_string`, each non-empty one on its own line. None of them: the input's
-  compact JSON (know.ToolText): an `mcp__*__mrw_write` call's fields are not known here.
+  compact JSON (know.ToolText): an `mcp__*__mrw_write` call's fields are not known here. An input with no text at all
+  (none sent): the tool's name, so Decision.Recall is never "" for an acting call that act lets pass with no recall
+  (found by TestEachGateSetOffAnswersNothing: an Edit with no input passed in silence).
 - The hook cuts it to hookon.MaxQuery (2000) bytes on a rune boundary (tei.Clip): the description comes first, so it is
   always kept.
 
