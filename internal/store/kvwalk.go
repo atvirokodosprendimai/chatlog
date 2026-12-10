@@ -36,14 +36,17 @@ type Via struct {
 // Reached is a key a walk met past depth 1: its head (the value, never the body), its shortest depth and the edge that
 // first reached it. A key written as a link object under global/ is named so, the way a read of it names it. Score is set
 // only when a read ranks the walk by a context (search.KVRank). Object is set, on a walk that asks for objects, when the
-// far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on.
+// far end is no key (a pointer: chat:<id>, repo@sha): it has no head and is never walked on. Project is set only on the
+// object of a link that named another project (o_project): the key was read there, in that project's own and global
+// notes, and is shown with that project's label (first alias, else short key); it is reached, not walked on.
 type Reached struct {
-	Key    string   `json:"key"`
-	Head   string   `json:"head,omitempty"`
-	Depth  int      `json:"depth"`
-	Via    Via      `json:"via"`
-	Score  *float64 `json:"score,omitempty"`
-	Object bool     `json:"object,omitempty"`
+	Key     string   `json:"key"`
+	Project string   `json:"project,omitempty"`
+	Head    string   `json:"head,omitempty"`
+	Depth   int      `json:"depth"`
+	Via     Via      `json:"via"`
+	Score   *float64 `json:"score,omitempty"`
+	Object  bool     `json:"object,omitempty"`
 	// SupersededBy names the keys whose live supersedes link points at this one: it is old, never quote it as current.
 	SupersededBy []string `json:"superseded_by,omitempty"`
 }
