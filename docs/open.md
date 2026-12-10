@@ -21,6 +21,35 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Remote branch `fix/embed-batch`: not read yet.
 
 
+## Branch task/kvrel (2026-12-11, not pushed; on base/main-d451193, hand-over 3164808, review fixes 03d7a26)
+- kv_write answers `near` (hooks.md, "The notes near a written note"): each changed rule/ known/ lesson/ fact/ key's 3
+  nearest notes, `- link what applies`, when `hook/rel = on`; search.KVNear (meaning, words per shelf when the embedder
+  fails or the neighbours have no vector yet; self only in its own scope); one 1 s bound; package internal/rel (pure).
+  store.WordShare is now the one word-hit measure (hookon.WordScore calls it).
+- Built, measured and taken out the same night: a classifier for the relation itself (an OpenAI-compatible endpoint named
+  by notes, labels same / supersedes / contradicts / solves / problem_of / see_also / unrelated, a hard 1 s bound and
+  `near` as the default past it). Two evals on a 0.6B model (qwen3-0.6b) showed it useless: one prompt with the 7 labels
+  gave one label for every pair (`solves` 123 of 123 in main's eval, `same` 8 of 8 here, with the list reversed or as
+  letters too); one yes/no question per relation answered no to every question for 9 of 9 real pairs, a true replacement
+  among them (main's second eval agreed). The owner then asked for no classifier in the hooks. To try again: a larger
+  model, and an eval set of note pairs with the wanted label per relation before any label is shown.
+- Needs a server restart after install; `hook/rel = on` in one project first.
+- Next: main lands the branch, installs, turns `hook/rel` on, and reads a week of `near` lines for false neighbours.
+
+### What a classifier could trigger later (not built; ranked by value, from the events chatlog records)
+Each would need a model that passes its own eval set first (see above).
+1. The kind of a failure (PostToolUseFailure `error`): flaky / env (disk, net, ssh) / code / denied -> a hook note picks
+   its rag shelf or names the flaky-test node; today `testfail` is a regex over the command, blind to every failure
+   that is not a test run. Failures are the most frequent event that costs a turn.
+2. Agent pushes (`agent/<name>` in queue-events.jsonl): needs the main session / information only -> wake the main
+   session only for the first; today every stale or serial notice wakes it.
+3. A short reply's intent (UserPromptSubmit of 1-3 words): go / heard / correction / stop, read by the gates instead of a
+   regex.
+4. A turn's answer at Stop that claims done without evidence (a status word, no sha, count or exit line) -> a Check miss.
+5. The relation of a written note to its `near` notes (this branch's first aim) -> a suggested link.
+6. A global note's change (knowpush): knowledge worth pushing to every session, or noise.
+7. A kv value over 200 bytes: a payload inlined where a pointer belongs -> say where to put it.
+
 ## Branch task/hookrag (2026-12-10, not pushed; on base/main-8068a78, hand-over 616d582)
 - Hook notes (hooks.md): action `rag [PREFIX ...]` (top 3 keys at or over minscore 0.70 by one 0..1 score, words always,
   meaning when the embedder answers), `key=similar` (errors of one cause, one counter), `miss` (said when nothing

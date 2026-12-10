@@ -161,6 +161,9 @@ type KVWriteResponse struct {
 	Written  int              `json:"written"`
 	Warnings []string         `json:"warnings,omitempty"`
 	Counters map[string]int64 `json:"counters,omitempty"`
+	// Near names, when the hook/rel note is on, each written rule/, known/, lesson/ or fact/ note's nearest notes, one
+	// line a key ("rule/b near: rule/a known/c - link what applies"; package rel), so the writer links what applies.
+	Near []string `json:"near,omitempty"`
 }
 
 // KVSearchRequest finds notes by meaning, or with Mode "fts" by their words; Prefix narrows to a subtree of keys.
@@ -390,6 +393,7 @@ func Serve(in ServeIn) http.Handler {
 		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: p,
 			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body, Inc: inc})
 		warn = append(warn, res.Warnings...)
+		var near []string
 		if err == nil {
 			var keys []string
 			for _, c := range res.Changed {
@@ -399,8 +403,9 @@ func Serve(in ServeIn) http.Handler {
 			}
 			// the write is committed: a client gone now must not drop the events
 			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
+			near = kvNear(kvNearIn{Parent: r.Context(), Svc: svc, Project: p, Changed: res.Changed, Set: req.Set})
 		}
-		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters}, err)
+		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters, Near: near}, err)
 	})
 	mux.HandleFunc("POST /kv/link", func(w http.ResponseWriter, r *http.Request) {
 		var req KVLinkRequest
