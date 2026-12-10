@@ -340,6 +340,7 @@ func TestDebounceEndWaitsForABatchInFlight(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-ended:
+			close(release) // let the sender end, or the bubble reports a deadlock over the failure
 			t.Fatal("end returned while the batch was still being sent")
 		default:
 		}

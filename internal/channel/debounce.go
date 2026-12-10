@@ -16,21 +16,25 @@ const KnowledgeWindowNote = "global/hook/channel/knowledge/window"
 // defaultWindow is the knowledge window when the note is missing, not read yet, or bad.
 const defaultWindow = 30 * time.Second
 
+// minWindow is the shortest window a note may set: a shorter one debounces nothing. A note under it is bad: the default.
+const minWindow = time.Second
+
 // batchKeys is how many keys a batch names: ten keys of a typical 20-50 bytes keep the line well under ContentMax and
 // readable at a glance; the count says how many there are, and kv_read finds the rest.
 const batchKeys = 10
 
 // parseWindow reads the note's value, its first word (the rest may say why): the window and, for a bad value, one line
-// saying so. Empty is the default; a value that is not a positive Go duration is the default too, never a stop.
+// saying so. Empty is the default; a value that is not a Go duration of at least minWindow is the default too (not
+// clamped: a value that low is a mistake, and the default is the one tested), never a stop.
 func parseWindow(v string) (time.Duration, string) {
 	word := strings.Fields(v)
 	if len(word) == 0 {
 		return defaultWindow, ""
 	}
-	if d, err := time.ParseDuration(word[0]); err == nil && d > 0 {
+	if d, err := time.ParseDuration(word[0]); err == nil && d >= minWindow {
 		return d, ""
 	}
-	return defaultWindow, "channel: the knowledge window " + KnowledgeWindowNote + " = " + strconv.Quote(v) + " is not a positive Go duration (45s, 2m): " + defaultWindow.String() + " is used"
+	return defaultWindow, "channel: the knowledge window " + KnowledgeWindowNote + " = " + strconv.Quote(v) + " is not a Go duration of at least " + minWindow.String() + " (45s, 2m): " + defaultWindow.String() + " is used"
 }
 
 // piece is one held knowledge note and its key.
@@ -41,9 +45,11 @@ type piece struct {
 
 // holder holds the knowledge pieces of one window: the first piece of a quiet session goes at once and opens a window;
 // the pieces that come in it are held and sent as one batch when it ends. Every field below mu is read and written only
-// under it (locked); nothing is sent under it.
+// under it (locked); nothing is sent under it. flying counts the timer batches taken and not yet sent: end waits for
+// them, so nothing is sent after Run returned.
 type holder struct {
 	mu     sync.Mutex
+	flying sync.WaitGroup
 	clock  Clock
 	window time.Duration
 	send   func(Notification) // the timer's batch goes out through it, after the lock
@@ -87,22 +93,29 @@ func (h *holder) take(key string, n Notification) (now bool) {
 	return now
 }
 
-// fire ends window gen: it takes what is held, closes the window and sends the batch after the lock.
+// fire ends window gen: it takes what is held, closes the window and sends the batch after the lock. The batch is
+// counted in flying under the same lock that takes it, so an end that comes later waits for its send.
 func (h *holder) fire(gen int) {
 	var held []piece
+	taken := false
 	h.locked(func() {
 		if gen != h.gen {
 			return
 		}
-		held, h.held, h.open = h.held, nil, false
+		held, h.held, h.open, taken = h.held, nil, false, true
+		h.flying.Add(1)
 	})
+	if !taken {
+		return
+	}
+	defer h.flying.Done()
 	if n, ok := batch(held); ok {
 		h.send(n)
 	}
 }
 
-// end stops the window's timer and gives what is held as one notification (ok false: nothing held); a timer already
-// running finds its window gone.
+// end stops the window's timer, waits for a batch a timer is sending, and gives what is still held as one notification
+// (ok false: nothing held); a timer that runs after it finds its window gone.
 func (h *holder) end() (Notification, bool) {
 	var held []piece
 	h.locked(func() {
@@ -111,6 +124,7 @@ func (h *holder) end() (Notification, bool) {
 		}
 		held, h.held, h.open, h.gen = h.held, nil, false, h.gen+1
 	})
+	h.flying.Wait()
 	return batch(held)
 }
 
