@@ -14,7 +14,9 @@ import (
 // A note with a window counts the events of its last DUR by the hook's clock (Deps.Now); a plain note on the same
 // counter reads the whole total, and the total a kv get answers is the plain one. The rows carry the store's own stamp;
 // the hook's clock is moved round them: the rig's (2026-11-08, before every row: all inside the hour), then 2100 (every
-// row older than the hour).
+// row older than the hour). The store stamps a write with its own clock and has no hook to stamp it from outside its
+// package, so this holds while the machine's date lies between the two; internal/store/kvrows_test.go and
+// internal/hookon/window_test.go check the rule on rows stamped by hand.
 func TestAWindowedNoteCountsTheEventsOfItsWindowOnly(t *testing.T) {
 	r := newRig(t)
 	r.off("ingest")
