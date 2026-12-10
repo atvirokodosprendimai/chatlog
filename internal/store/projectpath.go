@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
@@ -53,19 +54,48 @@ func (s *Store) rootsPort() ProjectRoots {
 	return s
 }
 
-// rootCtx marks a context with the root of the project a request came from.
+// rootCtx marks a context as one request's: the root of the project it came from, and the root cache read once for it.
 type rootCtx struct{}
 
-// WithRoot says the reads and writes of ctx come from the folder root (the root of the request's cwd): of the reading
-// project's roots in the cache, that one gives the workspace (projectpath_words.md).
+// requestRoots is one request's state: its root, and the root cache as it read it (read at the first need, then kept).
+type requestRoots struct {
+	root  string
+	mu    sync.Mutex
+	read  bool
+	roots []ProjectRoot
+}
+
+// WithRoot marks ctx as one request's that comes from the folder root (the root of the request's cwd; "" when it
+// says none): of the reading project's roots in the cache, that one gives the workspace, and every read of the request
+// reads the root cache once (projectpath_words.md).
 func WithRoot(ctx context.Context, root string) context.Context {
-	return context.WithValue(ctx, rootCtx{}, root)
+	return context.WithValue(ctx, rootCtx{}, &requestRoots{root: root})
 }
 
 // rootOf is the root WithRoot put in ctx, "" when none.
 func rootOf(ctx context.Context) string {
-	r, _ := ctx.Value(rootCtx{}).(string)
-	return r
+	if r, ok := ctx.Value(rootCtx{}).(*requestRoots); ok {
+		return r.root
+	}
+	return ""
+}
+
+// knownRoots reads the root cache: once per request marked with WithRoot, else at every call.
+func (s *Store) knownRoots(ctx context.Context) ([]ProjectRoot, error) {
+	r, ok := ctx.Value(rootCtx{}).(*requestRoots)
+	if !ok {
+		return s.rootsPort().KnownRoots(ctx)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.read {
+		roots, err := s.rootsPort().KnownRoots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.roots, r.read = roots, true
+	}
+	return r.roots, nil
 }
 
 // projectPaths is the root cache as one reader sees it: its workspace (the parent of the reader's root; "" when the cache
@@ -75,9 +105,9 @@ type projectPaths struct {
 	roots []ProjectRoot
 }
 
-// pathsFor reads the root cache once for a reader (a resolved key).
+// pathsFor is the root cache as a reader (a resolved key) sees it.
 func (s *Store) pathsFor(ctx context.Context, reader string) (projectPaths, error) {
-	roots, err := s.rootsPort().KnownRoots(ctx)
+	roots, err := s.knownRoots(ctx)
 	if err != nil {
 		return projectPaths{}, err
 	}

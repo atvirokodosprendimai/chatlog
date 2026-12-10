@@ -53,8 +53,8 @@ func (s *Store) PutRootKey(root, key string) {
 
 // putRootKey records the root commit of the repository at root.
 func (s *Store) putRootKey(root, key string) error {
-	s.w.Exec(`INSERT INTO project_root(root, key) VALUES(?, ?) ON CONFLICT(root) DO UPDATE SET key = excluded.key`, root, key)
-	return nil
+	_, err := s.w.Exec(`INSERT INTO project_root(root, key) VALUES(?, ?) ON CONFLICT(root) DO UPDATE SET key = excluded.key`, root, key)
+	return err
 }
 
 // ResolveProject turns a project as a caller named it into its key: an alias, a short sha, a key, "global" or "*" (kept
