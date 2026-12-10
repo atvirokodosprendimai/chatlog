@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package search
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
+)
+
+// nearFixture writes notes of project p and global ones, each with its vector as the ingest gives it ("key: value"
+// through fakeVec), and returns a Service whose embedder is the fake.
+func nearFixture(t *testing.T) (*Service, *fakeModels) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	notes := map[string]string{"rule/apple1": "apple pie", "rule/apple2": "green apple", "now/apple": "apple now",
+		"fact/vehicle": "a car engine", "fact/car": "an old car note", "global/rule/gapple": "apple tree", "global/rule/new": "apple old"}
+	if _, err := st.KVWrite(ctx, "p", notes, nil); err != nil {
+		t.Fatal(err)
+	}
+	vec, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.KVPending(ctx, 20)
+	if err != nil || len(pending) != len(notes) {
+		t.Fatalf("%d pending: %v", len(pending), err)
+	}
+	for _, p := range pending {
+		if err := vec.Add(ctx, p.ID, fakeVec(p.Text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake := &fakeModels{}
+	return &Service{Store: st, KVVec: vec, Models: fake}, fake
+}
+
+func nearKeys(hits []KVNearHit) []string {
+	var out []string
+	for _, h := range hits {
+		out = append(out, h.Key)
+	}
+	return out
+}
+
+// by meaning: one embed call for every written note; each note's nearest under the prefixes, best first (a tie by key),
+// cut at Limit; the written key itself (its global/ form too) and keys outside the prefixes never come back.
+func TestKVNearByMeaningOneEmbedForAllNotes(t *testing.T) {
+	s, fake := nearFixture(t)
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
+		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}}})
+	if err != nil || out.By != RankedByEmbed || fake.embeds != 1 {
+		t.Fatalf("%v %+v embeds=%d", err, out, fake.embeds)
+	}
+	if got := nearKeys(out.Near["rule/new"]); !slices.Equal(got, []string{"global/rule/gapple", "rule/apple1"}) {
+		t.Fatalf("rule/new: %v", got)
+	}
+	if got := nearKeys(out.Near["fact/car"]); len(got) == 0 || got[0] != "fact/vehicle" || slices.Contains(got, "fact/car") {
+		t.Fatalf("fact/car: %v", got)
+	}
+	for _, h := range out.Near["rule/new"] {
+		if h.Score < 0.99 || h.Value == "" {
+			t.Fatalf("a nearest note by meaning carries its value and cosine: %+v", h)
+		}
+	}
+	out, err = s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "global/rule/new", Value: "apple cake"}}})
+	if got := nearKeys(out.Near["global/rule/new"]); err != nil || !slices.Equal(got, []string{"global/rule/gapple", "rule/apple1", "rule/apple2"}) {
+		t.Fatalf("limit 0 is 3, the global form of the key is dropped too: %v %v", got, err)
+	}
+}
+
+// the embedder down, or no index: by words, each hit scored 0..1 as the share of the value's words it holds, the same
+// filters; By fts and Why names the cause.
+func TestKVNearFallsBackToWords(t *testing.T) {
+	s, fake := nearFixture(t)
+	fake.embedErr = errors.New("embedder down")
+	in := KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}}
+	out, err := s.KVNear(context.Background(), in)
+	if err != nil || out.By != RankedByFTS || len(out.Why) == 0 || !strings.Contains(out.Why[0], "embedder down") {
+		t.Fatalf("%v %+v", err, out)
+	}
+	got := nearKeys(out.Near["rule/new"])
+	if len(got) != 3 || slices.Contains(got, "now/apple") || slices.Contains(got, "rule/new") || slices.Contains(got, "global/rule/new") {
+		t.Fatalf("by words: %v", got)
+	}
+	for _, h := range out.Near["rule/new"] {
+		if h.Score <= 0 || h.Score > 1 {
+			t.Fatalf("a word score is 0..1: %+v", h)
+		}
+	}
+	s.KVVec = nil
+	out, err = s.KVNear(context.Background(), in)
+	if err != nil || out.By != RankedByFTS || len(out.Why) == 0 || !strings.Contains(out.Why[0], "no embedder or vector index") {
+		t.Fatalf("no index: %v %+v", err, out)
+	}
+}
