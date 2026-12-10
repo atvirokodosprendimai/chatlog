@@ -227,3 +227,64 @@ DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, c
 
 The largest false score seen is 0.670; 0.70 is above it, so no false hit above passes; two true hits (0.685, 0.611)
 are lost: a miss costs a recall the agent can still make, a false key costs trust in every later line.
+
+## before, when: the solution reminder (Part D of the tunnel PR, written before the code, 2026-12-10)
+
+The want: when a Bash call SUCCEEDS while the session has pending > 0 and the same command FAILED before in that
+session, say ONCE `fixed? write the solution + solved_by`. The owner prefers a note to code; the code below is only
+what a note could not say.
+
+What the notes already say, and what they cannot (checked against Match and the hook, d451193):
+- "the same command": `key input` (the default) is shared by a failure and a success of one command (the command text,
+  whitespace made one). `key similar` is not: on a failure it keys the ERROR text, on a success the command. So the
+  per-command counter is `key input`: a failure note `inc`s it, a success note reads it.
+- "once": the success must zero it, or every later success of the command says it again. A `reset` of that counter on
+  the success is written in the event's one write BEFORE the counts are read (internal/hook hookOn), so a say note of the
+  same counter reads 0 and never fires. A `dec` does not help: after any number of failures it either says on every
+  later success or never. Hookon cannot say "say, then reset" in one event: CODE PIECE 1.
+- "while pending > 0": a note reads one counter; this one must read two (its command's counter and the session's
+  `pending`, key none). CODE PIECE 2.
+
+Options weighed:
+- Note only: not possible (above).
+- Piece 1 alone, `before = yes`: a reading note's count is read BEFORE the event's write. The hook already reads the
+  reset keys before the write (the idle check, one KVSum); the before keys join that one read. Cost: one parameter,
+  one Hit field, one MatchOut list, one ActIn map, a third map argument to CountIn/Acts. With it the reminder is three
+  notes: an inc on failure, a say with `before yes` on success, a reset on success.
+- Piece 2, `when = COUNTER`: the note acts only while that counter's session key (key none: one per session) is 1 or
+  more, read after the write with the other counts. Cost: one parameter, one Hit field, its key in `Keys`, one check in
+  Act. Needed only for the "pending > 0" half; drop the `/when` note to drop that gate.
+- Rejected: a "reset after the says" action order (changes what every live reset note does), a second read after the
+  says (a second write), reusing the `fail` counter (posttool/fail is not on in the live notes; the reminder must not
+  depend on it, and must not change failsay/failok).
+
+The PROMISE: a note with `before yes` acts on, says and records the count its key held when the event began (before any
+inc, dec or reset of this event); a note with `when C` acts only when `counter/hook/C/<session>/<sha16("")>` is 1 or
+more after the event's write. A note with neither answers byte for byte as before; no live note changes.
+
+DEFERRED on purpose: `before` with a `window` (bad: the window reads rows, not the sum); `when` with a key other than
+none, or a threshold other than 1; `when` on a moving note (bad, as `count` is: a move cannot wait on a read).
+
+Parse:
+- `before`: `yes` or `no` (default no), any event; another value is bad. `yes` on a moving note (inc, dec, reset) is
+  bad; `yes` with a `window` is bad.
+- `when`: a counter name (`^[a-z0-9-]{1,32}$`), any event; another value is bad; on a moving note it is bad.
+Match:
+- A hit with `when C` needs a session (the counter key is the session's): with no session it is dropped, it passes.
+  Its key `counter/hook/C/<session>/<sha16("")>` is Hit.When and goes into Keys (read after the write).
+- A hit with `before yes` and a key puts its key into `Before` (each once, sorted) instead of `Keys`.
+The hook:
+- The pre-write read reads Resets and Before in one KVSum (when either is not empty); the idle check reads its sums for
+  the resets as before; the sums of the Before keys are ActIn.Before (absent: 0).
+Act and CountIn:
+- CountIn: a window: Windowed; else `before yes`: Before[key]; else Counts[key].
+- A hit with a When key acts only when Counts[When] >= 1 (checked before its threshold; a rag's search is skipped too,
+  through Acts).
+
+The reminder as notes (key input default, counter `fixed`, which no live note uses):
+```
+hook/on/posttool/fixinc = on   /tool = Bash  /err = yes  /counter = fixed  /action = inc
+hook/on/posttool/fixsay = on   /tool = Bash  /err = no   /counter = fixed  /count = 1  /before = yes  /when = pending
+                               /action = say fixed? write the solution + solved_by (the problem's known/ key)
+hook/on/posttool/fixok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
+```
