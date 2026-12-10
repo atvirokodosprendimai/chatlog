@@ -264,6 +264,10 @@ func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, ke
 // Serve is Handler with every part named.
 func Serve(in ServeIn) http.Handler {
 	svc, status := in.Svc, in.Status
+	fromCwd := in.FromCwd
+	if fromCwd == nil {
+		fromCwd = project.FromCwd
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
 		info := Info{KVSearchModes: []string{KVModeSemantic, KVModeFTS}, Hermes: []string{}, KVQueue: true}
@@ -320,7 +324,8 @@ func Serve(in ServeIn) http.Handler {
 				return
 			}
 		}
-		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r, req.Project = r.WithContext(ctx), p
 		switch req.Shape() {
 		case ShapeWalk:
 			walk, err := kvReadWalk(r.Context(), svc, req, at)
@@ -380,7 +385,9 @@ func Serve(in ServeIn) http.Handler {
 			reply(w, nil, err)
 			return
 		}
-		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: requestProject(r.Context(), svc.Store, req.Project, req.Cwd),
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r = r.WithContext(ctx)
+		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: p,
 			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body, Inc: inc})
 		warn = append(warn, res.Warnings...)
 		if err == nil {
@@ -401,7 +408,9 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		res, err := svc.Store.KVLinkOut(r.Context(), requestProject(r.Context(), svc.Store, req.Project, req.Cwd), req.Add, req.Del)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r = r.WithContext(ctx)
+		res, err := svc.Store.KVLinkOut(r.Context(), p, req.Add, req.Del)
 		var warn []string
 		if err == nil {
 			var fresh []knowpush.NewLink
@@ -418,8 +427,8 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		project := requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
-		ctx, reads := r.Context(), req.Uses && !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
+		ctx, project := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		reads := req.Uses && !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
 		if req.Uses {
 			ctx = store.WithUses(ctx)
 		}
@@ -456,7 +465,8 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.Project = requestProject(r.Context(), svc.Store, req.Project, req.Cwd)
+		ctx, p := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		r, req.Project = r.WithContext(ctx), p
 		// the op runs with the project's key, so the event a push sends names it as a reader of the events file compares
 		// it; the store resolves the key again, to itself (no other row is touched). A name that does not resolve is left
 		// as given, for the op to refuse with the store's own words.
@@ -487,16 +497,27 @@ func Serve(in ServeIn) http.Handler {
 	return mux
 }
 
-// requestProject is the project a request names. A client from before projects names none: the project of its cwd when
-// it sends one, else the global notes. The MCP server sends its own.
-func requestProject(_ context.Context, st *store.Store, name, cwd string) string {
-	switch {
-	case strings.TrimSpace(name) != "":
-		return name
-	case cwd != "":
-		return project.FromCwd(cwd, st).Key
+// requestProject is the project a request names, and the context to serve it with. A client from before projects names
+// none: the project of its cwd when it sends one, else the global notes. A request with a cwd (the MCP server sends its
+// root) has the cwd's project named by fromCwd with the store as its root cache, even when it names its project: the
+// root is recorded, and the context says it (store.WithRoot), so paths are read from that folder
+// (store/projectpath_words.md).
+func requestProject(ctx context.Context, fromCwd func(string, project.Cache) project.ID, st *store.Store, name, cwd string) (context.Context, string) {
+	named := strings.TrimSpace(name) != ""
+	if cwd == "" {
+		if named {
+			return ctx, name
+		}
+		return ctx, store.GlobalProject
 	}
-	return store.GlobalProject
+	id := fromCwd(cwd, st)
+	if id.Root != "" {
+		ctx = store.WithRoot(ctx, id.Root)
+	}
+	if named {
+		return ctx, name
+	}
+	return ctx, id.Key
 }
 
 // kvWriteMax bounds the body of one /kv/write: a value is at most 500 bytes and a body 8 KiB, so this is thousands of keys.
