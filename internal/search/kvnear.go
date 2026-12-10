@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -122,7 +121,7 @@ func (s *Service) kvNearByWords(ctx context.Context, in KVNearIn) (map[string][]
 		}
 		var cand []KVNearHit
 		for _, f := range found {
-			cand = append(cand, KVNearHit{Key: nearKey(f.KV), Value: f.Value, Score: wordShare(n.Value, f.Key, f.Value)})
+			cand = append(cand, KVNearHit{Key: nearKey(f.KV), Value: f.Value, Score: store.WordShare(n.Value, f.Key, f.Value)})
 		}
 		out[n.Key] = nearCut(n.Key, cand, in)
 	}
@@ -156,26 +155,3 @@ func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
 	})
 	return keep[:min(len(keep), in.Limit)]
 }
-
-// wordShare is the share of the query's distinct words that a note's key and head hold, over their number but at least
-// wordShareMin, 0 to 1. It is hookon.WordScore's measure, computed here because hookon imports search (a cycle).
-func wordShare(query, key, head string) float64 {
-	terms := store.Terms(strings.ToLower(query))
-	if len(terms) == 0 {
-		return 0
-	}
-	has := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(key+" "+head), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' }) {
-		has[w] = true
-	}
-	held := 0
-	for _, t := range terms {
-		if has[t] {
-			held++
-		}
-	}
-	return float64(held) / float64(max(len(terms), wordShareMin))
-}
-
-// wordShareMin is the fewest words a share is over, as hookon.MinTerms: one word alone never scores 1.
-const wordShareMin = 4
