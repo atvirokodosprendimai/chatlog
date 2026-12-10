@@ -31,16 +31,16 @@ type Read struct {
 // Windowed is the count of a counter key's events since a time (hookon_words.md, "window DUR"), from the key's rows in
 // write order (store.KVRowsSince: the row before the window's first, then every row after it). A delete, a 0 or a
 // value that is not an integer starts again; a row stamped at or after since adds its rise over the value before it
-// (a dec takes back), the count never below 0 and held at the largest int64 past it; an older row only sets the value
-// the next one rises from.
+// (a dec takes back), the count never below 0 and held at the largest int64 past it; an older row, and the first row
+// of a cut read (store.KVRowsSince past its limit), only sets the value the next one rises from.
 func Windowed(rows []store.KV, since time.Time, cut bool) int64 {
 	var count, prev int64
-	for _, r := range rows {
+	for i, r := range rows {
 		v, err := strconv.ParseInt(strings.TrimSpace(r.Value), 10, 64)
 		switch {
 		case r.DeletedAt != nil || err != nil || v == 0:
 			v, count = 0, 0
-		case !r.Time.Before(since):
+		case !r.Time.Before(since) && (i > 0 || !cut): // a cut read's first row is only where the rest rise from
 			count = rise(count, v, prev)
 		}
 		prev = v

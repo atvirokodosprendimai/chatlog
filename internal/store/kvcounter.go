@@ -214,8 +214,9 @@ func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf,
 // KVRowsSince is one key's rows in the scope a write of it lands in (a global/ key the global notes, any other
 // Project's own), in write order: from the row just before the first row stamped at or after since to the last (none
 // when no row is stamped at or after since), a delete with DeletedAt set. A row written later with an older stamp (a
-// clock that stepped back) is kept. The hook notes count a counter's events over a window from them (internal/hookon,
-// Windowed); no row is changed.
+// clock that stepped back) is kept. At most limit+1 rows, the latest: cut says more were there, and then the first row
+// returned is only the value the rest rise from. The hook notes count a counter's events over a window from them
+// (internal/hookon, Windowed); no row is changed.
 func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time.Time, limit int) ([]KV, bool, error) {
 	project, err := s.writeScope(ctx, project)
 	if err != nil {
@@ -223,9 +224,10 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 	}
 	col, stored := scoped(project, key)
 	rows, err := s.r.QueryContext(ctx, `WITH f AS (SELECT min(rid) AS r FROM kv WHERE key = ? AND project = ? AND time >= ?)
-		SELECT value, time, deleted FROM kv, f WHERE key = ? AND project = ?
-		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND rid < f.r), f.r) ORDER BY rid`,
-		stored, col, since.UTC().Format(kvStamp), stored, col, stored, col)
+		SELECT value, time, deleted FROM (SELECT rid, value, time, deleted FROM kv, f WHERE key = ? AND project = ?
+		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND rid < f.r), f.r)
+		ORDER BY rid DESC LIMIT ?) ORDER BY rid`,
+		stored, col, since.UTC().Format(kvStamp), stored, col, stored, col, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -245,5 +247,5 @@ func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time
 		}
 		out = append(out, e)
 	}
-	return out, false, rows.Err()
+	return out, len(out) > limit, rows.Err()
 }
