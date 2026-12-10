@@ -15,7 +15,7 @@ import (
 // their notes, read-only, each row marked with its project (uses_words.md: the words, the promise, what is deferred).
 
 // UsesKey is the key of a project's own note that names the projects it reads, by path under the workspace (deployments,
-// ../teisoraos; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
+// ../billing; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
 const UsesKey = "uses"
 
 // UsesIn names the project whose uses note is read.

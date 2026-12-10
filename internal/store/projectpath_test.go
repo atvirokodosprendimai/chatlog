@@ -19,7 +19,7 @@ func (f fakeRoots) KnownRoots(context.Context) ([]ProjectRoot, error) { return f
 var (
 	pathKeyC = "c0c0c0c" + strings.Repeat("1", 33) // chatlog, the reader, at /ws/chatlog
 	pathKeyD = "d0d0d0d" + strings.Repeat("2", 33) // deployments at /ws/deployments, alias dep
-	pathKeyT = "e0e0e0e" + strings.Repeat("3", 33) // teisoraos at /ws/teisoraos, no alias
+	pathKeyT = "e0e0e0e" + strings.Repeat("3", 33) // billing at /ws/billing, no alias
 )
 
 // pathFixture: three projects side by side under the workspace /ws, each with a note; the reader chatlog's root is
@@ -42,7 +42,7 @@ func pathFixture(t *testing.T) (context.Context, *Store) {
 		}
 	}
 	s.roots = fakeRoots{{Root: "/ws/chatlog", Key: pathKeyC, Alias: "chatlog"}, {Root: "/ws/deployments", Key: pathKeyD, Alias: "dep"},
-		{Root: "/ws/teisoraos", Key: pathKeyT}}
+		{Root: "/ws/billing", Key: pathKeyT}}
 	return ctx, s
 }
 
@@ -50,11 +50,11 @@ func pathFixture(t *testing.T) (context.Context, *Store) {
 // are marked so.
 func TestUsesNamesProjectsByPath(t *testing.T) {
 	ctx, s := pathFixture(t)
-	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "deployments, ../teisoraos"})
-	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"deployments", "teisoraos"}) {
+	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "deployments, ../billing"})
+	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"deployments", "billing"}) {
 		t.Fatalf("uses by path: %+v %v", u, err)
 	}
-	if got := usesRead(t, WithUses(ctx), s, pathKeyC, "rule/"); got != "rule/d@deployments rule/t@teisoraos" {
+	if got := usesRead(t, WithUses(ctx), s, pathKeyC, "rule/"); got != "rule/d@deployments rule/t@billing" {
 		t.Fatalf("the rows of the used projects carry their paths: %s", got)
 	}
 	found, err := s.KVFind(WithUses(ctx), KVFindIn{Project: pathKeyC, Query: "quokka"})
@@ -66,7 +66,7 @@ func TestUsesNamesProjectsByPath(t *testing.T) {
 		fk = append(fk, f.Key+"@"+f.Project)
 	}
 	slices.Sort(fk)
-	if strings.Join(fk, " ") != "rule/d@deployments rule/t@teisoraos" {
+	if strings.Join(fk, " ") != "rule/d@deployments rule/t@billing" {
 		t.Fatalf("found by words (the rag): %v", fk)
 	}
 }
@@ -113,7 +113,7 @@ func TestKVLinkOProjectByPathWithSubfolder(t *testing.T) {
 func TestKVLinkOProjectUnknownPathRefusedOldNamesWork(t *testing.T) {
 	ctx, s := pathFixture(t)
 	err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "deploymnts/etar_lt"}}, nil)
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "deployments, teisoraos") {
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "billing, chatlog, deployments") {
 		t.Fatalf("an unknown path: %v", err)
 	}
 	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "dep"},
@@ -123,7 +123,7 @@ func TestKVLinkOProjectUnknownPathRefusedOldNamesWork(t *testing.T) {
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by, o_project) VALUES('island/x', 'part_of', 'rule/d', '2026-12-01T00:00:00.000000000Z', 0, ?, '', ?)`, pathKeyC, pathKeyD); err != nil {
 		t.Fatal(err)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "teisoraos"},
+	if got := outOf(t, s, pathKeyC, "island/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "billing"},
 		{P: "part_of", O: "rule/d", OProject: "deployments"}, {P: "see_also", O: "rule/d", OProject: "deployments"}}) {
 		t.Fatalf("old names and an old row: %+v", got)
 	}

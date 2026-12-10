@@ -2,14 +2,14 @@
 
 ## Intent
 The cross-project names of `uses` (uses.go) and kv_link `o_project` (kvlink.go) take and print a path under the
-workspace root (`deployments`, `teisoraos`, `deployments/etar_lt`) instead of a hidden root-commit sha. The old names
+workspace root (`deployments`, `billing`, `deployments/etar_lt`) instead of a hidden root-commit sha. The old names
 (alias, short sha, key) keep working.
 
 ## Decisions
 - Workspace root: the parent directory of the READING project's root, read from the store's root cache (project_root,
   filled by every hook and CLI call through project.FromCwd). No config knob and no env: every reader of the store (the
   server's api, the hook's rag, the CLI) derives the same workspace with no wiring, and the usual layout
-  (~/code/go/teisora/{teisoraos,deployments,chatlog}) needs nothing. A project with several roots (clones, worktrees)
+  (~/code/code/{billing,deployments,chatlog}) needs nothing. A project with several roots (clones, worktrees)
   takes as its root the one whose folder name is its first alias, else the shortest, else the first by name. On a fleet
   host (~/fix/<name> worktrees) the workspace is ~/fix and the paths are the worktree folders (`tunnel-F`): acceptable,
   they are what is on that disk; where a project's root is not in the cache there is no workspace and only the old names
@@ -40,8 +40,8 @@ workspace root (`deployments`, `teisoraos`, `deployments/etar_lt`) instead of a 
 - The subject's own project named by a path stores '' (the sub dropped: one edge, one identity, as before).
 - kv_read follow 1 prints o_project as the label above (`deployments/etar_lt`); follow 2+ reads the object's head in
   the key's project (the sub is a label only) and prints Reached.Project the same way.
-- uses note "deployments, teisoraos": each piece resolves as o_project does (a path, else the old names); a piece
-  naming nothing is skipped, as before (a read never fails on the note). Uses labels: `[deployments, teisoraos]`.
+- uses note "deployments, billing": each piece resolves as o_project does (a path, else the old names); a piece
+  naming nothing is skipped, as before (a read never fails on the note). Uses labels: `[deployments, billing]`.
 - linked_to_project P resolves as o_project and matches the stored value exactly.
 
 ## DEFERRED

@@ -14,7 +14,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
-// A project is also named by a readable path under the workspace root (deployments, deployments/etar_lt, ../teisoraos):
+// A project is also named by a readable path under the workspace root (deployments, deployments/etar_lt, ../billing):
 // projectpath_words.md has the words, the promise and what is deferred.
 
 // ProjectRoot is one repository root the store knows (its root cache), the project key there and the key's first alias.
