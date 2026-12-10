@@ -370,3 +370,21 @@ func TestNothingOwedTakesNoWriteLock(t *testing.T) {
 		t.Fatalf("nothing owed, no write: %v", err)
 	}
 }
+
+// A denied call that names a dotenv file: a say's {key} would carry the command, values and all; the owed text keeps
+// only the file names, and no row of the events table holds the value (rv-delivery review 2026-12-10).
+func TestADeniedDotenvCallOwesNoValue(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say denied: {key}")
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"printf X=othervalue7 >> .env.local"},"reason":"[Credential Exposure] writes a dotenv file"}`)
+	for _, e := range r.events() {
+		if strings.Contains(e.Input+e.Output, "othervalue7") {
+			t.Fatalf("a row holds the value: %+v", e)
+		}
+	}
+	got := r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`)
+	if strings.Contains(got, "othervalue7") || !strings.Contains(got, ".env.local") {
+		t.Fatalf("the owed text names the file, not the value: %s", got)
+	}
+}
