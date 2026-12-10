@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -71,12 +72,22 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 		in.Limit = kvNearDefault
 	}
 	wctx, stop := context.WithCancel(ctx)
-	defer stop()
 	words := make(chan nearPart, 1) // one send, never blocked: the goroutine ends whether or not it is read
 	go func(in KVNearIn) {
-		near, err := s.kvNearByWords(wctx, in)
-		words <- nearPart{near: near, err: err}
+		var p nearPart
+		defer func() { // a panic here would kill the server (no request goroutine to unwind to): it is the part's error
+			if r := recover(); r != nil {
+				p = nearPart{err: fmt.Errorf("nearest notes by words: panic: %v", r)}
+			}
+			words <- p
+		}()
+		p.near, p.err = s.kvNearByWords(wctx, in)
 	}(in)
+	await := sync.OnceValue(func() nearPart { return <-words })
+	defer func() { // every way out, a panic of the meaning search too: the words are stopped and waited for
+		stop()
+		await()
+	}()
 	mctx, cancel := s.nearShare(ctx)
 	near, err := s.kvNearByMeaning(mctx, in)
 	cancel()
@@ -87,13 +98,11 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 				none = append(none, n)
 			}
 		}
-		if len(none) == 0 {
-			stop()
-			<-words // stopped because the meaning search answered every note: its result and error are not needed
+		if len(none) == 0 { // the deferred stop and wait end the words: their result and error are not needed
 			return KVNearOut{Near: near, By: RankedByEmbed}, nil
 		}
 	}
-	w := <-words
+	w := await()
 	if err != nil {
 		why := []string{meaningWhy(err)}
 		if w.err != nil {
