@@ -10,7 +10,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<event>` must be one of prompt, pretool, posttool, stop, substop, else the key is bad.
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
-- A parameter name not in {tool, in, out, err, key, counter, count, action} is bad and keeps its note off (whether or not
+- A parameter name not in {tool, in, out, err, key, counter, count, window, action} is bad and keeps its note off (whether or not
   the note is on). A parameter the event does not have is the same: `tool` only on pretool/posttool, `out` and `err` only
   on posttool, `key=tool` only on pretool/posttool, `deny` only on pretool.
 - Values are checked only for notes that are on (an off note's patterns are not compiled):
@@ -60,3 +60,30 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   whose key text equals the hit's. Else Deny = `chatlog hook/on/<event>/<name>: TEXT` expanded.
 - inc, dec, reset: they acted in the write; each is a row with the count read after it.
 - Every hit that acts is one Fired: event, name, action word, hash, count.
+
+## window DUR (a count over the last DUR; hookrag_words.md, Part B)
+
+- Parse: `window` is a Go duration (time.ParseDuration) from 1s to 720h, any event. A value that does not parse, or is
+  outside that range, is bad (the `/window` key is named). On a moving note (inc, dec, reset) it is bad as `count` is:
+  the moves stay plain incs, the window is how a reading note reads the count. Any other action takes it (say, deny,
+  and what is added later). Absent: 0, no window.
+- Match: a hit with a key and a window asks for that key's count over that window: the pair (key, window) is in
+  `Windows`, each pair once, sorted by key then window. A hit with a window is not in `Keys` for that read (a key read
+  both ways, by two notes, is in both). A hit with no key (no session) asks for nothing and counts 0, as without window.
+- The read (impure, internal/hook, after the one write, beside the plain sums): for each pair, since = the hook's clock
+  (Deps.Now) minus the window; store.KVRowsSince(project, key, since) gives the key's rows in the scope a write of it
+  lands in (a `global/` key the global notes, any other the project's own), in write order (rid): the last row stamped
+  before since and every row after it. The query:
+  `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE
+  key = ? AND project = ? AND time < ?), 0) ORDER BY rid`. A row stamped after the hook's now is counted (the store's
+  clock and the hook's may differ by the write's time).
+- The count (pure, hookon.Windowed, rows in, since in): walk the rows in order with the value before them (0 at first)
+  and a count (0 at first). A row's value is its integer; a delete, a value 0 or a value that is not an integer is 0 and
+  starts again: the count is 0 (whatever its time). Any other row stamped at or after since adds its value minus the
+  value before it (an inc of N adds N, a dec takes back), the count never below 0. A row stamped before since only
+  sets the value before the next. The answer is the count. So events at t0, t0+40m, t0+70m, t0+80m read at t0+90m with
+  window 1h count 3; with a reset at t0+75m, 1.
+- Act: a hit with a window takes its count from `Windowed[(key, window)]`, one without from `Counts[key]`, both 0 when
+  absent; the threshold, the texts, the deny and the Fired row are as above with that count.
+- The plain total is never touched: no write, no new table or column; `kv_read sums` and `chatlog kv get` answer as
+  before. Old rows stay (the window is how they are read, not a delete).
