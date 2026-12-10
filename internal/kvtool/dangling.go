@@ -141,6 +141,9 @@ func Dangling(ctx context.Context, in DanglingIn) (DanglingOut, error) {
 		}
 		for _, k := range keys {
 			for _, e := range eo[k] {
+				if e.OProject != "" {
+					continue // an edge into another project's key is not judged by this project's keys, nor fixed here
+				}
 				dl.Edges = append(dl.Edges, store.Link{S: k, P: e.P, O: e.O})
 			}
 			for _, e := range ei[k] {

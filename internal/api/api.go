@@ -420,7 +420,7 @@ func Serve(in ServeIn) http.Handler {
 		if err == nil {
 			var fresh []knowpush.NewLink
 			for _, l := range res.New {
-				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O})
+				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O, OProject: l.OProject})
 			}
 			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, knowpush.LinkCandidates(fresh))
 		}
