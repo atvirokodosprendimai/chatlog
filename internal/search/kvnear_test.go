@@ -106,3 +106,21 @@ func TestKVNearFallsBackToWords(t *testing.T) {
 		t.Fatalf("no index: %v %+v", err, out)
 	}
 }
+
+// notes not embedded yet (the server gives them vectors at its next interval: a fresh store, a burst of writes): the
+// meaning search answers nothing for a note, so that note is looked up by words; By fts, Why names it.
+func TestKVNearNoVectorYetFallsBackToWords(t *testing.T) {
+	s, fake := nearFixture(t)
+	empty, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.KVVec = empty
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err != nil || out.By != RankedByFTS || fake.embeds != 1 || len(out.Why) == 0 || !strings.Contains(out.Why[0], "rule/new") {
+		t.Fatalf("%v %+v embeds=%d", err, out, fake.embeds)
+	}
+	if got := nearKeys(out.Near["rule/new"]); len(got) != 3 || slices.Contains(got, "rule/new") {
+		t.Fatalf("by words: %v", got)
+	}
+}

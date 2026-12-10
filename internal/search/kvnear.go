@@ -50,8 +50,10 @@ const kvNearDefault = 3
 const kvNearFTSFetch = 30
 
 // KVNear finds, for each written note, the live notes nearest it: by meaning (one embed call for every note's
-// "key: value", the text kv_search indexes), or, when the embedder or the index is missing or fails, by the value's
-// words. The written key itself, in either form, is never its own nearest. ctx bounds the whole lookup.
+// "key: value", the text kv_search indexes), or by the value's words when the embedder or the index is missing or
+// fails, and for each note the meaning search answered nothing for (its neighbours have no vector yet: the server gives
+// notes their vectors at its next interval). The written key itself, in either form, is never its own nearest. ctx
+// bounds the whole lookup.
 func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 	if len(in.Notes) == 0 {
 		return KVNearOut{Near: map[string][]KVNearHit{}, By: RankedByNone}, nil
@@ -60,13 +62,31 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 		in.Limit = kvNearDefault
 	}
 	near, err := s.kvNearByMeaning(ctx, in)
-	if err == nil {
+	if err != nil {
+		why := []string{"embed: " + err.Error()}
+		near, err = s.kvNearByWords(ctx, in)
+		if err != nil {
+			return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], err)
+		}
+		return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
+	}
+	var none []KVNearNote
+	for _, n := range in.Notes {
+		if len(near[n.Key]) == 0 {
+			none = append(none, n)
+		}
+	}
+	if len(none) == 0 {
 		return KVNearOut{Near: near, By: RankedByEmbed}, nil
 	}
-	why := []string{"embed: " + err.Error()}
-	near, err = s.kvNearByWords(ctx, in)
+	words, err := s.kvNearByWords(ctx, KVNearIn{Project: in.Project, Notes: none, Limit: in.Limit, Prefixes: in.Prefixes})
 	if err != nil {
-		return KVNearOut{}, fmt.Errorf("nearest notes by words (%s): %w", why[0], err)
+		return KVNearOut{}, fmt.Errorf("nearest notes by words (no vector near %s): %w", none[0].Key, err)
+	}
+	var why []string
+	for _, n := range none {
+		near[n.Key] = words[n.Key]
+		why = append(why, "embed: no note with a vector near "+n.Key+" (vectors come at the server's next interval)")
 	}
 	return KVNearOut{Near: near, By: RankedByFTS, Why: why}, nil
 }
