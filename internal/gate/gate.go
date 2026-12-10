@@ -560,7 +560,10 @@ func actionText(tool string, input json.RawMessage) string {
 		}
 	}
 	if len(parts) == 0 {
-		return know.ToolText(tool, input)
+		parts = append(parts, know.ToolText(tool, input))
+	}
+	if parts[0] == "" {
+		return tool // never "": "" is no recall to make, and an acting call with no recall must not pass in silence
 	}
 	return strings.Join(parts, "\n")
 }
