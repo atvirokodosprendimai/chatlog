@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
@@ -227,5 +228,65 @@ func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
 func TestTheActionTextCapIsTheQueryCut(t *testing.T) {
 	if gate.MaxActionText != hookon.MaxQuery {
 		t.Fatalf("gate.MaxActionText %d, hookon.MaxQuery %d", gate.MaxActionText, hookon.MaxQuery)
+	}
+}
+
+// One PreToolUse shares one search deadline (recallBudget from the event's start) between act's autorecall and the hook
+// notes' rags (R2 2): act's meaning search may take half of it, the rags the rest, so a slow embedder never leaves the
+// rag on a context the hook's own budget already ended.
+func TestActRecallAndTheRagShareOneSearchDeadline(t *testing.T) {
+	old := recallBudget
+	recallBudget = 400 * time.Millisecond
+	defer func() { recallBudget = old }()
+	r := newRig(t)
+	r.kv("hook/gate/act", "on", "hook/on/pretool/r", "on", "hook/on/pretool/r/action", "rag")
+	var deadlines []time.Time
+	r.d.Recall = func(ctx context.Context, _, _ string, _ int) ([]search.KVHit, error) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Error("a meaning search with no deadline")
+		}
+		deadlines = append(deadlines, dl)
+		<-ctx.Done() // an embedder that never answers
+		return nil, ctx.Err()
+	}
+	r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"},"transcript_path":%q}`, r.transcript(userLine)))
+	if len(deadlines) != 2 {
+		t.Fatalf("act's search and the rag's: %d meaning searches", len(deadlines))
+	}
+	if gap := deadlines[1].Sub(deadlines[0]); gap <= 0 || gap > recallBudget/2 {
+		t.Fatalf("act's meaning search ends at half the shared budget, the rag's at its end: they end %v apart", gap)
+	}
+}
+
+// act's autorecall reads this project's notes and the global ones only, never a project it uses (store.UsesKey): words
+// without store.WithUses, meaning without RecallAsksUses (R2 4).
+func TestActRecallDoesNotReachUsedProjects(t *testing.T) {
+	r := newRig(t)
+	ctx, st := context.Background(), r.d.Store
+	project := r.d.project(Input{})
+	deploy := "dddd444" + strings.Repeat("0", 33)
+	if err := st.AddAlias(ctx, deploy, "deployments"); err != nil {
+		t.Fatal(err)
+	}
+	for p, set := range map[string]map[string]string{
+		"deployments": {"rule/deploy-conf": "deploy: copy the app conf first"},
+		project:       {"hook/gate/act": "on", store.UsesKey: "deployments"},
+	} {
+		if _, err := st.KVWrite(ctx, p, set, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asked []bool
+	r.d.Recall = func(ctx context.Context, _, _ string, _ int) ([]search.KVHit, error) {
+		asked = append(asked, RecallAsksUses(ctx))
+		return nil, nil
+	}
+	got := r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"deploy app conf","prompt":"copy the conf first","subagent_type":"general-purpose"},"transcript_path":%q}`, r.transcript(userLine)))
+	if !strings.Contains(got, `"additionalContext":"memory (act gate recall): none found for this action"`) {
+		t.Fatalf("a used project's note is not said: %s", got)
+	}
+	if len(asked) != 1 || asked[0] {
+		t.Fatalf("the meaning search does not ask for the used projects: %v", asked)
 	}
 }
