@@ -86,7 +86,8 @@ Match:
   them too; any other word with a `/` stays whole (a subtest `TestA/x`, a package `a/store`: two causes must not merge);
   `:N` and `:N:M` after a word (line, column)
   are cut; a duration (digits, an optional fraction, then ns, us, µs, ms, s, m or h, repeated as Go prints `1m2.5s`) is
-  cut; a hex word of 4 or more hex digits holding at least one digit (`0x` allowed) is cut; any other digit run (with
+  cut; a hex number written with `0x` is cut whole; a bare hex word of 4 or more hex digits is cut when it holds at
+  least one digit (`deadbeef` stays: a word, maybe); any other digit run (with
   its `.N` fractions) is cut; whitespace runs become one space, trimmed. Three sampled `go test` failures in three
   TMPDIRs give one key; another cause gives another.
 - A deny's same-key call (passes) computes its key text the same way (Similar of the call's text for key similar).
