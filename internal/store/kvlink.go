@@ -127,12 +127,14 @@ func kvAge(d time.Duration) string {
 
 // Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
 // (KVBy: m the owner, me the session, src a generator reading a pointer), empty when the writer did not say; it is not
-// part of the edge's identity: (s, p, o) is.
+// part of the edge's identity: (s, p, o, o_project) is. OProject names the project the object lives in (an alias, a short
+// sha or a key as written; stored as the key): absent, the object is read in the reader's scope, as before it existed.
 type Link struct {
-	S  string `json:"s"`
-	P  string `json:"p"`
-	O  string `json:"o"`
-	By string `json:"by,omitempty"`
+	S        string `json:"s"`
+	P        string `json:"p"`
+	O        string `json:"o"`
+	By       string `json:"by,omitempty"`
+	OProject string `json:"o_project,omitempty"`
 }
 
 // Who stated a link: the owner (his word binds), a source pointer in a value (chat:<id>, file:line, repo@sha, a URL, a
@@ -147,13 +149,16 @@ const (
 var KVBy = []string{ByOwner, ByMe, BySource}
 
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
-// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty.
+// when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty. OProject,
+// on an out-edge only, is the project its object lives in as people read it (first alias, else short key), left out when
+// the object is in the reader's scope.
 type Edge struct {
-	S       string `json:"s,omitempty"`
-	P       string `json:"p"`
-	O       string `json:"o,omitempty"`
-	Inverse string `json:"inverse,omitempty"`
-	By      string `json:"by,omitempty"`
+	S        string `json:"s,omitempty"`
+	P        string `json:"p"`
+	O        string `json:"o,omitempty"`
+	Inverse  string `json:"inverse,omitempty"`
+	By       string `json:"by,omitempty"`
+	OProject string `json:"o_project,omitempty"`
 }
 
 func kvLinkShape(l Link) error {
@@ -386,11 +391,24 @@ func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at t
 
 // KVLinkedTo returns, sorted, the subjects of the links into o standing at at (zero is now), in the scope of project.
 func (s *Store) KVLinkedTo(ctx context.Context, project, o string, at time.Time) ([]string, error) {
-	project, err := s.ResolveProject(ctx, project)
+	return s.KVLinked(ctx, KVLinkedIn{Project: project, O: o, At: at})
+}
+
+// KVLinkedIn names the object whose subjects KVLinked returns: O in the project OProject (empty: the reader's own scope,
+// as KVLinkedTo), the links read in the scope of Project as they stood at At (zero is now).
+type KVLinkedIn struct {
+	Project, O, OProject string
+	At                   time.Time
+}
+
+// KVLinked returns, sorted, the subjects of the links into in.O standing at in.At, in the scope of in.Project, whose object
+// lives in in.OProject.
+func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
+	project, err := s.ResolveProject(ctx, in.Project)
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.liveLinks(ctx, project, `o IN (%s)`, []string{o}, at)
+	links, err := s.liveLinks(ctx, project, `o IN (%s)`, []string{in.O}, in.At)
 	if err != nil {
 		return nil, err
 	}
