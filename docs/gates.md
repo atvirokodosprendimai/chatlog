@@ -27,7 +27,7 @@ prompt in `kv rules NOT read`; `chatlog doctor` lists the gates in force and the
 | `wake` | PreToolUse | a changing call while a wake is owed (`sit/<g>/armed` with no later `done`) and the context used is under `below` % | reads; the wake's own commands (`pass`); a `kv_write` that sets only `sit/` keys (the done key); a subagent's call |
 | `act` | PreToolUse | the first changing call of a turn (`tool`, or a Bash command matching `bash`) before any recall, only with `autorecall` off; with it on (the default) nothing is refused: the gate searches memory itself over the action's text and the call passes with one line `memory (act gate recall): <keys>` (or `none found for this action`, or `not searched (<why>)`) | after a `recall` tool or a `scout` agent in the turn, or the call that starts a `scout`; an agent of a type in `agents`; a prompt matching `skip`; with `autorecall` on, every acting call after the turn's first (searched once a turn) |
 | `look` | PreToolUse | the N+1th search by hand in a turn (a Bash command whose first line matches `bash`); the Nth gets a reminder | after a `scout` agent in the turn; a command matching `pass`; a subagent's calls, never counted |
-| `lookmcp` | PreToolUse | the same, for lookup tools (`tool`) | as `look`; when `act` is on, the turn's first lookup that act's `recall` matches (the recall act asks for) is not counted |
+| `lookmcp` | PreToolUse | the same, for lookup tools (`tool`) | as `look`; when `act` is on and the prompt does not match act's `skip`, the turn's first recall (the first call act's `recall` matches), when it is a lookup, is not counted (`look` too) |
 | `recall` | Stop | the end of a turn whose prompt matches `ask` and that made no recall | once: `stop_hook_active` lets the stop through |
 
 At or over `high` % of the context, N is `nhigh` (`look`, `lookmcp`). The context is the main thread's, from its
@@ -54,7 +54,7 @@ Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are se
 | act | `bash` | `\bgit\s+(-C\s+\S+\s+)?(commit\|push)\b\|\bmrw\s+(-C\s+\S+\s+)?write\b` |
 | act | `recall` | `mcp__chatlog__(kv_search\|chat_search\|kv_read\|chat_get\|chat_tail)` |
 | act | `scout`, `agents`, `skip` | `scout`, `scout,human`, none |
-| act | `autorecall` | `on` (`off`: the refusal of before, byte for byte; neither on nor off: act stays off and the key is named) |
+| act | `autorecall` | `on` (`off`: the refusal of before, byte for byte, except a `scout` start, which now always counts as the recall; a value neither `on` nor `off` is a bad note: the whole act gate stays off and the key is named at the next prompt, as for any bad parameter) |
 | look | `bash`, `tool` | `^\s*(timeout [0-9]+ +)?(grep\|rg\|find\|git grep)\s`, none |
 | lookmcp | `tool`, `bash` | `mcp__chatlog__(chat_search\|chat_get\|kv_search)`, none |
 | look, lookmcp | `n`, `high`, `nhigh`, `pass`, `scout` | `3`, `30`, `1`, none, `scout` |
@@ -76,9 +76,13 @@ Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are se
    (hookon.WordScore) and by meaning through the server when it answers within the recall budget, at most 3 keys at
    score 0.70 or over, with the action's text cut to 2000 bytes: an agent's description and prompt, a command, a
    write's path and content (the input's JSON for a tool it does not know; the tool's name when the input has no text).
-   A search that fails is logged and the call passes. The turn's mark is the transcript itself: an earlier acting call
-   of the same turn means the search ran, so nothing new is written; a turn whose earlier acting call the wake gate
-   refused is not searched again either.
+   The whole search (words and meaning) runs within 1500 ms; a search that fails or runs out is logged and the call
+   passes with `not searched (<why>)`. The turn's mark is the transcript itself: an acting call BEFORE this one in the
+   turn (up to the entry with this call's tool_use_id; a call the transcript does not hold yet comes after all of it)
+   means the search ran, so nothing new is written; of parallel acting calls the first is searched; a call with no
+   tool_use_id is always searched. Limit: an earlier acting call that never reached the search (refused by the wake
+   gate or the permission system), or that a later gate or a hook note refused, or whose search failed, still marks
+   the turn: the next acting call is not searched.
 
 ## Not promised
 

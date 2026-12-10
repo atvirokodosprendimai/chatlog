@@ -118,9 +118,13 @@ const ActRecallLine = "memory (act gate recall): "
 func actRecallPrefixes() []string { return []string{"known/", "lesson/", "rule/", "tool/"} }
 
 // actRecall searches memory with an action's text the way a rag does (ragFind: words in the store per prefix, scored by
-// hookon.WordScore; meaning through Recall within recallBudget; hookon.Pick at hookon.DefaultMinScore) and returns the
-// one line to inject. A search that fails is returned for the log; the line then says what was not searched.
+// hookon.WordScore; meaning through Recall; hookon.Pick at hookon.DefaultMinScore) and returns the one line to inject.
+// The whole search, words and meaning, runs within one recallBudget (1500 ms; the hook's own budget is 3 s): a store
+// that hangs costs the call that much, never the hook. A search that fails is returned for the log; the line then says
+// what was not searched.
 func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, recallBudget)
+	defer cancel()
 	q := tei.Clip(text, hookon.MaxQuery)
 	project := d.project(in)
 	prefixes := actRecallPrefixes()
@@ -143,10 +147,8 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 		}
 	}
 	if d.Recall != nil && strings.TrimSpace(q) != "" {
-		rctx, cancel := context.WithTimeout(ctx, recallBudget)
 		start := d.Now()
-		ks, err := d.Recall(rctx, project, q, ragLimitPrefixed)
-		cancel()
+		ks, err := d.Recall(ctx, project, q, ragLimitPrefixed)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("act gate recall: meaning search skipped after %d ms, the call passes: %w", d.Now().Sub(start).Milliseconds(), err))
 			reasons = append(reasons, "meaning: "+err.Error())
