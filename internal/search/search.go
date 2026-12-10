@@ -94,7 +94,8 @@ type Response struct {
 
 // Service holds the stores. Models, when set, stands in for TEI in a rank (a test's fake); nil uses TEI. NearReads and
 // NearShare, when set, stand in for what KVNear reads of Store and for its meaning search's share of the bound (a test's
-// fakes); nil uses Store and meaningCtx.
+// fakes); nil uses Store and meaningCtx. NearShare must return a ctx derived from its argument (it ends when that one
+// does) and a non-nil cancel, which KVNear calls once the meaning search returns.
 type Service struct {
 	Store     *store.Store
 	Vec       *vector.Index
