@@ -465,7 +465,11 @@ func Act(in ActIn) ActOut {
 			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
 			switch {
 			case len(keys) > 0:
-				says = append(says, "memory x"+strconv.FormatInt(count, 10)+": "+strings.Join(keys, " "))
+				head := "memory"
+				if count != 0 { // a rag with no counter says no count
+					head += " x" + strconv.FormatInt(count, 10)
+				}
+				says = append(says, head+": "+strings.Join(keys, " "))
 			case h.Note.Text != "":
 				says, action = append(says, text), "miss"
 			}

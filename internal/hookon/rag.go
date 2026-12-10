@@ -98,11 +98,13 @@ func Pick(found []Found, prefixes []string, minscore float64) []string {
 	return keys[:min(len(keys), MaxRag)]
 }
 
+// under says whether a key is under one of the prefixes; with none, every key but the hook notes and the counters (a
+// note's own miss text or a counter is no memory).
 func under(key string, prefixes []string) bool {
-	if len(prefixes) == 0 {
-		return true
-	}
 	bare := strings.TrimPrefix(key, store.GlobalPrefix)
+	if len(prefixes) == 0 {
+		return !strings.HasPrefix(bare, "hook/") && !strings.HasPrefix(bare, "counter/")
+	}
 	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(bare, p) })
 }
 
