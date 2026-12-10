@@ -1,0 +1,5 @@
+--- FAIL: TestMissing (0.00s)
+    sim_test.go:22: open /tmp/hrA/td.CtKNLwi8JU/TestMissing2952230226/001/conf.json: no such file or directory
+FAIL
+FAIL	sim	0.006s
+FAIL
