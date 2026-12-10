@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -108,7 +109,9 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	for i, n := range in.Notes {
 		texts[i] = n.Key + ": " + n.Value
 	}
-	vecs, err := m.Embed(ctx, texts)
+	ectx, cancel := embedCtx(ctx)
+	defer cancel()
+	vecs, err := m.Embed(ectx, texts)
 	if err != nil {
 		return nil, err
 	}
@@ -198,4 +201,18 @@ func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
 		return strings.Compare(a.Key, b.Key)
 	})
 	return keep[:min(len(keep), in.Limit)]
+}
+
+// embedShare is the part of the caller's remaining time the embed call may take: the word fallback (local, milliseconds)
+// keeps the rest, so an embedder that does not answer still leaves the nearest notes by words inside the one bound.
+const embedShare = 3
+
+// embedCtx bounds the embed call to embedShare quarters of the time ctx has left (an OS wait: wall time); a ctx with no
+// deadline gives it none of its own.
+func embedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, time.Now().Add(time.Until(dl)*embedShare/4))
 }
