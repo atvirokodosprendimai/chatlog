@@ -346,13 +346,16 @@ func (g Gates) PreToolUse(in CallIn) Decision {
 			return Decision{Deny: r}
 		}
 	}
-	var free *regexp.Regexp // the first lookup act counts as its recall: never counted against look or lookmcp
+	var free *regexp.Regexp // act's recall: the turn's first recall, when it is a lookup, is not counted by look or lookmcp
 	if g.Act != nil {
 		r, q := g.Act.check(in)
 		if r != "" {
 			return Decision{Deny: r}
 		}
-		d.Recall, free = q, g.Act.Recall
+		d.Recall = q
+		if !match(g.Act.Skip, in.Turn.Prompt) { // a skipped prompt: act needs no recall, so none is free
+			free = g.Act.Recall
+		}
 	}
 	for _, l := range g.Look {
 		deny, note := l.check(in, free)
@@ -509,22 +512,35 @@ func (a *ActGate) check(in CallIn) (deny, recall string) {
 	if !a.AutoRecall {
 		return "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off).", ""
 	}
+	if in.ToolUseID == "" {
+		return "", actionText(in.Tool, in.Input) // no id: where this call stands in its turn is unknown, so no mark
+	}
 	for _, u := range in.Turn.Uses {
-		if (u.ID == "" || u.ID != in.ToolUseID) && a.acting(u.Name, u.Input) {
+		if u.ID == in.ToolUseID {
+			break // the uses from this call on are not earlier: of parallel calls only those before it count
+		}
+		if a.acting(u.Name, u.Input) {
 			return "", "" // an earlier acting call of this turn passed through here: its search ran already
 		}
 	}
 	return "", actionText(in.Tool, in.Input)
 }
 
+// MaxActionText is where actionText stops adding parts: the hook cuts the text to hookon.MaxQuery bytes, the same 2000
+// (this package cannot import hookon, which imports it; a hook test checks the two agree).
+const MaxActionText = 2000
+
 // actionText is what the act gate's autorecall searches with: an agent's description and prompt, a command, else the
-// paths and the contents of a write; the input's JSON when none of those is there.
+// paths and the contents of a write; the input's JSON when none of those is there. It stops adding parts once the text
+// passes MaxActionText bytes.
 func actionText(tool string, input json.RawMessage) string {
 	var parts []string
+	size := 0
 	add := func(s ...string) {
 		for _, v := range s {
-			if v != "" {
+			if v != "" && size < MaxActionText {
 				parts = append(parts, v)
+				size += len(v) + 1
 			}
 		}
 	}
@@ -555,6 +571,9 @@ func actionText(tool string, input json.RawMessage) string {
 		if json.Unmarshal(input, &w) == nil {
 			add(w.FilePath, w.NotebookPath, w.Path, w.Content, w.NewString, w.NewSource, w.Plan)
 			for _, e := range w.Edits {
+				if size >= MaxActionText {
+					break
+				}
 				add(e.NewString)
 			}
 		}
@@ -577,30 +596,36 @@ func (l *LookGate) lookup(tool string, input json.RawMessage) bool {
 	return match(l.Tool, tool)
 }
 
-// check counts this call among the turn's lookups. free (act's recall pattern when act is on, else nil) marks the turn's
-// first lookup it matches as the recall act asked for: that one is never counted, reminded or refused.
+// check counts this call among the turn's lookups. free (act's recall pattern when act is on and the prompt not skipped,
+// else nil) picks the turn's first recall: when that call is a lookup it is the recall act asked for, never counted,
+// reminded or refused.
 func (l *LookGate) check(in CallIn, free *regexp.Regexp) (deny, note string) {
 	if in.Subagent || !in.HasTurn || !l.lookup(in.Tool, in.Input) {
 		return "", ""
 	}
-	taken := false
-	isFree := func(tool string) bool {
-		if !taken && match(free, tool) {
-			taken = true
-			return true
-		}
-		return false
-	}
-	k := 0 // the turn's lookups before this call, the free one left out
+	var calls []know.Use // the turn's calls in order, this one last (once, when the transcript has it already)
 	for _, u := range in.Turn.Uses {
-		if (u.ID == "" || u.ID != in.ToolUseID) && l.lookup(u.Name, u.Input) && !isFree(u.Name) { // this call itself, when the transcript has it already
+		if u.ID == "" || u.ID != in.ToolUseID {
+			calls = append(calls, u)
+		}
+	}
+	calls = append(calls, know.Use{Name: in.Tool, Input: in.Input, ID: in.ToolUseID})
+	freeAt := -1 // the turn's first recall
+	for i, u := range calls {
+		if match(free, u.Name) {
+			freeAt = i
+			break
+		}
+	}
+	if freeAt == len(calls)-1 {
+		return "", ""
+	}
+	k := 0 // this call's number among the turn's lookups, the free one left out
+	for i, u := range calls {
+		if i != freeAt && l.lookup(u.Name, u.Input) {
 			k++
 		}
 	}
-	if isFree(in.Tool) {
-		return "", ""
-	}
-	k++ // this call's number among the turn's lookups
 	n := l.N
 	if in.UsedPct >= l.High && l.High > 0 {
 		n = l.NHigh

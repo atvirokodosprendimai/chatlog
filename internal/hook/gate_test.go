@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -218,5 +220,12 @@ func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "embedder down") {
 		t.Fatalf("the failure goes to the log: %v", err)
+	}
+}
+
+// gate cannot import hookon: its cap on the action's text is the same number as the hook's cut.
+func TestTheActionTextCapIsTheQueryCut(t *testing.T) {
+	if gate.MaxActionText != hookon.MaxQuery {
+		t.Fatalf("gate.MaxActionText %d, hookon.MaxQuery %d", gate.MaxActionText, hookon.MaxQuery)
 	}
 }
