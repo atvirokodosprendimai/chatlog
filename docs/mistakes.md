@@ -4,6 +4,22 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-10 A real-binary scenario proved nothing: its failures were three causes, not one (task/hookrag)
+- Who felt it: nobody outside; one run lost (seconds). The window scenario failed `cat` on `none-a.txt`, `none-b.txt`,
+  `none-c.txt`: the similar key keeps a file's base name, so these were three keys and no window could count to 2; the
+  counter read ran from the repo's cwd and printed 0.
+- Cause: the scenario was written from the intent ("the same failure") without asking what the key keeps.
+- Rule: a scenario's repeats differ only in what the similar rule takes out (temp dirs, numbers, ids); a read of a
+  project's counter runs from that project's cwd.
+- Where it lives: note only (here); the fixed script is the run in hooks.md.
+
+## 2026-12-10 Three sub-agents waited on reviewers whose answers came to the parent (task/hookrag)
+- Who felt it: the task; about ten minutes of three idle sub-agents.
+- Cause: a review agent a sub-agent starts reports to the top session, not to the sub-agent; the briefs said "start a
+  reviewer and read it".
+- Rule: a sub-agent never ends its turn waiting on its own reviewer; the parent relays the findings.
+- Where it lives: note only (here, and said to the sub-agents of this task); the brief template is the place.
+
 ## 2026-12-10 A commit chained after go vet with `;` landed with vet red (task/hookcnt)
 - Who felt it: nobody outside the branch; f7c169d had an unused import in internal/hook/hookon_test.go, so that package's
   tests did not build until 972627d.
