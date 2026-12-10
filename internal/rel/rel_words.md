@@ -29,6 +29,9 @@ Deferred on purpose.
 - The hook/on event: the kv_write result is the PostToolUse text of mcp__chatlog__kv_write, so an existing hook/on note
   (tool = mcp__chatlog__kv_write, out = contradicts, action say ...) can say it; no new event kind.
 - Measuring each question (the owner's eval set per label), a cache of answers, a batch call, other uses (open.md).
+- Known costs (review 2026-12-11): one judged key asks up to 3 pairs x 6 questions = 18 calls at once, a write of 3
+  keys up to 54, all inside the one bound (past it: near); a stray hook/rel/ask/<not a label> note turns the whole
+  feature off, said in one line; the ask prefix is read on every watched write, also when hook/rel is off (one read).
 
 Judge, line by line.
 1. Budget 0 -> Budget (1 s). Timer nil -> a real time.Timer.

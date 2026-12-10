@@ -392,8 +392,8 @@ func decide(asks []Ask, got []string) string {
 const lineUnmeasured = "relations: labels are the classifier's yes/no answers to the hook/rel/ask/ notes, not measured: read both notes before you link"
 
 // Lines are what the kv_write answer tells the model (pure), one per judged note, e.g.
-// "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a"; then, when By is ByClassifier, lineUnmeasured,
-// and when By is ByNear, a last line naming Why.
+// "rule/b supersedes rule/a (0.84): kv_link rule/b supersedes rule/a"; then, when By is ByClassifier, lineUnmeasured
+// and, when some pair was cut to near, a line naming Why; when By is ByNear, a last line naming Why.
 func Lines(newKey string, out JudgeOut) []string {
 	var ls []string
 	for _, j := range out.Rel {
@@ -422,6 +422,9 @@ func Lines(newKey string, out JudgeOut) []string {
 	switch {
 	case out.By == ByClassifier:
 		ls = append(ls, lineUnmeasured)
+		if out.Why != "" { // a pair cut to near by the bound or a bad answer is never silent
+			ls = append(ls, "relations: some pairs near, no classifier label: "+out.Why)
+		}
 	case out.By == ByNear && out.Why != "":
 		ls = append(ls, "relations: near only, no classifier label: "+out.Why)
 	}
