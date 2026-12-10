@@ -55,8 +55,12 @@ func owedJoin(prev, text string, max int) string {
 }
 
 // owed is the session's owed text, "" for none; a text returned is marked paid in the same write transaction, so of
-// two hooks at once only one prints it.
+// two hooks at once only one prints it. Most events owe nothing: a plain read comes first, and only a text found there
+// opens the write transaction (which reads again inside it), so a hook takes no write lock for nothing.
 func (d Deps) owed(ctx context.Context, in Input) (string, error) {
+	if text, ok, err := d.Store.LastInput(ctx, in.SessionID, EventHookOnSay); err != nil || !ok || text == "" {
+		return "", err
+	}
 	return d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
 }
 
