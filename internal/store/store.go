@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS row_ref(row INTEGER NOT NULL, ref TEXT NOT NULL, PRIM
 CREATE INDEX IF NOT EXISTS row_ref_ref ON row_ref(ref);
 `
 
+// kvIndexes run after migrate: they name columns a file from before them lacks until migrate adds them. kv_key_project
+// makes "the last row of a key in one project" (max(rid) WHERE key = ? AND project = ?, the merge of a project over the
+// global notes) one seek instead of a walk over every project's rows of the key.
+const kvIndexes = `CREATE INDEX IF NOT EXISTS kv_key_project ON kv(key, project, rid);`
+
 // Store holds the two connection pools.
 type Store struct {
 	w, r *sql.DB
@@ -84,6 +89,10 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 	if err := migrate(w); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if _, err := w.Exec(kvIndexes); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("kv indexes: %w", err)
 	}
 	if err := kvFTS(w); err != nil {
 		w.Close()
