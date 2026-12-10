@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
@@ -199,6 +200,9 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 	return n != 0, err
 }
 
+// OProjectMax is the longest o_project (a path with its subfolder, an alias, a key) a link takes, in bytes.
+const OProjectMax = 256
+
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
 // reader's workspace such as deployments/etar_lt, or an alias, a short sha or a key; projectpath_words.md) for a link
 // whose subject is in the scope col, read with the reader's labels (its root cache, read once per call): "" when it is
@@ -212,6 +216,12 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 func (s *Store) objectProject(ctx context.Context, labels *labelCache, col, o, oproject string, known, lenient bool) (string, error) {
 	if oproject == "" {
 		return "", nil
+	}
+	if len(oproject) > OProjectMax {
+		return "", refuse("object %s: o_project of %d bytes: at most %d", o, len(oproject), OProjectMax)
+	}
+	if strings.ContainsFunc(oproject, unicode.IsControl) {
+		return "", refuse("object %s: o_project %q holds a control character", o, oproject)
 	}
 	if strings.HasPrefix(o, GlobalPrefix) {
 		return "", refuse("object %s: o_project %q: an object under %s is in the global notes already; leave o_project out", o, oproject, GlobalPrefix)
