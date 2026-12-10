@@ -320,3 +320,21 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 		t.Fatalf("err and deny on denied are named bad: %s", got)
 	}
 }
+
+// Past the cap the oldest owed texts go, whole lines first: the newest denial's text is kept (Sonnet review 2026-12-10).
+func TestOwedTextKeepsTheNewest(t *testing.T) {
+	for _, c := range []struct {
+		prev, text string
+		max        int
+		want       string
+	}{
+		{"", "new", 10, "new"},
+		{"old", "new", 10, "old\nnew"},
+		{"older\nold", "newest", 12, "old\nnewest"},
+		{"old", "0123456789", 10, "0123456789"},
+	} {
+		if got := owedJoin(c.prev, c.text, c.max); got != c.want {
+			t.Errorf("%q + %q at %d = %q, want %q", c.prev, c.text, c.max, got, c.want)
+		}
+	}
+}
