@@ -122,6 +122,13 @@ const (
 )
 
 // JudgeOut is each nearest note judged, in the order given, and how; Why names what failed (the first error, or the
+// Why says, when the timer fired first, whyBound + the bound (e.g. "no answer in 1s"); when ctx ended first, whyCtx +
+// ctx.Err().
+const (
+	whyBound = "no answer in "
+	whyCtx   = "ctx: "
+)
+
 // bound), never silent.
 type JudgeOut struct {
 	Rel []Judged
@@ -131,7 +138,9 @@ type JudgeOut struct {
 
 // Judge asks the classifier about every pair at once and returns when all answered, or when the Budget fires or ctx
 // ends, whichever is first: a pair not answered by then, answered with an error or with a word that is not a label, is
-// Near. It never returns an error and never waits past the bound.
+// Near. It never returns an error and never waits past the bound. The goroutines it starts end through the ctx it
+// cancels on return, so a Classifier must honour ctx (HTTP does, through the request ctx); a late answer is dropped
+// into a buffered channel and ignored.
 func Judge(ctx context.Context, in JudgeIn) JudgeOut { panic("rel: Judge not built yet") }
 
 // Lines are what the kv_write answer tells the model (pure), one per judged note, e.g.
