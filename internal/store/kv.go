@@ -219,7 +219,8 @@ func (s *Store) KVWrite(ctx context.Context, project string, set map[string]stri
 // conditions checked in the write's own transaction, on each key in the scope it would be written to (a key under
 // global/ is checked in the global scope): the write is refused, whole, unless every key in IfAbsent has no live value and
 // every key in IfValue holds exactly the value named. Expires gives some set keys a time past which they are stale; Body
-// gives some set keys a long text kept with the head.
+// gives some set keys a long text kept with the head. Inc adds a signed delta (dec is a negative one) to each key's integer
+// value, read and written in the same transaction (docs/kv-counter.md).
 type KVPlan struct {
 	Project      string
 	Set, Expires map[string]string
@@ -227,6 +228,7 @@ type KVPlan struct {
 	IfAbsent     []string
 	IfValue      map[string]string
 	Body         map[string]string
+	Inc          map[string]int64
 }
 
 // KVWritePlan applies a plan in one transaction: after checking the entries and the conditions, all of it or nothing.
@@ -236,12 +238,14 @@ func (s *Store) KVWritePlan(ctx context.Context, p KVPlan) ([]string, error) {
 	return out.Warnings, err
 }
 
-// KVWriteResult is what one write did: its warnings, and the set keys whose value changed.
+// KVWriteResult is what one write did: its warnings, the keys whose value changed, and each counter's new value.
 type KVWriteResult struct {
 	Warnings []string
-	// Changed are the set keys, as the caller wrote them, that had no live value in their scope before this write or a
-	// different one: a key rewritten with the value it holds is not in it. Sorted.
+	// Changed are the set and inc keys, as the caller wrote them, that had no live value in their scope before this write
+	// or a different one: a key rewritten with the value it holds is not in it. Sorted.
 	Changed []KVChanged
+	// Counters maps each inc key, as the caller wrote it, to its new value; nil when the write had no inc.
+	Counters map[string]int64
 }
 
 // KVChanged is one set key whose value this write changed: the key as written, the key as stored (no global/), and
@@ -254,18 +258,20 @@ type KVChanged struct {
 // KVWriteOut is KVWritePlan that also says which keys changed; the check runs in the write's own transaction, so two
 // writers of one value cannot both see it as new.
 func (s *Store) KVWriteOut(ctx context.Context, p KVPlan) (KVWriteResult, error) {
-	var changed []KVChanged
-	warn, err := s.kvWrite(ctx, p, &changed)
+	var res KVWriteResult
+	warn, err := s.kvWrite(ctx, p, &res)
 	if err != nil {
 		return KVWriteResult{}, err
 	}
-	return KVWriteResult{Warnings: warn, Changed: changed}, nil
+	res.Warnings = warn
+	return res, nil
 }
 
-// kvWrite is the write itself; it appends to changed each set key whose value it changes, in key order.
-func (s *Store) kvWrite(ctx context.Context, p KVPlan, changed *[]KVChanged) ([]string, error) {
+// kvWrite is the write itself; it appends to res.Changed each key whose value it changes, sorted by key, and fills
+// res.Counters.
+func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]string, error) {
 	set, del := p.Set, p.Del
-	if len(set)+len(del) == 0 {
+	if len(set)+len(del)+len(p.Inc) == 0 {
 		return nil, refuse("nothing to write")
 	}
 	project, err := s.writeScope(ctx, p.Project)
@@ -291,12 +297,25 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, changed *[]KVChanged) ([]
 	for k := range set {
 		setScopes[colOf2(project, k)] = true
 	}
+	delScopes := map[string]bool{}
 	for _, k := range del {
 		if _, stored := scoped(project, k); kvKey(stored) != nil {
 			return nil, kvKey(stored)
 		}
 		if setScopes[colOf2(project, k)] {
 			return nil, refuse("key %q: both set and deleted", k)
+		}
+		delScopes[colOf2(project, k)] = true
+	}
+	for k, d := range p.Inc {
+		if _, stored := scoped(project, k); kvKey(stored) != nil {
+			return nil, fmt.Errorf("inc: %w", kvKey(stored))
+		}
+		if d == 0 {
+			return nil, refuse("inc %q: a delta of 0 changes nothing", k)
+		}
+		if setScopes[colOf2(project, k)] || delScopes[colOf2(project, k)] {
+			return nil, refuse("key %q: both counted (inc or dec) and set or deleted; a reset is a set", k)
 		}
 	}
 	for k, b := range p.Body {
@@ -368,7 +387,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, changed *[]KVChanged) ([]
 		err := tx.QueryRowContext(ctx, `SELECT value, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&old, &gone)
 		switch {
 		case errors.Is(err, sql.ErrNoRows), err == nil && (gone != 0 || old != set[k]):
-			*changed = append(*changed, KVChanged{Key: k, Stored: stored, Global: col == ""})
+			res.Changed = append(res.Changed, KVChanged{Key: k, Stored: stored, Global: col == ""})
 		case err != nil:
 			return nil, err
 		}
@@ -382,6 +401,10 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, changed *[]KVChanged) ([]
 			return nil, err
 		}
 	}
+	if err := s.kvIncTx(ctx, tx, project, p.Inc, now, res); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(res.Changed, func(a, b KVChanged) int { return strings.Compare(a.Key, b.Key) })
 	return warn, tx.Commit()
 }
 
@@ -401,18 +424,7 @@ func (r kvHeld) by(verb string) string {
 // current value, time and project (the scope the row lives in: the caller's own, or global).
 func (s *Store) kvConditions(ctx context.Context, tx *sql.Tx, project string, p KVPlan) error {
 	var fails []string
-	current := func(k string) (kvHeld, error) {
-		col, stored := scoped(project, k)
-		var r kvHeld
-		var del int
-		err := tx.QueryRowContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&r.value, &r.at, &del)
-		if errors.Is(err, sql.ErrNoRows) {
-			return r, nil
-		}
-		r.whose = s.projectName(ctx, col)
-		r.found, r.live = true, del == 0
-		return r, err
-	}
+	current := func(k string) (kvHeld, error) { return s.heldIn(ctx, tx, project, k) }
 	for _, k := range slices.Sorted(slices.Values(p.IfAbsent)) {
 		r, err := current(k)
 		if err != nil {
@@ -440,6 +452,21 @@ func (s *Store) kvConditions(ctx context.Context, tx *sql.Tx, project string, p 
 		return fmt.Errorf("%w: %w, nothing written: %s", ErrRefused, ErrCondition, strings.Join(fails, "; "))
 	}
 	return nil
+}
+
+// heldIn reads key k's last row in the scope it is written to (the caller's project, or global for a global/ key), inside
+// tx: the one read of a key's current row that conditions and counters share.
+func (s *Store) heldIn(ctx context.Context, tx *sql.Tx, project, k string) (kvHeld, error) {
+	col, stored := scoped(project, k)
+	var r kvHeld
+	var del int
+	err := tx.QueryRowContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&r.value, &r.at, &del)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, nil
+	}
+	r.whose = s.projectName(ctx, col)
+	r.found, r.live = true, del == 0
+	return r, err
 }
 
 // projectName shows a project column as people read it: global, or [short key] and its first alias.
