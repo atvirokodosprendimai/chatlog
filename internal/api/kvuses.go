@@ -44,55 +44,76 @@ func readsUses(req KVReadRequest) bool {
 	return false
 }
 
-// kvUses is the labels of the projects a read of project also read, nil when it read none.
-func kvUses(ctx context.Context, st *store.Store, project string, reads bool) ([]string, error) {
+// kvUses is the labels of the projects a read of project also read and the names of its uses note that name no project
+// (store.UsesOut.Unknown), each nil when there are none.
+func kvUses(ctx context.Context, st *store.Store, project string, reads bool) (labels, unknown []string, err error) {
 	if !reads {
-		return nil, nil
+		return nil, nil, nil
 	}
 	u, err := st.Uses(ctx, store.UsesIn{Project: project})
-	if err != nil || len(u.Labels) == 0 {
-		return nil, err
+	if err != nil {
+		return nil, nil, err
 	}
-	return u.Labels, nil
+	if len(u.Labels) > 0 {
+		labels = u.Labels
+	}
+	return labels, u.Unknown, nil
 }
 
-// replyUses is reply for an answer that is a JSON array: the uses projects, when there are any, go in UsesHeader.
+// replyUses is reply for an answer that is a JSON array: the uses projects, when there are any, go in UsesHeader, the
+// names that name no project, when there are any, in UsesUnknownHeader.
 func replyUses(ctx context.Context, w http.ResponseWriter, st *store.Store, project string, reads bool, v any, err error) {
-	var uses []string
+	var uses, unknown []string
 	if err == nil {
-		uses, err = kvUses(ctx, st, project, reads)
+		uses, unknown, err = kvUses(ctx, st, project, reads)
 	}
-	if err == nil && len(uses) > 0 {
-		var b []byte
-		if b, err = json.Marshal(uses); err == nil {
-			w.Header().Set(UsesHeader, string(b))
+	for _, h := range []struct {
+		name string
+		v    []string
+	}{{UsesHeader, uses}, {UsesUnknownHeader, unknown}} {
+		if err == nil && len(h.v) > 0 {
+			var b []byte
+			if b, err = json.Marshal(h.v); err == nil {
+				w.Header().Set(h.name, string(b))
+			}
 		}
 	}
 	reply(w, v, err)
 }
 
-// usesFrom reads UsesHeader of an answer; absent is none.
-func usesFrom(h http.Header) ([]string, error) {
-	v := h.Get(UsesHeader)
+// usesFrom reads a JSON array header of an answer (UsesHeader, UsesUnknownHeader); absent is none.
+func usesFrom(h http.Header, name string) ([]string, error) {
+	v := h.Get(name)
 	if v == "" {
 		return nil, nil
 	}
 	var out []string
 	if err := json.Unmarshal([]byte(v), &out); err != nil {
-		return nil, fmt.Errorf("the %s header %q: %w", UsesHeader, v, err)
+		return nil, fmt.Errorf("the %s header %q: %w", name, v, err)
 	}
 	return out, nil
 }
 
-// KVReadUsesOut is a plain read's answer: its keys, and the projects read beside the reading one (none: nil).
-type KVReadUsesOut struct {
-	Keys []store.KV
-	Uses []string
+// usesHeaders reads both uses headers of an answer.
+func usesHeaders(h http.Header) (uses, unknown []string, err error) {
+	if uses, err = usesFrom(h, UsesHeader); err != nil {
+		return nil, nil, err
+	}
+	unknown, err = usesFrom(h, UsesUnknownHeader)
+	return uses, unknown, err
 }
 
-// KVReadWithUses is KVRead that also says which projects the read used (UsesHeader). It sends r.Uses as the caller set
-// it: only a caller that asks (the MCP kv_read tool) reaches the used projects; KVRead's callers (channel.go's wake/
-// read, the gates' reads) never do.
+// KVReadUsesOut is a plain read's answer: its keys, the projects read beside the reading one and the uses names that
+// name no project (each none: nil).
+type KVReadUsesOut struct {
+	Keys    []store.KV
+	Uses    []string
+	Unknown []string
+}
+
+// KVReadWithUses is KVRead that also says which projects the read used (UsesHeader) and which uses names named none
+// (UsesUnknownHeader). It sends r.Uses as the caller set it: only a caller that asks (the MCP kv_read tool) reaches the
+// used projects; KVRead's callers (channel.go's wake/read, the gates' reads) never do.
 func (c *Client) KVReadWithUses(ctx context.Context, r KVReadRequest) (KVReadUsesOut, error) {
 	out := KVReadUsesOut{Keys: []store.KV{}}
 	if err := readsWith(r, ShapePlain); err != nil {
@@ -102,24 +123,27 @@ func (c *Client) KVReadWithUses(ctx context.Context, r KVReadRequest) (KVReadUse
 	if err != nil {
 		return out, err
 	}
-	out.Uses, err = usesFrom(h)
+	out.Uses, out.Unknown, err = usesHeaders(h)
 	return out, err
 }
 
-// KVSearchUsesOut is a search's answer: its hits, and the projects searched beside the searching one (none: nil).
+// KVSearchUsesOut is a search's answer: its hits, the projects searched beside the searching one and the uses names
+// that name no project (each none: nil).
 type KVSearchUsesOut struct {
-	Hits []search.KVHit
-	Uses []string
+	Hits    []search.KVHit
+	Uses    []string
+	Unknown []string
 }
 
-// KVSearchWithUses is KVSearch that also says which projects the search used (UsesHeader). It sends r.Uses as the
-// caller set it (the MCP kv_search tool and the hook rag's recall set it).
+// KVSearchWithUses is KVSearch that also says which projects the search used (UsesHeader) and which uses names named
+// none (UsesUnknownHeader). It sends r.Uses as the caller set it (the MCP kv_search tool and the hook rag's recall set
+// it).
 func (c *Client) KVSearchWithUses(ctx context.Context, r KVSearchRequest) (KVSearchUsesOut, error) {
 	out := KVSearchUsesOut{Hits: []search.KVHit{}}
 	h, err := c.doHead(ctx, http.MethodPost, "/kv/search", r, &out.Hits)
 	if err != nil {
 		return out, err
 	}
-	out.Uses, err = usesFrom(h)
+	out.Uses, out.Unknown, err = usesHeaders(h)
 	return out, err
 }
