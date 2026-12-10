@@ -298,7 +298,22 @@ type ProjectForIn struct{ Reader, Name string }
 // ProjectForOut is the key the name gives.
 type ProjectForOut struct{ Key string }
 
-// ProjectFor is the project a request names (projectpath_words.md).
+// ProjectFor is the project a request names, as the project Reader reads it (projectpath_words.md): a known path or
+// old name (projectNamed: old names and paths both tried; the subfolder dropped, a request reads a whole project) gives
+// its key; any other name, or one projectNamed refuses, is returned as given, for the read's own resolver
+// (ResolveProject: "*", global, a new project's word, or its own refusal of an ambiguous short sha). So the label a
+// used project's row shows reads back as that project.
 func (s *Store) ProjectFor(ctx context.Context, in ProjectForIn) (ProjectForOut, error) {
-	return ProjectForOut{Key: in.Name}, nil
+	paths, err := s.pathsFor(ctx, in.Reader)
+	if err != nil {
+		return ProjectForOut{}, err
+	}
+	key, _, found, err := s.projectNamed(ctx, paths, in.Name)
+	switch {
+	case errors.Is(err, ErrRefused), err == nil && !found:
+		return ProjectForOut{Key: in.Name}, nil
+	case err != nil:
+		return ProjectForOut{}, err
+	}
+	return ProjectForOut{Key: key}, nil
 }
