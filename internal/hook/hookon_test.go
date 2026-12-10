@@ -258,3 +258,65 @@ func TestTheFailRuleAsNotes(t *testing.T) {
 		t.Fatalf("rows:\n%s\nwant:\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// PermissionDenied (auto mode's classifier refused the call): the call never runs, so its row is closed here with the
+// reason; nothing is printed (2.1.309 reads only retry at this event, and chatlog never asks for one).
+func TestPermissionDeniedClosesTheCallsRowWithTheReason(t *testing.T) {
+	if !slices.Contains(Events, "PermissionDenied") || !slices.Contains(ToolEvents, "PermissionDenied") {
+		t.Fatalf("not wired: %v %v", Events, ToolEvents)
+	}
+	r := newRig(t)
+	r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /tmp/x"}}`)
+	got := r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /tmp/x"},"reason":"[Irreversible Local Destruction] removes a tree"}`)
+	evs := r.events()
+	if got != "" || len(evs) != 1 || evs[0].DurationMs == nil || evs[0].Output != "[denied: [Irreversible Local Destruction] removes a tree]" {
+		t.Fatalf("the call's row is closed with the reason, nothing printed: %q %+v", got, evs)
+	}
+	// no PreToolUse row: the call gets a row of its own
+	r.raw("PermissionDenied", `{"session_id":"s1","tool_name":"mcp__x__drop","tool_use_id":"u2","tool_input":{"t":"a"},"reason":"[Data Loss] drops","mcp_server":"x"}`)
+	evs = r.events()
+	if len(evs) != 2 || evs[1].Tool != "mcp__x__drop" || evs[1].ToolUseID != "u2" || evs[1].Output != "[denied: [Data Loss] drops]" {
+		t.Fatalf("a call with no open row gets its own: %+v", evs)
+	}
+	// a shape it does not know: logged (an error for the log), still recorded, nothing printed
+	ctx, err := r.run("PermissionDenied", `{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"x"}}`)
+	evs = r.events()
+	if ctx != "" || err == nil || !strings.Contains(err.Error(), "PermissionDenied") || len(evs) != 3 || evs[2].Output != "[denied]" {
+		t.Fatalf("unknown shape: %q %v %+v", ctx, err, evs)
+	}
+}
+
+// A denied note: out over the reason, its counter moves, and its say (which the event cannot inject) is printed at the
+// session's next PreToolUse, once. err and deny are not the denied event's: those notes are named bad at the prompt.
+func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.kv("hook/on/denied/n", "on", "hook/on/denied/n/tool", "Bash", "hook/on/denied/n/out", "irreversible", "hook/on/denied/n/action", "inc",
+		"hook/on/denied/s", "on", "hook/on/denied/s/tool", "Bash", "hook/on/denied/s/counter", "n", "hook/on/denied/s/count", "1",
+		"hook/on/denied/s/action", "say denied x{count}: ask the owner about {key}",
+		"hook/on/denied/e", "on", "hook/on/denied/e/err", "yes", "hook/on/denied/e/action", "inc",
+		"hook/on/denied/d", "on", "hook/on/denied/d/action", "deny no")
+	cmd := "rm -rf /tmp/x"
+	denied := fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":%q},"reason":"[Irreversible Local Destruction] removes a tree"}`, cmd)
+	if got := r.raw("PermissionDenied", denied); got != "" {
+		t.Fatalf("the event prints nothing: %q", got)
+	}
+	if n := r.counter("counter/hook/n/s1/" + sha16(cmd)); n != 1 {
+		t.Fatalf("the counter moved: %d", n)
+	}
+	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied x1: ask the owner about rm -rf /tmp/x"`) {
+		t.Fatalf("the owed say at the next PreToolUse: %s", got)
+	}
+	if got := r.raw("PreToolUse", strings.Replace(pre, "u2", "u3", 1)); got != "" {
+		t.Fatalf("printed once: %s", got)
+	}
+	h := sha16(cmd)
+	if rows, want := r.hookOnRows(), []string{"denied/n | inc key=" + h + " count=1", "denied/s | say key=" + h + " count=1"}; !slices.Equal(rows, want) {
+		t.Fatalf("rows %v, want %v", rows, want)
+	}
+	got, _ := r.prompt("s1", "go on", "")
+	if !strings.Contains(got, "hook/on/denied/e/err") || !strings.Contains(got, "hook/on/denied/d/action") {
+		t.Fatalf("err and deny on denied are named bad: %s", got)
+	}
+}
