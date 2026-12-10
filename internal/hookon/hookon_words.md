@@ -70,11 +70,13 @@ Parse:
   `global/` alone would read as every key); else the `/action` key is bad. No PREFIX: every shelf.
 - `minscore`: a number from 0 to 1 (strconv.ParseFloat, NaN refused); else bad. Absent: DefaultMinScore (0.70, measured
   below). On a note whose action is not rag it is bad (it would tune nothing).
-- `miss`: a TEXT, not empty; on a note whose action is not rag it is bad. Absent or empty: an empty pick says nothing.
-- `key = similar`: any event; the key text is Similar of the query (below), its hash as for `input`.
+- `miss`: a TEXT, not empty; on a note whose action is not rag it is bad (empty is bad too). Absent: an empty pick says
+  nothing.
+- `key = similar`: any event; the key text is Similar of the query text before its cut (below), its hash as for `input`.
 
 Match:
-- The query of a hit: on a failure (posttool, Failed) the error text, else the text `in` is matched against; cut to
+- The query of a hit: on a failure (posttool, Failed) the error text when it is not blank, else (a blank error, or no
+  failure) the text `in` is matched against: a blank error would give every such failure one key and no query; cut to
   MaxQuery (2000) bytes on a rune boundary, then made Similar (below): a mktemp name or a line number is no term a note
   holds, and would lower every note's WordScore. Every hit carries it (Hit.Query); only a rag uses it, for the word
   search, WordScore and the meaning search alike (one query: the meaning search sees the cause, not the run's noise).
