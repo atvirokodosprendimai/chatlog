@@ -76,7 +76,7 @@ func (s *Service) KVNear(ctx context.Context, in KVNearIn) (KVNearOut, error) {
 		near, err := s.kvNearByWords(wctx, in)
 		words <- nearPart{near: near, err: err}
 	}(in)
-	mctx, cancel := meaningCtx(ctx)
+	mctx, cancel := s.nearShare(ctx)
 	near, err := s.kvNearByMeaning(mctx, in)
 	cancel()
 	var none []KVNearNote
@@ -153,7 +153,7 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 		for j, h := range hits {
 			rids[j] = h.ID
 		}
-		live, err := s.Store.KVLatestWith(ctx, in.Project, rids, "", false)
+		live, err := s.nearReads().KVLatestWith(ctx, in.Project, rids, "", false)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +178,7 @@ func (s *Service) kvNearByWords(ctx context.Context, in KVNearIn) (map[string][]
 		var cand []KVNearHit
 		seen := map[string]bool{}
 		for _, p := range prefixes { // a search per shelf: better matches on other shelves never crowd its notes out
-			found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Prefix: p, Limit: kvNearFTSFetch})
+			found, err := s.nearReads().KVFind(ctx, store.KVFindIn{Project: in.Project, Query: n.Value, Prefix: p, Limit: kvNearFTSFetch})
 			if err != nil {
 				return nil, err
 			}
@@ -241,4 +241,27 @@ func meaningCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 		return context.WithCancel(ctx)
 	}
 	return context.WithDeadline(ctx, time.Now().Add(time.Until(dl)*embedShare/4))
+}
+
+// NearReads is what KVNear reads of the store: the notes by words (KVFind) and the live notes behind the nearest
+// vectors (KVLatestWith). *store.Store is one.
+type NearReads interface {
+	KVFind(ctx context.Context, in store.KVFindIn) ([]store.KVFound, error)
+	KVLatestWith(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]store.KV, error)
+}
+
+// nearReads is Service.NearReads, else Service.Store.
+func (s *Service) nearReads() NearReads {
+	if s.NearReads != nil {
+		return s.NearReads
+	}
+	return s.Store
+}
+
+// nearShare is the meaning search's ctx: Service.NearShare's, else meaningCtx's (the wall clock).
+func (s *Service) nearShare(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.NearShare != nil {
+		return s.NearShare(ctx)
+	}
+	return meaningCtx(ctx)
 }
