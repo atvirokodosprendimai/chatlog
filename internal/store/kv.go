@@ -817,7 +817,13 @@ func kvScope(project, prefix string) (string, []any, string) {
 	case project == AllProjects:
 		return `1`, nil, prefix
 	}
-	return `(k.project = ? OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ? AND o.deleted = 0
+	// a project row passes unless the project's last row of the key is a delete and a live global note stands in for it
+	// (that bites only with withDeleted); a global row unless the project's last row of the key is live
+	return `((k.project = ? AND NOT (EXISTS (SELECT 1 FROM kv d WHERE d.key = k.key AND d.project = k.project AND d.deleted = 1
+			AND d.rid = (SELECT max(rid) FROM kv m WHERE m.key = d.key AND m.project = d.project))
+		AND EXISTS (SELECT 1 FROM kv g WHERE g.key = k.key AND g.project = '' AND g.deleted = 0
+			AND g.rid = (SELECT max(rid) FROM kv m WHERE m.key = g.key AND m.project = ''))))
+		OR (k.project = '' AND NOT EXISTS (SELECT 1 FROM kv o WHERE o.key = k.key AND o.project = ? AND o.deleted = 0
 		AND o.rid = (SELECT max(rid) FROM kv m WHERE m.key = o.key AND m.project = o.project))))`,
 		[]any{colOf(project), colOf(project)}, prefix
 }
