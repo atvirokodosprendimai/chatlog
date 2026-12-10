@@ -69,24 +69,31 @@ type KVReadRequest struct {
 	Context string `json:"context,omitempty"`
 	Rerank  bool   `json:"rerank,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
+	// Sums also answers, per prefix, the sum of the counters under it (store.KVSum; a path without a trailing / is one
+	// key): the plain read becomes {keys, sums}, a page or a walk carries sums beside its fields.
+	Sums bool `json:"sums,omitempty"`
 }
 
 // The shapes a kv_read answers, by its request (Shape): the walk {keys, reached} (KVReadWalk), the page {keys, truncated,
-// total} (KVReadPage), or the plain array of keys.
+// total} (KVReadPage), the keys with their sums {keys, sums} (KVReadSums), or the plain array of keys.
 const (
 	ShapeWalk  = "walk"
 	ShapePage  = "page"
+	ShapeSums  = "sums"
 	ShapePlain = "plain"
 )
 
 // Shape names the answer a request gets: a walk when Follow is 2 or more, else a page when Limit is not 0 (a negative
-// one is refused by the read), else the plain array. The server, the MCP tool and the client all route by it.
+// one is refused by the read), else {keys, sums} when Sums, else the plain array. The server, the MCP tool and the
+// client all route by it.
 func (r KVReadRequest) Shape() string {
 	switch {
 	case r.Follow >= 2:
 		return ShapeWalk
 	case r.Limit != 0:
 		return ShapePage
+	case r.Sums:
+		return ShapeSums
 	}
 	return ShapePlain
 }
@@ -100,6 +107,8 @@ func readsWith(r KVReadRequest, want string) error {
 		return fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
 	case got == ShapePage:
 		return fmt.Errorf("%w: limit %d answers {keys, truncated, total}: read it with KVReadPage", store.ErrRefused, r.Limit)
+	case got == ShapeSums:
+		return fmt.Errorf("%w: sums answers {keys, sums}: read it with KVReadSums", store.ErrRefused)
 	}
 	return fmt.Errorf("%w: no limit answers the plain array: read it with KVRead", store.ErrRefused)
 }
@@ -118,6 +127,10 @@ type KVWriteRequest struct {
 	IfValue  map[string]string `json:"if_value,omitempty"`
 	// Body is, for some keys of Set, a long text kept with the key's head (the Set value): at most store.KVBodyMax bytes.
 	Body map[string]string `json:"body,omitempty"`
+	// Inc and Dec add or subtract N (a JSON number or a numeric string, 1..KVDeltaMax) to each key's integer value, read
+	// and written in the same transaction (docs/kv-counter.md); the answer's counters name the new values.
+	Inc map[string]json.Number `json:"inc,omitempty"`
+	Dec map[string]json.Number `json:"dec,omitempty"`
 }
 
 // KVLinkRequest adds and deletes links in one transaction.
@@ -137,10 +150,12 @@ type KVLinkResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// KVWriteResponse says how many keys were written and which values are past the soft limit.
+// KVWriteResponse says how many keys were written and which values are past the soft limit; Counters, only when the
+// write had inc or dec, each counter's new value.
 type KVWriteResponse struct {
-	Written  int      `json:"written"`
-	Warnings []string `json:"warnings,omitempty"`
+	Written  int              `json:"written"`
+	Warnings []string         `json:"warnings,omitempty"`
+	Counters map[string]int64 `json:"counters,omitempty"`
 }
 
 // KVSearchRequest finds notes by meaning, or with Mode "fts" by their words; Prefix narrows to a subtree of keys.
@@ -299,10 +314,23 @@ func Serve(in ServeIn) http.Handler {
 		switch req.Shape() {
 		case ShapeWalk:
 			walk, err := kvReadWalk(r.Context(), svc, req, at)
+			if err == nil {
+				walk.Sums, err = kvSums(r.Context(), svc.Store, req, at)
+			}
 			reply(w, walk, err)
 		case ShapePage:
 			page, err := kvReadPage(r.Context(), svc.Store, req, at)
+			if err == nil {
+				page.Sums, err = kvSums(r.Context(), svc.Store, req, at)
+			}
 			reply(w, page, err)
+		case ShapeSums:
+			kv, err := kvRead(r.Context(), svc.Store, req, at)
+			out := KVReadSums{Keys: kv}
+			if err == nil {
+				out.Sums, err = kvSums(r.Context(), svc.Store, req, at)
+			}
+			reply(w, out, err)
 		default:
 			kv, err := kvRead(r.Context(), svc.Store, req, at)
 			reply(w, kv, err)
@@ -328,8 +356,13 @@ func Serve(in ServeIn) http.Handler {
 			}
 			warn = append(warn, fmt.Sprintf("field %q is not known to this server and was ignored; a later release refuses it", f))
 		}
+		inc, err := KVDeltas(req.Inc, req.Dec)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		res, err := svc.Store.KVWriteOut(r.Context(), store.KVPlan{Project: requestProject(r.Context(), svc.Store, req.Project, req.Cwd),
-			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body})
+			Set: req.Set, Del: req.Del, Expires: req.Expires, IfAbsent: req.IfAbsent, IfValue: req.IfValue, Body: req.Body, Inc: inc})
 		warn = append(warn, res.Warnings...)
 		if err == nil {
 			var keys []string
@@ -341,7 +374,7 @@ func Serve(in ServeIn) http.Handler {
 			// the write is committed: a client gone now must not drop the events
 			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
 		}
-		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del), Warnings: warn}, err)
+		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters}, err)
 	})
 	mux.HandleFunc("POST /kv/link", func(w http.ResponseWriter, r *http.Request) {
 		var req KVLinkRequest
@@ -562,9 +595,10 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 // KVReadPage is a plain read (follow 0 or 1) that named a limit and no context: Keys are the first Limit keys in key order,
 // Total how many the read had before the cut, and Truncated says the cut dropped some.
 type KVReadPage struct {
-	Keys      []store.KV `json:"keys"`
-	Truncated bool       `json:"truncated,omitempty"`
-	Total     int        `json:"total"`
+	Keys      []store.KV               `json:"keys"`
+	Truncated bool                     `json:"truncated,omitempty"`
+	Total     int                      `json:"total"`
+	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
 }
 
 // kvReadPage is kvRead cut at req.Limit; a limit the answer fits in cuts nothing.
@@ -593,13 +627,14 @@ func cutAt[T any](xs []T, limit int) ([]T, bool) {
 // a context Reached is ranked, each with a score, RankedBy says what ranked it and RankWhy why a way was passed over (the
 // embedder's or reranker's error), so a fallback is never silent.
 type KVReadWalk struct {
-	Keys      []store.KV      `json:"keys"`
-	Reached   []store.Reached `json:"reached"`
-	Truncated bool            `json:"truncated,omitempty"`
-	Cap       int             `json:"cap,omitempty"`
-	Total     int             `json:"total,omitempty"`
-	RankedBy  string          `json:"ranked_by,omitempty"`
-	RankWhy   []string        `json:"rank_why,omitempty"`
+	Keys      []store.KV               `json:"keys"`
+	Reached   []store.Reached          `json:"reached"`
+	Truncated bool                     `json:"truncated,omitempty"`
+	Cap       int                      `json:"cap,omitempty"`
+	Total     int                      `json:"total,omitempty"`
+	RankedBy  string                   `json:"ranked_by,omitempty"`
+	RankWhy   []string                 `json:"rank_why,omitempty"`
+	Sums      map[string]store.KVSumOf `json:"sums,omitempty"`
 }
 
 // kvReadWalk is kvRead whose keys start a walk of req.Follow levels, ranked by req.Context when it names one. Both reads
