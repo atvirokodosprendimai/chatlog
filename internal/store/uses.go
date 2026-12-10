@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 )
@@ -49,11 +50,11 @@ func (s *Store) Uses(ctx context.Context, in UsesIn) (UsesOut, error) {
 	if err != nil {
 		return UsesOut{}, err
 	}
-	ps, err := s.usesOf(ctx, project)
+	ps, unknown, err := s.usesOf(ctx, project)
 	if err != nil {
 		return UsesOut{}, err
 	}
-	out := UsesOut{Labels: []string{}}
+	out := UsesOut{Labels: []string{}, Unknown: unknown}
 	for _, p := range ps {
 		out.Labels = append(out.Labels, p.label)
 	}
@@ -65,7 +66,8 @@ func (s *Store) usesCols(ctx context.Context, project string) ([]usesProject, er
 	if !usesWanted(ctx) {
 		return nil, nil
 	}
-	return s.usesOf(ctx, project)
+	ps, _, err := s.usesOf(ctx, project)
+	return ps, err
 }
 
 // usesLabel is what a row of the project column col is marked with: the label of the uses project it is a row of, else
@@ -79,47 +81,60 @@ func usesLabel(uses []usesProject, col string) string {
 	return label(col)
 }
 
-// usesOf reads the live uses note of a resolved project, its own row only (never global/uses), and resolves its names:
-// each a path under the project's workspace or an old name (projectpath_words.md).
-func (s *Store) usesOf(ctx context.Context, project string) ([]usesProject, error) {
+// usesMax is how many names of a uses note are read: one read reads at most so many projects beside its own.
+const usesMax = 20
+
+// usesOf reads the live uses note of a resolved project, its own row only (never global/uses), and resolves its first
+// usesMax names: each a path under the project's workspace or an old name (projectpath_words.md). unknown is the names
+// that name no project, in the note's order, and a last entry counting the names past usesMax when there are any.
+func (s *Store) usesOf(ctx context.Context, project string) (ps []usesProject, unknown []string, err error) {
 	if project == AllProjects || project == GlobalProject {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var value string
 	var deleted int
 	switch err := s.r.QueryRowContext(ctx, `SELECT value, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
 		UsesKey, colOf(project)).Scan(&value, &deleted); {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
+		return nil, nil, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case deleted == 1:
-		return nil, nil
+		return nil, nil, nil
 	}
 	paths, err := s.pathsFor(ctx, project)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []usesProject
+	names := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	past := max(len(names)-usesMax, 0)
+	names = names[:len(names)-past]
 	seen := map[string]bool{project: true}
-	for _, name := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+	for _, name := range names {
 		key, sub, found, err := s.projectNamed(ctx, paths, name)
 		switch {
 		case errors.Is(err, ErrRefused):
-			continue // an ambiguous short sha, a path no known root has, or a name of two projects: no one project
+			unknown = append(unknown, name) // an ambiguous short sha, a path no known root has, or a name of two projects
+			continue
 		case err != nil:
-			return nil, err
-		case !found || seen[key]:
-			continue // "*", global, a word no project is known by, or a project named already (the first spelling stays)
+			return nil, nil, err
+		case key == AllProjects || key == GlobalProject || seen[key]:
+			continue // the project itself, "*", global, or a project named already (the first spelling stays)
+		case !found:
+			unknown = append(unknown, name) // a word no project is known by
+			continue
 		}
 		label, err := s.projectLabel(ctx, paths, joinOProject(key, sub))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		seen[key] = true
-		out = append(out, usesProject{col: key, label: label})
+		ps = append(ps, usesProject{col: key, label: label})
 	}
-	return out, nil
+	if past > 0 {
+		unknown = append(unknown, fmt.Sprintf("+%d more names not read: a uses note reads its first %d", past, usesMax))
+	}
+	return ps, unknown, nil
 }
 
 // usesScope widens kvScope's condition on a row k by the uses projects' own rows, beside it: which of the project's and
