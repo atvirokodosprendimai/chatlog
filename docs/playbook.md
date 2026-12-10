@@ -85,7 +85,8 @@ kv_write {"set": {"now/release": "STATE build green, tag pending | repo@3f2a1c9 
 - **Relate with edges, not arrows in text**: `kv_link add [{"s": "waits/api-key", "p": "blocked_by", "o":
   "now/vault"}]`. Predicates (the list and one line of meaning each: `chatlog instructions`): `affects`, `blocked_by`,
   `fixed_by` (the older name of `solved_by`), `decided_by`, `applies_to`, `supersedes`, `see_also`, `problem_of` (a
-  problem -> its situation), `solved_by` (a problem -> its solution). **Few and exact**: a problem gets `problem_of` +
+  problem -> its situation), `solved_by` (a problem -> its solution), `uses` (a node -> one whose notes it reads),
+  `docs` (a node -> its documentation file, a path in a project). **Few and exact**: a problem gets `problem_of` +
   `solved_by`, a rule `decided_by` + `applies_to`; 2-3 links per note, each one a recall would follow, so a problem met
   again is one hop from its fix and one memory does not unfold into a big graph.
   `kv_read follow=1` lists each key's edges both ways (a problem's `solved_by` first); `linked_to=<object>` reads everything linked to it.
