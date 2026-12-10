@@ -307,7 +307,7 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 		t.Fatalf("the counter moved: %d", n)
 	}
 	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
-	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied x1: ask the owner about rm -rf /tmp/x"`) {
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: denied x1: ask the owner about rm -rf /tmp/x"`) {
 		t.Fatalf("the owed say at the next PreToolUse: %s", got)
 	}
 	if got := r.raw("PreToolUse", strings.Replace(pre, "u2", "u3", 1)); got != "" {
@@ -386,5 +386,29 @@ func TestADeniedDotenvCallOwesNoValue(t *testing.T) {
 	got := r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`)
 	if strings.Contains(got, "othervalue7") || !strings.Contains(got, ".env.local") {
 		t.Fatalf("the owed text names the file, not the value: %s", got)
+	}
+}
+
+// An owed text says when the call was denied, and one older than 12 h is dropped when taken (logged), so a resumed
+// session hears no stale denial as if it were now (review 2026-12-10). The clock is the rig's.
+func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
+	r := newRig(t)
+	r.off("ingest")
+	r.kv("hook/on/denied/s", "on", "hook/on/denied/s/action", "say ask first")
+	denied := `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"rm -rf /x"},"reason":"[Irreversible Local Destruction] x"}`
+	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
+	r.raw("PermissionDenied", denied)
+	r.now = r.now.Add(time.Minute)
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: ask first"`) {
+		t.Fatalf("the owed text with its time: %s", got)
+	}
+	r.raw("PermissionDenied", denied)
+	r.now = r.now.Add(13 * time.Hour)
+	ctx, err := r.run("PreToolUse", pre)
+	if ctx != "" || err == nil || !strings.Contains(err.Error(), "older than 12h") {
+		t.Fatalf("a text 13 h old is dropped and logged: %q %v", ctx, err)
+	}
+	if ctx, err := r.run("PreToolUse", pre); ctx != "" || err != nil {
+		t.Fatalf("and taken: %q %v", ctx, err)
 	}
 }

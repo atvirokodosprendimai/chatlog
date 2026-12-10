@@ -32,7 +32,7 @@ func (d Deps) owe(ctx context.Context, in Input, text string) error {
 	if text == "" || in.SessionID == "" {
 		return nil
 	}
-	text = Field(text, d.Config.Hooks.Max())
+	text = Field(owedMark+d.Now().UTC().Format(time.RFC3339)+": "+text, d.Config.Hooks.Max()) // when it was denied
 	return d.Store.AppendInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd},
 		func(prev string) string { return owedJoin(prev, text, d.Config.Hooks.Max()) })
 }
@@ -61,7 +61,41 @@ func (d Deps) owed(ctx context.Context, in Input) (string, error) {
 	if text, ok, err := d.Store.LastInput(ctx, in.SessionID, EventHookOnSay); err != nil || !ok || text == "" {
 		return "", err
 	}
-	return d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
+	text, err := d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
+	text, dropped := owedFresh(text, d.Now())
+	if dropped > 0 {
+		err = errors.Join(err, fmt.Errorf("hook notes: %d owed text(s) older than %v dropped, not printed", dropped, owedTTL))
+	}
+	return text, err
+}
+
+// owedMark begins each owed text, then its time (RFC 3339, UTC, with the date: a session may resume days later) and ": ".
+const owedMark = "denied at "
+
+// owedTTL is the age past which an owed text is dropped when taken: a resumed session hears no stale denial as now.
+const owedTTL = 12 * time.Hour
+
+// owedFresh drops the owed texts older than owedTTL at now: a text is its marked line and the lines under it up to the
+// next mark. Lines above the first mark (the cap cut their mark away) have no time and are kept.
+func owedFresh(text string, now time.Time) (string, int) {
+	if text == "" {
+		return "", 0
+	}
+	var kept []string
+	keep, dropped := true, 0
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(line, owedMark); ok {
+			stamp, _, _ := strings.Cut(rest, ": ")
+			at, err := time.Parse(time.RFC3339, stamp)
+			if keep = err != nil || now.Sub(at) <= owedTTL; !keep {
+				dropped++
+			}
+		}
+		if keep {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n"), dropped
 }
 
 // onOut is what the hook notes answer one event: a text for its context, a refusal (PreToolUse), and the notes that do
