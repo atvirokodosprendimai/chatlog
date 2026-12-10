@@ -23,7 +23,8 @@ type UsesIn struct{ Project string }
 
 // UsesOut is the projects the note names that resolve to a known project other than itself, in the note's order, each
 // once, as people read them (projectLabel): the path under the workspace, else the first alias, else the short key.
-type UsesOut struct{ Labels []string }
+// Unknown is the names it holds that name no project, in its order (projectpath_words.md).
+type UsesOut struct{ Labels, Unknown []string }
 
 // usesCtx marks a context whose reads also read the projects the reading project uses.
 type usesCtx struct{}

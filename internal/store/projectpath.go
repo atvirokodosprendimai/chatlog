@@ -257,3 +257,14 @@ func (s *Store) projectLabel(ctx context.Context, p projectPaths, stored string)
 	}
 	return l, nil
 }
+
+// ProjectForIn names a project as a request does (Name), read by the project Reader (a resolved key; "" none).
+type ProjectForIn struct{ Reader, Name string }
+
+// ProjectForOut is the key the name gives.
+type ProjectForOut struct{ Key string }
+
+// ProjectFor is the project a request names (projectpath_words.md).
+func (s *Store) ProjectFor(ctx context.Context, in ProjectForIn) (ProjectForOut, error) {
+	return ProjectForOut{Key: in.Name}, nil
+}
