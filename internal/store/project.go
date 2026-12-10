@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,9 +43,18 @@ func (s *Store) RootKey(root string) (string, bool) {
 	return key, err == nil
 }
 
-// PutRootKey records the root commit of the repository at root.
+// PutRootKey records the root commit of the repository at root (project.Cache): a write that fails is logged, since the
+// cache's callers have no error to return.
 func (s *Store) PutRootKey(root, key string) {
+	if err := s.putRootKey(root, key); err != nil {
+		log.Printf("chatlog: the root cache did not record %s: %v", root, err)
+	}
+}
+
+// putRootKey records the root commit of the repository at root.
+func (s *Store) putRootKey(root, key string) error {
 	s.w.Exec(`INSERT INTO project_root(root, key) VALUES(?, ?) ON CONFLICT(root) DO UPDATE SET key = excluded.key`, root, key)
+	return nil
 }
 
 // ResolveProject turns a project as a caller named it into its key: an alias, a short sha, a key, "global" or "*" (kept
