@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A counter is a note whose value is a base-10 integer (docs/kv-counter.md): no type, no table of its own. An inc writes
@@ -69,4 +70,137 @@ func (s *Store) kvIncTx(ctx context.Context, tx *sql.Tx, project string, inc map
 		return refuse("%s; nothing written", strings.Join(fails, "; "))
 	}
 	return nil
+}
+
+// KVSumLevels is how many levels one prefix's sum names at most; past it the deepest are cut first.
+const KVSumLevels = 500
+
+// KVSumIn names what KVSum adds up: Paths in Project's notes, as they stood at At (zero: now). A path that is "" or ends
+// in "/" is a prefix, any other one key.
+type KVSumIn struct {
+	Project string
+	Paths   []string
+	At      time.Time
+}
+
+// KVSumOut is a sum per path asked for.
+type KVSumOut struct {
+	Sums map[string]KVSumOf `json:"sums"`
+}
+
+// KVSumOf is one path's sum: Total over Counters integer values, Skipped keys under a prefix whose value is not an
+// integer, and for a prefix the sum under it and under each folder below it that holds a counter (Levels, at most
+// KVSumLevels, LevelsCut the number cut).
+type KVSumOf struct {
+	Total     int64            `json:"total"`
+	Counters  int              `json:"counters"`
+	Skipped   int              `json:"skipped"`
+	Levels    map[string]int64 `json:"levels,omitempty"`
+	LevelsCut int              `json:"levels_cut,omitempty"`
+}
+
+// KVSum adds up the counters under each path: a prefix over the keys a read of it returns (KVReadFull: the project's own
+// over global, as always), a key as its own value (0 when absent or deleted; a value that is not an integer is refused).
+func (s *Store) KVSum(ctx context.Context, in KVSumIn) (KVSumOut, error) {
+	if len(in.Paths) == 0 {
+		return KVSumOut{}, refuse("name a path to sum: a key, or a prefix ending in /")
+	}
+	out := KVSumOut{Sums: map[string]KVSumOf{}}
+	for _, path := range in.Paths {
+		if _, done := out.Sums[path]; done {
+			continue
+		}
+		sum := s.kvSumKey
+		if path == "" || strings.HasSuffix(path, "/") {
+			sum = s.kvSumPrefix
+		}
+		of, err := sum(ctx, in, path)
+		if err != nil {
+			return KVSumOut{}, err
+		}
+		out.Sums[path] = of
+	}
+	return out, nil
+}
+
+// kvSumPrefix sums the integer values under a prefix, and per folder below it.
+func (s *Store) kvSumPrefix(ctx context.Context, in KVSumIn, path string) (KVSumOf, error) {
+	kv, err := s.KVReadFull(ctx, in.Project, nil, []string{path}, in.At, false, false)
+	if err != nil {
+		return KVSumOf{}, err
+	}
+	read, _ := strings.CutPrefix(path, GlobalPrefix) // the prefix as the returned keys carry it
+	of := KVSumOf{Levels: map[string]int64{path: 0}}
+	for _, e := range kv {
+		n, err := kvInt(e.Value)
+		if err != nil {
+			of.Skipped++
+			continue
+		}
+		of.Counters++
+		var ok bool
+		if of.Total, ok = addInt(of.Total, n); !ok {
+			return KVSumOf{}, refuse("sum %q: past 64 bits", path)
+		}
+		rest := strings.TrimPrefix(e.Key, read)
+		for _, l := range kvLevels(path, rest) {
+			if of.Levels[l], ok = addInt(of.Levels[l], n); !ok {
+				return KVSumOf{}, refuse("sum %q: %q past 64 bits", path, l)
+			}
+		}
+	}
+	of.LevelsCut = cutLevels(of.Levels, KVSumLevels)
+	return of, nil
+}
+
+// kvLevels is the prefix and every folder of rest below it, each ending in "/".
+func kvLevels(prefix, rest string) []string {
+	out := []string{prefix}
+	for i := range len(rest) {
+		if rest[i] == '/' {
+			out = append(out, prefix+rest[:i+1])
+		}
+	}
+	return out
+}
+
+// cutLevels deletes the deepest levels (the most "/"; among equals, the last by name) until at most max remain, and
+// returns how many it deleted.
+func cutLevels(levels map[string]int64, limit int) int {
+	n := len(levels) - limit
+	if n <= 0 {
+		return 0
+	}
+	names := slices.Collect(maps.Keys(levels))
+	slices.SortFunc(names, func(a, b string) int {
+		if d := strings.Count(b, "/") - strings.Count(a, "/"); d != 0 {
+			return d
+		}
+		return strings.Compare(b, a)
+	})
+	for _, k := range names[:n] {
+		delete(levels, k)
+	}
+	return n
+}
+
+// kvSumKey is one key's value as a counter: 0 when absent or deleted. Several rows only for every project ("*"): summed.
+func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf, error) {
+	kv, err := s.KVReadFull(ctx, in.Project, []string{path}, nil, in.At, false, false)
+	if err != nil {
+		return KVSumOf{}, err
+	}
+	var of KVSumOf
+	for _, e := range kv {
+		n, err := kvInt(e.Value)
+		if err != nil {
+			return KVSumOf{}, refuse("get %q: value %q is not a number, written %s in project %s", path, e.Value, e.Time.UTC().Format(kvStamp), e.Project)
+		}
+		var ok bool
+		if of.Total, ok = addInt(of.Total, n); !ok {
+			return KVSumOf{}, refuse("sum %q: past 64 bits", path)
+		}
+		of.Counters++
+	}
+	return of, nil
 }
