@@ -210,3 +210,37 @@ func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf,
 	}
 	return of, nil
 }
+
+// KVRowsSince is one key's rows in the scope a write of it lands in (a global/ key the global notes, any other
+// Project's own), in write order: the last row stamped before since and every row after it, a delete with DeletedAt
+// set. The hook notes count a counter's events over a window from them (internal/hookon, Windowed); no row is changed.
+func (s *Store) KVRowsSince(ctx context.Context, project, key string, since time.Time) ([]KV, error) {
+	project, err := s.writeScope(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	col, stored := scoped(project, key)
+	rows, err := s.r.QueryContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ?
+		AND rid >= COALESCE((SELECT max(rid) FROM kv WHERE key = ? AND project = ? AND time < ?), 0) ORDER BY rid`,
+		stored, col, stored, col, since.UTC().Format(kvStamp))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []KV
+	for rows.Next() {
+		e := KV{Key: key, Project: label(col)}
+		var t string
+		var del int
+		if err := rows.Scan(&e.Value, &t, &del); err != nil {
+			return nil, err
+		}
+		e.Time, _ = time.Parse(kvStamp, t)
+		if del == 1 {
+			at := e.Time
+			e.DeletedAt = &at
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
