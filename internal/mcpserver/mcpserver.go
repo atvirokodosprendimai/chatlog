@@ -193,7 +193,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", "")})
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", ""), Uses: true})
 		return usesResult(out.Uses, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",

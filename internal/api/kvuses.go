@@ -86,13 +86,14 @@ type KVReadUsesOut struct {
 	Uses []string
 }
 
-// KVReadWithUses is KVRead that also says which projects the read used (UsesHeader).
+// KVReadWithUses is KVRead that also says which projects the read used (UsesHeader). It sends r.Uses as the caller set
+// it: only a caller that asks (the MCP kv_read tool) reaches the used projects; KVRead's callers (channel.go's wake/
+// read, the gates' reads) never do.
 func (c *Client) KVReadWithUses(ctx context.Context, r KVReadRequest) (KVReadUsesOut, error) {
 	out := KVReadUsesOut{Keys: []store.KV{}}
 	if err := readsWith(r, ShapePlain); err != nil {
 		return KVReadUsesOut{}, err
 	}
-	r.Uses = true
 	h, err := c.doHead(ctx, http.MethodPost, "/kv/read", r, &out.Keys)
 	if err != nil {
 		return out, err
@@ -107,10 +108,10 @@ type KVSearchUsesOut struct {
 	Uses []string
 }
 
-// KVSearchWithUses is KVSearch that also says which projects the search used (UsesHeader).
+// KVSearchWithUses is KVSearch that also says which projects the search used (UsesHeader). It sends r.Uses as the
+// caller set it (the MCP kv_search tool and the hook rag's recall set it).
 func (c *Client) KVSearchWithUses(ctx context.Context, r KVSearchRequest) (KVSearchUsesOut, error) {
 	out := KVSearchUsesOut{Hits: []search.KVHit{}}
-	r.Uses = true
 	h, err := c.doHead(ctx, http.MethodPost, "/kv/search", r, &out.Hits)
 	if err != nil {
 		return out, err
