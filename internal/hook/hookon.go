@@ -32,7 +32,24 @@ func (d Deps) owe(ctx context.Context, in Input, text string) error {
 	}
 	text = Field(text, d.Config.Hooks.Max())
 	return d.Store.AppendInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd},
-		func(prev string) string { return strings.TrimPrefix(prev+"\n"+text, "\n") })
+		func(prev string) string { return owedJoin(prev, text, d.Config.Hooks.Max()) })
+}
+
+// owedJoin puts text under the owed text prev; past max the oldest lines go first, never the newest text's own (it is
+// cut alone by Field already), so the newest denial's text is the one kept.
+func owedJoin(prev, text string, max int) string {
+	s := text
+	if prev != "" {
+		s = prev + "\n" + text
+	}
+	for len(s) > max && len(s) > len(text) {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			break
+		}
+		s = s[i+1:]
+	}
+	return s
 }
 
 // owed is the session's owed text, "" for none; a text returned is marked paid in the same write transaction, so of
