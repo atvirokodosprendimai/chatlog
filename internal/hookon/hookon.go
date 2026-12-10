@@ -322,7 +322,7 @@ func Match(in MatchIn) MatchOut {
 			continue
 		}
 		q := text
-		if in.Failed && Similar(in.Result) != "" { // a blank error, or one of only numbers: every such failure would share one key
+		if in.Failed && Similar(tei.Clip(in.Result, MaxSimilar)) != "" { // a blank error, or one of only numbers: every such failure would share one key
 			q = in.Result
 		}
 		kt := keyText(n, in.Tool, text, q)
@@ -387,7 +387,7 @@ func keyText(n Note, tool, text, query string) string {
 	case "none":
 		return ""
 	case "similar":
-		return Similar(query)
+		return Similar(tei.Clip(query, MaxSimilar)) // the regexes read at most 64 KB of a huge error
 	}
 	return strings.Join(strings.Fields(text), " ")
 }
