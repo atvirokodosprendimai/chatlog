@@ -31,6 +31,13 @@ Invariants.
 - A words error is dropped only when the words were stopped because the meaning search answered every note.
 - The live notes behind the nearest vectors are read once a call, for the union of every written note's ids
   (TestKVNearReadsTheLiveNotesOnceForAllNotes counts the reads): 3 notes cost one ~170 ms read at 5000 notes, not 3.
+- The word goroutine recovers a panic into its part's error (it has no request goroutine for net/http to recover);
+  a deferred once-only receive stops and waits for it on every way out of KVNear, a meaning-side panic included
+  (TestKVNearWordsPanicIsAnError, TestKVNearStopsAndAwaitsTheWordsWhenMeaningAnswersAll).
+
+Trade-off. The word search now starts on every call, also when the meaning search will answer every note: up to
+~210 ms of reads at 5000 notes (3 notes x 4 shelves) spent for nothing then, though stopped when meaning answers first.
+Taken because a word answer that starts only after the meaning search may get no time at all (the live failure).
 
 Ports (Service fields; nil is the real thing). NearReads: what KVNear reads of the store (KVFind, KVLatestWith);
 *store.Store is one; a test counts the reads or sees the 4 shelves searched. NearShare: the meaning search's ctx from

@@ -235,18 +235,33 @@ func (b blockModels) Rerank(context.Context, string, []string) ([]float32, error
 	return nil, errors.New("no reranker")
 }
 
-// countReads is the store's reads, counted: finds (KVFind calls) and lives (KVLatestWith calls); found, when set, is
-// closed when finds reaches findsAt.
+// countReads is the store's reads, counted: entered and finds (KVFind calls begun and returned) and lives (KVLatestWith
+// calls); found, when set, is closed when finds reaches findsAt. panicFind makes KVFind panic; blockFind makes it wait
+// for its ctx to end and return its error, as a slow read the caller stops.
 type countReads struct {
-	st           *store.Store
-	findsAt      int
-	found        chan struct{}
-	mu           sync.Mutex
-	finds, lives int
+	st                    *store.Store
+	findsAt               int
+	found                 chan struct{}
+	panicFind, blockFind  bool
+	mu                    sync.Mutex
+	entered, finds, lives int
 }
 
 func (c *countReads) KVFind(ctx context.Context, in store.KVFindIn) ([]store.KVFound, error) {
-	out, err := c.st.KVFind(ctx, in)
+	c.mu.Lock()
+	c.entered++
+	c.mu.Unlock()
+	if c.panicFind {
+		panic("a KVFind that panics")
+	}
+	var out []store.KVFound
+	var err error
+	if c.blockFind {
+		<-ctx.Done()
+		err = ctx.Err()
+	} else {
+		out, err = c.st.KVFind(ctx, in)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.finds++
@@ -254,6 +269,13 @@ func (c *countReads) KVFind(ctx context.Context, in store.KVFindIn) ([]store.KVF
 		close(c.found)
 	}
 	return out, err
+}
+
+// findCalls is how many KVFind calls began and how many returned.
+func (c *countReads) findCalls() (entered, returned int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.entered, c.finds
 }
 
 func (c *countReads) KVLatestWith(ctx context.Context, project string, rids []int64, prefix string, withDeleted bool) (map[int64]store.KV, error) {
@@ -270,9 +292,9 @@ func (c *countReads) livesRead() int {
 }
 
 // a store of live size and a meaning search that does not answer before the bound ends: the word search, started
-// beside it, answers while it waits, and Why says how without "deadline exceeded". No wall clock: the test ends the
-// bound once the embedder waits and the 4 shelves were searched. The minute is only reached by code that never starts
-// the words beside the meaning search (they would then read under an ended bound and fail).
+// beside it, answers while it waits, and Why says how without "deadline exceeded". No wall clock on the way that
+// passes: the test ends the bound once the embedder waits and the fakes say the 4 shelves were searched. Code that never
+// starts the words beside the meaning search never searches them while it waits: the test fails after 5 s.
 func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
 	s, _ := nearFixture(t)
 	big := map[string]string{"known/zq": "a zebra quartz note"}
@@ -301,7 +323,10 @@ func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
 	<-m.blocked
 	select {
 	case <-reads.found:
-	case <-time.After(time.Minute):
+	case <-time.After(5 * time.Second): // only on a failure: the passing way never reaches it
+		bound.end()
+		<-got
+		t.Fatal("4 shelves not searched while the meaning search waited")
 	}
 	bound.end()
 	a := <-got
@@ -326,5 +351,33 @@ func TestKVNearReadsTheLiveNotesOnceForAllNotes(t *testing.T) {
 	}
 	if n := reads.livesRead(); n != 1 {
 		t.Fatalf("the live notes read %d times for 3 notes, want 1", n)
+	}
+}
+
+// the meaning search answers every note: the word search is stopped and waited for, so the call returns only after
+// its read returned (a read that waits for its ctx: it returns only when stopped); nothing outlives the call.
+func TestKVNearStopsAndAwaitsTheWordsWhenMeaningAnswersAll(t *testing.T) {
+	s, _ := nearFixture(t)
+	reads := &countReads{st: s.Store, blockFind: true}
+	s.NearReads = reads
+	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/", "fact/"},
+		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}}})
+	if err != nil || out.By != RankedByEmbed {
+		t.Fatalf("%v %+v", err, out)
+	}
+	if entered, returned := reads.findCalls(); entered == 0 || returned != entered {
+		t.Fatalf("KVFind calls: %d begun, %d returned when KVNear returned", entered, returned)
+	}
+}
+
+// a word search that panics (no request goroutine to unwind to) is the call's error, not a dead server, and is
+// waited for.
+func TestKVNearWordsPanicIsAnError(t *testing.T) {
+	s, fake := nearFixture(t)
+	fake.embedErr = errors.New("embedder down") // the words are needed
+	s.NearReads = &countReads{st: s.Store, panicFind: true}
+	_, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err == nil || !strings.Contains(err.Error(), "panic: a KVFind that panics") {
+		t.Fatalf("want the panic as the error, got %v", err)
 	}
 }
