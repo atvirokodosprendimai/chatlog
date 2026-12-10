@@ -92,10 +92,51 @@ func TestJudgeLabels(t *testing.T) {
 }
 
 func TestJudgeFirstYesInOrderWins(t *testing.T) {
+	// the earlier question answers last: a reader that took the first yes by arrival would say see_also
+	var later sync.WaitGroup
+	later.Add(len(Asked) - 1)
+	f := Fake{Answer: func(ctx context.Context, in ClassifyIn) (string, error) {
+		if in.Ask == "q "+Supersedes {
+			later.Wait()
+			return Yes, nil
+		}
+		defer later.Done()
+		if in.Ask == "q "+SeeAlso || in.Ask == "q "+Same {
+			return Yes, nil
+		}
+		return No, nil
+	}}
 	out := Judge(context.Background(), JudgeIn{New: Note{Key: "rule/new"}, Near: near("rule/a"), Asks: asks(),
-		Classifier: yesTo(SeeAlso, Supersedes, Same), Timer: newClock().timer})
+		Classifier: f, Timer: newClock().timer})
 	if out.Rel[0].Label != Supersedes {
 		t.Fatalf("label %q, want supersedes (asked before same and see_also)", out.Rel[0].Label)
+	}
+}
+
+func TestJudgePartialAnswers(t *testing.T) {
+	// one question answered, the others fail after it: decide reads what came, Why names what did not
+	for _, c := range []struct {
+		name, yesTo, failTo, want string
+	}{
+		{"a first yes decides", Contradicts, "", Contradicts},
+		{"an unknown before the yes", Supersedes, Contradicts, Near},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := Fake{Answer: func(ctx context.Context, in ClassifyIn) (string, error) {
+				switch {
+				case in.Ask == "q "+c.yesTo:
+					return Yes, nil
+				case c.failTo == "" || in.Ask == "q "+c.failTo:
+					return "", errors.New("slow")
+				}
+				return No, nil
+			}}
+			out := Judge(context.Background(), JudgeIn{New: Note{Key: "rule/new"}, Near: near("rule/a"), Asks: asks(),
+				Classifier: f, Timer: newClock().timer})
+			if out.Rel[0].Label != c.want || out.Why != "slow" {
+				t.Fatalf("out = %+v, want label %q and why slow", out, c.want)
+			}
+		})
 	}
 }
 
@@ -402,6 +443,13 @@ func TestLines(t *testing.T) {
 	want = []string{"known/y near known/x (0.50)", "relations: near only, no classifier label: no answer in 1s"}
 	if got := Lines("known/y", out); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Lines(near) = %q, want %q", got, want)
+	}
+
+	out = JudgeOut{By: ByClassifier, Why: "no answer in 1s", Rel: []Judged{row("known/x", Same, 0.5), row("known/z", Near, 0.4)}}
+	want = []string{"known/y same as known/x (0.50): a duplicate: keep one (delete it, or kv_link known/y supersedes known/x)",
+		"known/y near known/z (0.40)", lineUnmeasured, "relations: some pairs near, no classifier label: no answer in 1s"}
+	if got := Lines("known/y", out); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Lines(partial) = %q, want %q", got, want)
 	}
 }
 

@@ -193,3 +193,27 @@ func TestKVWriteRelationsNearWhenNoLabel(t *testing.T) {
 		t.Fatalf("blocked: relations %q, want %q", resp.Relations, want)
 	}
 }
+
+// A question note of no relation keeps the feature off, said in one line; no question note at all: the nearest notes are
+// told as near (the default) and the classifier is never asked.
+func TestKVWriteRelationsQuestionNotes(t *testing.T) {
+	never := firedTimer(nil)
+	bad := relNotes("on")
+	bad[rel.KeyAsk+"newer"] = "Is NEW newer?"
+	fake := &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Yes, nil }}
+	srv, _ := relServer(t, bad, fake, never.timer)
+	resp, raw := writeRel(t, srv, writeB)
+	if fake.calls() != 0 || len(resp.Relations) != 1 || !strings.Contains(resp.Relations[0], rel.KeyAsk+"newer") {
+		t.Fatalf("bad ask: calls=%d %s", fake.calls(), raw)
+	}
+
+	none := relNotes("on")
+	delete(none, rel.KeyAsk+rel.Supersedes)
+	fake = &countFake{answer: func(context.Context, rel.ClassifyIn) (string, error) { return rel.Yes, nil }}
+	srv, _ = relServer(t, none, fake, never.timer)
+	resp, raw = writeRel(t, srv, writeB)
+	if fake.calls() != 0 || len(resp.Relations) != 2 || !strings.Contains(resp.Relations[0], "rule/b "+rel.Near+" rule/a") ||
+		!strings.Contains(resp.Relations[1], rel.KeyAsk) {
+		t.Fatalf("no ask: calls=%d %s", fake.calls(), raw)
+	}
+}
