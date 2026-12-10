@@ -18,6 +18,7 @@ a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `co
 | PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Karma` row per situation recognised, a `KarmaKey` row per linked note printed whole | `karma`: the situation, its rules by key, a linked library once a session, the linked notes whole (below); `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
+| PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
 | Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
 | PreCompact | a row with `trigger` (manual, auto) | nothing | yes: nothing is lost to the compaction | as Stop |
@@ -110,7 +111,8 @@ for experiments; the first use is the fail rule below. A note does what a script
 - `hook/on/<event>/<name>` = `on` | `off` (off until on; a value that is neither, a parameter it does not have, a
   pattern that does not compile, a number out of range, or an action the event cannot take keeps that note off and is
   named at the next prompt in `kv rules NOT read`, as the gates are). `<event>`: `prompt` (UserPromptSubmit), `pretool`
-  (PreToolUse), `posttool` (PostToolUse and PostToolUseFailure), `stop` (Stop), `substop` (SubagentStop). `<name>`:
+  (PreToolUse), `posttool` (PostToolUse and PostToolUseFailure), `denied` (PermissionDenied), `stop` (Stop), `substop`
+  (SubagentStop). `<name>`:
   `[a-z0-9-]`, 1 to 32. Project notes and `global/` ones are read as the gates' are (the project's own wins).
 - Parameters, `hook/on/<event>/<name>/<param>`, each optional:
   - `tool`: a pattern over the whole tool name (the gates' tool form); default any tool. Tool events only.
@@ -119,15 +121,22 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
-    space, trimmed), `tool` (the tool name), `none` (one counter per session).
+    space, trimmed), `tool` (the tool name), `none` (one counter per session), `similar` (the error on a failure, else the
+    matched text, with what changes between runs of one cause taken out: below).
   - `counter`: the name whose counter this note reads and moves; default its own. Two notes of one name under two events
     share one counter, as `posttool/fail` and `pretool/fail` below.
   - `count`: N, 1 or more: the note acts only when the counter for this key is N or more.
+  - `window`: DUR, a Go duration from 1s to 720h, on a reading note (say, deny, rag): its count is the number of events
+    of its counter's key in the last DUR by the hook's clock, not the whole total (below). Bad on inc, dec and reset.
+  - `minscore`: a rag note only: the least score a key is said with, 0 to 1; default 0.70 (below).
+  - `miss`: a rag note only: TEXT said when the rag acts and no key passes (`{count}`, `{key}` as in say).
   - `action`: `say TEXT` (added to the event's context) | `deny TEXT` (`pretool` only: the call is refused with TEXT,
     until a recall tool or a scout agent ran in the turn after the last call of the same key; the act gate's recall
     pattern and scout list) | `inc [KEY]` | `dec [KEY]` | `reset [KEY]`. Without KEY the note's own counter
     `counter/hook/<counter>/<session>/<16 hex of sha256 of the key>`; with KEY that kv key (any shape, docs/kv-counter.md).
     TEXT may hold `{count}` (the counter) and `{key}` (the key text, cut to 200 bytes).
+    `rag [PREFIX ...]`: a reading action (as say, with count and window): it searches memory with the failure's
+    similar text and adds at most 3 KEYS, never a value or a body (below). `deny` is pretool's only; `err` posttool's only.
 - One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
@@ -167,5 +176,89 @@ hook/on/pretool/fail = on             /tool = Bash   /count = 3
                                       /action = deny fail x{count}: this command failed {count} times; recall (kv_search the error, chat_search) or start a scout first
 ```
 
-Not now (later, docs/open.md): `rag` and `recall` actions (prepend what memory finds, as the prompt piece does), a
-`block` action at `stop`, a key from a pattern's group, a counter's TTL.
+A repeated failure answered with what memory holds about it, or told it holds nothing (rag, key similar, window, miss):
+
+```
+hook/on/posttool/failsim = on    /tool = Bash   /err = yes   /key = similar   /action = inc
+hook/on/posttool/failrag = on    /tool = Bash   /err = yes   /key = similar   /counter = failsim
+                                 /window = 1h   /count = 4   (more than 3 in an hour)
+                                 /action = rag known/ lesson/ rule/ tool/
+                                 /miss = you keep failing here ({count} times): no memory holds this error yet: stop,
+                                         recall/scout, then write the problem (known/ + problem_of) before the next try
+hook/on/posttool/testfail = on   /tool = Bash   /err = yes   /in = \b(go|cargo)\s+test\b|pytest|npm\s+test
+                                 /key = similar /counter = failsim   /count = 2   /action = rag known/ lesson/
+```
+
+A denial answered at the next hook (the event itself takes no context):
+
+```
+hook/on/denied/ask = on          /action = say the classifier refused this call: ask the owner now, do not work round it
+hook/on/denied/why = on          /out = Irreversible   /action = rag rule/ lesson/
+```
+
+Run on the real binary (2026-12-10, a temp data dir, its own server, the hook fed real failures; no embedder, so words
+only): a git error with a new unknown sha 4 times: nothing 3 times, the miss at the 4th; an `ls` of a missing file in a
+new temp dir 3 times with three notes naming it and count 3: `memory x3: known/app-conf-missing
+lesson/app-conf-missing-again tool/app-conf`; a `tar` error with only a weak note: no key, the miss; a window of 3 s and
+count 2: the second failure 4 s after the first said nothing, a third at once said `(2 times)` while the plain counter
+stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every increment.
+
+### rag (action), key similar, minscore, miss
+
+- The query: on a failure the error text, made similar (below); an error that is blank or similar to nothing (only
+  numbers or ids) falls back to the matched text, for the key too. Cut to 2000 bytes; the similar rule reads at most
+  64 KB.
+- Similar: a mktemp name becomes `tmp`; a word that starts with `/`, `./`, `../` or `~/`, or a dirs/file.ext word, keeps
+  its base name (a subtest `TestA/x` or a package `a/store` stays whole); `:N` and `:N:M` after a word, durations, `0x`
+  hex, bare hex of 4 or more with a digit or of 8 or more letters a-f, and every other digit run go; whitespace is made
+  one. Three real `go test` failures in three temp dirs give one key; by design `exit status 1` and `127` are one key.
+- The search runs only when the note acts (its count holds): by words always (the store's full-text index, once per
+  prefix, 30 each), by meaning when the server's embedder answers within 1.5 s (30 notes, 100 when the rag names
+  prefixes: the meaning search knows no prefix). A search that fails or runs out is logged and that part is empty.
+- One score, 0 to 1, so one minscore means one thing: a meaning hit's cosine (read as the float32 it is); a word hit's
+  share of the query's distinct terms its key and head hold, over at least 4 terms (bm25 is relative to one answer and is
+  never the score; `Killed` alone scores 0.25 against a note holding it).
+- The pick: keys under the prefixes (a `global/` key counts under its bare prefix; a `global/` PREFIX is refused; no
+  prefix is every shelf but `hook/` and `counter/`), at or over minscore, each once at its best score, best first, ties
+  by key, at most 3. Said as one line `memory x{count}: k1 k2 k3` (`memory: ...` at count 0); none: the miss, or nothing.
+  When no part of the search answered, nothing is said, not the miss.
+- minscore 0.70 was measured on a live kv (kv_search cosine over real error words): true hits 0.874, 0.763, 0.730, the
+  highest false hit 0.670, errors no note holds 0.538 to 0.594; two true hits (0.685, 0.611) fall under it, on purpose:
+  a missed key costs a recall the agent can still make, a false key costs trust in every later line. The table is in
+  internal/hookon/hookon_words.md.
+- The `HookOn` row: `rag key=<hash> count=<n> found=<k>` or `miss ... found=0`.
+- Decided: the miss is said when the word search answered though the meaning search did not (the embedder down): a
+  failure that repeats is worth saying even when memory was read by words only.
+
+### window DUR
+
+- The moves stay plain incs; the window is how a reading note reads its count: the key's own kv rows (each inc is a row
+  with its time), from the row before the first one stamped at or after now-DUR: each row's rise counts, a dec takes back,
+  a `0` (a reset) or a delete starts again, never below 0. At most 10001 rows are read (past that the oldest go uncounted).
+  No table or column was added; `kv_read sums` and `chatlog kv get` still answer the plain total.
+- A row whose time does not read is a logged refusal (the call passes), never a zero time.
+
+### denied (PermissionDenied)
+
+- `chatlog install` wires PermissionDenied with matcher `*`; `chatlog doctor` names an install without it and fails until
+  `chatlog install` runs again (as for PostToolUseFailure). An older binary given the event logs `unknown hook event`.
+- A `denied` note takes tool, in (the tool's text), out (the reason), key, counter, count, window and the reading
+  actions; `err` and `deny` are bad there. Its say (and a rag's line) is owed: kept as a `HookOnSay` row
+  `denied at <UTC time>: <text>`, printed once by the session's next UserPromptSubmit, PreToolUse, PostToolUse or
+  PostToolUseFailure that finds a `denied` note on, then cleared. Two denials at once lose neither text, two hooks at once
+  print it once (each a write transaction; the take reads first and writes only when something is owed). A call that
+  names a dotenv file owes its file names, never its command. An owed text older than 12 h is dropped when taken (logged).
+- Known limits: Stop and SubagentStop do not print it; an owed text waits while no `denied` note is on; a subagent's
+  denial is printed at the session's next hook; a text cut by the size cap drops the oldest lines unlogged.
+
+### Rollback and limits of these pieces
+
+- An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
+  names it at the next prompt.
+- A rag searches inside the hook: up to 1.5 s of meaning search per acting rag note (also at a denied event, whose output
+  is owed); two rag notes with one query search twice.
+- Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
+  lookup slower; "temp" is the window of the read, not a delete.
+
+Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a `block` action at `stop`, a
+key from a pattern's group, a compaction of old counter rows.

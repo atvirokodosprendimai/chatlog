@@ -167,3 +167,49 @@ func (s *Store) Events(ctx context.Context, session string, n int) ([]Event, err
 	}
 	return out, rows.Err()
 }
+
+// AppendInput writes e with join(the session's latest input of e.Event) as its input, the read and the write in one
+// write transaction, so two at once lose neither's text.
+func (s *Store) AppendInput(ctx context.Context, e Event, join func(prev string) string) error {
+	tx, err := s.w.BeginTx(ctx, nil) // the writer pool begins IMMEDIATE: the read and the write hold one write lock
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var prev string
+	err = tx.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? ORDER BY id DESC LIMIT 1`, e.Session, e.Event).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO events(`+eventCols+`) VALUES(?,?,?,?,?,?,?,?,?)`,
+		e.Time.UTC().Format(eventStamp), e.Event, e.Session, e.Cwd, e.Tool, e.ToolUseID, e.DurationMs, join(prev), e.Output); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// TakeInput is the session's latest input of e.Event; when it is not empty, e is written after it with an empty input
+// (taken) in the same write transaction, so of two at once only one gets it.
+func (s *Store) TakeInput(ctx context.Context, e Event) (string, error) {
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var in string
+	err = tx.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? ORDER BY id DESC LIMIT 1`, e.Session, e.Event).Scan(&in)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && in == "" {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO events(`+eventCols+`) VALUES(?,?,?,?,?,?,?,?,?)`,
+		e.Time.UTC().Format(eventStamp), e.Event, e.Session, e.Cwd, e.Tool, e.ToolUseID, e.DurationMs, "", e.Output); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err // not taken: the text stays owed, printed by a later hook, never twice
+	}
+	return in, nil
+}

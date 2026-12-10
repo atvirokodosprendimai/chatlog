@@ -553,3 +553,27 @@ func TestDoctorWarnsOnAnUnknownKeyOfASideFile(t *testing.T) {
 		t.Fatalf("doctor on a known wake.json:\n%s", out)
 	}
 }
+
+// install wires PermissionDenied with the tool events' matcher; a settings.json from before it lacks the event and
+// doctor names it.
+func TestDoctorNamesAMissingPermissionDeniedHook(t *testing.T) {
+	h := newHome(t)
+	if out, err := h.run("", "install"); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	var s map[string]any
+	if err := json.Unmarshal([]byte(h.read(".claude/settings.json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	hooks := s["hooks"].(map[string]any)
+	groups, _ := hooks["PermissionDenied"].([]any)
+	if len(groups) != 1 || groups[0].(map[string]any)["matcher"] != "*" {
+		t.Fatalf("PermissionDenied not wired with matcher *: %v", hooks["PermissionDenied"])
+	}
+	delete(hooks, "PermissionDenied")
+	b, _ := json.Marshal(s)
+	h.write(".claude/settings.json", string(b))
+	if out, err := h.run("", "doctor"); err == nil || !strings.Contains(out, "hook PermissionDenied in ") {
+		t.Fatalf("doctor must name the missing event: %v\n%s", err, out)
+	}
+}

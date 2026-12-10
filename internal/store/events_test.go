@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -60,5 +61,50 @@ func TestLastInputAndHasEventAreOfOneSession(t *testing.T) {
 		if got, err := s.HasEvent(ctx, c.session, c.event, c.input); got != c.want || err != nil {
 			t.Errorf("%+v: %v %v", c, got, err)
 		}
+	}
+}
+
+// Hooks of one session run at once (parallel tool calls): appends at once lose no text, and of takes at once exactly one
+// gets the text.
+func TestAppendAndTakeInputAreOneWriteEach(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	const n = 8
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			text := fmt.Sprintf("t%d", i)
+			errs <- s.AppendInput(ctx, Event{Time: now, Event: "HookOnSay", Session: "a"}, func(prev string) string {
+				return strings.TrimPrefix(prev+"\n"+text, "\n")
+			})
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := make(chan string, n)
+	for range n {
+		go func() {
+			in, err := s.TakeInput(ctx, Event{Time: now, Event: "HookOnSay", Session: "a"})
+			if err != nil {
+				in = "error: " + err.Error()
+			}
+			got <- in
+		}()
+	}
+	var taken []string
+	for range n {
+		if in := <-got; in != "" {
+			taken = append(taken, in)
+		}
+	}
+	if len(taken) != 1 || len(strings.Split(taken[0], "\n")) != n {
+		t.Fatalf("one take gets all %d texts: %q", n, taken)
+	}
+	if in, ok, _ := s.LastInput(ctx, "a", "HookOnSay"); !ok || in != "" {
+		t.Fatalf("taken: the latest row is empty: %q %v", in, ok)
 	}
 }
