@@ -266,32 +266,30 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	return tx.Commit()
 }
 
-// liveBy is the by of the edge's last row in the scope col (or, for a project with no row of its own, the global scope)
-// when that row is live, else "" (no row, or a tombstone).
+// liveBy is the by of the edge's last live row in the scope col, or, for a project whose last row of it is missing or a
+// tombstone, in the global scope; "" when neither is live.
 func liveBy(ctx context.Context, tx *sql.Tx, col string, l Link) (string, error) {
 	scopes := []string{col}
 	if col != "" {
-		scopes = append(scopes, "") // a project reads a global edge where it has none of its own, as liveLinks does
+		scopes = append(scopes, "") // a project reads a global edge where it has no live one of its own, as liveLinks does
 	}
 	for _, c := range scopes {
 		var by string
 		var deleted int
 		switch err := tx.QueryRowContext(ctx, `SELECT stated_by, deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
 			l.S, l.P, l.O, c).Scan(&by, &deleted); {
-		case errors.Is(err, sql.ErrNoRows):
-			continue
+		case errors.Is(err, sql.ErrNoRows), err == nil && deleted != 0:
+			continue // no row, or a tombstone: the next scope decides
 		case err != nil:
 			return "", err
-		case deleted != 0:
-			return "", nil
 		}
 		return by, nil
 	}
 	return "", nil
 }
 
-// liveKey says whether key is live in the scope col: the column's own last row decides when it has one (a deletion
-// included), else the global notes' do.
+// liveKey says whether key is live in the scope col: the column's own last row when it is live, else (a project with no
+// row of the key or a deleted one) the global notes' last row.
 func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 	scopes := []string{col}
 	if col != "" {
@@ -300,9 +298,9 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 	for _, c := range scopes {
 		var deleted int
 		switch err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, key, c).Scan(&deleted); {
-		case err == nil:
-			return deleted == 0, nil
-		case !errors.Is(err, sql.ErrNoRows):
+		case err == nil && deleted == 0:
+			return true, nil
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return false, err
 		}
 	}
@@ -310,7 +308,8 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 }
 
 // liveLinks returns the links standing at at (zero is now) whose subject or object, as cond names it, is one of vals, in
-// the scope of project: its own and the global ones, the project's own row of a link winning (a deletion included); "*": all.
+// the scope of project: its own and the global ones, the project's own row of a link winning while it is live (a
+// project's deleted row lets a live global link show); "*": all.
 // Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
 // read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
@@ -325,7 +324,8 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 	if project != AllProjects {
 		scope = `project IN (?, '')`
 		args = append(args, colOf(project))
-		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.project <> ''))`
+		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o JOIN kv_link ok ON ok.rid = o.rid
+			WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.project <> '' AND ok.deleted = 0))`
 	}
 	q := `WITH last AS (SELECT s, p, o, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
 	if !at.IsZero() {
