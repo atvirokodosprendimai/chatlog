@@ -25,10 +25,10 @@ func TestARagWithAWindowActsOnTheWindowedCount(t *testing.T) {
 		t.Fatalf("window read %+v", w)
 	}
 	total := map[string]int64{h.Key: 9} // nine in the session, only three in the last hour
-	if h.Acts(total, map[Read]int64{w: 3}) {
+	if h.Acts(total, map[Read]int64{w: 3}, nil) {
 		t.Fatal("acted on the whole total 9 though the window holds 3")
 	}
-	if !h.Acts(total, map[Read]int64{w: 4}) {
+	if !h.Acts(total, map[Read]int64{w: 4}, nil) {
 		t.Fatal("did not act at 4 in the window")
 	}
 	got := Act(ActIn{Hits: m.Hits, Counts: total, Windowed: map[Read]int64{w: 4}, Found: map[string][]Found{"failrag": nil}})
