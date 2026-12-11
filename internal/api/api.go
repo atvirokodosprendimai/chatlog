@@ -313,8 +313,20 @@ func Serve(in ServeIn) http.Handler {
 	})
 	mux.HandleFunc("GET /project", func(w http.ResponseWriter, r *http.Request) {
 		// a name (an alias, a short or whole sha) as the store resolves it: the key the push events name, so a reader of
-		// the events file started under an alias keeps to its own project
-		key, err := svc.Store.ResolveProject(r.Context(), r.URL.Query().Get("name"))
+		// the events file started under an alias keeps to its own project. With root, the name is the key the caller
+		// resolved for that root without the store, and the root cache's key for it wins (project.Settle): the key the
+		// hooks and the CLI use in that directory.
+		q := r.URL.Query()
+		name := q.Get("name")
+		if root := q.Get("root"); root != "" {
+			// a cached key is the answer as it stands: no alias lookup (the CLI takes it as it is) and no store read
+			// that could fail and leave the caller with git's key
+			if id := project.Settle(project.ID{Key: name, Root: root}, readOnlyRoots{svc.Store}); id.Key != name {
+				reply(w, ProjectOut{Key: id.Key}, nil)
+				return
+			}
+		}
+		key, err := svc.Store.ResolveProject(r.Context(), name)
 		reply(w, ProjectOut{Key: key}, err)
 	})
 	mux.HandleFunc("POST /kv/read", func(w http.ResponseWriter, r *http.Request) {
@@ -987,8 +999,10 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return out, c.do(ctx, http.MethodGet, "/status", nil, &out)
 }
 
-// ProjectIn names a project as a caller knows it: an alias, a short or a whole sha.
-type ProjectIn struct{ Name string }
+// ProjectIn names a project as a caller knows it: an alias, a short or a whole sha. Root, when set, is the repository
+// root (or the directory) Name was resolved for without the store: the server answers the key its root cache holds for
+// that root, if any (project.Settle). A server from before Root ignores it and resolves Name alone.
+type ProjectIn struct{ Name, Root string }
 
 // ProjectOut is the key the store resolved the name to.
 type ProjectOut struct {
@@ -998,7 +1012,26 @@ type ProjectOut struct {
 // Project resolves a project name to its key, with the store's one resolver.
 func (c *Client) Project(ctx context.Context, in ProjectIn) (ProjectOut, error) {
 	var out ProjectOut
-	return out, c.do(ctx, http.MethodGet, "/project?"+url.Values{"name": {in.Name}}.Encode(), nil, &out)
+	q := url.Values{"name": {in.Name}}
+	if in.Root != "" {
+		q.Set("root", in.Root)
+	}
+	return out, c.do(ctx, http.MethodGet, "/project?"+q.Encode(), nil, &out)
+}
+
+// ProjectOf is id as the server names it: a caller that resolved its directory without the store (the MCP server, a
+// forwarded hook) asks for the key the server's root cache holds for id's root, the key the hooks and the CLI use there
+// (project.Settle). An override (Env), an ID with no root, or a server that does not answer leaves id as it is.
+func (c *Client) ProjectOf(ctx context.Context, id project.ID) project.ID {
+	if id.Env || id.Root == "" {
+		return id
+	}
+	out, err := c.Project(ctx, ProjectIn{Name: id.Key, Root: id.Root})
+	if err != nil || out.Key == "" {
+		return id
+	}
+	id.Key = out.Key
+	return id
 }
 
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
