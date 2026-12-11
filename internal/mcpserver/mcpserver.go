@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -78,9 +79,17 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 	return newServerFor(c, version, hereOf(c, cwd)) // the one resolver: chat_tail's default and every kv call's
 }
 
-// hereOf is the project of the directory the MCP server runs in.
-func hereOf(_ *api.Client, cwd string) project.ID {
-	return project.Resolve(cwd, nil)
+// hereOf is the project of the directory the MCP server runs in, keyed as the server's root cache keys it, so the
+// MCP default is the key the hooks and the CLI use there. No client (a test) or no answer leaves the resolved key.
+func hereOf(c *api.Client, cwd string) project.ID {
+	id := project.Resolve(cwd, nil)
+	if c == nil {
+		return id
+	}
+	// wall time: the wait is an OS wait on the socket, and a server that does not answer must not hold the start
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return c.ProjectOf(ctx, id)
 }
 
 // newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
