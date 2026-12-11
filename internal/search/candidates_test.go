@@ -87,7 +87,8 @@ func sameHits(a, b []KVHit) bool {
 // page) and from the chromem path equal the old search's on the same notes and vectors.
 func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	ctx := store.WithUses(context.Background())
-	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	path := filepath.Join(t.TempDir(), "c.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +119,9 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	}
 	if len(vecs) != 14 {
 		t.Fatalf("%d vectors, want one per row: 14", len(vecs))
+	}
+	for rid := range vecs { // marked as an older binary marked them: in kv_vec, the vector only in chromem
+		olderBinary(t, path, `INSERT INTO kv_vec(rid) VALUES(?)`, rid)
 	}
 	idx, err := vector.Open(t.TempDir())
 	if err != nil {
