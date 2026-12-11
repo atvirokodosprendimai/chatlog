@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package search
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/tei"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
+)
+
+// oldKVSearch is the kv_search of before the chunks (search.go before this change), after the embed: every vector is
+// asked for, every hit is read live, then the walk. The oracle the paged search is compared with.
+func oldKVSearch(ctx context.Context, s *Service, project string, q []float32, prefix string, limit int, withDeleted bool) ([]KVHit, error) {
+	hits, err := s.KVVec.Query(ctx, q, s.KVVec.Count())
+	if err != nil {
+		return nil, err
+	}
+	rids := make([]int64, len(hits))
+	for i, h := range hits {
+		rids[i] = h.ID
+	}
+	live, err := s.Store.KVLatestWith(ctx, project, rids, prefix, withDeleted)
+	if err != nil {
+		return nil, err
+	}
+	out, used := []KVHit{}, []KVHit{}
+	for _, h := range hits {
+		if e, ok := live[h.ID]; ok && e.Used {
+			used = append(used, KVHit{KV: e, Score: h.Score})
+		} else if ok && len(out) < limit {
+			out = append(out, KVHit{KV: e, Score: h.Score})
+		}
+	}
+	return append(out, used[:min(len(used), limit-len(out))]...), nil
+}
+
+// rankVec is the vector of a note whose value is r<NN>: its angle to the query (1, 0, 0) grows with NN, so a lower NN is
+// nearer and no two notes tie. Any other value is far (NN 30).
+func rankVec(text string) []float32 {
+	n := 30
+	if i := strings.LastIndex(text, ": r"); i >= 0 {
+		if v, err := strconv.Atoi(text[i+3:]); err == nil {
+			n = v
+		}
+	}
+	a := float64(n) * 0.05
+	return []float32{float32(math.Cos(a)), float32(math.Sin(a)), 0}
+}
+
+func hitsText(hits []KVHit) string {
+	var b strings.Builder
+	for _, h := range hits {
+		fmt.Fprintf(&b, "%s@%s ", h.Key, h.Project)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func sameHits(a, b []KVHit) bool {
+	if hitsText(a) != hitsText(b) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Abs(float64(a[i].Score-b[i].Score)) > 1e-4 || a[i].Value != b[i].Value || a[i].Used != b[i].Used {
+			return false
+		}
+	}
+	return true
+}
+
+// Project B uses A; C is another project. The nearest vectors are old revisions of B's notes and C's and A's notes, so a
+// first page of 2 holds no note of B's scope and the search must widen; the answers from chunks (page 2 and the default
+// page) and from the chromem path equal the old search's on the same notes and vectors.
+func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
+	ctx := store.WithUses(context.Background())
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	for alias, key := range map[string]string{"A": "aaaa111" + strings.Repeat("0", 33), "B": "bbbb222" + strings.Repeat("0", 33), "C": "cccc333" + strings.Repeat("0", 33)} {
+		if err := st.AddAlias(ctx, key, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vecs := map[int64][]float32{}
+	for _, w := range []struct{ project, key, value string }{
+		{"B", "b/k1", "r01"}, {"C", "c/k1", "r02"}, {"B", "b/k2", "r03"}, {"A", "a/k1", "r04"}, {"C", "c/k2", "r05"},
+		{"B", "b/k1", "r06"}, {"C", "c/k3", "r07"}, {"B", "b/k1", "r08"}, {"A", "a/k2", "r09"}, {"C", "c/k4", "r10"},
+		{"B", "global/g/k1", "r11"}, {"B", "b/k2", "r12"}, {"B", "b/k3", "r13"}, {"B", store.UsesKey, "A"},
+	} {
+		if _, err := st.KVWrite(ctx, w.project, map[string]string{w.key: w.value}, nil); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := st.KVPending(ctx, 100) // the row just written is live now; a later revision hides it
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range pending {
+			if _, ok := vecs[p.ID]; !ok {
+				vecs[p.ID] = rankVec(p.Text)
+			}
+		}
+	}
+	if len(vecs) != 14 {
+		t.Fatalf("%d vectors, want one per row: 14", len(vecs))
+	}
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks []store.Chunk
+	for rid, v := range vecs {
+		if err := idx.Add(ctx, rid, v); err != nil {
+			t.Fatal(err)
+		}
+		chunks = append(chunks, store.Chunk{ParentID: rid, Vec: v})
+	}
+	s := &Service{Store: st, KVVec: idx}
+	q := []float32{1, 0, 0}
+	cases := []struct {
+		prefix string
+		limit  int
+		want   string // the old answer, written out once so the oracle itself is checked
+	}{
+		{"", 3, "b/k1@B g/k1@global b/k2@B"},
+		{"", 6, "b/k1@B g/k1@global b/k2@B b/k3@B uses@B a/k1@A"},
+		{"", 20, ""},
+		{"b/", 2, "b/k1@B b/k2@B"},
+		{"global/", 1, "g/k1@global"},
+	}
+	old := make([][]KVHit, len(cases))
+	for i, c := range cases {
+		if old[i], err = oldKVSearch(ctx, s, "B", q, c.prefix, c.limit, false); err != nil {
+			t.Fatal(err)
+		}
+		if c.want != "" && hitsText(old[i]) != c.want {
+			t.Fatalf("old %q limit %d: %q, want %q", c.prefix, c.limit, hitsText(old[i]), c.want)
+		}
+		got, err := s.kvSearch(ctx, kvSearchIn{project: "B", prefix: c.prefix, q: q, limit: c.limit, page: kvFirstPage(c.limit)})
+		if err != nil || !sameHits(got, old[i]) {
+			t.Fatalf("chromem path %q limit %d: %q, old %q (%v)", c.prefix, c.limit, hitsText(got), hitsText(old[i]), err)
+		}
+	}
+
+	if err := st.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: chunks}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.NearChunks(ctx, store.NearChunksIn{Kind: store.ChunkKV, Query: q, K: 2})
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first page: %+v %v", first, err)
+	}
+	live, err := st.KVLatestWith(ctx, "B", []int64{first[0].ParentID, first[1].ParentID}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range live {
+		if !e.Used {
+			t.Fatalf("the first page of 2 must hold no note of B's own scope, so the search widens: %+v", e)
+		}
+	}
+	for i, c := range cases {
+		for _, page := range []int{2, kvFirstPage(c.limit)} {
+			got, err := s.kvSearch(ctx, kvSearchIn{project: "B", prefix: c.prefix, q: q, limit: c.limit, page: page})
+			if err != nil || !sameHits(got, old[i]) {
+				t.Fatalf("chunks, page %d, %q limit %d: %q, old %q (%v)", page, c.prefix, c.limit, hitsText(got), hitsText(old[i]), err)
+			}
+		}
+	}
+	// chunks are the source once they hold kv vectors: without the chromem index the answer is the same
+	s.KVVec = nil
+	if got, err := s.kvSearch(ctx, kvSearchIn{project: "B", q: q, limit: 3, page: 2}); err != nil || !sameHits(got, old[0]) {
+		t.Fatalf("chunks without chromem: %q %v", hitsText(got), err)
+	}
+}
+
+// swapVec is fakeVec with apples and cars swapped: chunks that disagree with the chromem index, so a test sees which
+// one ranked.
+func swapVec(text string) []float32 {
+	v := fakeVec(text)
+	return []float32{v[1], v[0], v[2]}
+}
+
+func putSwapped(t *testing.T, s *Service) {
+	t.Helper()
+	ctx := context.Background()
+	pending, err := s.Store.KVPending(ctx, 100)
+	if err != nil || len(pending) == 0 {
+		t.Fatalf("%d pending: %v", len(pending), err)
+	}
+	var chunks []store.Chunk
+	for _, p := range pending {
+		chunks = append(chunks, store.Chunk{ParentID: p.ID, Vec: swapVec(p.Text)})
+	}
+	if err := s.Store.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: chunks}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The rank and the near search take the kv vectors from chunks once it holds them, not from the chromem index.
+func TestKVRankAndNearTakeTheChunksVectors(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	if keys, _ := rank(t, s, KVRankIn{Reached: reached, Context: "apple"}); keys[0] != "fact/fruit" && keys[0] != "fact/fruit2" {
+		t.Fatalf("chromem: an apple first: %v", keys)
+	}
+	putSwapped(t, s)
+	if keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"}); keys[0] != "fact/vehicle" || out.RankedBy != RankedByEmbed {
+		t.Fatalf("chunks: the car (an apple in chunks) first, by embed: %v %+v", keys, out)
+	}
+
+	n, _ := nearFixture(t)
+	putSwapped(t, n)
+	out, err := n.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err != nil || out.By != RankedByEmbed {
+		t.Fatalf("near: %+v %v", out, err)
+	}
+	near := out.Near["rule/new"]
+	if len(near) == 0 || math.Abs(near[0].Score-1) > 1e-4 || !strings.Contains(near[0].Value, "car") {
+		t.Fatalf("near from chunks: a car note at cosine 1 (chromem says 0): %+v", near)
+	}
+}
+
+// The exchange search takes its candidates from chunks when it holds exchange vectors: an exchange without a chunk is
+// not found by meaning, and no chromem index is needed.
+func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
+	svc := seeded(t)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Inputs []string `json:"inputs"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		out := make([][]float32, len(req.Inputs))
+		for i := range out {
+			out[i] = []float32{1, 0}
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer fake.Close()
+	svc.TEI = tei.New(fake.URL, fake.URL)
+	ctx := context.Background()
+	if err := svc.Store.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkExchange, Chunks: []store.Chunk{
+		{ParentID: 1, Vec: []float32{1, 0}}, {ParentID: 2, Vec: []float32{1, 0.1}}, {ParentID: 3, Vec: []float32{1, 0.2}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
+	if err != nil || uuids(got) != "a,b,m" || len(got.Degraded) != 0 {
+		t.Fatalf("exchanges 1-3 have chunks, 4 (z) none: %q %v %v", uuids(got), got.Degraded, err)
+	}
+}
