@@ -117,3 +117,53 @@ func TestMigrationKeepsOldRowsAndShowsThemToEveryProject(t *testing.T) {
 		s.Close()
 	}
 }
+
+// A file that is up to date opens without asking for the write lock: another connection holds it (BEGIN IMMEDIATE on a
+// pool of its own) and the store opens with busy 0, so any lock it asked for would fail at once.
+func TestAnUpToDateFileOpensWhileAnotherHoldsTheWriteLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chatlog.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	other, err := sqldb.Open(sqldb.OpenIn{Path: path, Journal: "WAL", TxLock: "immediate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	tx, err := other.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	h, err := OpenWith(path, 0)
+	if err != nil {
+		t.Fatalf("an up-to-date file asked for the write lock: %v", err)
+	}
+	h.Close()
+}
+
+// A file without the chunks table, the old one and one of the release before chunks, gets it and its index on open.
+func TestAFileWithoutChunksGetsIt(t *testing.T) {
+	before := filepath.Join(t.TempDir(), "chatlog.db")
+	s, err := Open(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.Exec(`DROP TABLE chunks`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for _, path := range []string{legacyDB(t), before} {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		var n int
+		if err := s.r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('chunks', 'chunks_kind_parent')`).Scan(&n); err != nil || n != 2 {
+			t.Fatalf("%s: %d of chunks and its index: %v", path, n, err)
+		}
+		s.Close()
+	}
+}
