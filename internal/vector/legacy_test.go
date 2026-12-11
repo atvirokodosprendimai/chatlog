@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// legacyDir is a chromem directory as Open writes it, with these ids, and the path of its one collection directory.
-func legacyDir(t *testing.T, ids ...int64) (dir, cdir string) {
+// legacyFixture is a chromem directory as Open writes it, with these ids, and the path of its one collection directory.
+func legacyFixture(t *testing.T, ids ...int64) (dir, cdir string) {
 	t.Helper()
 	dir = filepath.Join(t.TempDir(), "vectors")
 	x, err := Open(dir)
@@ -41,7 +41,7 @@ func readAll(t *testing.T, dir string) (map[int64][]float32, error) {
 // TestReadLegacyAgreesWithChromem: every id chromem serves is read, with the vector chromem serves; LegacyHas agrees;
 // a missing dir has none and is not created.
 func TestReadLegacyAgreesWithChromem(t *testing.T) {
-	dir, _ := legacyDir(t, 3, 1, 2)
+	dir, _ := legacyFixture(t, 3, 1, 2)
 	got, err := readAll(t, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestReadLegacyAgreesWithChromem(t *testing.T) {
 // TestReadLegacyRefusesWhatChromemRefuses: vector files without a metadata file, and two collections of one name, are
 // errors, never a silent skip; LegacyHas says the same error, so doctor cannot call such a dir empty.
 func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
-	dir, cdir := legacyDir(t, 1, 2)
+	dir, cdir := legacyFixture(t, 1, 2)
 	if err := os.Remove(filepath.Join(cdir, metaFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
 		t.Error("no metadata: LegacyHas gave no error")
 	}
 
-	dir, cdir = legacyDir(t, 1)
+	dir, cdir = legacyFixture(t, 1)
 	twin := filepath.Join(dir, "twin")
 	if err := os.MkdirAll(twin, 0o700); err != nil {
 		t.Fatal(err)
