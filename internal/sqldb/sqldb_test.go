@@ -7,10 +7,12 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
@@ -136,5 +138,33 @@ func TestOpenRefusesAWordOutsideSQLitesLists(t *testing.T) {
 			t.Fatalf("%+v ping: %v", in, err)
 		}
 		db.Close()
+	}
+}
+
+// busy_timeout as a connection reads it back: a positive Busy under a millisecond waits 1 ms, not 0; a Busy past
+// SQLite's int (about 24.8 days in milliseconds) is clamped to math.MaxInt32 ms, not wrapped or read as 0.
+func TestBusyIsClampedToSQLitesRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.db")
+	for _, c := range []struct {
+		busy time.Duration
+		want int64
+	}{
+		{-time.Second, 0},
+		{0, 0},
+		{time.Microsecond, 1},
+		{2 * time.Second, 2000},
+		{25 * 24 * time.Hour, math.MaxInt32},
+		{time.Duration(math.MaxInt64), math.MaxInt32},
+	} {
+		db, err := sqldb.Open(sqldb.OpenIn{Path: path, Busy: c.busy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int64
+		err = db.QueryRow(`PRAGMA busy_timeout`).Scan(&got)
+		db.Close()
+		if err != nil || got != c.want {
+			t.Errorf("Busy %v: busy_timeout %d %v, want %d", c.busy, got, err, c.want)
+		}
 	}
 }
