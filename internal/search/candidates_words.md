@@ -107,8 +107,9 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
   only add used notes, and none of them is taken once own is full), or all (every vector was seen), or the page is
   empty (the ask did not grow). Else k = widen(k) after the first turn, allVectors after the second (at most three asks).
 - KVSearch: as before up to the embed; then kvSearch with the page kvFirstPage(limit).
-- kvNearByMeaning, kvScoreByMeaning: chunks = kvChunks; kvCandidates(q, allVectors, chunks) in place of
-  KVVec.Query(q, Count); the rest unchanged.
+- kvNearByMeaning, kvScoreByMeaning: no embedder -> "no embedder or vector index configured"; chunks = kvChunks (an
+  error returns it); not chunks and no KVVec -> the same error (chunks alone is a vector index); kvCandidates(q,
+  allVectors, chunks) in place of KVVec.Query(q, Count); the rest unchanged.
 - vectorList: nearest over kind exchange with Vec (nearest decides by fromChunks(exchange, Vec)), k and fallback
   vectorFetch; the rest unchanged.
 

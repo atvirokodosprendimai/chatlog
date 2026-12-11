@@ -139,7 +139,14 @@ func meaningWhy(err error) string {
 func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string][]KVNearHit, error) {
 	// ctx is the meaning search's own share of the bound (meaningCtx): the embed, the vector query and the live read.
 	m := s.models()
-	if m == nil || s.KVVec == nil {
+	if m == nil {
+		return nil, errors.New("no embedder or vector index configured")
+	}
+	chunks, err := s.kvChunks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !chunks && s.KVVec == nil {
 		return nil, errors.New("no embedder or vector index configured")
 	}
 	texts := make([]string, len(in.Notes))
@@ -156,10 +163,6 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	hits := make([][]vector.Hit, len(in.Notes)) // each note's nearest vectors, then one read of the live notes for all
 	seen := map[int64]bool{}
 	var rids []int64
-	chunks, err := s.kvChunks(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for i := range in.Notes {
 		h, _, err := s.kvCandidates(ctx, vecs[i], allVectors, chunks)
 		if err != nil {
