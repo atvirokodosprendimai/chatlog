@@ -49,21 +49,31 @@ type LoadOut struct {
 	Index  *Index
 	Legacy int // vectors read from the chromem directory (0 once the kind is recorded as copied)
 	Chunks int // vectors read from the table
+	// Unread is, once the kind is recorded as copied, how many more vector files its chromem directory holds than the
+	// copy counted: an older binary ran after the copy and wrote them, and only a new doctor --fix brings them in. A
+	// directory that cannot be read is not counted here; doctor names it.
+	Unread int
 }
 
 // Load builds the kind's index in memory. When doctor --fix has not recorded the kind as copied, the chromem directory
 // is read first (read-only, nothing written there) and the table's rows go over it, so a vector this version wrote
-// before the copy is served too and a newer one wins; once recorded, the table alone is read.
+// before the copy is served too and a newer one wins; once recorded, the table alone is read, and the directory's files
+// are only counted (Unread).
 func Load(ctx context.Context, in LoadIn) (LoadOut, error) {
 	out := LoadOut{Index: New()}
-	_, migrated, err := in.Rows.VectorsMigrated(ctx, in.Kind)
+	copied, migrated, err := in.Rows.VectorsMigrated(ctx, in.Kind)
 	if err != nil {
 		return out, err
 	}
-	if !migrated && in.Legacy != "" {
+	switch {
+	case !migrated && in.Legacy != "":
 		out.Legacy, err = ReadLegacy(in.Legacy, func(id int64, v []float32) error { return out.Index.Add(ctx, id, v) })
 		if err != nil {
 			return out, err
+		}
+	case migrated && in.Legacy != "":
+		if n, err := LegacyCount(in.Legacy); err == nil && int64(n) > copied {
+			out.Unread = n - int(copied)
 		}
 	}
 	err = in.Rows.EachChunk(ctx, in.Kind, func(parent int64, blob []byte) error {
@@ -79,7 +89,8 @@ func Load(ctx context.Context, in LoadIn) (LoadOut, error) {
 
 // ReadLegacy calls f with every vector of a chromem directory as this package's Open wrote it (dir/<collection hash>/
 // one gob file per vector, plus the collection's metadata file), in file-name order. It only reads: nothing in dir is
-// created, written or removed. A missing dir has no vectors. A file that does not decode, or whose id is not an integer,
+// created, written or removed. A missing dir has no vectors. A file that does not decode, or whose id is not an integer
+// written the way Open writes one (plain decimal: "7", never "07" or "+7", which would fold two documents into one id),
 // is an error naming the file, and so is a directory chromem itself would refuse (see legacyCollection). It returns how
 // many vectors it gave f.
 func ReadLegacy(dir string, f func(id int64, v []float32) error) (int, error) {
@@ -102,8 +113,8 @@ func ReadLegacy(dir string, f func(id int64, v []float32) error) (int, error) {
 			return n, fmt.Errorf("chromem file %s: %w", path, err)
 		}
 		id, err := strconv.ParseInt(d.ID, 10, 64)
-		if err != nil {
-			return n, fmt.Errorf("chromem file %s: id %q is not an integer", path, d.ID)
+		if err != nil || strconv.FormatInt(id, 10) != d.ID {
+			return n, fmt.Errorf("chromem file %s: id %q is not a plain decimal integer", path, d.ID)
 		}
 		if err := f(id, d.Embedding); err != nil {
 			return n, fmt.Errorf("chromem file %s: %w", path, err)
@@ -134,9 +145,11 @@ func LegacyCount(dir string) (int, error) {
 }
 
 // legacyCollection is the directory of the one collection named collection under dir, "" when there is none (dir
-// missing, or no subdirectory holds it). As chromem's own load does, a subdirectory with document files and no metadata
-// file is an error, never skipped: its vectors would be lost in silence. Two subdirectories naming the collection are an
-// error too: chromem would keep one of them, and a copy of both would count ids twice.
+// missing, or no subdirectory holds it). Every way vectors could be left behind in silence is an error naming the
+// directory instead: a subdirectory with vector files and no metadata file (chromem's own load refuses it too), one
+// with vector files under another collection name (chatlog never wrote one), and two subdirectories naming the
+// collection (chromem would keep one of them, and a copy of both would count ids twice). A subdirectory with no vector
+// file is skipped, as chromem skips it.
 func legacyCollection(dir string) (string, error) {
 	subs, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -155,25 +168,29 @@ func legacyCollection(dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if name == "" {
-			files, err := os.ReadDir(cdir)
-			if err != nil {
-				return "", err
+		files, err := os.ReadDir(cdir)
+		if err != nil {
+			return "", err
+		}
+		docs := 0
+		for _, e := range files {
+			if legacyDoc(e) {
+				docs++
 			}
-			for _, e := range files {
-				if legacyDoc(e) {
-					return "", fmt.Errorf("chromem directory %s holds vector files but no %s metadata file: not read, so none is lost in silence", cdir, metaFile)
-				}
+		}
+		switch {
+		case name == collection:
+			if found != "" {
+				return "", fmt.Errorf("two chromem collections named %q: %s and %s", collection, found, cdir)
 			}
+			found = cdir
+		case docs == 0:
 			continue
+		case name == "":
+			return "", fmt.Errorf("chromem directory %s holds %d vector files but no %s metadata file: not read, so none is lost in silence", cdir, docs, metaFile)
+		default:
+			return "", fmt.Errorf("chromem directory %s holds %d vector files of a collection named %q, which chatlog never writes: not read, so none is lost in silence", cdir, docs, name)
 		}
-		if name != collection {
-			continue
-		}
-		if found != "" {
-			return "", fmt.Errorf("two chromem collections named %q: %s and %s", collection, found, cdir)
-		}
-		found = cdir
 	}
 	return found, nil
 }
