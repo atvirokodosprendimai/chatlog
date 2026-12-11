@@ -140,3 +140,19 @@ func Short(key string) string {
 
 // IsSha says whether s is a whole root commit sha.
 func IsSha(s string) bool { return shaRE.MatchString(s) }
+
+// Settle gives id the key the cache holds for its root, when it holds one. A root's recorded key names its project:
+// FromCwd asks the cache before git, so a repository whose history was replaced (a new root commit) keeps the key its
+// notes were written under, as a renamed folder keeps its project. A caller that resolved without the cache (it has no
+// store: the MCP server, a forwarded hook) settles its ID against the server's cache, so every caller in one directory
+// names one project. An override (Env), an ID with no root, a nil cache or a root the cache does not hold is returned
+// as it is.
+func Settle(id ID, c Cache) ID {
+	if id.Env || id.Root == "" || c == nil {
+		return id
+	}
+	if k, ok := c.RootKey(id.Root); ok && k != "" {
+		id.Key = k
+	}
+	return id
+}
