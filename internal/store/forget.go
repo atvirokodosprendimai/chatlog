@@ -35,6 +35,9 @@ func (s *Store) Forget(ctx context.Context, session string, before time.Time) (i
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM exchanges WHERE `+cond, args...); err != nil {
 		return nil, 0, err
 	}
@@ -49,7 +52,9 @@ func (s *Store) Forget(ctx context.Context, session string, before time.Time) (i
 	if err != nil {
 		return nil, 0, err
 	}
-	events, _ = res.RowsAffected()
+	if events, err = res.RowsAffected(); err != nil {
+		return nil, 0, err
+	}
 	return ids, events, tx.Commit()
 }
 
