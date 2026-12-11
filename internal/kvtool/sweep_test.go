@@ -130,3 +130,22 @@ func TestSweepLineNamesTheSkippedOnlyWhenThereAreSome(t *testing.T) {
 		}
 	}
 }
+
+// A child written between the sweep's question and its write holds the parent in the write's own transaction: the
+// sweep asks again, leaves the parent out and counts it, never failing on it.
+func TestSweepWriteAsksAgainWhenTheWriteIsHeld(t *testing.T) {
+	ctx, s := context.Background(), openStore(t)
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/z": "stale parent", "now/y": "stale leaf"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/z/c": "a child written after the question"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	written, skipped, err := sweepWrite(ctx, s, ProjectKeys{Project: "p", Keys: []string{"now/z", "now/y"}})
+	if err != nil || len(written) != 1 || written[0] != "now/y" || skipped != 1 {
+		t.Fatalf("written %v skipped %d %v", written, skipped, err)
+	}
+	if m := live(t, s, "p"); !m["now/z"] || m["now/y"] {
+		t.Fatalf("the held parent stays, the leaf goes: %v", m)
+	}
+}
