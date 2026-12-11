@@ -339,7 +339,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 		found[h.Note.Name] = fs
 		s, err := d.ragSolved(ctx, project, hookon.Pick(fs, h.Note.Rag, h.Note.MinScore), of)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("hook notes: rag %s: solutions not read in full, the call passes: %w", h.Note.Name, err))
+			errs = append(errs, fmt.Errorf("hook notes: rag %s: %w, the call passes", h.Note.Name, err))
 		}
 		if s != nil {
 			if solved == nil {
@@ -380,7 +380,7 @@ func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of m
 	for _, scope := range slices.Sorted(maps.Keys(scopes)) {
 		out, _, err := d.Store.KVEdges(ctx, scope, scopes[scope], time.Time{})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("links not read, no key said open: %w", err)
 		}
 		for k, es := range out {
 			edges[ragAt{scope, k}] = es
@@ -408,15 +408,30 @@ func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of m
 	heads := map[ragAt]string{}
 	var errs []error
 	for _, scope := range slices.Sorted(maps.Keys(reads)) {
-		kvs, err := d.Store.KVRead(ctx, scope, slices.Compact(slices.Sorted(slices.Values(reads[scope]))), nil, time.Time{})
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, e := range kvs {
-			heads[ragAt{scope, e.Key}] = e.Value
-			if e.Project == store.GlobalProject { // a solution named global/<key> is read as <key>
-				heads[ragAt{scope, store.GlobalPrefix + e.Key}] = e.Value
+		names := slices.Compact(slices.Sorted(slices.Values(reads[scope])))
+		// a name under global/ is read apart: its row comes back as the bare key, which a plain name's row would share
+		isGlobal := func(n string) bool { return strings.HasPrefix(n, store.GlobalPrefix) }
+		global := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !isGlobal(n) })
+		for _, part := range [][]string{slices.DeleteFunc(names, isGlobal), global} {
+			if len(part) == 0 {
+				continue
+			}
+			kvs, err := d.Store.KVRead(ctx, scope, part, nil, time.Time{})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("solution heads not read in %q, the solutions said without: %w", scope, err))
+				continue
+			}
+			for _, e := range kvs {
+				at := ragAt{scope, e.Key}
+				if isGlobal(part[0]) {
+					at.key = store.GlobalPrefix + e.Key
+				}
+				// the scope's own row, or global's where it has none, is the note named; a used project's row only when
+				// neither came
+				if _, ok := heads[at]; ok && e.Used {
+					continue
+				}
+				heads[at] = e.Value
 			}
 		}
 	}

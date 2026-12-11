@@ -29,8 +29,10 @@ follow solved_by first).
    that rag is left out of Solved (it speaks as today). Done.
 4. For each key, each out-edge with KVRelation(p) == solved_by, up to MaxSolved: a solution {Key: o (o@label when the
    edge names another project), project to read it in}.
-5. Group the solutions by read project; KVRead(project, keys); a head is the value's first line. A read that fails: logged,
-   the solutions are still said, without heads.
+5. Group the solutions by read project; per project two KVReads, the plain names and the names under global/ apart (a
+   global row comes back as its bare key, which a plain name's row would share); of rows of one name, the project's own
+   (or global's, where it has none) wins over a used project's. A head is the value's first line. A read that fails:
+   logged, the solutions are still said, without heads.
 6. Solved[rag name][said key] = its solutions; a rag whose edges were all read is present even when no key has one.
 
 ## Promise
@@ -42,3 +44,6 @@ open of a key whose edges were not read.
 - The act gate's recall (`actRecall`, gate.go) searches "the way a rag does" but is no rag action: it still says keys only.
 - Solutions of solutions (depth 2) are not walked: one hop, as follow 1.
 - A solution that is itself deleted is still named by its edge if the edge is live (the edge read decides).
+- Two notes of one bare name (a global `known/x` and the project's own `known/x`) are one key to a rag (`ragSaid` says both
+  bare): their links are read together in the project's scope.
+- A rag whose links in one project fail to read says none of its keys open, though the other projects' links were read.
