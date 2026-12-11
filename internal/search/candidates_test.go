@@ -375,3 +375,24 @@ func TestKVTakeKeepsTheFirstHitOfEachKey(t *testing.T) {
 		t.Fatalf("the first hit of each key: %q %+v", hitsText(got), got)
 	}
 }
+
+// With no chromem index open, the rank and the near search answer from the kv chunks by embed, not "no vector index".
+func TestKVRankAndNearAnswerFromChunksWithoutAChromemIndex(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	putSwapped(t, s)
+	s.KVVec = nil
+	if keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"}); keys[0] != "fact/vehicle" || out.RankedBy != RankedByEmbed {
+		t.Fatalf("rank from chunks: the car (an apple in chunks) first, by embed: %v %+v", keys, out)
+	}
+
+	n, _ := nearFixture(t)
+	putSwapped(t, n)
+	n.KVVec = nil
+	out, err := n.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err != nil || out.By != RankedByEmbed {
+		t.Fatalf("near from chunks: %+v %v", out, err)
+	}
+	if near := out.Near["rule/new"]; len(near) == 0 || !strings.Contains(near[0].Value, "car") {
+		t.Fatalf("near from chunks: a car note first: %+v", near)
+	}
+}
