@@ -88,6 +88,7 @@ func Classify(n Note) ClassifyOut {
 }
 
 // solved says the edge is a solved_by (or its older name fixed_by).
+func solved(e store.Edge) bool { return store.KVRelation(e.P) == store.KVSolvedBy }
 
 // CounterSegment is the last key segment of a counter note: <note key>/sightings, raised by kv_write inc each time the
 // note is seen again.
@@ -108,7 +109,6 @@ func cutLast(key string) (before, last string, ok bool) {
 	}
 	return key[:i], key[i+1:], true
 }
-func solved(e store.Edge) bool { return store.KVRelation(e.P) == store.KVSolvedBy }
 
 // Islands are the island names the note applies_to (island/<name> or global/island/<name>), sorted, each once.
 func Islands(out []store.Edge) []string {
