@@ -63,7 +63,7 @@ func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 			"no value", "written or deleted since", "has_body", "its text comes with full 1", "depth 0..10, 5 recommended", "2+ walks them: heads only", "inverse (superseded_by)",
 			"by fit: score, ranked_by", "best 50 (needs context)", "default 20"},
 		"kv_write": {"one transaction", "200 bytes", "500", "5 segments", "expires", "soft", "if_absent", "if_value", "same transaction", "and project",
-			"body {key: text}", "8 KiB", "head", "drops it"},
+			"body {key: text}", "8 KiB", "head", "keeps the key's body", "drops it"},
 		"kv_search":   {"by meaning", "the head (the set value)", "has_body", "with_deleted 1", "30 s"},
 		"kv_link":     {"one transaction", "append-only", "tombstone"},
 		"chat_search": {"degraded", "the user's words", "start of that day", "exclusive", "subagent", "not by meaning alone"},
