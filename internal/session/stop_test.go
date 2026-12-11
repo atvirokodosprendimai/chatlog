@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 )
@@ -29,13 +30,13 @@ func leaveMarker(t *testing.T, dir, name string) string {
 	return p
 }
 
-// T1, T6: no marker: nothing typed, the hook's answer untouched.
+// T1, T6: no marker: nothing typed, tmux not even asked, the hook's answer untouched.
 func TestStopNoMarkerNothingTyped(t *testing.T) {
 	out, f, err := stopRun(t, t.TempDir(), "%7", "work", config.Session{})
 	if err != nil || out != (HookOut{}) {
 		t.Fatalf("got %+v, %v", out, err)
 	}
-	if got := f.String(); got != "session-of %7" {
+	if got := f.String(); got != "" {
 		t.Fatalf("tmux calls %q", got)
 	}
 }
@@ -79,15 +80,19 @@ func TestStopOutsideTmuxNothing(t *testing.T) {
 	}
 }
 
-// T5, T6: a tmux name breaking the rule: nothing typed, no file touched.
+// T5, T6: a tmux name breaking the rule: nothing typed, its marker left as it was.
 func TestStopBadNameNothing(t *testing.T) {
 	dir := t.TempDir()
+	p := leaveMarker(t, dir, "a b")
 	out, f, err := stopRun(t, dir, "%7", "a b", config.Session{})
 	if err != nil || out != (HookOut{}) {
 		t.Fatalf("got %+v, %v", out, err)
 	}
 	if got := f.String(); got != "session-of %7" {
 		t.Fatalf("tmux calls %q", got)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("the marker went: %v", err)
 	}
 }
 
@@ -101,6 +106,63 @@ func TestStopTmuxFailsNothingTyped(t *testing.T) {
 	out, err := Hook(HookIn{Event: "Stop", Env: func(k string) string { return env[k] }, Tmux: f, Dir: dir})
 	if err == nil || out != (HookOut{}) || f.String() != "session-of %7" {
 		t.Fatalf("got %+v, %v, tmux %q", out, err, f.String())
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("the marker went: %v", err)
+	}
+}
+
+// The typist cannot start: the error for the log, and the marker is back for the next Stop.
+func TestStopTypeFailsMarkerBack(t *testing.T) {
+	dir := t.TempDir()
+	p := leaveMarker(t, dir, "work")
+	f := NewFake(map[string]string{"%7": "work"})
+	f.FailType(errors.New("no sh"))
+	env := map[string]string{"TMUX_PANE": "%7"}
+	out, err := Hook(HookIn{Event: "Stop", Env: func(k string) string { return env[k] }, Tmux: f, Dir: dir})
+	if err == nil || out != (HookOut{}) {
+		t.Fatalf("got %+v, %v: want the error, no block", out, err)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("the marker is not back: %v", err)
+	}
+}
+
+// A marker older than cursor_fresh (its session ended before its Stop): removed, nothing typed.
+func TestStopStaleMarkerDropped(t *testing.T) {
+	dir := t.TempDir()
+	p := leaveMarker(t, dir, "work")
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFake(map[string]string{"%7": "work"})
+	env := map[string]string{"TMUX_PANE": "%7"}
+	out, err := Hook(HookIn{Event: "Stop", Env: func(k string) string { return env[k] }, Tmux: f, Dir: dir,
+		Now: old.Add(10*time.Minute + time.Second)})
+	if err != nil || out != (HookOut{}) || f.String() != "session-of %7" {
+		t.Fatalf("got %+v, %v, tmux %q", out, err, f.String())
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the stale marker is still there: %v", err)
+	}
+}
+
+// A non-interactive child (claude -p: CLAUDE_CODE_ENTRYPOINT sdk-cli) inherits the pane: none of its hooks act.
+func TestHookSDKChildNothing(t *testing.T) {
+	dir := t.TempDir()
+	p := leaveMarker(t, dir, "work")
+	f := NewFake(map[string]string{"%7": "work"})
+	env := map[string]string{"TMUX_PANE": "%7"}
+	for _, ev := range []string{"SessionStart", "PreCompact", "Stop"} {
+		out, err := Hook(HookIn{Event: ev, Input: []byte(`{"session_id":"0b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"}`),
+			Env: func(k string) string { return env[k] }, Tmux: f, Dir: dir, Compact: config.CompactClear, Entrypoint: "sdk-cli"})
+		if err != nil || out != (HookOut{}) {
+			t.Fatalf("%s: got %+v, %v", ev, out, err)
+		}
+	}
+	if f.String() != "" {
+		t.Fatalf("tmux calls %q", f.String())
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("the marker went: %v", err)

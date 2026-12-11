@@ -143,6 +143,8 @@ func TestCompactNowStaleCursorRefused(t *testing.T) {
 		{"", 10 * time.Minute, 0},
 		{"30s", time.Minute, 1},
 		{"2h", time.Hour, 0},
+		{"", -time.Minute, 0},                    // a clock a minute ahead: still fresh
+		{"", -(10*time.Minute + time.Second), 1}, // stamped beyond cursor_fresh ahead: a clock to fix, refused
 	} {
 		c := &cursorFake{at: cnNow.Add(-tc.age), found: true}
 		in, _ := cnIn(t, "work", nil, c)

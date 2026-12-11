@@ -124,7 +124,7 @@ func TestPreCompactManualAndAutoAlike(t *testing.T) {
 func TestPreCompactTypeLaterFailsNotBlocked(t *testing.T) {
 	f := NewFake(map[string]string{"%42": "work"})
 	boom := errors.New("boom")
-	f.Fail(boom)
+	f.FailType(boom)
 	out, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput)
 	if out.Block || !errors.Is(err, boom) {
 		t.Fatalf("out %+v err %v: want no block and the typing error", out, err)
