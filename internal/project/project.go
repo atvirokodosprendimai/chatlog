@@ -74,16 +74,16 @@ func FromCwd(cwd string, c Cache) ID {
 	}
 	root := Root(cwd)
 	id := ID{Key: "path:" + root, Name: filepath.Base(root), Root: root}
-	if v, ok := memo.Load(root); ok {
-		id.Key = v.(string)
-		return id
-	}
-	if c != nil {
+	if c != nil { // the cache before the memo: a key this process learned from git never stands in for the recorded one
 		if k, ok := c.RootKey(root); ok {
 			memo.Store(root, k)
 			id.Key = k
 			return id
 		}
+	}
+	if v, ok := memo.Load(root); ok {
+		id.Key = v.(string)
+		return id
 	}
 	if t, ok := failed.Load(root); ok && time.Since(t.(time.Time)) < time.Minute {
 		return id // git did not answer a moment ago: not again at every call of this process
