@@ -2,7 +2,7 @@
 
 `chatlog install` wires one command per event into Claude Code's `settings.json`:
 `<path>/chatlog hook <Event>`, timeout 10 s, matcher `*` on the two tool events. Each run reads the event's JSON on
-stdin, writes the SQLite file in the data dir itself (no server, no MCP needed), prints the context to inject, if any, as
+stdin, writes the SQLite file in the data dir itself (no MCP needed; a server on the socket takes it first, below), prints the context to inject, if any, as
 `{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`, and exits 0 whatever happens: a failure goes to
 `hooks.log` in the data dir. Its own budget is 3 s and it waits at most 1 s for the server's write lock; a row the
 database still refuses goes to `spool.jsonl` in the data dir and the next hook writes it, so a lock costs a delay, not a
@@ -10,6 +10,33 @@ record.
 
 Every stored text is redacted by shape first, then cut to `hooks.max_field_bytes` (default 2000) on a rune boundary with
 a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `config.json` turns pieces off (named below).
+
+**Forwarded to the server** (task/hooksock, 2026-12-11): when `CHATLOG_SOCKET` (or the default socket) answers, `chatlog hook
+<Event>` reads stdin whole and sends it as `POST /hook` `{event, input, project, know_hook, entrypoint}`. The server runs
+the same `hook.Run` on its own store and answers `{out}`; the client prints `out` and is done. So a fleet host's hooks
+land in the one store the server owns, as if the session were local: errors, `NEW` lines and counters are the server's.
+- The project is resolved on the CLIENT from the event's `cwd` (CHATLOG_PROJECT, else the root commit, else `path:<root>`)
+  and sent as `project`; the server does not resolve paths it may not have.
+- Fail-open: no socket, a refused dial, 404 (an older server without `/hook`), 400 (an input that is not a JSON object), or
+  the connection closed before an answer: the client runs today's local path on the same bytes (its own `CHATLOG_DIR`).
+  An answer that took too long or a 500 after the server had it: the client logs `forwarded, no answer` to its
+  `hooks.log` and does NOT run the event again (no double row). Kept on purpose: an EOF after the send falls back locally,
+  so a rare double row beats a lost one.
+- Bounds: the client's budget is 3 s; the server runs a forwarded hook in at most 2/3 of it (`context.WithoutCancel`, so a
+  client that hangs up does not cut a half-written row), the request body is capped (64 MiB + 1 MiB) and unknown fields are
+  refused.
+- Guard: before `hook.Run` the server blanks every `transcript_path` / `agent_transcript_path` (keys case folded) that its
+  own `--source` list does not cover (`ingest.Covers`: symlinks resolved, a regular file, a source pattern) and logs each
+  to its `hooks.log`: a client can not make the server read an arbitrary file. A panic in the handler answers 500.
+- The server's `config.json` (hooks.off, budgets) and its idle timer govern a forwarded hook, not the client's.
+- Not built: Pre and Post of one call split between stores leave half rows; no concurrency cap on `/hook`.
+- Measured (real binaries, scratch dirs, 2026-12-11): PostToolUseFailure through the socket printed `NEW: no memory holds
+  this error`, the server's counter `counter/hook/fail/...` rose to 2 under the client's project (the repo's root commit),
+  the client's data dir stayed empty; with no socket the same event ran locally. Latency: forwarded 40-51 ms, local
+  42-63 ms. A `/dev/zero` transcript path: 200 in 6 ms, server RSS 26 MB, nothing ingested, logged.
+- Fleet: hooks on a fleet host forward to the server their `CHATLOG_SOCKET` names (a tunnelled socket); install with the
+  host's hooks on (`FLEET_CHATLOG_HOOKS=1`) only after this branch is installed on both ends.
+
 
 | Event | Records (table `events`) | Injects | Pushes the transcript | Cost, measured |
 |---|---|---|---|---|

@@ -5,12 +5,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -48,7 +50,8 @@ const instructions = `chatlog: the record of what the user and the assistant sai
 
 One exchange = the user's message, then the assistant's text, tool calls with output, and its answer.
 ` + "`chatlog server`" + ` reads Claude Code transcripts into SQLite and vectors and opens a unix socket;
-search, status and mcp only talk to that socket. The hooks write SQLite themselves, as things happen.
+search, status and mcp only talk to that socket. The hooks send each event to that socket's server (POST /hook) when one
+takes it, else write SQLite themselves, as things happen.
 
   chatlog install [--dry-run] [--uninstall]   wire the hooks and the MCP server into Claude Code / take them out
   chatlog doctor                              check the install
@@ -274,7 +277,7 @@ func serverCmd(cfg config.File) *cli.Command {
 			&cli.DurationFlag{Name: "idle", Value: 2 * time.Hour, Usage: "exit after this long with no search and no new text (0: never); chatlog mcp starts it again"},
 			&cli.BoolFlag{Name: "stop", Usage: "stop the server of this data dir and exit"},
 		},
-		Action: runServer,
+		Action: func(ctx context.Context, cmd *cli.Command) error { return runServer(ctx, cmd, cfg) },
 	}
 }
 
@@ -291,7 +294,7 @@ func hermesFlag(cfg config.File) cli.Flag {
 	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: hermes.json beside config.json, none", Value: cfg.Hermes}
 }
 
-func runServer(ctx context.Context, cmd *cli.Command) error {
+func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 	dir := dataDir(cmd)
 	if cmd.Bool("stop") {
 		return stopServer(dir, socketPath(cmd))
@@ -353,7 +356,10 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 			rate = float64(vec.Count()-startVectors) / float64(secs) * 60
 		}
 		return api.Status{Status: s, Vectors: vec.Count(), EmbedPerMin: rate, UptimeSecond: secs}, err
-	}, Hermes: in.HermesRead, Notify: &kvq.FileNotifier{Path: filepath.Join(dir, kvq.EventsFile)}})
+	}, Hermes: in.HermesRead, Notify: &kvq.FileNotifier{Path: filepath.Join(dir, kvq.EventsFile)},
+		Hook: func(ctx context.Context, req api.HookRequest) (api.HookAnswer, error) {
+			return serveHook(ctx, serveHookIn{Dir: dir, Cfg: cfg, Svc: svc, Sources: in.Sources}, req)
+		}})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Store(time.Now().Unix())
 		handler.ServeHTTP(w, r)
@@ -373,6 +379,89 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return nil
+}
+
+// hookServeBudget bounds one forwarded event on the server: under the client's hookBudget, leaving it time to read the
+// answer (a fleet host's socket is an ssh -R forward).
+const hookServeBudget = hookBudget * 2 / 3
+
+// serveHookIn is what the server handles a forwarded event with.
+type serveHookIn struct {
+	Dir     string // the server's data dir: its hooks.log, spool and cursors
+	Cfg     config.File
+	Svc     *search.Service
+	Sources []string // the server's --source list: the only transcripts a forwarded event may have read
+}
+
+// serveHook is POST /hook on the server: the one hook handler (hook.Run) on the server's store, its deps made by
+// hookDeps as the local path makes them, the notes' recall the search /kv/search runs. Within hookServeBudget, so a
+// stuck event never holds a server goroutine. A transcript path the server's sources do not cover is blanked first
+// (withinSources): anyone on the socket can send an event, and none makes the server read a file of its host. What
+// hook.Run wrote is the answer; its error goes to the server's hooks.log, never to the client, which prints the answer
+// as it is (cmd/chatlog/hooksock_words.md). A panic is logged and returned as an error: the client is answered 500,
+// logs it, and does not handle the event again (the server may have done part of it).
+func serveHook(ctx context.Context, in serveHookIn, req api.HookRequest) (out api.HookAnswer, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			hook.Log(in.Dir, time.Now(), "hook %s (forwarded): panic: %v", req.Event, r)
+			out, err = api.HookAnswer{}, fmt.Errorf("hook %s: panic on the server (its hooks.log)", req.Event)
+		}
+	}()
+	input, blanked, err := withinSources(req.Input, in.Sources)
+	if err != nil {
+		hook.Log(in.Dir, time.Now(), "hook %s (forwarded): %v", req.Event, err)
+		return api.HookAnswer{}, err
+	}
+	for _, b := range blanked {
+		hook.Log(in.Dir, time.Now(), "hook %s (forwarded): %s %s is outside the server's sources (or not a regular file): not read", req.Event, b.Field, b.Path)
+	}
+	// the client giving up (its own budget, a dropped ssh -R) must not cut an event half done: the server's bound is its
+	// own, and shorter than the client's, so the answer is back before the client stops waiting
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookServeBudget)
+	defer cancel()
+	recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
+		return api.KVSearchFor(ctx, in.Svc, nil, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
+	}
+	d := hookDeps(hookDepsIn{Dir: in.Dir, Store: in.Svc.Store, Config: in.Cfg, Recall: recall,
+		Project: req.Project, KnowHook: req.KnowHook, Entrypoint: req.Entrypoint})
+	var buf bytes.Buffer
+	if err := hook.Run(ctx, req.Event, bytes.NewReader(input), &buf, d); err != nil {
+		hook.Log(in.Dir, time.Now(), "hook %s (forwarded): %v", req.Event, err)
+	}
+	return api.HookAnswer{Out: buf.String()}, nil
+}
+
+// transcriptFields are the input's fields hook.Run opens a file by (hook.Input's TranscriptPath and AgentTranscriptPath).
+var transcriptFields = []string{"transcript_path", "agent_transcript_path"}
+
+// blankedPath is one transcript path withinSources took out of an input.
+type blankedPath struct{ Field, Path string }
+
+// withinSources is a forwarded input with every transcript path the sources do not cover (ingest.Covers) set to "",
+// so hook.Run reads no file but the server's own transcripts. A key counts as encoding/json matches it to hook.Input's
+// field: case folded. The input comes back untouched when nothing was blanked; one that is not a JSON object is an error.
+func withinSources(input json.RawMessage, sources []string) (json.RawMessage, []blankedPath, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(input, &m); err != nil || m == nil {
+		return nil, nil, fmt.Errorf("hook input is not a JSON object: %v", err)
+	}
+	var out []blankedPath
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if !slices.ContainsFunc(transcriptFields, func(f string) bool { return strings.EqualFold(k, f) }) {
+			continue
+		}
+		var p string
+		if json.Unmarshal(m[k], &p) != nil || p == "" || ingest.Covers(sources, p) {
+			continue
+		}
+		m[k] = json.RawMessage(`""`)
+		out = append(out, blankedPath{k, p})
+	}
+	if len(out) == 0 {
+		return input, nil, nil
+	}
+	b, err := json.Marshal(m)
+	return b, out, err
 }
 
 // exitWhenIdle ends the server after idle without a request or new text: one started by `chatlog mcp` does not outlive
