@@ -354,15 +354,12 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 // ragAt is where a rag reads a note's links or head: the project scope and the key as stored there.
 type ragAt struct{ scope, key string }
 
-// ragSolved reads the solutions of the keys a rag says (ragsolved_words.md): their out-edges through Store.KVEdges, the
-// one-hop link read kv_read follow 1 answers with, one read per project the keys' notes live in (a used project's note in
-// that project, the rest in the rag's project, whose scope holds the global links too); the edges whose relation is
-// solved_by (fixed_by is the same, store.KVRelation), at most hookon.MaxSolved per key, in KVEdges' order; then their heads
-// through Store.KVRead, one read per project the solutions live in (an edge's o_project, else the problem's). An edge read
-// that fails returns nil and the error: the rag says its keys as found, none of them open. A head read that fails returns
-// the solutions without heads and the error. The map holds every key read, a key with no solution as an empty entry.
+// ragSolved reads the solutions of the keys a rag says, the steps in ragsolved_words.md: their solved_by (fixed_by) links
+// one hop through Store.KVEdges, the read kv_read follow 1 answers with, then the solutions' heads. A links read that
+// fails returns nil and the error (the rag then says no key open); a heads read that fails returns the solutions without
+// heads and the error. The reads run on the event's context, not the search's shared deadline: a slow meaning search
+// must not leave them no time.
 func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of map[string]store.KV) (map[string][]hookon.Solution, error) {
-	ctx = searchCtx(ctx)
 	where := map[string]ragAt{}
 	scopes := map[string][]string{}
 	for _, k := range keys {
@@ -398,8 +395,17 @@ func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of m
 				continue
 			}
 			s := sol{said: e.O, at: ragAt{where[k].scope, e.O}}
-			if e.OProject != "" {
+			switch {
+			case e.OProject != "":
 				s.said, s.at.scope = e.O+"@"+e.OProject, e.OProject
+			case where[k].scope != project:
+				// a used project's problem (said key@label) names its solution in that project: said with the same @label
+				if i := strings.LastIndex(k, "@"); i >= 0 {
+					s.said = e.O + k[i:]
+				}
+			}
+			if slices.ContainsFunc(sols[k], func(o sol) bool { return o.said == s.said }) {
+				continue // solved_by and fixed_by to one solution: said once, one place of the cap
 			}
 			sols[k] = append(sols[k], s)
 			reads[s.at.scope] = append(reads[s.at.scope], e.O)
@@ -416,7 +422,7 @@ func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of m
 			if len(part) == 0 {
 				continue
 			}
-			kvs, err := d.Store.KVRead(ctx, scope, part, nil, time.Time{})
+			kvs, err := d.Store.KVRead(store.WithUses(ctx), scope, part, nil, time.Time{}) // a plain name read as kv_read reads it
 			if err != nil {
 				errs = append(errs, fmt.Errorf("solution heads not read in %q, the solutions said without: %w", scope, err))
 				continue

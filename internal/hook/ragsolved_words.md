@@ -25,14 +25,17 @@ follow solved_by first).
    runs, so the keys read are the keys said). None: nothing to read.
 2. Group the keys by the project their note lives in (own and global notes: the rag's project scope; a used project's
    note: that project).
-3. Per group: KVEdges(searchCtx(ctx), project, stored keys, now). Err: logged ("solutions not read, the call passes"),
-   that rag is left out of Solved (it speaks as today). Done.
-4. For each key, each out-edge with KVRelation(p) == solved_by, up to MaxSolved: a solution {Key: o (o@label when the
-   edge names another project), project to read it in}.
-5. Group the solutions by read project; per project two KVReads, the plain names and the names under global/ apart (a
-   global row comes back as its bare key, which a plain name's row would share); of rows of one name, the project's own
-   (or global's, where it has none) wins over a used project's. A head is the value's first line. A read that fails:
-   logged, the solutions are still said, without heads.
+3. Per group: KVEdges(ctx, project, stored keys, now), on the event's context, not the search's shared deadline (a slow
+   meaning search must not leave the links no time). Err: logged ("links not read, no key said open"), that rag is left
+   out of Solved (it speaks as today). Done.
+4. For each key, each out-edge with KVRelation(p) == solved_by, up to MaxSolved distinct names: a solution {Key: o, the
+   project to read it in}; o@label when the edge names another project; o with the problem's own @label when the problem
+   is a used project's note (said key@label) and the edge names none. A name already taken for this key (a solved_by and
+   a fixed_by to one solution) is skipped and takes no place of the cap.
+5. Group the solutions by read project; per project two KVReads (store.WithUses: a plain name read as kv_read reads it),
+   the plain names and the names under global/ apart (a global row comes back as its bare key, which a plain name's row
+   would share); of rows of one name, the project's own (or global's, where it has none) wins over a used project's. A
+   head is the value's first line. A read that fails: logged, the solutions are still said, without heads.
 6. Solved[rag name][said key] = its solutions; a rag whose edges were all read is present even when no key has one.
 
 ## Promise
@@ -47,3 +50,6 @@ open of a key whose edges were not read.
 - Two notes of one bare name (a global `known/x` and the project's own `known/x`) are one key to a rag (`ragSaid` says both
   bare): their links are read together in the project's scope.
 - A rag whose links in one project fail to read says none of its keys open, though the other projects' links were read.
+- A rag whose every key is solved says no `memory xN` line, so the count is not in the text (the HookOn row keeps it).
+- An edge's o_project label is the one KVEdges gives in the scope the links were read in; for a used project's problem
+  that is the used project's view of the label.
