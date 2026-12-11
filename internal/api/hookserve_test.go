@@ -57,3 +57,15 @@ func TestHookRouteRefusesUnknownFields(t *testing.T) {
 		t.Fatalf("want 400 naming projekt, hook not run: %d %q ran=%d", code, body, ran)
 	}
 }
+
+// An input that is not a JSON object (absent, null, a list, a string) is refused (400) before the hook runs: nothing
+// ran, so the client handles the event itself, as for any 400.
+func TestHookRouteRefusesAnInputThatIsNotAnObject(t *testing.T) {
+	ran := 0
+	h := Serve(ServeIn{Hook: func(context.Context, HookRequest) (HookAnswer, error) { ran++; return HookAnswer{}, nil }})
+	for _, body := range []string{`{"event":"Stop"}`, `{"event":"Stop","input":null}`, `{"event":"Stop","input": null }`, `{"event":"Stop","input":[]}`, `{"event":"Stop","input":"x"}`} {
+		if code, b := hookCall(h, body); code != http.StatusBadRequest || ran != 0 {
+			t.Fatalf("%s: want 400, hook not run: %d %q ran=%d", body, code, b, ran)
+		}
+	}
+}
