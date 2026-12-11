@@ -136,7 +136,7 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	}{
 		{"", 3, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222]"},
 		{"", 6, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222] b/k3@[bbbb222] uses@[bbbb222] a/k1@A"},
-		{"", 20, ""},
+		{"", 20, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222] b/k3@[bbbb222] uses@[bbbb222] a/k1@A a/k2@A"},
 		{"b/", 2, "b/k1@[bbbb222] b/k2@[bbbb222]"},
 		{"global/", 1, "g/k1@global"},
 	}
@@ -145,7 +145,7 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 		if old[i], err = oldKVSearch(ctx, s, "B", q, c.prefix, c.limit, false); err != nil {
 			t.Fatal(err)
 		}
-		if c.want != "" && hitsText(old[i]) != c.want {
+		if hitsText(old[i]) != c.want {
 			t.Fatalf("old %q limit %d: %q, want %q", c.prefix, c.limit, hitsText(old[i]), c.want)
 		}
 		got, err := s.kvSearch(ctx, kvSearchIn{project: "B", prefix: c.prefix, q: q, limit: c.limit, page: kvFirstPage(c.limit)})
@@ -165,10 +165,8 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range live {
-		if !e.Used {
-			t.Fatalf("the first page of 2 must hold no note of B's own scope, so the search widens: %+v", e)
-		}
+	if len(live) != 0 { // r01 is an old revision of b/k1, r02 is C's: nothing of B's scope, so the search widens
+		t.Fatalf("the first page of 2 must hold no live note of B's scope: %+v", live)
 	}
 	for i, c := range cases {
 		for _, page := range []int{2, kvFirstPage(c.limit)} {
