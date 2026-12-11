@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,7 +275,7 @@ func serverCmd(cfg config.File) *cli.Command {
 			&cli.DurationFlag{Name: "idle", Value: 2 * time.Hour, Usage: "exit after this long with no search and no new text (0: never); chatlog mcp starts it again"},
 			&cli.BoolFlag{Name: "stop", Usage: "stop the server of this data dir and exit"},
 		},
-		Action: runServer,
+		Action: func(ctx context.Context, cmd *cli.Command) error { return runServer(ctx, cmd, cfg) },
 	}
 }
 
@@ -291,7 +292,7 @@ func hermesFlag(cfg config.File) cli.Flag {
 	return &cli.StringSliceFlag{Name: "hermes", Usage: "a Hermes home (HERMES_HOME) or state.db file to read, read-only (repeatable); default: hermes.json beside config.json, none", Value: cfg.Hermes}
 }
 
-func runServer(ctx context.Context, cmd *cli.Command) error {
+func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 	dir := dataDir(cmd)
 	if cmd.Bool("stop") {
 		return stopServer(dir, socketPath(cmd))
@@ -353,7 +354,10 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 			rate = float64(vec.Count()-startVectors) / float64(secs) * 60
 		}
 		return api.Status{Status: s, Vectors: vec.Count(), EmbedPerMin: rate, UptimeSecond: secs}, err
-	}, Hermes: in.HermesRead, Notify: &kvq.FileNotifier{Path: filepath.Join(dir, kvq.EventsFile)}})
+	}, Hermes: in.HermesRead, Notify: &kvq.FileNotifier{Path: filepath.Join(dir, kvq.EventsFile)},
+		Hook: func(ctx context.Context, req api.HookRequest) (api.HookAnswer, error) {
+			return serveHook(ctx, dir, cfg, svc, req), nil
+		}})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Store(time.Now().Unix())
 		handler.ServeHTTP(w, r)
@@ -373,6 +377,31 @@ func runServer(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return nil
+}
+
+// serveHook is POST /hook on the server: the one hook handler (hook.Run) on the server's store, its deps made by
+// hookDeps as the local path makes them, the notes' recall the search /kv/search runs. Within the hook's own budget,
+// so a stuck event never holds a server goroutine. What hook.Run wrote is the answer; its error and a panic go to the
+// server's hooks.log, never to the client, which prints the answer as it is (cmd/chatlog/hooksock_words.md).
+func serveHook(ctx context.Context, dir string, cfg config.File, svc *search.Service, req api.HookRequest) (out api.HookAnswer) {
+	defer func() {
+		if r := recover(); r != nil {
+			hook.Log(dir, time.Now(), "hook %s (forwarded): panic: %v", req.Event, r)
+			out = api.HookAnswer{}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, hookBudget)
+	defer cancel()
+	recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
+		return api.KVSearchFor(ctx, svc, nil, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
+	}
+	d := hookDeps(hookDepsIn{Dir: dir, Store: svc.Store, Config: cfg, Recall: recall,
+		Project: req.Project, KnowHook: req.KnowHook, Entrypoint: req.Entrypoint})
+	var buf bytes.Buffer
+	if err := hook.Run(ctx, req.Event, bytes.NewReader(req.Input), &buf, d); err != nil {
+		hook.Log(dir, time.Now(), "hook %s (forwarded): %v", req.Event, err)
+	}
+	return api.HookAnswer{Out: buf.String()}
 }
 
 // exitWhenIdle ends the server after idle without a request or new text: one started by `chatlog mcp` does not outlive
