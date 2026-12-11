@@ -65,12 +65,37 @@ func (s *Store) HasChunks(ctx context.Context, kind string) (bool, error) {
 	return n == 1, err
 }
 
-// CountChunks is how many vectors of kind chunks holds, on the reader pool: what a search weighs against the chromem
-// index to choose its source.
-func (s *Store) CountChunks(ctx context.Context, kind string) (int, error) {
-	var n int
-	err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE kind = ?`, kind).Scan(&n)
-	return n, err
+// ChunksCoverIn asks how far chunks covers Kind for vectors of Dim floats.
+type ChunksCoverIn struct {
+	Kind string
+	Dim  int
+}
+
+// ChunksCoverOut is N, the chunks of Kind with Dim floats, and Missing: whether a vector chatlog recorded (a kv row in
+// kv_vec, an exchange with an embedded_sha) has no chunk of Dim floats. Chunks of another length (another model) count
+// for neither.
+type ChunksCoverOut struct {
+	N       int
+	Missing bool
+}
+
+// ChunksCover measures, on the reader pool, what a search weighs before it reads chunks in place of the chromem index:
+// two statements, each an index walk (chunks_kind_parent), no vector read.
+func (s *Store) ChunksCover(ctx context.Context, in ChunksCoverIn) (ChunksCoverOut, error) {
+	var out ChunksCoverOut
+	size := 4 * in.Dim
+	if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE kind = ? AND length(vec) = ?`, in.Kind, size).Scan(&out.N); err != nil {
+		return out, err
+	}
+	recorded := `SELECT rid AS id FROM kv_vec`
+	if in.Kind == ChunkExchange {
+		recorded = `SELECT id FROM exchanges WHERE embedded_sha <> ''`
+	}
+	var missing int
+	err := s.r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+recorded+`) AS r WHERE NOT EXISTS(
+		SELECT 1 FROM chunks c WHERE c.kind = ? AND c.parent_id = r.id AND length(c.vec) = ?))`, in.Kind, size).Scan(&missing)
+	out.Missing = missing == 1
+	return out, err
 }
 
 // PutChunksIn is vectors of one kind to store, each under its parent's id.
