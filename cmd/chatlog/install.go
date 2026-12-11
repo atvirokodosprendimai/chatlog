@@ -139,8 +139,14 @@ func doctorCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "doctor",
 		Usage: "check the install: settings entries, skill, starter notes, database, MCP initialize, every hook and the session-start digest on synthetic events",
-		Flags: settingsFlags(),
+		Flags: append(settingsFlags(),
+			&cli.BoolFlag{Name: "fix", Usage: "copy the vectors from the chromem directories into chatlog.db once, then check; refused while a server runs"}),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.Bool("fix") {
+				if _, err := vecFix(ctx, vecFixIn{DataDir: dataDir(cmd), Socket: socketPath(cmd), Out: os.Stdout}); err != nil {
+					return fmt.Errorf("doctor --fix: %w", err)
+				}
+			}
 			exe, err := self()
 			if err != nil {
 				return err
@@ -235,6 +241,7 @@ func doctorCmd(cfg config.File) *cli.Command {
 					}
 					return fmt.Sprintf("all %d there", len(playbook.Seed)), nil
 				}},
+				{name: "vectors in SQLite", run: func(ctx context.Context) (string, error) { return vectorsCheck(ctx, dataDir(cmd)) }},
 				{name: "MCP server answers initialize", run: func(ctx context.Context) (string, error) { return mcpInitialize(ctx, exe, dataDir(cmd)) }},
 				{name: "every hook on a synthetic event", run: func(ctx context.Context) (string, error) { return hooksFire(ctx, exe, cfg.Hooks.Wake()) }},
 				{name: "gates on a synthetic call", run: func(ctx context.Context) (string, error) { return gatesFire(ctx, exe) }},
