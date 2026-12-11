@@ -203,7 +203,8 @@ Situations worth having (the starter set writes the first five; add the rest in 
 
 It writes the entry key, five situations, two standing lines, the failure loop (count a repeated failure, answer it with
 what memory holds, remind to write the solution), the act gate (it searches memory itself before the first changing call
-of a turn) and a wake that loads every rule linked to `wake/core`. All are `global/`, so every project gets them.
+of a turn) and a wake that loads every rule linked to `wake/core`. All are `global/`, so every project gets them. Six notes
+are written off, to turn on when you want them: `pendpush`, `denypush`, `toolrag`, `helpcut`, `cut` and `sleep`.
 
 ```json
 {"set": {
