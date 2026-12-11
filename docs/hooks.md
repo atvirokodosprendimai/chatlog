@@ -164,8 +164,8 @@ for experiments; the first use is the fail rule below. A note does what a script
     TEXT may hold `{count}` (the counter) and `{key}` (the key text, cut to 200 bytes).
     `rag [PREFIX ...]`: a reading action (as say, with count and window): it searches memory with the failure's
     similar text and adds at most 3 KEYS, never a value or a body (below). `deny` is pretool's only; `err` posttool's only.
-    `push PREFIX`: `posttool` only, a reading action (as say): the failure itself becomes one item of the kv queue
-    `PREFIX/<session8>`, for a reader to claim (below, "push PREFIX").
+    `push PREFIX`: `posttool` and `denied` only, a reading action (as say): the failure or the denial itself becomes one
+    item of the kv queue `PREFIX/<session8>`, for a reader to claim (below, "push PREFIX").
 - One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
@@ -279,7 +279,7 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - `chatlog install` wires PermissionDenied with matcher `*`; `chatlog doctor` names an install without it and fails until
   `chatlog install` runs again (as for PostToolUseFailure). An older binary given the event logs `unknown hook event`.
 - A `denied` note takes tool, in (the tool's text), out (the reason), key, counter, count, window and the reading
-  actions; `err` and `deny` are bad there. Its say (and a rag's line) is owed: kept as a `HookOnSay` row
+  actions (`push` among them: each denial one queue item, below "push PREFIX"); `err` and `deny` are bad there. Its say (and a rag's line) is owed: kept as a `HookOnSay` row
   `denied at <UTC time>: <text>`, printed once by the session's next UserPromptSubmit, PreToolUse, PostToolUse or
   PostToolUseFailure that finds a `denied` note on, then cleared. Two denials at once lose neither text, two hooks at once
   print it once (each a write transaction; the take reads first and writes only when something is owed). A call that
@@ -300,46 +300,65 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 ### push PREFIX (task/scribeq)
 
 Why: a failure the hooks see was kept only as a counter (`pending`), so the session had to tell it again, from its own
-context, to whoever files it in memory. `push` keeps the failure itself as an item of a kv queue (docs/kv-queue.md); a
-reader (a memory scribe, a person, a script) claims each item and marks it done when filed. Nobody retells it.
+context, to whoever files it in memory; a classifier's denial was kept only in its call's row (`[denied: <reason>]`),
+found by a free-text search. `push` keeps the failure or the denial itself as an item of a kv queue (docs/kv-queue.md);
+a reader (a memory scribe, a person, a script) claims each item and marks it done when filed. Nobody retells it, and
+the denials are a list of their own.
 
-- `action = push PREFIX`, `posttool` only (elsewhere the note is bad). PREFIX is one word, a kv prefix of 1 to 3
-  segments (`memo/pending`; `global/memo/pending` for one global list), so `PREFIX/<session8>/<seq>` fits the 5-segment
-  key; a trailing `/` is dropped; anything else (4 segments, an empty segment, a key the kv refuses) makes the note bad.
-- A reading action, as `say`: `tool`, `in`, `out`, `err`, `key`, `counter`, `count`, `window`, `before` and `when` apply
-  as they do to a say. It needs a session id (`[A-Za-z0-9-]{1,64}`): with none it passes and pushes nothing.
+- `action = push PREFIX`, on `posttool` and `denied` only (elsewhere the note is bad). PREFIX is one word, a kv prefix
+  of 1 to 3 segments (`memo/pending`; `global/memo/pending` for one global list), so `PREFIX/<session8>/<seq>` fits the
+  5-segment key; a trailing `/` is dropped; anything else (4 segments, an empty segment, a key the kv refuses) makes the
+  note bad.
+- A reading action, as `say`: the parameters its event takes (`tool`, `in`, `out`, `err` on posttool, `key`, `counter`,
+  `count`, `window`, `before`, `when`) apply as they do to a say. It needs a session id (`[A-Za-z0-9-]{1,64}`): with
+  none it passes and pushes nothing.
 - Each push note that acts pushes ONE item to the queue `PREFIX/<session8>` (`<session8>` = the session id's first 8
   characters) in the hook's project (a `global/` PREFIX: the global list), through kvq's push: the store's one kv writer
   with `if_absent` on the new key, so there is no second writer; the push event goes to the events file as every push's.
-- The item (its head, one line, at most 300 bytes, kvq's cap): `<tool> failed at <HH:MM:SSZ>: <error head>`, or
-  `<tool> at <HH:MM:SSZ>: <result head>` for a call that did not fail (a note with `err` no or any); whitespace runs made
-  one space, ` | ` written ` / ` (kvq refuses it in an item), then cut to fit.
+  One implementation serves both events: what differs is only which fields the event fills.
+- The item (its head, one line, at most 300 bytes, kvq's cap), whitespace runs made one space, ` | ` written ` / ` (kvq
+  refuses it in an item), then cut to fit:
+  - a failure (PostToolUseFailure): `<tool> failed at <HH:MM:SSZ>: <error head>`;
+  - a call that did not fail (a posttool note with `err` no or any): `<tool> at <HH:MM:SSZ>: <result head>`;
+  - a denial (PermissionDenied): `<tool> denied at <HH:MM:SSZ> [<rule>]: <reason head>`, and without a rule
+    `<tool> denied at <HH:MM:SSZ>: <reason head>`.
+- The rule of a denial: the reason's bracketed head, its text without the brackets (`[Irreversible Local Destruction]
+  removes a tree` gives rule `Irreversible Local Destruction` and reason `removes a tree`). A reason that does not start
+  with `[`, or whose `]` never comes, has no rule: the rule is empty and the whole reason is the reason.
 - The body, one field a line, each field one line (its newlines made spaces):
   ```
   time: <RFC 3339 UTC, the hook's clock>
   tool: <tool name>
-  error: <the first 300 bytes of the error text>      (result: ... for a call that did not fail)
-  input: <the first 120 bytes of the command, or of the tool's input JSON>
+  error: <the first 300 bytes of the error text>      (a failure)
+  result: <the first 300 bytes of the result text>    (a call that did not fail)
+  rule: <the denial's rule>                           (a denial with a rule)
+  reason: <the first 300 bytes of the reason, its rule cut off>   (a denial)
+  input: <the first 120 bytes of the command (Bash), or of the tool's input JSON>
   session: <session id>
   tool_use_id: <id>                                   (absent when the event has none)
   ```
-- What is cut, and why: the error to 300 bytes and the input to 120 (enough to know the failure and the call; the whole
-  call is in the tool row and the transcript, found by `tool_use_id`). Each field is redacted by shape first and cut
-  after (`Field`: a secret is never stored half, past the redactor's reach), the cut marked `…[+N bytes]`; an input that
-  names a dotenv file keeps only the file names, as the tool row does.
+- What is cut, and why: the error, result or reason to 300 bytes and the input to 120 (enough to know what happened and
+  to which call; the whole call is in the tool row and the transcript, found by `tool_use_id`); the rule to 100. Each
+  field is redacted by shape first and cut after (`Field`: a secret is never stored half, past the redactor's reach), the
+  cut marked `…[+N bytes]`. A call that names a dotenv file keeps only the file names as its input, and a denial of such
+  a call keeps no reason (`[a dotenv file: content not recorded]`, as its row does): the reason may quote the command.
 - The `HookOn` row: `push key=<hash> count=<n>`.
 - PROMISE: when a push note acts and the hook returns, the item is committed under `PREFIX/<session8>`, or the reason it
-  is not is in `hooks.log`; the call passes either way. One acting note, at most one item per event.
+  is not is in `hooks.log`; the call passes either way. One acting note, at most one item per event. A denial's item
+  says when, which rule refused it, why, and what the call was, readable without the chat record.
 - DEFERRED, on purpose: no dedupe (two failures of one cause are two items; the reader sights the second); not spooled (a
   lock held past the hook's wait loses that item, logged, as for counters); not idempotent (an event delivered twice
-  pushes twice: kvq's push); the `HookOn` row and the push are two transactions; no `denied` or `pretool` push; no cap
-  on a queue's length (the reader archives a finished list).
+  pushes twice: kvq's push); the `HookOn` row and the push are two transactions; no `pretool`, `prompt` or `stop` push
+  (no failure there); no cap on a queue's length (the reader archives a finished list); a reason whose shape changes
+  (no bracketed rule) still pushes, with an empty rule.
 - The notes (the starter set writes them off):
   ```
   hook/on/posttool/pendpush = off   /tool = Bash   /err = yes   /key = none   /action = push memo/pending
+  hook/on/denied/denypush = off     /tool = .*                   /key = none   /action = push memo/denied
   ```
   A reader: `kv_queue claim prefix memo/pending/<session8> who scribe`, files the item, then `kv_queue done` with its
-  seq (`chatlog q claim memo/pending/<session8> scribe` from a shell).
+  seq (`chatlog q claim memo/pending/<session8> scribe` from a shell); `kv_queue ls prefix memo/denied/<session8>` lists
+  a session's denials.
 - Rollback: an older chatlog names a push note bad and keeps it off; the items already pushed stay plain notes.
 
 ### Rollback and limits of these pieces
