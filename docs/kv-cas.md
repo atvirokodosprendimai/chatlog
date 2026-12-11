@@ -1,6 +1,6 @@
 # Design: conditional kv writes, long notes, change feeds, search filters (2026-11-12)
 
-M, 2026-11-12: "ko truksta chatlog memory tau?", "kokiu endpoint? filtru or so?", "tai pasitobulink", "description mcp endpointu nevirsyk 1500 chars".
+Why: the notes lacked conditional writes, long notes, change feeds and search filters, and every MCP tool description must stay under 1500 characters.
 Written before the code; the tests in `internal/*/` check each invariant below.
 
 ## 1. kv_write conditions: `if_absent`, `if_value`

@@ -109,7 +109,7 @@ const (
 	KVObjectMax = 256
 )
 
-// kvLivePrefixes hold state and work that goes old (M 2026-11-09: tasks and todo may be stale, the knowledge base never);
+// kvLivePrefixes hold state and work that goes old (tasks and todo may be stale, the knowledge base never);
 // other keys (rule/, fact/, known/, tool/, lib/) are true until changed, and are stale only if they carry an expires.
 var kvLivePrefixes = []string{"now/", "waits/", "task/", "todo/", "promise/"}
 

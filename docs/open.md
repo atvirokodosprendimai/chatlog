@@ -109,7 +109,7 @@ Each would need a model that passes its own eval set first (see above).
 - Hook notes `hook/on/<event>/<name>` (hooks.md "Hook notes"): say, deny, inc, dec, reset, count; the fail rule as four
   example notes; package internal/hookon (pure) + internal/hook/hookon.go. PostToolUseFailure wired (failed calls' rows
   were never closed); needs `chatlog install` again on every host.
-- Later (the owner, 2026-12-10): `rag` and `recall` actions (prepend what memory finds, as the prompt piece), a `block`
+- Later: `rag` and `recall` actions (prepend what memory finds, as the prompt piece), a `block`
   action at `stop`, a key from a pattern's group, a counter's TTL, a compaction of old counter rows.
 - Known limits listed in hooks.md and kv-counter.md (not spooled, double delivery counts twice, subagent shares the
   session's counter, transient sum overflow, the unmeasured extra read).
