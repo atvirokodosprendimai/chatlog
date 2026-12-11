@@ -76,9 +76,9 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 				Cwd string `json:"cwd"`
 			}
 			forward := rerr == nil && bytes.HasPrefix(bytes.TrimSpace(in), []byte("{")) && json.Unmarshal(in, &head) == nil
-			key := ""
+			var id project.ID
 			if forward {
-				key = project.Resolve(head.Cwd, nil).Key
+				id = project.Resolve(head.Cwd, nil)
 			}
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()
@@ -87,6 +87,8 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			// the server that answers handles the event on its store; an input that is not a JSON object is left to the
 			// local path, whose hook.Run logs it
 			if forward {
+				// the key the server's root cache holds for this root, the CLI's there; unchanged if the server does not answer
+				key := client.ProjectOf(ctx, id).Key
 				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: key,
 					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 				switch {
