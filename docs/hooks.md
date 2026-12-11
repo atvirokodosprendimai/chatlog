@@ -15,8 +15,10 @@ a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `co
 <Event>` reads stdin whole and sends it as `POST /hook` `{event, input, project, know_hook, entrypoint}`. The server runs
 the same `hook.Run` on its own store and answers `{out}`; the client prints `out` and is done. So a fleet host's hooks
 land in the one store the server owns, as if the session were local: errors, `NEW` lines and counters are the server's.
-- The project is resolved on the CLIENT from the event's `cwd` (CHATLOG_PROJECT, else the root commit, else `path:<root>`)
-  and sent as `project`; the server does not resolve paths it may not have.
+- The project is resolved on the CLIENT from the event's `cwd` (CHATLOG_PROJECT, else the root commit, else `path:<root>`),
+  then settled against the server's root cache (`GET /project?name=&root=`, its own 500 ms bound before the hook budget), so
+  a repository whose history was replaced keeps the key the CLI uses; it is sent as `project`, and the server does not
+  resolve paths it may not have.
 - Fail-open: no socket, a refused dial, 404 (an older server without `/hook`), 400 (an input that is not a JSON object), or
   the connection closed before an answer: the client runs today's local path on the same bytes (its own `CHATLOG_DIR`).
   An answer that took too long or a 500 after the server had it: the client logs `forwarded, no answer` to its
