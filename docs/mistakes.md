@@ -4,6 +4,14 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## A test row was inserted one line too far, inside the loop header (task/kpsight)
+- Who felt it: nobody; go vet refused the file (`expected 1 expression`) before any test ran. A one-line insert-after was
+  numbered at the `} {` line that closes a table literal instead of the last row above it.
+- Cause: the insert was planned from a read whose last row and closing line were taken as one; the shared lessons hold
+  the same class (an insert planned past what the read shows).
+- Rule: an insert-after names the line read as the last row, read again with one line past it; vet or gofmt before any
+  test (note only).
+
 ## A test ran after the edit it tested was refused (task/vjoin)
 - Who felt it: nobody; one test run was spent on unchanged code. An edit plan was refused (an anchor named the wrong
   line), and the test chained after it in the same command ran anyway and passed, proving nothing.
