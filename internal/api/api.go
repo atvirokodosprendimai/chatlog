@@ -501,6 +501,12 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// an input that is not a JSON object (absent, null, a list, a string) has no event to handle: refused before the
+		// hook runs, so the client, seeing a 400, handles it itself and nothing was done twice
+		if input := bytes.TrimSpace(req.Input); len(input) == 0 || input[0] != '{' {
+			http.Error(w, "input: not a JSON object", http.StatusBadRequest)
+			return
+		}
 		ans, err := in.Hook(r.Context(), req)
 		reply(w, ans, err)
 	})
