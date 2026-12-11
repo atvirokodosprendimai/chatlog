@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 //go:embed schema.sql
@@ -30,7 +30,7 @@ func New(t *testing.T, path, journal string) *DB {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode("+journal+")")
+	db, err := sqldb.Open(sqldb.OpenIn{Path: path, Journal: journal})
 	if err != nil {
 		t.Fatal(err)
 	}

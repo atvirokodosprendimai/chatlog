@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -176,10 +175,17 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				_, err := kvtool.Dangling(ctx, kvtool.DanglingIn{Store: st, Project: p, Out: cmd.Root().Writer})
 				return err
 			case similar:
-				vecs, err := vector.OpenRead(filepath.Join(dataDir(cmd), "kv-vectors"))
+				// the notes' vectors as the server loads them: the committed rows of chunks (over the older chromem
+				// directory until doctor --fix recorded it copied), read beside a running server, nothing written
+				legacy := legacyDir(dataDir(cmd), store.ChunkKV)
+				loaded, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkKV, Legacy: legacy})
 				if err != nil {
-					return err
+					return fmt.Errorf("loading the kv vectors: %w", err)
 				}
+				if loaded.Index.Count() == 0 {
+					return fmt.Errorf("no vectors at %s or in the chunks table yet: the server writes them as it embeds", legacy)
+				}
+				vecs := loaded.Index
 				out, err := kvtool.Similar(ctx, kvtool.SimilarIn{Store: st, Vectors: vecs, Project: p, Prefixes: cmd.Args().Slice(),
 					MinLinks: int(cmd.Int("min-links")), K: int(cmd.Int("k")), MinScore: cmd.Float("min-score"), Dry: cmd.Bool("dry"),
 					All: cmd.Bool("all"), Clusters: cmd.Bool("clusters"),
