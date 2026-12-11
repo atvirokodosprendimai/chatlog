@@ -37,12 +37,12 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 				}
 				return []search.KVHit{hit("sit/x", 0.95), hit("known/meaning", 0.8), hit("known/far", 0.6), hit("lesson/human-sync-rv-unbound", 0.5)}, nil
 			},
-			want: "memory x4: known/meaning lesson/human-sync-rv-unbound", found: 2},
+			want: "memory x4 open: known/meaning lesson/human-sync-rv-unbound", found: 2},
 		{name: "the meaning search fails: logged, the words still answer", err: errText, hash: "0e9991742f90cb98",
 			recall: func(context.Context, string, string, int) ([]search.KVHit, error) {
 				return nil, errors.New("embedder down")
 			},
-			want: "memory x4: lesson/human-sync-rv-unbound", found: 1, logged: "embedder down"},
+			want: "memory x4 open: lesson/human-sync-rv-unbound", found: 1, logged: "embedder down"},
 		{name: "nothing found: the miss", err: "zzz: qqq broke at 0x7f3a", hash: "2ae7a8efb6baa052",
 			want: "you keep failing here (4 times): no memory holds this error yet", found: 0},
 	} {
@@ -112,15 +112,16 @@ func TestRagFindWithNoPartAnsweredLeavesTheRagOut(t *testing.T) {
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return nil, errors.New("embedder down")
 	}
-	found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil)
+	found, _, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil)
 	if _, ok := found["r"]; ok || len(errs) != 2 {
 		t.Fatalf("nothing answered: found %v errs %v", found, errs)
 	}
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return []search.KVHit{{KV: store.KV{Key: "known/x"}, Score: 0.9}}, nil
 	}
-	if found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
-		t.Fatalf("the meaning search answered: found %v errs %v", found, errs)
+	// the store is closed: the links are not read either, so the rag is left out of the solved map (it says no "open")
+	if found, solved, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil); len(found["r"]) != 1 || len(errs) != 2 || solved != nil {
+		t.Fatalf("the meaning search answered: found %v solved %v errs %v", found, solved, errs)
 	}
 }
 
@@ -130,7 +131,7 @@ func TestRagFindDoesNotCountAQueryWithNoTermsAsSearched(t *testing.T) {
 	r := newRig(t)
 	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
 	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "!! ?", Session: "s1", Notes: n}).Hits
-	if found, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil); found != nil || errs != nil {
+	if found, _, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil); found != nil || errs != nil {
 		t.Fatalf("no term searched: found %v errs %v", found, errs)
 	}
 }

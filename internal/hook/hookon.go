@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -213,8 +214,8 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
-	found, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
-	act.Found, errs = found, append(errs, ferrs...)
+	found, solved, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
+	act.Found, act.Solved, errs = found, solved, append(errs, ferrs...)
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
 		input := fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)
@@ -277,9 +278,11 @@ func RecallAsksUses(ctx context.Context) bool {
 // ragFind searches memory for each rag hit whose count holds, by the note's name: by words in the store always (scored
 // by hookon.WordScore, never bm25), by meaning through Recall when it answers within recallBudget (its cosine). A search
 // that fails is returned for the log and that part is empty; the call passes. A rag none of whose searches answered is
-// left out of the map: it says nothing, not its miss.
-func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64, before map[string]int64) (map[string][]hookon.Found, []error) {
+// left out of the map: it says nothing, not its miss. For each rag found it also reads the solutions of the keys it will
+// say (ragSolved), by the note's name; a rag whose edges were not read is left out of that map.
+func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, counts map[string]int64, windowed map[hookon.Read]int64, before map[string]int64) (map[string][]hookon.Found, map[string]map[string][]hookon.Solution, []error) {
 	var found map[string][]hookon.Found
+	var solved map[string]map[string][]hookon.Solution
 	var errs []error
 	said := d.ragSaid(ctx, project)
 	for _, h := range hits {
@@ -287,6 +290,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			continue
 		}
 		var fs []hookon.Found
+		of := map[string]store.KV{} // the note each said key is, for its edges
 		answered := false
 		prefixes := h.Note.Rag
 		if len(prefixes) == 0 {
@@ -304,6 +308,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			answered = true
 			for _, k := range kvs {
 				fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.WordScore(h.Query, k.Key, k.Value)})
+				of[said(k.KV)] = k.KV
 			}
 		}
 		if d.Recall != nil && strings.TrimSpace(h.Query) != "" {
@@ -321,6 +326,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 				answered = true
 				for _, k := range ks {
 					fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.Score32(k.Score)})
+					of[said(k.KV)] = k.KV
 				}
 			}
 		}
@@ -331,6 +337,116 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			found = map[string][]hookon.Found{}
 		}
 		found[h.Note.Name] = fs
+		s, err := d.ragSolved(ctx, project, hookon.Pick(fs, h.Note.Rag, h.Note.MinScore), of)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("hook notes: rag %s: %w, the call passes", h.Note.Name, err))
+		}
+		if s != nil {
+			if solved == nil {
+				solved = map[string]map[string][]hookon.Solution{}
+			}
+			solved[h.Note.Name] = s
+		}
 	}
-	return found, errs
+	return found, solved, errs
+}
+
+// ragAt is where a rag reads a note's links or head: the project scope and the key as stored there.
+type ragAt struct{ scope, key string }
+
+// ragSolved reads the solutions of the keys a rag says, the steps in ragsolved_words.md: their solved_by (fixed_by) links
+// one hop through Store.KVEdges, the read kv_read follow 1 answers with, then the solutions' heads. A links read that
+// fails returns nil and the error (the rag then says no key open); a heads read that fails returns the solutions without
+// heads and the error. The reads run on the event's context, not the search's shared deadline: a slow meaning search
+// must not leave them no time.
+func (d Deps) ragSolved(ctx context.Context, project string, keys []string, of map[string]store.KV) (map[string][]hookon.Solution, error) {
+	where := map[string]ragAt{}
+	scopes := map[string][]string{}
+	for _, k := range keys {
+		at := ragAt{project, k}
+		if e, ok := of[k]; ok {
+			at.key = strings.TrimPrefix(e.Key, store.GlobalPrefix)
+			if e.Project != "" && e.Project != store.GlobalProject {
+				at.scope = e.Project
+			}
+		}
+		where[k] = at
+		scopes[at.scope] = append(scopes[at.scope], at.key)
+	}
+	edges := map[ragAt][]store.Edge{}
+	for _, scope := range slices.Sorted(maps.Keys(scopes)) {
+		out, _, err := d.Store.KVEdges(ctx, scope, scopes[scope], time.Time{})
+		if err != nil {
+			return nil, fmt.Errorf("links not read, no key said open: %w", err)
+		}
+		for k, es := range out {
+			edges[ragAt{scope, k}] = es
+		}
+	}
+	type sol struct {
+		said string
+		at   ragAt
+	}
+	sols := map[string][]sol{}
+	reads := map[string][]string{}
+	for _, k := range keys {
+		for _, e := range edges[where[k]] {
+			if store.KVRelation(e.P) != store.KVSolvedBy || len(sols[k]) == hookon.MaxSolved {
+				continue
+			}
+			s := sol{said: e.O, at: ragAt{where[k].scope, e.O}}
+			switch {
+			case e.OProject != "":
+				s.said, s.at.scope = e.O+"@"+e.OProject, e.OProject
+			case where[k].scope != project:
+				// a used project's problem (said key@label) names its solution in that project: said with the same @label
+				if i := strings.LastIndex(k, "@"); i >= 0 {
+					s.said = e.O + k[i:]
+				}
+			}
+			if slices.ContainsFunc(sols[k], func(o sol) bool { return o.said == s.said }) {
+				continue // solved_by and fixed_by to one solution: said once, one place of the cap
+			}
+			sols[k] = append(sols[k], s)
+			reads[s.at.scope] = append(reads[s.at.scope], e.O)
+		}
+	}
+	heads := map[ragAt]string{}
+	var errs []error
+	for _, scope := range slices.Sorted(maps.Keys(reads)) {
+		names := slices.Compact(slices.Sorted(slices.Values(reads[scope])))
+		// a name under global/ is read apart: its row comes back as the bare key, which a plain name's row would share
+		isGlobal := func(n string) bool { return strings.HasPrefix(n, store.GlobalPrefix) }
+		global := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !isGlobal(n) })
+		for _, part := range [][]string{slices.DeleteFunc(names, isGlobal), global} {
+			if len(part) == 0 {
+				continue
+			}
+			kvs, err := d.Store.KVRead(store.WithUses(ctx), scope, part, nil, time.Time{}) // a plain name read as kv_read reads it
+			if err != nil {
+				errs = append(errs, fmt.Errorf("solution heads not read in %q, the solutions said without: %w", scope, err))
+				continue
+			}
+			for _, e := range kvs {
+				at := ragAt{scope, e.Key}
+				if isGlobal(part[0]) {
+					at.key = store.GlobalPrefix + e.Key
+				}
+				// the scope's own row, or global's where it has none, is the note named; a used project's row only when
+				// neither came
+				if _, ok := heads[at]; ok && e.Used {
+					continue
+				}
+				heads[at] = e.Value
+			}
+		}
+	}
+	out := make(map[string][]hookon.Solution, len(keys))
+	for _, k := range keys {
+		out[k] = nil
+		for _, s := range sols[k] {
+			out[k] = append(out[k], hookon.Solution{Key: s.said, Head: heads[s.at]})
+		}
+	}
+	return out, errors.Join(errs...)
 }

@@ -33,7 +33,7 @@ func TestRagSaysAKeyOfAUsedProjectWithItsProject(t *testing.T) {
 	}
 	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
 	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "rv unbound variable", Session: "s1", Notes: n}).Hits
-	found, errs := r.d.ragFind(ctx, project, hits, nil, nil, nil)
+	found, _, errs := r.d.ragFind(ctx, project, hits, nil, nil, nil)
 	if errs != nil {
 		t.Fatal(errs)
 	}

@@ -334,6 +334,25 @@ func TestARagLineWithNoCountOmitsIt(t *testing.T) {
 	}
 }
 
+// A rag whose links were read says its solved keys first, one SOLVED line per solution (at most MaxSolved, the head's
+// first line cut to SolvedHead bytes, none for a name with no head), then the rest marked open; a rag absent from Solved
+// says its keys as found (TestARagLineWithNoCountOmitsIt), never open.
+func TestARagSaysSolvedThenOpen(t *testing.T) {
+	n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag")
+	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound variable", Notes: n})
+	long := strings.Repeat("é", 150) // 300 bytes: cut to 200 on a character
+	solved := map[string]map[string][]Solution{"r": {"known/b": {{"rule/1", long + "\nsecond line"}, {"chat:7", ""}, {"rule/3", "three"}, {"rule/4", "past the cap"}}}}
+	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9}, {"known/b", 0.95}}}, Solved: solved}).Context
+	want := "SOLVED: known/b -> rule/1: " + strings.Repeat("é", 100) + "\nSOLVED: known/b -> chat:7\nSOLVED: known/b -> rule/3: three\nmemory open: known/a"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	solved["r"]["known/a"] = []Solution{{"rule/a", "a's"}}
+	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9}}}, Solved: solved}).Context; got != "SOLVED: known/a -> rule/a: a's" {
+		t.Fatalf("every key solved: no open line, got %q", got)
+	}
+}
+
 // Similar reads at most MaxSimilar bytes of a text, for the key and the query: two errors alike in their first 64 KB
 // are one key, and a huge error costs the regexes no more than that (Sonnet review).
 func TestSimilarReadsAtMost64KB(t *testing.T) {
