@@ -112,14 +112,14 @@ func TestRagFindWithNoPartAnsweredLeavesTheRagOut(t *testing.T) {
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return nil, errors.New("embedder down")
 	}
-	found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil)
+	found, _, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil)
 	if _, ok := found["r"]; ok || len(errs) != 2 {
 		t.Fatalf("nothing answered: found %v errs %v", found, errs)
 	}
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return []search.KVHit{{KV: store.KV{Key: "known/x"}, Score: 0.9}}, nil
 	}
-	if found, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
+	if found, _, errs := r.d.ragFind(context.Background(), project, hits, nil, nil, nil); len(found["r"]) != 1 || len(errs) != 1 {
 		t.Fatalf("the meaning search answered: found %v errs %v", found, errs)
 	}
 }
@@ -130,7 +130,7 @@ func TestRagFindDoesNotCountAQueryWithNoTermsAsSearched(t *testing.T) {
 	r := newRig(t)
 	n := hookon.Parse(hookon.ParseIn{KVs: []store.KV{{Key: "hook/on/prompt/r", Value: "on"}, {Key: "hook/on/prompt/r/action", Value: "rag known/"}}}).Notes
 	hits := hookon.Match(hookon.MatchIn{Event: "prompt", Prompt: "!! ?", Session: "s1", Notes: n}).Hits
-	if found, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil); found != nil || errs != nil {
+	if found, _, errs := r.d.ragFind(context.Background(), r.d.project(Input{}), hits, nil, nil, nil); found != nil || errs != nil {
 		t.Fatalf("no term searched: found %v errs %v", found, errs)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
 // DefaultMinScore is the least score a rag says a key with unless its note sets minscore: very high, so that a key that
@@ -67,6 +68,30 @@ func Similar(s string) string {
 type Found struct {
 	Key   string
 	Score float64
+}
+
+// Solution is a problem's solution a rag says (internal/hook/ragsolved_words.md): the name its solved_by (or fixed_by)
+// edge gives, key@<label> when the edge names another project, and its note's head, "" for a name with no note (a
+// pointer: chat:<id>, repo@sha, file:line).
+type Solution struct {
+	Key, Head string
+}
+
+// MaxSolved is the most solutions a rag says of one problem; SolvedHead bounds a solution's head on its line, in bytes.
+const (
+	MaxSolved  = 3
+	SolvedHead = 200
+)
+
+// SolvedLine is how a rag says a problem's solution: "SOLVED: <problem> -> <solution>: <head>", the head's first line cut
+// to SolvedHead; a solution with no head ends at its name.
+func SolvedLine(problem string, s Solution) string {
+	line := "SOLVED: " + problem + " -> " + s.Key
+	head, _, _ := strings.Cut(s.Head, "\n")
+	if head = strings.TrimSpace(head); head != "" {
+		line += ": " + tei.Clip(head, SolvedHead)
+	}
+	return line
 }
 
 // Pick is the keys a rag says: under one of the prefixes (a global/ key read bare; none: every key), at or over
