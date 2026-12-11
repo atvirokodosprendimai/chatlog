@@ -320,15 +320,19 @@ func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 	}
 	defer st.Close()
 	start := time.Now()
-	vec, err := vector.Open(filepath.Join(dir, "vectors"))
+	// the indexes live in memory, built from the chunks table (and, until doctor --fix recorded a kind as copied, from
+	// its older chromem directory, read-only); nothing is written back to a directory
+	ex, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkExchange, Legacy: filepath.Join(dir, "vectors")})
 	if err != nil {
-		return err
+		return fmt.Errorf("loading the exchange vectors: %w", err)
 	}
-	log.Printf("vectors loaded: %d in %v", vec.Count(), time.Since(start).Round(time.Millisecond))
-	kvVec, err := vector.Open(filepath.Join(dir, "kv-vectors"))
+	kv, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkKV, Legacy: filepath.Join(dir, "kv-vectors")})
 	if err != nil {
-		return err
+		return fmt.Errorf("loading the kv vectors: %w", err)
 	}
+	log.Printf("vectors loaded: exchanges %d from chunks, %d from vectors/; kv %d from chunks, %d from kv-vectors/; in %v",
+		ex.Chunks, ex.Legacy, kv.Chunks, kv.Legacy, time.Since(start).Round(time.Millisecond))
+	vec, kvVec := ex.Index, kv.Index
 	since, err := search.ParseSince(cmd.String("since"))
 	if err != nil {
 		return err
