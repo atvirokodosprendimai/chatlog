@@ -239,6 +239,9 @@ of a turn) and a wake that loads every rule linked to `wake/core`. All are `glob
  "global/hook/on/posttool/pendpush/key": "none", "global/hook/on/posttool/pendpush/action": "push memo/pending",
  "global/hook/on/denied/denypush": "off", "global/hook/on/denied/denypush/tool": ".*", "global/hook/on/denied/denypush/key": "none",
  "global/hook/on/denied/denypush/action": "push memo/denied",
+ "global/hook/on/pretool/toolrag": "off", "global/hook/on/pretool/toolrag/tool": "Bash",
+ "global/hook/on/pretool/toolrag/in": "\\bpython3?\\s+(-c\\b|-\\s*<<)|\\bnode\\s+-e\\b|\\bperl\\s+-e\\b|\\bbash\\s+-c\\b|<<-?\\s*'?EOF\\b|\\bfor\\s+\\S+\\s+in\\s+.*;\\s*do\\b",
+ "global/hook/on/pretool/toolrag/action": "rag tool/", "global/hook/on/pretool/toolrag/deny": "yes", "global/hook/on/pretool/toolrag/minscore": "0.70",
  "global/hook/on/denied/ask": "on",
  "global/hook/on/denied/ask/action": "say this call was refused: ask the person now, do not work round it",
  "global/hook/gate/act": "on",
@@ -269,6 +272,9 @@ becomes one item of the kv queue `memo/pending/<first 8 of the session id>` (tim
 which a memory scribe claims with `kv_queue claim` and marks done when filed: [docs/hooks.md](docs/hooks.md), "push PREFIX".
 The denial push `denypush`, also written off, makes each auto-mode classifier denial one item of `memo/denied/<session8>`
 (time, tool, the rule that refused it, reason head, command head), so the denials are a list of their own (`kv_queue ls`).
+The tool check `toolrag` is written off too. Turned on, a Bash call shaped like an inline program or a shell loop is
+searched against the tool notes (`tool/`) by its description and command, and refused with the fitting tool's key and
+usage when one scores at least 0.70; reading that key lifts the refusal: [docs/hooks.md](docs/hooks.md), "rag at pretool, deny, intent".
 
 ## 8. When something new is needed
 
