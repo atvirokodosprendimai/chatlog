@@ -4,6 +4,17 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 A replace hunk ended one line before the loop's closing brace (task/kvbody)
+- Who felt it: nobody; gofmt refused the file ("expected declaration, found 'for'") before any run.
+- Cause: the hunk's range stopped at the inner `}` and its body carried the loop's own `}`, so one brace was doubled.
+- Rule: a replace of a block tail ends ON the line read as its closer (note only; known lesson mrw-replace-range-brace).
+
+## 2026-12-11 One test name ran four times (task/kvbody)
+- Who felt it: nobody; the test budget says at most three runs a name.
+- Cause: a review fix added a global key to a table test and the want map named it `global/g` while a read names a global note by its
+  stored key `g`: a red on the test, not the code, cost the extra run.
+- Rule: a test that reads a global note back looks it up by the stored key (no global/ prefix) (note only).
+
 ## 2026-12-11 A sub-agent brief named /tmp instead of testenv.SockDir for sockets (task/hooksock)
 - Who felt it: nobody outside; the whole-suite guard TestEverySocketPathOfTheTestsIsInASockDir went red twice (once on the
   code, once on a comment that named t.TempDir() on a socket line).

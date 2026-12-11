@@ -138,6 +138,7 @@ Notes in detail (kv_*):
   claim    kv_write if_absent ["<key>"] / if_value {"<key>": "<expected>"}: refused whole unless the key has no live value / holds that value;
            the refusal names each key with its value, time and project. Put a token in a claimed value: a retry is refused by its own row
   long     kv_write body {"<key>": "<text>"}, a long text (the limit is in the kv_write description), with its head in set (required);
+           a set without a body entry keeps the key's body, body {"<key>": ""} drops it (warned; the history keeps it);
            kv_read shows has_body, the text only with full=1; kv_search finds the head, never the body
   look     kv_read keys_only=1 (no values: key, time, age, bytes, stale, has_body); changed_since=1h|7d|RFC3339 (written or deleted since;
            with with_deleted=1 the deleted show); both with prefixes and stale=1

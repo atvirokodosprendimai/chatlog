@@ -20,6 +20,15 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/kvbody (2026-12-11, not pushed; dc-ocr1, base 842a04f, hand-over 9feb101)
+- kv_write: a set without a `body` entry keeps the key's body; `body {key: ""}` drops it and warns; inc/dec keep it; one note named twice in
+  set is refused (docs/kv-cas.md section 3). One helper `liveBody` in internal/store/kv.go used by kvWrite and kvIncTx.
+- Proof: red tests internal/store/kvbody_test.go (head-only set lost the body + warned; body "" refused), green after; mutant
+  `body = liveBody -> ""` killed by 3 tests; real binary over MCP on a scratch CHATLOG_DIR (/tmp/kvb/run.sh: kept, dropped with warning,
+  no-body key stays none, queue body kept through claim, two spellings refused, inc keeps body); go test ./... once (mcpserver text cap
+  fixed after), touched packages store, mcpserver, kvq, api ok.
+- Next: PR, then install; the three agents' lesson global/lesson/kv-set-drops-body-harvest-1252 can then be marked solved.
+
 ## Branch task/hooksock (2026-12-11, not pushed; dc-ocr3, base 34c0989, hand-over 159003d)
 - `chatlog hook` forwards the whole input to the server over the socket (`POST /hook`, one handler `hook.Run`, the
   server's store), project resolved on the client, fail-open to the local path (docs/hooks.md "Forwarded to the server").
