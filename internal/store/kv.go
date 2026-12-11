@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
 )
 
 // The kv table is the session's own notes:
@@ -343,6 +345,9 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 		if _, ok := set[k]; !ok {
 			return nil, refuse("expires.%s: the key is not in set", k)
 		}
+		if _, stored := scoped(project, k); strings.HasPrefix(stored, kvlock.Root+"/") {
+			return nil, refuse("expires.%s: a lock note never goes stale (docs/kv-lock.md); remove it with chatlog kv unlock", k)
+		}
 		stamp, err := kvExpiry(k, v, time.Now().UTC())
 		if err != nil {
 			return nil, err
@@ -370,7 +375,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	if err := s.kvConditions(ctx, tx, project, p); err != nil {
 		return nil, err
 	}
-	if err := s.checkDels(ctx, tx, project, del); err != nil {
+	if err := s.checkDels(ctx, tx, project, delWrite{del: del, set: set, incs: slices.Collect(maps.Keys(p.Inc))}); err != nil {
 		return nil, err
 	}
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
