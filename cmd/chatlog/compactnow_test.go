@@ -48,7 +48,7 @@ func TestCompactNowCommandAnyProjectQueued(t *testing.T) {
 	}
 	st.Close()
 	out, code := runCompactNow(t, dir, "work")
-	if code != 0 || out != "compact-now: queued for work: when this turn ends, /compact, then /clear and /wakeup work\n" {
+	if code != 0 || out != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup work instead)\n" {
 		t.Fatalf("exit %d: %q", code, out)
 	}
 	if _, err := os.Stat(session.MarkerFile(session.Dir(dir), "work")); err != nil {

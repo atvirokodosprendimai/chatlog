@@ -73,7 +73,7 @@ func TestCompactNowFreshCursorQueued(t *testing.T) {
 	c := &cursorFake{at: cnNow.Add(-time.Minute), found: true}
 	in, _ := cnIn(t, "work", nil, c)
 	out, err := CompactNow(in)
-	if err != nil || out.Code != 0 || out.Message != "compact-now: queued for work: when this turn ends, /compact, then /clear and /wakeup work" {
+	if err != nil || out.Code != 0 || out.Message != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup work instead)" {
 		t.Fatalf("got %+v, %v", out, err)
 	}
 	if !markerLeft(in, "work") || len(c.asked) != 1 || c.asked[0] != "work" {
