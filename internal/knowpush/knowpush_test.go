@@ -54,6 +54,34 @@ func TestClassifyTakesGlobalRulesLessonsToolsSolvedGapsAndSolutions(t *testing.T
 	}
 }
 
+// A counter note (last key segment "sightings", raised by kv_write inc) is no knowledge whatever shelf it sits under:
+// its value changes on every inc, and each change would be one line in every live session.
+func TestClassifySkipsACounterNote(t *testing.T) {
+	solvedIn := []store.Edge{{S: "known/x", P: "solved_by"}}
+	for _, n := range []Note{
+		{Key: "tool/fleet-guard-head-word/sightings", Global: true},
+		{Key: "lesson/setsid-bg-cd-pid-0349/sightings", Global: true},
+		{Key: "rule/ban-sleep-pkill-tail-head-1451/sightings", Global: true},
+		{Key: "known/x/sightings", Global: true, Out: []store.Edge{{P: "solved_by", O: "tool/fix"}}},
+		{Key: "lib/fix/sightings", Global: true, In: solvedIn},
+		{Key: "tool/fix/sightings", Global: true, In: solvedIn},
+	} {
+		if got := Classify(n); got.Send || got.Skip != "a counter" {
+			t.Errorf("%s: %+v, want not sent, skip %q", n.Key, got, "a counter")
+		}
+	}
+	for _, n := range []Note{
+		{Key: "tool/fleet-guard-head-word", Global: true},
+		{Key: "tool/sightings", Global: true},
+		{Key: "lesson/sightings-count", Global: true},
+		{Key: "lesson/x-sightings", Global: true},
+	} {
+		if got := Classify(n); !got.Send {
+			t.Errorf("%s: %+v, want sent", n.Key, got)
+		}
+	}
+}
+
 func TestFollowedIsAFollowLinePrefixOfTheIslandNode(t *testing.T) {
 	for _, c := range []struct {
 		follows []string
