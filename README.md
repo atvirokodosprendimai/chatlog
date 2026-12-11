@@ -54,8 +54,9 @@ A container image exists for running the MCP server without installing anything:
 - **Hooks** (`chatlog hook <event>`, see `docs/hooks.md`): every prompt, tool call and session boundary is written to
   the database as it happens; each turn's transcript is pushed into the history when the turn ends, each tool call with
   its start, duration and error. The prompt gets the time (UTC, local, since the previous prompt) and the rule's first
-  line; each tool result gets when the call started and how long it took. The hooks write SQLite themselves: no server
-  needs to run, and a failing hook exits 0 and logs to `hooks.log`, so it never breaks a session.
+  line; each tool result gets when the call started and how long it took. When a server answers on the socket the hook
+  sends it the whole event and the server's store records it; else the hook writes SQLite itself, so no server needs to
+  run, and a failing hook exits 0 and logs to `hooks.log`, so it never breaks a session.
 - **Wake** (`chatlog wake --kind compact|clear|start`): at session start the hook injects a bounded digest (24000 bytes
   by default): the rule above, your notes, the latest exchanges with their tool calls, and the exact calls that fetch
   more. A compaction gets the most, a `/clear` only the notes.
@@ -187,7 +188,7 @@ session-start digest), and the knowledge pieces `notes`, `prompt`, `karma`, `che
 (tokens of your model's context, default 200000) and `hooks.sleep` (the share of it at which the meter says to sleep,
 default 0.6) tune the `context` piece; `hooks.karma_bytes` (default 8192) caps the linked notes `karma` prints whole at a
 matched situation, each once a session while its value stands (docs/hooks.md). Environment: `CHATLOG_DIR` (data dir), `CHATLOG_SOCKET`, `CHATLOG_CONFIG`,
-`CHATLOG_AUTOSTART=0`.
+`CHATLOG_AUTOSTART=0`. `CHATLOG_SOCKET` also routes hooks: a server answering there records them (docs/hooks.md).
 
 ## Knowledge in kv
 

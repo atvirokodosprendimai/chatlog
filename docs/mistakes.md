@@ -4,6 +4,18 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 A sub-agent brief named /tmp instead of testenv.SockDir for sockets (task/hooksock)
+- Who felt it: nobody outside; the whole-suite guard TestEverySocketPathOfTheTestsIsInASockDir went red twice (once on the
+  code, once on a comment that named t.TempDir() on a socket line).
+- Cause: the brief told the sub-agents `os.MkdirTemp("/tmp", ...)` from memory of the socket path limit, not the repo's
+  helper; the guard reads the line, not the call.
+- Rule: a brief for tests that open a socket names `testenv.SockDir`; the guard test holds it (a test refuses the step).
+
+## 2026-12-11 A chained commit ran after a failed mrw write (task/hooksock)
+- Who felt it: nobody; commit 535d124 lacked one comment fix, repaired in 8591fad.
+- Cause: `mrw write ... ; git commit` with `;` and the write output not read.
+- Rule: chain a commit to a write with `&&` and read the write's receipt first (note only; known lesson mrw-chained-commit).
+
 ## 2026-12-11 Join bugs found only by the whole-suite run after the merges (task/tunnel)
 - Who felt it: nobody outside; one extra fix round. Parts A2 and F were joined with only build and vet: F's []usesProject
   reached SQL args through A2's KVFind call (`unsupported type store.usesProject`), and A2's "uses only when asked" was
