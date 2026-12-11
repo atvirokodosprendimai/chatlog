@@ -284,14 +284,19 @@ func (in *Ingester) embedBatch(ctx context.Context, batch []store.Pending) error
 	if err != nil {
 		return err
 	}
+	vecOf := make(map[int64][]float32, len(batch))
 	for i := range batch {
 		batch[i].Vec = vector.Encode(vecs[i])
+		vecOf[batch[i].ID] = vecs[i]
 	}
-	if err := in.Store.MarkEmbedded(ctx, batch); err != nil {
+	marked, err := in.Store.MarkEmbedded(ctx, batch)
+	if err != nil {
 		return err
 	}
-	for i, p := range batch {
-		if err := in.Vec.Add(ctx, p.ID, vecs[i]); err != nil {
+	// only the rows the store marked: one that changed or went while its vector was made keeps its old vector, in the
+	// table and so in memory
+	for _, id := range marked {
+		if err := in.Vec.Add(ctx, id, vecOf[id]); err != nil {
 			return err
 		}
 	}

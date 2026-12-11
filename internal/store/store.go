@@ -282,39 +282,47 @@ func (s *Store) PendingEmbeds(ctx context.Context, n int, quietBefore time.Time)
 	return out, rows.Err()
 }
 
-// MarkEmbedded records vectors, in one transaction. Every item must carry its Vec: an item without one is refused,
-// named, and nothing of the batch is written. Each item's row is marked embedded first, guarded by its sha
-// (UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?); only the rows that UPDATE marked get their Vec written to
-// chunks, replacing the exchange's old vector. A row whose text changed while its vector was made, or that was deleted,
-// is not marked and gets no chunk: it stays pending (if it is still there) and keeps whatever chunk it had. A vector the
-// table refuses fails the whole call and nothing is written, so a row never reads as embedded without its vector.
-func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) error {
+// MarkEmbedded records vectors, in one transaction, and returns the ids it marked. Every item must carry its Vec: an
+// item without one is refused, named, and nothing of the batch is written. Each item's row is marked embedded first,
+// guarded by its sha (UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?); only the rows that UPDATE marked get
+// their Vec written to chunks, replacing the exchange's old vector, and only they are returned (the caller's index in
+// memory takes those alone). A row whose text changed while its vector was made, or that was deleted, is not marked and
+// gets no chunk: it stays pending (if it is still there) and keeps whatever chunk it had. A vector the table refuses
+// fails the whole call and nothing is written, so a row never reads as embedded without its vector.
+func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) ([]int64, error) {
 	if err := requireVecs(ChunkExchange, items); err != nil {
-		return err
+		return nil, err
 	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	var marked []Chunk
 	for _, p := range items {
 		res, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if n > 0 {
 			marked = append(marked, Chunk{Parent: p.ID, Vec: p.Vec})
 		}
 	}
 	if _, err := putChunks(ctx, tx, ChunkExchange, marked, true); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(marked))
+	for i, c := range marked {
+		ids[i] = c.Parent
+	}
+	return ids, nil
 }
 
 // The origin of an exchange: whose window it was typed into. A subagent's exchange carries an agent id, the user's own

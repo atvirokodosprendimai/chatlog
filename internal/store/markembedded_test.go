@@ -48,7 +48,7 @@ func TestMarkEmbeddedRefusesAnItemWithoutAVector(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	pend := pendingOf(t, s, "one", "two")
 	pend[0].Vec = vecOne
-	err := s.MarkEmbedded(ctx, pend)
+	_, err := s.MarkEmbedded(ctx, pend)
 	want := fmt.Sprintf("exchange %d: marked embedded without a vector", pend[1].ID)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err %v, want %q", err, want)
@@ -66,15 +66,15 @@ func TestMarkEmbeddedSkipsTheChunkOfAChangedExchange(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	pend := pendingOf(t, s, "one")
 	pend[0].Vec = vecOne
-	if err := s.MarkEmbedded(ctx, pend); err != nil {
+	if _, err := s.MarkEmbedded(ctx, pend); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.w.ExecContext(ctx, `UPDATE exchanges SET sha='one, grown' WHERE id=?`, pend[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	pend[0].Vec = vecTwo // made from the old text
-	if err := s.MarkEmbedded(ctx, pend); err != nil {
-		t.Fatal(err)
+	if marked, err := s.MarkEmbedded(ctx, pend); err != nil || len(marked) != 0 {
+		t.Fatalf("marked %v %v: want none, the text changed", marked, err)
 	}
 	if c := chunksOf(t, s, ChunkExchange); len(c) != 1 || !bytes.Equal(c[pend[0].ID], vecOne) {
 		t.Fatalf("chunks %v: want the earlier vector kept", c)
@@ -92,7 +92,7 @@ func TestMarkEmbeddedSkipsTheChunkOfADeletedExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	pend[0].Vec = vecOne
-	if err := s.MarkEmbedded(ctx, pend); err != nil {
+	if _, err := s.MarkEmbedded(ctx, pend); err != nil {
 		t.Fatal(err)
 	}
 	if c := chunksOf(t, s, ChunkExchange); len(c) != 0 {
