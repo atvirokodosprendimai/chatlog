@@ -6,16 +6,25 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
 )
 
 var (
-	vecOne = []byte{0, 0, 0x80, 0x3f} // 1.0 as one little-endian float32
-	vecTwo = []byte{0, 0, 0, 0x40}    // 2.0
+	vecOne = blob(1) // 1024 float32, the first 1.0
+	vecTwo = blob(2)
 )
+
+// blob is a stored vector: 1024 little-endian float32, the first one first, the rest zero.
+func blob(first float32) []byte {
+	b := make([]byte, 4096)
+	binary.LittleEndian.PutUint32(b, math.Float32bits(first))
+	return b
+}
 
 // pendingOf inserts one exchange per text and returns them as PendingEmbeds gives them.
 func pendingOf(t *testing.T, s *Store, texts ...string) []Pending {

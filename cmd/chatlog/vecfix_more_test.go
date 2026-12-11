@@ -177,7 +177,7 @@ func TestVecWarnAfterOlderBinaryWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := x.Add(ctx, 13, make([]float32, 16)); err != nil {
+	if err := x.Add(ctx, 13, make([]float32, vector.Dim)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = vectorsCheck(ctx, dir)

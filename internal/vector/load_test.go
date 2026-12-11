@@ -72,8 +72,8 @@ func near(a, b []float32) bool {
 // over the legacy vector of its id); once recorded, the table alone; a legacy directory that is not there is no error.
 func TestLoadLegacyUntilMigrated(t *testing.T) {
 	ctx := context.Background()
-	legacy := legacyDir(t, map[int64][]float32{1: {1, 0}, 2: {0, 1}})
-	rows := fakeRows{chunks: map[string]map[int64][]byte{"exchange": {2: Encode([]float32{0.6, 0.8}), 3: Encode([]float32{1, 1})}},
+	legacy := legacyDir(t, map[int64][]float32{1: pad(1, 0), 2: pad(0, 1)})
+	rows := fakeRows{chunks: map[string]map[int64][]byte{"exchange": {2: mustEncode(t, pad(0.6, 0.8)), 3: mustEncode(t, pad(1, 1))}},
 		migrated: map[string]bool{}}
 
 	out, err := Load(ctx, LoadIn{Rows: rows, Kind: "exchange", Legacy: legacy})
@@ -81,7 +81,7 @@ func TestLoadLegacyUntilMigrated(t *testing.T) {
 		t.Fatalf("not migrated: legacy %d chunks %d count %d: %v", out.Legacy, out.Chunks, out.Index.Count(), err)
 	}
 	got, err := out.Index.Get(ctx, []int64{1, 2, 3})
-	if err != nil || !near(got[1], []float32{1, 0}) || !near(got[2], []float32{0.6, 0.8}) || !near(got[3], []float32{1, 1}) {
+	if err != nil || !near(got[1], pad(1, 0)) || !near(got[2], pad(0.6, 0.8)) || !near(got[3], pad(1, 1)) {
 		t.Fatalf("not migrated: %v %v (id 2 must carry its chunk's vector, not the legacy one)", got, err)
 	}
 
@@ -123,14 +123,14 @@ func snapshot(t *testing.T, dir string) map[string][]byte {
 // that names a missing directory is not created.
 func TestLoadWritesNoFile(t *testing.T) {
 	ctx := context.Background()
-	legacy := legacyDir(t, map[int64][]float32{1: {1, 0}, 2: {0, 1}})
+	legacy := legacyDir(t, map[int64][]float32{1: pad(1, 0), 2: pad(0, 1)})
 	before := snapshot(t, legacy)
-	rows := fakeRows{chunks: map[string]map[int64][]byte{"kv": {5: Encode([]float32{1, 1})}}, migrated: map[string]bool{}}
+	rows := fakeRows{chunks: map[string]map[int64][]byte{"kv": {5: mustEncode(t, pad(1, 1))}}, migrated: map[string]bool{}}
 	out, err := Load(ctx, LoadIn{Rows: rows, Kind: "kv", Legacy: legacy})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := out.Index.Add(ctx, 9, []float32{0.5, 0.5}); err != nil {
+	if err := out.Index.Add(ctx, 9, pad(0.5, 0.5)); err != nil {
 		t.Fatal(err)
 	}
 	if err := out.Index.Delete(ctx, 1, 5); err != nil {
@@ -151,7 +151,7 @@ func TestLoadWritesNoFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := out.Index.Add(ctx, 9, []float32{0.5, 0.5}); err != nil {
+	if err := out.Index.Add(ctx, 9, pad(0.5, 0.5)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {

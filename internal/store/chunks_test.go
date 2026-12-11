@@ -22,10 +22,10 @@ func TestCopyChunksCountsOwnParents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkExchange, Items: []Chunk{{1, f32(4)}, {99, f32(4)}}}); err != nil {
+	if _, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkExchange, Items: []Chunk{{1, f32(1024)}, {99, f32(1024)}}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkExchange, Items: []Chunk{{1, f32(4)}, {2, f32(4)}, {3, f32(4)}}})
+	out, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkExchange, Items: []Chunk{{1, f32(1024)}, {2, f32(1024)}, {3, f32(1024)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestPutChunksRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkKV, Items: []Chunk{{7, f32(8)}}}); err != nil {
+	if _, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkKV, Items: []Chunk{{7, f32(1024)}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -56,11 +56,12 @@ func TestPutChunksRefuses(t *testing.T) {
 		in   CopyIn
 		want string
 	}{
-		{"unknown kind", CopyIn{Kind: "exchanges", Items: []Chunk{{1, f32(8)}}}, `kind "exchanges"`},
-		{"parent twice", CopyIn{Kind: ChunkExchange, Items: []Chunk{{5, f32(8)}, {5, f32(8)}}}, "exchange 5 given twice"},
+		{"unknown kind", CopyIn{Kind: "exchanges", Items: []Chunk{{1, f32(1024)}}}, `kind "exchanges"`},
+		{"parent twice", CopyIn{Kind: ChunkExchange, Items: []Chunk{{5, f32(1024)}, {5, f32(1024)}}}, "exchange 5 given twice"},
 		{"empty", CopyIn{Kind: ChunkExchange, Items: []Chunk{{6, nil}}}, "exchange 6: 0 bytes"},
 		{"torn", CopyIn{Kind: ChunkExchange, Items: []Chunk{{6, make([]byte, 6)}}}, "exchange 6: 6 bytes"},
-		{"other length than the kind", CopyIn{Kind: ChunkKV, Items: []Chunk{{8, f32(8)}, {9, f32(16)}}}, "kv 9: 16 floats, the kv vectors in the table have 8"},
+		{"1023 floats", CopyIn{Kind: ChunkKV, Items: []Chunk{{8, f32(1024)}, {9, f32(1023)}}}, "kv 9: 4092 bytes"},
+		{"1025 floats", CopyIn{Kind: ChunkExchange, Items: []Chunk{{10, f32(1025)}}}, "exchange 10: 4100 bytes"},
 	} {
 		if _, err := s.CopyChunks(ctx, c.in); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err %v, want it to say %q", c.name, err, c.want)

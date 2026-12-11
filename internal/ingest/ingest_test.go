@@ -164,7 +164,7 @@ func TestEmbedLaterWhenTEIReturns(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&req)
 		out := make([][]float32, len(req.Inputs))
 		for i := range out {
-			out[i] = []float32{1, 0}
+			out[i] = oneHot(0)
 		}
 		json.NewEncoder(w).Encode(out)
 	}))
@@ -215,7 +215,7 @@ func TestEmbedKeepsFewTextsInFlight(t *testing.T) {
 		inFlight.Add(-int32(len(req.Inputs)))
 		out := make([][]float32, len(req.Inputs))
 		for i := range out {
-			out[i] = []float32{1, 0}
+			out[i] = oneHot(0)
 		}
 		json.NewEncoder(w).Encode(out)
 	}))

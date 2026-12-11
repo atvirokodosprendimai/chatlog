@@ -85,7 +85,7 @@ func (f recordRows) VectorsMigrated(context.Context, string) (int64, bool, error
 // beyond N (written by an older binary after the copy); before the record, or with nothing beyond N, it counts none.
 func TestLoadCountsUnread(t *testing.T) {
 	dir, _ := legacyFixture(t, 1, 2, 3)
-	rows := map[int64][]byte{1: Encode([]float32{1, 0})}
+	rows := map[int64][]byte{1: mustEncode(t, pad(1, 0))}
 	for _, c := range []struct {
 		name string
 		rows recordRows
