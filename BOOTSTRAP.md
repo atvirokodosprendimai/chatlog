@@ -6,7 +6,8 @@ This file is a starting point that already works: a way of thinking for the agen
 starter set of rules that the hooks apply from the first prompt. Load it once, then change any part to fit how you work.
 Every rule here is data in the notes, so changing it is a `kv_write`, never a release.
 
-How the parts fit (the four pipes, the one writer): [docs/design.md](docs/design.md). Day-to-day use:
+How the parts fit (the four pipes, the one writer): [docs/design.md](docs/design.md). The working rules by topic, drawn
+from a real memory of months of work: [docs/principles.md](docs/principles.md). Day-to-day use:
 [docs/playbook.md](docs/playbook.md). A project's own memory as md files: [AGENTS.md](AGENTS.md).
 
 ## 1. Install and load (once)
@@ -18,7 +19,7 @@ chatlog doctor      # every hook wired, every note readable
 ```
 
 Then put sections 2 and 3 of this file into your `CLAUDE.md` (or the system prompt), and ask the agent, once:
-"apply the starter set in BOOTSTRAP.md section 6". It sends one `kv_write` and one `kv_link`. From the next prompt on the
+"apply the starter set in BOOTSTRAP.md section 7". It sends one `kv_write` and one `kv_link`. From the next prompt on the
 hooks print the situations, the reminders and the memory hits written there.
 
 ## 2. The thinking model (put this in CLAUDE.md)
@@ -78,16 +79,75 @@ situation  ->  recall (memory)  ->  the source, now  ->  the answer or a plan
 | a project's own progress | the project's md tree (`README.md` Index -> `docs/index.md` -> leaves, `docs/open.md` where it stopped) | at the start of work in that project |
 | what every session must load before it can search | `CLAUDE.md`, the wake list | loaded by the harness and the wake |
 
-- **A note is a pointer.** One line under 200 bytes that says where the truth is (`chat:<id>`, `file:line`,
-  `repo@sha`); a long text goes into the optional body. Keys have at most 5 segments; `global/<key>` is seen by every
-  project, a key without it by this project only.
-- **Link it the same turn.** `kv_link {s, p, o}`: a rule gets `decided_by` and `applies_to`; a problem gets `problem_of`
-  (where it happens) and `solved_by` (its fix). A recall walks these links (`kv_read follow 5`) instead of searching
-  everything.
-- **Change invalidates.** When a name, a path, a port or a decision changes, find the notes that said the old one and
-  write new ones that `supersedes` them. Never edit a note silently, never leave it wrong.
-- **The entry key `sit`** (written by the starter set) says what each shelf holds and where a new kind of thing goes. Read
-  it before the first write of a session.
+The entry key `sit` (written by the starter set) says what each shelf holds and where a new kind of thing goes. Read it
+before the first write of a session.
+
+### 4.1 How a note is written
+
+- **A note is a pointer.** The value is one line under 200 bytes: the gist, where the truth is (`chat:<id>`, `file:line`,
+  `repo@sha`, a URL) and when. The payload stays in the chat record, the code or the file; a long text goes into the
+  optional body behind that line, and only the line is searched.
+- **Write as it happens.** After every result, decision, agent start or end: one `kv_write` in the same turn. Writing a
+  note is not recall: before an answer, search first.
+- **Say who says it.** The person's decision is quoted as theirs; your own conclusion is marked as a claim until one
+  pointer of it is checked; a fact generated from a source holds until that source changes.
+- **A lesson has three parts:** what not to do, why, and what to do instead, plus where the rule now lives (a gate, a
+  check, a hook, or "note only").
+- **Times come from the clock**, never from a guess or an earlier message.
+- **One writable memory.** Older stores become read-only archives that are searched only on request; a note is promoted
+  out of an archive only after it is checked again.
+
+### 4.2 How keys are organised
+
+- **The prefix is the shelf** (`now/`, `waits/`, `task/`, `rule/`, `known/`, `lesson/`, `fact/`, `tool/`, `examples/`);
+  keys have at most 5 segments. State goes on a shelf that goes old (12 h); lasting knowledge (a cause, a behaviour, a
+  measurement with what it measured) goes on one that never does. Any key may carry its own `expires`.
+- **Global or project.** `global/<key>` is seen by every project, a key without it by this project only, and the
+  project's own key wins over a global one of the same name. Shared know-how goes global; one project's specifics stay in
+  that project. Before calling a note absent, look in every project (`project="*"`).
+- **A project's progress is not in the notes.** It lives in the project's md tree: a root `README.md` Index, then
+  `docs/index.md` header lines, then leaf files, with `docs/open.md` saying where work stopped. The notes keep a pointer.
+- **Queues and steps are keys.** A task is `task/open/<name>` moved to `task/done/<name>` with its proof in one write; a
+  multi-step task is one key per step with a checkbox value; a shared number is claimed with `if_absent`, so two agents
+  never take the same one.
+- **Examples are a shelf:** `examples/<topic>/NN` holds outside truth verbatim (docs, a working config), `00` is the topic
+  index saying what it is and when to read it.
+
+### 4.3 How connections are made
+
+- **Links, not arrows in text.** `kv_link {s, p, o}` with a typed predicate: `decided_by`, `applies_to`, `affects`,
+  `blocked_by`, `problem_of`, `solved_by`, `supersedes`, `uses`, `see_also` (the weakest: use it only when nothing
+  stronger fits). Never write "-> other key" inside a value.
+- **Two or three exact links per note**, each one a later recall would follow: a rule gets `decided_by` (the person's
+  words) and `applies_to` (what it governs); a problem gets `problem_of` (where it happens) and `solved_by` (its fix).
+  A link added only to reach a count is noise.
+- **Say who stated the link** (`by`: the person, your own inference, or read from a source). The person's link beats the
+  rest; yours is checked before use.
+- **Recall walks the graph.** One or two good search hits are a door; from there `kv_read follow 5` walks the links of the
+  kinds the question needs (why: `decided_by` and `supersedes`; how it fails: `problem_of`; what depends on it: the reverse
+  of `affects`), heads only past the first hop, until the answer is covered.
+- **Another project's notes** are read through a `uses` link or a link with `o_project`, read-only, never by copying them.
+
+### 4.4 Problems and solutions: a MUST
+
+1. **Every problem is written at once**, whoever found it (you, the person, an agent, a failing command): a `known/` or
+   `lesson/` note with `problem_of` linked to where it happens. An unwritten problem is solved again from scratch.
+2. **Search before solving.** Its words, its error text, its class. Found with a `solved_by`: apply that solution and check
+   one pointer of it against the source. Found without one: it is a known open problem; solve it.
+3. **A problem seen again adds a sighting** to the same key, never a second key; the count is what makes it a class.
+4. **Solved means linked:** write the solution (a rule, a tool, a commit) and link the problem `solved_by` it, with the
+   proof (a sha, a run, a count). A solution with no problem is never found.
+5. **The second failure stops the patching:** name the class, find every member with a command, and move the rule into the
+   action (a tool with a self-test, a gate, a hook) the same turn.
+6. **Count what is open.** Problems without `solved_by` are a number you can read, not a feeling; the starter set reminds
+   at both ends (a repeated failure, and the success after it).
+
+### 4.5 When something changes
+
+When a name, a path, a port, a version or a decision changes, find every note and example that said the old one (its
+reverse links, a search of the old name and value) and write new ones that `supersedes` them, in the same turn. The old
+note stays as history. A change with no invalidation pass is half a change; a note found wrong on read is handled the same
+way at once.
 
 ## 5. Situations: `sit/<g>`
 
@@ -105,7 +165,41 @@ glyph works well (short, no spaces, never mistaken for a word), but any name doe
 To add one: write `sit/<g>` and one trigger, link the rules that apply, and watch `chatlog events` (event `Karma`) to see
 it fire. A situation that never fires is dropped. The full example table: [docs/design.md](docs/design.md#3-rules-as-data-situations-sitg).
 
-## 6. The starter set (send once, then adapt)
+Situations worth having (the starter set writes the first five; add the rest in your own words):
+
+| Situation | Fires on | Move |
+|---|---|---|
+| wake | session start, compaction, clear | load the whole memory (every page, in parallel) before any work |
+| short reply | a prompt of a few words | say how it was read; a one-letter reply is not a go-ahead |
+| design or a new thing | design, architecture, "a new tool" | recall first; write the shortest pipe of what exists |
+| commit, push | a git command that changes history | on a branch, small steps, proof with the done note |
+| write memory | a write of a rule, fact, known or lesson note | short, pointer, on the right shelf, linked |
+| ask first | a force push, a drop, a recursive delete | stop, say what it touches, wait for the person's word |
+| broken thing | fix, bug, red test | a red test first, the smallest fix, then the full process |
+| production | a command against a live system | read only; a write needs the person's word for that step |
+| debug, slowness | slow, trace, benchmark | measure the parts first; one change, one measure |
+| a system's data | a command opening another system's files | go through that system's own tool or API |
+| repeated failure | the same error again with no note | say it, recall, write the problem before the next try |
+
+## 6. Rules at the action: hooks and gates
+
+- **Put a rule where it is needed.** A rule repeated in text on every prompt becomes noise; the same rule attached to the
+  tool call where it was forgotten arrives exactly when it matters.
+- **Escalate in stages.** Mirror first (the check says what the last turn missed); a reminder that keeps being ignored
+  becomes a gate that refuses the call. A gate earned by an ignored reminder has evidence behind it.
+- **Block only what is irreversible** or needs a precondition; never deny a plain read.
+- **Keep guards narrow and cheap**: match the action, not every mention of a word, print keys rather than payloads, and
+  test a guard both ways (it refuses the bad case and passes the good one). A guard that fires on text that only names a
+  thing teaches agents to route around it.
+- **A guard is never dodged.** When one refuses, take the way out it names (read the note it asks for, ask the person);
+  never encode or split words to get past it.
+- **Wire both outcomes**: a hook that sees only successful calls leaves failed and denied ones unanswered; a denied call is
+  a question for the person, asked at once.
+- **Events, not polling**: a watcher is silent while all is well and wakes the session on a change or on silence.
+- **Every guard is a note**, turned on and off by a `kv_write`, so a noisy one is switched off in seconds, never by editing
+  code.
+
+## 7. The starter set (send once, then adapt)
 
 It writes the entry key, five situations, two standing lines, the failure loop (count a repeated failure, answer it with
 what memory holds, remind to write the solution), the act gate (it searches memory itself before the first changing call
@@ -167,7 +261,7 @@ piece off with its own note (`hook/on/<event>/<name>` = `off`, `hook/gate/act` =
 parameters and its limits: [docs/hooks.md](docs/hooks.md) (hook notes, rag, the failure loop) and
 [docs/gates.md](docs/gates.md). A note that does not read is named at the next prompt as `kv rules NOT read`.
 
-## 7. When something new is needed
+## 8. When something new is needed
 
 - **A new capability:** in this order, and show the search for each: a tool you already have; a gap in the class of one
   of your tools (it encodes but cannot decode, reads but cannot write) fixed in that tool; a standard OS tool; a package;
@@ -179,11 +273,11 @@ parameters and its limits: [docs/hooks.md](docs/hooks.md) (hook notes, rag, the 
   to the person; they decide.
 - **A new problem:** search memory for it first (its words, its error text). Not there: write it (`known/` or `lesson/`,
   `problem_of` where it happens), then solve it. Solved: write the solution and link `solved_by`, with the proof (a sha,
-  a run, a count). The failure loop in section 6 reminds you at both ends.
+  a run, a count). The failure loop in section 7 reminds you at both ends.
 - **A new situation:** the person's way of talking or a risky action keeps needing the same move. Write `sit/<g>`, its
   trigger and its linked rules (section 5).
 
-## 8. Make it yours
+## 9. Make it yours
 
 Nothing above is fixed. Rename the glyphs, drop a situation that never fires, raise a count, add the two or three
 reminders your agent breaks most as `hook/prompt/<n>`. Keep three things, because the rest leans on them: the record is
