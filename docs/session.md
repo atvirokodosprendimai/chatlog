@@ -27,8 +27,10 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
   gives a new id). One writer: the SessionStart hook. Written whole (temp file + rename).
 - `<data dir>/session/<NAME>.compact`: the marker compact-now leaves; the Stop hook removes it.
 - NAME: letters, digits, `.`, `_`, `-`, up to 64, the first a letter or a digit. The default is the current folder's last
-  part with every other character made `-` (`claude` for `/`); one that still breaks the rule is refused with the rule.
-- A session id is letters, digits and `-`, up to 128; another shape is not recorded.
+  part with every other character made `-`, the leading characters that are not a letter or a digit dropped, cut to 64,
+  and `claude` when nothing is left (`/`, `/x/...`). A NAME given that breaks the rule is refused (exit 2).
+- A session id is a lowercase UUID (8-4-4-4-12 hex); another shape is never recorded, and a record that holds another
+  shape is read as no record. The record's first line is the id; a missing newline is fine.
 
 ## Config
 - `config.json` `hooks.compact`: `""` (default: PreCompact does what it always did) or `"clear"`. Another word is refused
@@ -53,17 +55,26 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
 - `chatlog install` does not write session.json or hooks.compact: they are the user's choice.
 - The cursor is read from the store through the server's socket when it answers, else from the local data dir.
 
-## Cases (each a test on the Fake port)
-Session: S1 NAME defaults to the folder's last part; S2 other characters made `-`; S3 `/` gives `claude`; S4 a NAME
-breaking the rule is refused; S5 a running tmux session NAME is killed first; S6 start runs `claude -n NAME`; S7 restore
-with a recorded id runs `--resume ID -n NAME`; S8 restore with none says so and starts new; S9 `--wake` queues
-`/wakeup NAME` after wake_delay; S10 attach outside tmux, switch-client inside; S11 the arguments after `--` reach claude;
-S12 the server is started when it does not answer; S13 command, args and env come from session.json.
-SessionStart: R1 inside tmux the id is recorded under the tmux name; R2 a later /clear's id replaces it; R3 outside tmux
-nothing; R4 an id of another shape is not recorded.
-PreCompact: P1 hooks.compact unset: no block, nothing typed; P2 clear inside tmux: exit 2, the reason on stderr, `/clear`
-after clear_delay and `/wakeup NAME` after clear_wake_delay more; P3 clear outside tmux: no block; P4 manual and auto alike.
-compact-now and Stop: N1 NAME defaults to the tmux session; N2 outside tmux with no NAME: exit 2, nothing left; N3 no
-cursor: exit 1, no marker; N4 a cursor older than cursor_fresh: exit 1; N5 a fresh cursor: the marker, exit 0; N6 a bad
-NAME refused; T1 Stop with the marker: removed, `/compact` after compact_delay; T2 Stop without it: nothing; T3 Stop
-outside tmux: nothing; T4 every hook part exits 0 and prints nothing.
+## Cases (each a test on the Fake port; the ones marked * are a selftest case of the scripts this replaces)
+Session: S1* no NAME: the folder's last part (`/home/u/code/my proj` gives `my-proj`); S2* `/` gives `claude`; S3* a folder
+starting with a dot: the dot dropped (`/x/.dots` gives `dots`); S4* a NAME with a space is refused; S5* a NAME starting
+with `-` is refused; S6* restore with no record: a new session (`-n NAME`); S7* start (no restore) with a record: a new
+session; S8* restore: the recorded id is resumed (`--resume ID -n NAME`); S9* restore with a record that is not an id: a
+new session; S10* restore: a record without a newline is read; S11 restore with none says so; S12 a running tmux session
+NAME is killed first; S13 `--wake` queues `/wakeup NAME` for the session after wake_delay; S14 outside tmux the terminal
+attaches (new-session -A), inside it the session is made detached and switch-client goes to it; S15 the arguments after
+`--` reach claude after the session arguments; S16 the server is started when it does not answer; S17 command, args and
+env come from session.json, default plain `claude`.
+SessionStart: R1* the id is recorded under the tmux session's name; R2* a bad id is refused; R3* a bad name is refused;
+R4* outside tmux nothing is recorded and the hook exits 0; R5 a later /clear's id replaces the record.
+PreCompact: P1* clear, outside tmux: not blocked (exit 0); P2* clear, inside tmux: blocked (exit 2), the reason on stderr
+says to write the task cursor; P3* inside tmux `/clear` then `/wakeup NAME` are typed into its own pane (`$TMUX_PANE`),
+`/clear` after clear_delay and `/wakeup NAME` clear_wake_delay later; P4 hooks.compact unset: no block, nothing typed;
+P5 a tmux name breaking the rule: `/wakeup` is typed with no name, the block holds; P6 manual and auto alike.
+compact-now: N1* outside tmux with no NAME: exit 2; N2* no fresh cursor: refused (exit 1), no marker; N3* a fresh cursor:
+queued (exit 0), the marker left; N4* a bad NAME: exit 2; N5* a cursor read that fails or answers what is not a count:
+refused (exit 1), no marker; N6 NAME defaults to the tmux session of `$TMUX_PANE`; N7 a cursor older than cursor_fresh or
+deleted does not count; N8 the cursor of any project counts.
+Stop: T1* no marker: nothing typed; T2* the marker: `/compact` typed into its own pane; T3* the marker is gone after; T4
+outside tmux nothing; T5 a tmux name breaking the rule: nothing; T6 every hook part leaves the hook's exit 0 and output as
+they were (PreCompact's block alone exits 2).
