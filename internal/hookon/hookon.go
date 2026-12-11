@@ -438,6 +438,9 @@ type ActIn struct {
 	HasTurn   bool
 	ToolUseID string
 	Found     map[string][]Found
+	// Solved is, per rag name, the solutions of each key it says (ragsolved_words.md); a rag absent here had its edges
+	// not read and says its keys as found, never as open.
+	Solved map[string]map[string][]Solution
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -506,7 +509,25 @@ func Act(in ActIn) ActOut {
 				if count != 0 { // a rag with no counter says no count
 					head += " x" + strconv.FormatInt(count, 10)
 				}
-				says = append(says, head+": "+strings.Join(keys, " "))
+				solved, read := in.Solved[h.Note.Name]
+				if !read {
+					says = append(says, head+": "+strings.Join(keys, " "))
+					break
+				}
+				// the solved problems first, each solution its own line; the keys with none after, marked open
+				var open []string
+				for _, k := range keys {
+					if len(solved[k]) == 0 {
+						open = append(open, k)
+						continue
+					}
+					for _, s := range solved[k][:min(len(solved[k]), MaxSolved)] {
+						says = append(says, SolvedLine(k, s))
+					}
+				}
+				if len(open) > 0 {
+					says = append(says, head+" open: "+strings.Join(open, " "))
+				}
 			case h.Note.Text != "":
 				says, action = append(says, text), "miss"
 			}
