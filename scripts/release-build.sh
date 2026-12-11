@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Atviro kodo sprendimai
 #
-# release-build.sh VERSION [OUTDIR]: the release artifacts, the same in CI and on a laptop. modernc.org/sqlite is pure
-# Go, so every target cross-compiles with CGO off from any host. Writes, per target:
+# release-build.sh VERSION [OUTDIR]: the release artifacts, the same in CI and on a laptop. The SQLite driver
+# (github.com/ncruces/go-sqlite3, SQLite translated to Go) is pure Go, so every target cross-compiles with CGO off from
+# any host. Writes, per target:
 #   OUTDIR/chatlog_VERSION_<os>_<arch>.tar.gz   (chatlog, LICENSE, NOTICE, README.md, INSTALL.md, docs/)
 #   OUTDIR/chatlog-linux-<arch>                 (the bare linux binaries, for the container image)
 # and OUTDIR/SHA256SUMS over the tarballs.
