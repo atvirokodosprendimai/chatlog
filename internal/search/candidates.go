@@ -5,7 +5,7 @@ package search
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -74,7 +74,7 @@ func (s *Service) nearestFrom(ctx context.Context, in nearestIn, chunks bool) ([
 		return hits, len(got) < in.k, nil
 	}
 	if in.idx == nil {
-		return nil, false, errors.New("no vector index configured")
+		return nil, false, fmt.Errorf("no vectors yet: chunks holds none of kind %s and the vector index is not open (the server writes vectors as it embeds; run chatlog doctor)", in.kind)
 	}
 	hits, err := in.idx.Query(ctx, in.q, in.fallback)
 	if err != nil {

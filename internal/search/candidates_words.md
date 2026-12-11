@@ -94,8 +94,10 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
   (idx is nil or n >= idx.Count()).
 - nearest(in): chunks = fromChunks(kind, idx) (an error returns it), then nearestFrom(in, chunks): the one-ask search.
 - nearestFrom(in, chunks): when chunks: NearChunks(kind, q, k), each hit as vector.Hit{ID: ParentID, Score}; all is
-  len(hits) < k (fewer than asked: there are no more). Else: no chromem index -> the error "no vector index
-  configured"; else idx.Query(q, fallback) (Query takes at most Count), and all is fallback >= idx.Count().
+  len(hits) < k (fewer than asked: there are no more). Else: no chromem index -> the error "no vectors yet: chunks
+  holds none of kind <kind> and the vector index is not open (the server writes vectors as it embeds; run chatlog
+  doctor)" (what is missing and what to do); else idx.Query(q, fallback) (Query takes at most Count), and all is
+  fallback >= idx.Count().
 - kvChunks = fromChunks(kv, KVVec). kvCandidates(q, k, chunks): nearestFrom over kind kv with KVVec, fallback
   allVectors (the old ask: every kv vector).
 - kvFirstPage(limit) = max(limit x 50, 500), or allVectors when limit > allVectors / 50. widen(k) = k x 4, or allVectors
