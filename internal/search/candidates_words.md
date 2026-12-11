@@ -23,7 +23,8 @@ through the scalar function vec1 registers on every connection.
   search. So the SQL keeps only rows with `length(vec) = 4 x len(query)` (WHERE runs before the result column is
   computed); a row of another length is never a hit, as `vector.Nearest` treats one ("near nothing").
 - It returns 1 - dot/sqrt(|a|^2 |b|^2), the cosine distance; a zero vector on either side gives 1 (orthogonal). A hit's
-  Score is 1 - d: the cosine, the scale chromem's similarity has (chromem keeps unit vectors and returns their dot).
+  Score is 1 - d, at most 1 (a d rounded below 0 counts as 0): the cosine, the scale chromem's similarity has (chromem
+  keeps unit vectors and returns their dot).
 
 ## Invariants
 - `chunks` is created by the writer on every open, additively (CREATE ... IF NOT EXISTS in migrate), so every reader
@@ -77,7 +78,7 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
 - f32Blob(v): a byte slice of 4 x len(v); for each i, bytes 4i..4i+3 are the little-endian bits of v[i].
 - NearChunks: when K <= 0 or len(Query) == 0, return no hits. Bind the query blob, Kind, the blob's length and K into
   `SELECT parent_id, vec1_cos_distance(vec, ?) AS d FROM chunks WHERE kind = ? AND length(vec) = ? ORDER BY d, parent_id
-  LIMIT ?` on s.r; for each row append ChunkHit{ParentID, Score: float32(1 - d)}; return the rows' error.
+  LIMIT ?` on s.r; for each row append ChunkHit{ParentID, Score: float32(1 - max(d, 0))}; return the rows' error.
 - HasChunks: `SELECT EXISTS(SELECT 1 FROM chunks WHERE kind = ?)` on s.r; true when it is 1.
 - CountChunks: `SELECT count(*) FROM chunks WHERE kind = ?` on s.r.
 - PutChunks: refuse a kind that is not exchange or kv; begin on s.w; for each chunk `INSERT INTO chunks(parent_id, kind,
@@ -95,13 +96,15 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
   configured"; else idx.Query(q, fallback) (Query takes at most Count), and all is fallback >= idx.Count().
 - kvChunks = fromChunks(kv, KVVec). kvCandidates(q, k, chunks): nearestFrom over kind kv with KVVec, fallback
   allVectors (the old ask: every kv vector).
-- kvFirstPage(limit) = max(limit x 50, 500). widen(k) = k x 4, or allVectors when k > allVectors / 4.
+- kvFirstPage(limit) = max(limit x 50, 500), or allVectors when limit > allVectors / 50. widen(k) = k x 4, or allVectors
+  when k > allVectors / 4.
 - kvTake.add(page, live, limit), pure: for each hit of page in order: a hit with no live row, or whose (project, key)
   was taken before, is dropped; a live row marked Used goes to used; else a live row goes to own while len(own) <
   limit; a row taken is marked by its (project, key). kvTake.answer(limit): own (a non-nil empty slice when none) then
-  the first limit - len(own) of used.
+  the first max(0, limit - len(own)) of used: a limit <= 0 answers empty.
 - kvSearch(in): chunks = kvChunks, once; then kvPages(in, ask) where ask(k) = kvCandidates(q, k, chunks).
-- kvPages(in, ask), the outer loop: k starts at in.page; seen is a set of ids. Each turn: ask(k); the page is the
+- kvPages(in, ask), the outer loop: k starts at in.page (kvPageMin when in.page <= 0); seen is a set of ids. Each turn:
+  ask(k); the page is the
   candidates whose id is not in seen, in order (each added to seen); when the page is not empty, KVLatestWith(project,
   page ids, prefix, withDeleted) and add the page. Stop and answer when len(own) >= limit (the rest of the ranking can
   only add used notes, and none of them is taken once own is full), or all (every vector was seen), or the page is

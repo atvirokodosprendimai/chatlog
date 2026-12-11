@@ -52,7 +52,7 @@ func (s *Store) NearChunks(ctx context.Context, in NearChunksIn) ([]ChunkHit, er
 		if err := rows.Scan(&h.ParentID, &d); err != nil {
 			return nil, err
 		}
-		h.Score = float32(1 - d)
+		h.Score = float32(1 - max(d, 0)) // a rounding d below 0 would give a cosine above 1
 		out = append(out, h)
 	}
 	return out, rows.Err()

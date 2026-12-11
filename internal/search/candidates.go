@@ -94,8 +94,14 @@ func (s *Service) kvCandidates(ctx context.Context, q []float32, k int, chunks b
 	return s.nearestFrom(ctx, nearestIn{kind: store.ChunkKV, idx: s.KVVec, q: q, k: k, fallback: allVectors}, chunks)
 }
 
-// kvFirstPage is how many candidates kv_search reads live first.
-func kvFirstPage(limit int) int { return max(limit*kvPagePerHit, kvPageMin) }
+// kvFirstPage is how many candidates kv_search reads live first; every vector when limit x kvPagePerHit would pass the
+// largest int.
+func kvFirstPage(limit int) int {
+	if limit > allVectors/kvPagePerHit {
+		return allVectors
+	}
+	return max(limit*kvPagePerHit, kvPageMin)
+}
 
 // widen is the next page's size: k x kvWiden, or every vector when that would pass the largest int.
 func widen(k int) int {
@@ -126,8 +132,11 @@ func (s *Service) kvSearch(ctx context.Context, in kvSearchIn) ([]KVHit, error) 
 // kvAsk asks for the k nearest candidates, best first, and all: whether they are every vector there was.
 type kvAsk func(k int) ([]vector.Hit, bool, error)
 
-// kvPages is kvSearch's page loop over ask.
+// kvPages is kvSearch's page loop over ask; a page <= 0 is kvPageMin.
 func (s *Service) kvPages(ctx context.Context, in kvSearchIn, ask kvAsk) ([]KVHit, error) {
+	if in.page <= 0 {
+		in.page = kvPageMin
+	}
 	var t kvTake
 	seen := map[int64]bool{}
 	for turn, k := 1, in.page; ; turn, k = turn+1, widen(k) {
@@ -193,8 +202,8 @@ func (t kvTake) add(page []vector.Hit, live map[int64]store.KV, limit int) kvTak
 	return t
 }
 
-// answer is own, then the used notes that fit in what is left of limit; never nil.
+// answer is own, then the used notes that fit in what is left of limit (none when limit <= 0); never nil.
 func (t kvTake) answer(limit int) []KVHit {
 	out := append([]KVHit{}, t.own...)
-	return append(out, t.used[:min(len(t.used), limit-len(t.own))]...)
+	return append(out, t.used[:max(0, min(len(t.used), limit-len(t.own)))]...)
 }
