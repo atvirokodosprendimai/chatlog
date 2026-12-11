@@ -50,6 +50,20 @@ func forgetCmd() *cli.Command {
 				return fmt.Errorf("%w (%v)", errServerRunning, err)
 			}
 			defer unlock()
+			// the store deletes their vectors from chunks with them; an older chromem directory, read until doctor --fix
+			// recorded it copied, loses them too, but only when it holds vectors (vector.Open would create a collection), and
+			// it is opened before anything is deleted: a directory that cannot be read stops forget with nothing gone
+			legacy := legacyDir(dataDir(cmd), store.ChunkExchange)
+			n, err := vector.LegacyCount(legacy)
+			if err != nil {
+				return err
+			}
+			var old *vector.Index
+			if n > 0 {
+				if old, err = vector.Open(legacy); err != nil {
+					return err
+				}
+			}
 			st, err := openStore(cmd, 10*time.Second)
 			if err != nil {
 				return err
@@ -59,20 +73,9 @@ func forgetCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			// the store deleted their vectors from chunks with them; an older chromem directory, read until doctor --fix
-			// recorded it copied, loses them too, but only when it holds vectors: vector.Open would create a collection
-			legacy := legacyDir(dataDir(cmd), store.ChunkExchange)
-			n, err := vector.LegacyCount(legacy)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				vec, err := vector.Open(legacy)
-				if err != nil {
-					return err
-				}
-				if err := vec.Delete(ctx, ids...); err != nil {
-					return err
+			if old != nil {
+				if err := old.Delete(ctx, ids...); err != nil {
+					return fmt.Errorf("forgot %d exchanges in the database, but their vectors in %s are still there: %w", len(ids), legacy, err)
 				}
 			}
 			fmt.Printf("forgot %d exchanges and %d hook records; the transcripts in Claude Code's own directory are untouched: delete those there if they must go too\n", len(ids), evs)
