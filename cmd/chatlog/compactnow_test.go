@@ -17,6 +17,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/session"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // runCompactNow runs `chatlog compact-now ARGS` on data dir dir, a socket nothing listens on, and an exit handler that
@@ -28,7 +29,7 @@ func runCompactNow(t *testing.T, dir string, args ...string) (string, int) {
 		Flags:          []cli.Flag{&cli.StringFlag{Name: "data-dir"}, &cli.StringFlag{Name: "socket"}},
 		Commands:       []*cli.Command{compactNowCmd(config.File{})},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {}}
-	err := root.Run(context.Background(), append([]string{"chatlog", "--data-dir", dir, "--socket", filepath.Join(dir, "none.sock"), "compact-now"}, args...))
+	err := root.Run(context.Background(), append([]string{"chatlog", "--data-dir", dir, "--socket", filepath.Join(testenv.SockDir(t), "none.sock"), "compact-now"}, args...))
 	var ec cli.ExitCoder
 	switch {
 	case err == nil:
