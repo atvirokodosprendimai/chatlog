@@ -178,7 +178,10 @@ for experiments; the first use is the fail rule below. A note does what a script
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
   `chatlog events` (event `HookOn`, tool `<event>/<name>`, input the action, the key's hash and the count).
-- Never locked out: a `kv_write` that only turns `hook/on/` notes off or deletes them is never refused by a note. A read
+- Never locked out: a `kv_write` that only turns `hook/on/` notes off or deletes them is never refused by a note (a gate
+  or a hook note). The store is not a note: it refuses a delete of a `hook/on/` note while its parameters (`.../action`,
+  `.../tool`) stay, and any delete under a lock (docs/kv-lock.md section 4); turning a note off is `set off`, which passes,
+  and a whole note goes with its parameters in one write. A read
   or a write that fails is logged and the call passes; a session id that is not `[A-Za-z0-9-]{1,64}` has no counter and
   its counted notes pass. No `hook/on/` note on: every hook answers byte for byte what it did (the PreToolUse read of
   `sit/` and `hook/gate/` also reads `hook/on/`; the other events read `hook/on/` once).
