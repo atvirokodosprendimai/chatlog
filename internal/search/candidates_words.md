@@ -4,8 +4,10 @@ Up: ../../docs/storage.md (the intent, PROMISE and DEFERRED of the storage task;
 
 ## Intent
 A vector search asks SQLite's `chunks` table for its nearest vectors (vec1's `vec1_cos_distance` over `chunks.vec`) when
-chunks covers the kind asked: no chromem index is open and chunks holds the kind, or chunks holds at least as many vectors
-of the kind as the chromem index holds. Otherwise chromem answers exactly as before: a chunks table filled only in part
+chunks covers the kind asked, for a query of that many floats: no chromem index is open and chunks holds the kind at that
+length; or every vector chatlog recorded (a kv row in kv_vec, an exchange with an embedded_sha) has a chunk of that length
+and those chunks are at least as many as the chromem index's vectors. A count alone is not enough: rows of no note or of
+another model's length could match the count while a note is missing. Otherwise chromem answers exactly as before: a chunks table filled only in part
 (the normal state while doctor --fix or the embed-time writer is filling it) never hides a note that has only a chromem
 vector. kv_search reads the live notes (`KVLatestWith`, 87% of its time on a 20960-note store) only for the top
 candidates, not for every vector, and still gives the answer the old path gave.
@@ -45,8 +47,8 @@ through the scalar function vec1 registers on every connection.
 - `Store.NearChunks(NearChunksIn{Kind, Query, K})`: at most K chunks of Kind, by cosine high to low, ties by the lower
   parent_id; K <= 0 or an empty query: no hits, no error. Reads on the reader pool.
 - `Store.HasChunks(ctx, kind)`: whether chunks holds a vector of kind (an index seek on chunks_kind_parent).
-- `Store.CountChunks(ctx, kind)`: how many vectors of kind chunks holds (`SELECT count(*) FROM chunks WHERE kind = ?` on
-  the reader pool): the coverage rule's measure.
+- `Store.ChunksCover(ChunksCoverIn{Kind, Dim})`: N, the chunks of Kind of Dim floats, and Missing, whether a recorded
+  vector (kv_vec rid, embedded exchange) has no chunk of Dim floats; two index walks on the reader pool: the coverage rule's measure.
 - `Store.PutChunks(PutChunksIn{Kind, Chunks})`: writes each vector as raw little-endian float32 under (kind, parent_id),
   replacing one there, in one transaction; a kind other than exchange or kv is refused. The writer the deferred filler
   (doctor --fix, embed time) can use, and the one a test uses to fill chunks.
@@ -55,8 +57,8 @@ through the scalar function vec1 registers on every connection.
   up to the order of ties: chromem orders vectors at the same distance in no stable order (it can change from one call
   to the next), chunks by the lower parent_id, so where two candidates tie the two paths may pick or order them apart.
 - kv near, kv rank and the exchange search take their candidates from chunks when chunks covers that kind (the coverage
-  rule: no chromem index and chunks holds the kind, or count(chunks of kind) >= the chromem index's Count), with the same
-  filters after as before. While chunks covers less than the chromem index, chromem answers exactly as before.
+  rule above, at the query's length), with the same filters after as before. While chunks covers less than the chromem
+  index, chromem answers exactly as before. Near and rank refuse before the embed only when neither KVVec nor any kv chunk exists.
 
 ## DEFERRED
 - Filling chunks (doctor --fix, embed time) and vectors only for live kv rows: docs/storage.md.
@@ -82,7 +84,9 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
   `SELECT parent_id, vec1_cos_distance(vec, ?) AS d FROM chunks WHERE kind = ? AND length(vec) = ? ORDER BY d, parent_id
   LIMIT ?` on s.r; for each row append ChunkHit{ParentID, Score: float32(1 - max(d, 0))}; return the rows' error.
 - HasChunks: `SELECT EXISTS(SELECT 1 FROM chunks WHERE kind = ?)` on s.r; true when it is 1.
-- CountChunks: `SELECT count(*) FROM chunks WHERE kind = ?` on s.r.
+- ChunksCover: N = `SELECT count(*) FROM chunks WHERE kind = ? AND length(vec) = 4*Dim`; Missing = EXISTS a row of the
+  recorded set (`SELECT rid AS id FROM kv_vec`, or exchanges with embedded_sha <> '') with NOT EXISTS a chunk of the kind,
+  that parent_id and length 4*Dim; both on s.r.
 - PutChunks: refuse a kind that is not exchange or kv; begin on s.w; for each chunk `INSERT INTO chunks(parent_id, kind,
   vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO UPDATE SET vec = excluded.vec`; any error returns it (the deferred
   rollback undoes the rest); commit.
@@ -90,8 +94,8 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
 
 ### search/candidates.go
 - allVectors = the largest int: "every vector there is".
-- fromChunks(kind, idx): false when Store is nil; else n = CountChunks(kind) (an error returns it); true when n > 0 and
-  (idx is nil or n >= idx.Count()).
+- fromChunks(kind, idx, dim): false when Store is nil or dim <= 0; else c = ChunksCover(kind, dim) (an error returns it);
+  false when c.N == 0; true when idx is nil; else true only when not c.Missing and c.N >= idx.Count().
 - nearest(in): chunks = fromChunks(kind, idx) (an error returns it), then nearestFrom(in, chunks): the one-ask search.
 - nearestFrom(in, chunks): when chunks: NearChunks(kind, q, k), each hit as vector.Hit{ID: ParentID, Score}; all is
   len(hits) < k (fewer than asked: there are no more). Else: no chromem index -> the error "no vectors yet: chunks

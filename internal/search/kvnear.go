@@ -142,11 +142,11 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	if m == nil {
 		return nil, errors.New("no embedder or vector index configured")
 	}
-	chunks, err := s.kvChunks(ctx)
+	has, err := s.kvAnyVectors(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !chunks && s.KVVec == nil {
+	if !has {
 		return nil, errors.New("no embedder or vector index configured")
 	}
 	texts := make([]string, len(in.Notes))
@@ -159,6 +159,13 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	}
 	if len(vecs) != len(texts) {
 		return nil, fmt.Errorf("%d vectors for %d notes", len(vecs), len(texts))
+	}
+	chunks, err := s.kvChunks(ctx, len(vecs[0]))
+	if err != nil {
+		return nil, err
+	}
+	if !chunks && s.KVVec == nil {
+		return nil, errors.New("no embedder or vector index configured")
 	}
 	hits := make([][]vector.Hit, len(in.Notes)) // each note's nearest vectors, then one read of the live notes for all
 	seen := map[int64]bool{}

@@ -36,23 +36,28 @@ type nearestIn struct {
 	k, fallback int
 }
 
-// fromChunks says whether a search of kind reads chunks: when chunks covers the kind, that is no chromem index is open
-// and chunks holds the kind, or chunks holds at least as many vectors of it as idx. A chunks table filled in part leaves
-// chromem the source, so no note with only a chromem vector is lost. Decided once per search.
-func (s *Service) fromChunks(ctx context.Context, kind string, idx *vector.Index) (bool, error) {
-	if s.Store == nil {
+// fromChunks says whether a search of kind, with a query of dim floats, reads chunks: when chunks covers the kind. With
+// no chromem index open, any chunk of kind of dim floats covers it (chunks is the only index there is). With idx open,
+// chunks covers it only when every vector chatlog recorded (kv_vec, an embedded exchange) has a chunk of dim floats and
+// those chunks are at least as many as idx's vectors: a chunks table filled in part, with rows of no note, or of another
+// model's length, leaves chromem the source, so no note with only a chromem vector is lost. Decided once per search.
+func (s *Service) fromChunks(ctx context.Context, kind string, idx *vector.Index, dim int) (bool, error) {
+	if s.Store == nil || dim <= 0 {
 		return false, nil
 	}
-	n, err := s.Store.CountChunks(ctx, kind)
+	c, err := s.Store.ChunksCover(ctx, store.ChunksCoverIn{Kind: kind, Dim: dim})
 	if err != nil {
 		return false, err
 	}
-	return n > 0 && (idx == nil || n >= idx.Count()), nil
+	if c.N == 0 {
+		return false, nil
+	}
+	return idx == nil || (!c.Missing && c.N >= idx.Count()), nil
 }
 
 // nearest decides the source and asks it once: a search that asks one page (vectorList).
 func (s *Service) nearest(ctx context.Context, in nearestIn) ([]vector.Hit, bool, error) {
-	chunks, err := s.fromChunks(ctx, in.kind, in.idx)
+	chunks, err := s.fromChunks(ctx, in.kind, in.idx, len(in.q))
 	if err != nil {
 		return nil, false, err
 	}
@@ -83,9 +88,21 @@ func (s *Service) nearestFrom(ctx context.Context, in nearestIn, chunks bool) ([
 	return hits, in.fallback >= in.idx.Count(), nil
 }
 
-// kvChunks says whether the kv searches read chunks (fromChunks over KVVec).
-func (s *Service) kvChunks(ctx context.Context) (bool, error) {
-	return s.fromChunks(ctx, store.ChunkKV, s.KVVec)
+// kvChunks says whether the kv searches, with queries of dim floats, read chunks (fromChunks over KVVec).
+func (s *Service) kvChunks(ctx context.Context, dim int) (bool, error) {
+	return s.fromChunks(ctx, store.ChunkKV, s.KVVec, dim)
+}
+
+// kvAnyVectors says whether a kv search can have vectors at all before it embeds: KVVec open, or a kv chunk of any
+// length (the exact choice, kvChunks, needs the query's length).
+func (s *Service) kvAnyVectors(ctx context.Context) (bool, error) {
+	if s.KVVec != nil {
+		return true, nil
+	}
+	if s.Store == nil {
+		return false, nil
+	}
+	return s.Store.HasChunks(ctx, store.ChunkKV)
 }
 
 // kvCandidates is the k kv vectors nearest q from chunks (chunks: the search's kvChunks), else every vector of KVVec,
@@ -122,7 +139,7 @@ type kvSearchIn struct {
 // kvSearch reads live only a prefix of the ranking, widening it until the project's own and global notes fill the
 // limit or every vector was seen: the answer the whole ranking gives (candidates_words.md, why the answer is equal).
 func (s *Service) kvSearch(ctx context.Context, in kvSearchIn) ([]KVHit, error) {
-	chunks, err := s.kvChunks(ctx) // once: every page reads the same source
+	chunks, err := s.kvChunks(ctx, len(in.q)) // once: every page reads the same source
 	if err != nil {
 		return nil, err
 	}
