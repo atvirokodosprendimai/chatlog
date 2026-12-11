@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -50,8 +51,13 @@ func TestHasChunksAndARowOfAnotherLength(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].ParentID != 1 || got[1].ParentID != 2 || got[0].Score < 0.9999 || got[1].Score > 0.7072 || got[1].Score < 0.7070 {
 		t.Fatalf("1 at cosine 1, then 2 at 0.7071; 3 of another length left out: %+v %v", got, err)
 	}
-	if got, err := s.NearChunks(ctx, NearChunksIn{Kind: ChunkKV, Query: []float32{2, 0, 0}, K: 10}); err != nil || len(got) != 0 {
-		t.Fatalf("a query of 3 floats: %+v %v, want no hits", got, err)
+	// a query of another length is refused, naming it: no hits would read as an empty success to a caller that chose
+	// chunks (with no chromem index open, any chunk covers the kind)
+	if got, err := s.NearChunks(ctx, NearChunksIn{Kind: ChunkKV, Query: []float32{2, 0, 0}, K: 10}); err == nil || !strings.Contains(err.Error(), "3 floats") || len(got) != 0 {
+		t.Fatalf("a query of 3 floats: %+v %v, want refused, naming its length", got, err)
+	}
+	if got, err := s.NearChunks(ctx, NearChunksIn{Kind: ChunkKV, K: 10}); err != nil || len(got) != 0 {
+		t.Fatalf("an empty query: %+v %v, want no hits", got, err)
 	}
 }
 

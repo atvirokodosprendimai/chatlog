@@ -5,6 +5,7 @@ package search
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -511,5 +512,52 @@ func TestKVSearchTakesChromemWhenChunksHoldAnotherLength(t *testing.T) {
 	got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 10, page: kvFirstPage(10)})
 	if err != nil || !sameHits(got, old) {
 		t.Fatalf("new %q, old %q (%v)", hitsText(got), hitsText(old), err)
+	}
+}
+
+// A query of another length than chatlog keeps (an embedder answering with another model) over chunks of that same
+// length, as an older binary could have left them: with a chromem index open, chromem answers (it holds what that
+// model made), never an empty success from chunks; with none open, the search is refused, naming the length.
+func TestKVSearchOfAnotherLengthNeverAnswersEmptyFromChunks(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "c.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := st.KVWrite(ctx, "P", map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := st.KVPending(ctx, 100)
+	if err != nil || len(pending) != 5 {
+		t.Fatalf("%d pending %v", len(pending), err)
+	}
+	for i, p := range pending {
+		v := []float32{1, float32(i) * 0.1, 0, 0}
+		if err := idx.Add(ctx, p.ID, v); err != nil {
+			t.Fatal(err)
+		}
+		b := make([]byte, 4*len(v))
+		for j, f := range v {
+			binary.LittleEndian.PutUint32(b[4*j:], math.Float32bits(f))
+		}
+		olderBinary(t, path, `INSERT INTO kv_vec(rid) VALUES(?)`, p.ID)
+		olderBinary(t, path, `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, ?, ?)`, p.ID, store.ChunkKV, b)
+	}
+	s := &Service{Store: st, KVVec: idx}
+	in := kvSearchIn{project: "P", q: []float32{1, 0, 0, 0}, limit: 10, page: kvFirstPage(10)}
+	if got, err := s.kvSearch(ctx, in); err != nil || len(got) != 5 {
+		t.Fatalf("chromem open: %q %v, want its 5 notes", hitsText(got), err)
+	}
+	s.KVVec = nil
+	if got, err := s.kvSearch(ctx, in); err == nil || !strings.Contains(err.Error(), "4 floats") {
+		t.Fatalf("no chromem open: %q %v, want refused, naming the length", hitsText(got), err)
 	}
 }
