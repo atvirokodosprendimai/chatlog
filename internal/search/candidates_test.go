@@ -309,6 +309,9 @@ func kvStore(t *testing.T, n int, proj func(i int) string, vf func(i int) []floa
 	if err := st.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: chunks}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.KVMarkEmbedded(ctx, pending); err != nil { // as the server records each vector it adds
+		t.Fatal(err)
+	}
 	return &Service{Store: st, KVVec: idx}, ctx
 }
 
@@ -432,5 +435,45 @@ func TestNoVectorsSaysWhatIsMissingAndWhatToDo(t *testing.T) {
 	_, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: []float32{1, 0, 0}, limit: 3, page: 3})
 	if err == nil || !strings.Contains(err.Error(), "no vectors yet: chunks holds none of kind kv") || !strings.Contains(err.Error(), "run chatlog doctor") {
 		t.Fatalf("want what is missing and what to do: %v", err)
+	}
+}
+
+// Chunks as many as the chromem vectors, but not the same set: nine notes plus one row of no note. The tenth note has
+// only a chromem vector, so chromem answers and the tenth note is found, as the old path finds it.
+func TestKVSearchTakesChromemWhenChunksCountsMatchButTheSetDiffers(t *testing.T) {
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(i int) bool { return i != 9 })
+	if err := s.Store.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: []store.Chunk{{ParentID: 99999, Vec: []float32{1, 5, 0}}}}); err != nil {
+		t.Fatal(err)
+	}
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 10, false)
+	if err != nil || len(old) != 10 {
+		t.Fatalf("old path: %q %v", hitsText(old), err)
+	}
+	got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 10, page: kvFirstPage(10)})
+	if err != nil || !sameHits(got, old) {
+		t.Fatalf("new %q, old %q (%v)", hitsText(got), hitsText(old), err)
+	}
+}
+
+// Chunks of another length than the query (vectors of another model) do not cover the kind: they are never a hit, so
+// chromem answers rather than an empty success.
+func TestKVSearchTakesChromemWhenChunksHoldAnotherLength(t *testing.T) {
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(int) bool { return false })
+	var cs []store.Chunk
+	for i := int64(1); i <= 12; i++ {
+		cs = append(cs, store.Chunk{ParentID: i, Vec: []float32{1, 0, 0, 0}})
+	}
+	if err := s.Store.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: cs}); err != nil {
+		t.Fatal(err)
+	}
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 10, false)
+	if err != nil || len(old) != 10 {
+		t.Fatalf("old path: %q %v", hitsText(old), err)
+	}
+	got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 10, page: kvFirstPage(10)})
+	if err != nil || !sameHits(got, old) {
+		t.Fatalf("new %q, old %q (%v)", hitsText(got), hitsText(old), err)
 	}
 }
