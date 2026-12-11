@@ -5,7 +5,6 @@ package ingest
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -56,7 +56,7 @@ func setup(t *testing.T) (string, string, *Ingester) {
 
 func count(t *testing.T, dir string) (n int, answers string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "c.db"))
+	db, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(dir, "c.db")})
 	if err != nil {
 		t.Fatal(err)
 	}

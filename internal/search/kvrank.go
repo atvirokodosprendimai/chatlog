@@ -222,7 +222,14 @@ func scoresAny(score map[string]float64, reached []store.Reached) bool {
 // is not there, fails or does not answer within kvRankEmbedWait. A key whose last value has no vector yet has no score.
 func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string]float64, error) {
 	m := s.models()
-	if m == nil || s.KVVec == nil {
+	if m == nil {
+		return nil, errors.New("no embedder or vector index configured")
+	}
+	has, err := s.kvAnyVectors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !has {
 		return nil, errors.New("no embedder or vector index configured")
 	}
 	ectx, cancel := context.WithTimeout(ctx, kvRankEmbedWait)
@@ -234,7 +241,14 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 	if len(vecs) != 1 {
 		return nil, fmt.Errorf("%d vectors for one context", len(vecs))
 	}
-	hits, err := s.KVVec.Query(ctx, vecs[0], s.KVVec.Count())
+	chunks, err := s.kvChunks(ctx, len(vecs[0]))
+	if err != nil {
+		return nil, err
+	}
+	if !chunks && s.KVVec == nil {
+		return nil, errors.New("no embedder or vector index configured")
+	}
+	hits, _, err := s.kvCandidates(ctx, vecs[0], allVectors, chunks)
 	if err != nil {
 		return nil, err
 	}

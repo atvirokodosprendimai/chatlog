@@ -14,14 +14,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // the pure Go driver, as in the store
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 // FactsWing is the wing of the documents made of facts that have no source drawer: the file names none for them.
@@ -57,8 +56,7 @@ func Open(path string) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&immutable=1&_pragma=query_only(1)"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sqldb.Open(sqldb.OpenIn{Path: abs, ReadOnly: true, Immutable: true, QueryOnly: true})
 	if err != nil {
 		return nil, err
 	}

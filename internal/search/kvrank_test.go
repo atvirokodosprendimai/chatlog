@@ -30,11 +30,11 @@ type fakeModels struct {
 func fakeVec(text string) []float32 {
 	switch {
 	case strings.Contains(text, "apple"):
-		return []float32{1, 0, 0}
+		return dim(1, 0, 0)
 	case strings.Contains(text, "car"):
-		return []float32{0, 1, 0}
+		return dim(0, 1, 0)
 	}
-	return []float32{0, 0, 1}
+	return dim(0, 0, 1)
 }
 
 func (f *fakeModels) Embed(_ context.Context, texts []string) ([][]float32, error) {

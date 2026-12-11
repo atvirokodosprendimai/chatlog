@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // the pure Go driver; FTS5 is built in
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 const schema = `
@@ -48,8 +48,6 @@ CREATE INDEX IF NOT EXISTS project_alias_key ON project_alias(key);
 CREATE TABLE IF NOT EXISTS project_root(root TEXT PRIMARY KEY, key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS row_ref(row INTEGER NOT NULL, ref TEXT NOT NULL, PRIMARY KEY(row, ref)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_ref_ref ON row_ref(ref);
-CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, kind TEXT NOT NULL, vec BLOB NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS chunks_kind_parent ON chunks(kind, parent_id);
 `
 
 // kvIndexes run after migrate: they name columns a file from before them lacks until migrate adds them. kv_key_project
@@ -76,11 +74,12 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		return nil, err
 	}
 	f.Close()
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", path, busy.Milliseconds())
+	common := sqldb.OpenIn{Path: path, Busy: busy, Journal: "WAL", Synchronous: "NORMAL"}
 	// A deferred transaction that reads, then writes, fails at once with SQLITE_BUSY when another process wrote between;
 	// IMMEDIATE takes the write lock at BEGIN, where busy_timeout waits for it. Only the writer pool writes.
-	wdsn := dsn + "&_txlock=immediate"
-	w, err := sql.Open("sqlite", wdsn)
+	wi := common
+	wi.TxLock = "immediate"
+	w, err := sqldb.Open(wi)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +100,9 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		w.Close()
 		return nil, fmt.Errorf("kv_fts: %w", err)
 	}
-	r, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	ri := common
+	ri.QueryOnly = true
+	r, err := sqldb.Open(ri)
 	if err != nil {
 		w.Close()
 		return nil, err

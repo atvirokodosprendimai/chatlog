@@ -33,6 +33,17 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   `chatlog doctor --fix`, start it; (3) the deferred items in vectors.md (vectors only for live kv rows, the 5 s search).
 - Next: land task/vecsql, install, run doctor --fix on the live store with the maintainer's yes.
 
+## Branch task/sqlnc (2026-12-11, not pushed; dc-ocr2, base ee35ac05, hand-over a9f82e2b)
+- SQLite driver modernc.org/sqlite -> github.com/ncruces/go-sqlite3 v0.39.0 + upstream go-sqlite3-wasm/v6 v6.8.35500;
+  every connection through internal/sqldb.Open (fts5 + vec1 per connection, busy_timeout always, foreign keys off,
+  deferred unless the writer). storage.md has the words, the numbers and the coverage rule.
+- chunks table (additive) and vector search through vec1_cos_distance over it, chromem until chunks covers every
+  recorded vector; kv_search 707 -> 206 ms on a 20960-vector store, top 5 unchanged for 10 of 10 queries.
+- CI checks out the whole history now: the release-binary rollback e2e skipped on a depth-1 checkout.
+- Waits on: main joins it with task/vecsql (doctor --fix fills chunks; one writer of chunks stays), then PR; a live
+  store keeps the chromem path (and its cost, a fifth higher on this driver) until its chunks are filled.
+- Next: join with vecsql; fill chunks at embed time; measure on the real store.
+
 ## Branch task/scribeq (2026-12-11, not pushed; dc-ocr3, base 54319ce, hand-over 8fd74a4)
 - Hook note action `push PREFIX` on posttool and denied (hooks.md, "push PREFIX"): one kv queue item at
   `PREFIX/<session8>` per matching event through kvq (the store's one writer): time, tool, error or `[rule]` + reason
