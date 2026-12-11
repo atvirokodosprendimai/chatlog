@@ -41,12 +41,16 @@ func kindLen(ctx context.Context, tx *sql.Tx, kind string) (int, error) {
 }
 
 // putChunks writes the chunks of one kind inside tx, the writer's. With replace a parent that has a row gets the new
-// vector (a re-embedded exchange); without it the row there is kept (a copy that must not undo a newer vector). A vector
-// that is empty, not a whole number of floats, or of another length than the kind's is refused, named by its parent, and
-// nothing of tx is committed by the caller. It returns how many rows were inserted or changed.
+// vector (a re-embedded exchange); without it the row there is kept (a copy that must not undo a newer vector). Refused,
+// with nothing of tx committed by the caller: a kind other than ChunkExchange or ChunkKV; a parent given twice in one
+// call (its two vectors could differ, and one would be dropped); a vector that is empty, not a whole number of floats,
+// or of another length than the kind's, named by its parent. It returns how many rows were inserted or changed.
 func putChunks(ctx context.Context, tx *sql.Tx, kind string, items []Chunk, replace bool) (int64, error) {
 	if len(items) == 0 {
 		return 0, nil
+	}
+	if kind != ChunkExchange && kind != ChunkKV {
+		return 0, fmt.Errorf("chunks kind %q: only %q and %q exist", kind, ChunkExchange, ChunkKV)
 	}
 	want, err := kindLen(ctx, tx, kind)
 	if err != nil {
@@ -56,8 +60,13 @@ func putChunks(ctx context.Context, tx *sql.Tx, kind string, items []Chunk, repl
 	if replace {
 		q = `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO UPDATE SET vec = excluded.vec`
 	}
+	seen := make(map[int64]bool, len(items))
 	var n int64
 	for _, c := range items {
+		if seen[c.Parent] {
+			return 0, fmt.Errorf("vector of %s %d given twice in one write", kind, c.Parent)
+		}
+		seen[c.Parent] = true
 		if len(c.Vec) == 0 || len(c.Vec)%4 != 0 {
 			return 0, fmt.Errorf("vector of %s %d: %d bytes, not a whole, non-empty number of 4-byte floats", kind, c.Parent, len(c.Vec))
 		}
@@ -105,17 +114,17 @@ type CopyOut struct {
 // how many of the batch's parents have a row: a caller compares Present with the batch it gave, never a table total,
 // so a row of another parent cannot stand in for a lost one.
 func (s *Store) CopyChunks(ctx context.Context, in CopyIn) (CopyOut, error) {
-	var out CopyOut
 	if len(in.Items) == 0 {
-		return out, nil
+		return CopyOut{}, nil
 	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
-		return out, err
+		return CopyOut{}, err
 	}
 	defer tx.Rollback()
+	var out CopyOut
 	if out.Copied, err = putChunks(ctx, tx, in.Kind, in.Items, false); err != nil {
-		return out, err
+		return CopyOut{}, err
 	}
 	ids := make([]string, len(in.Items))
 	for i, c := range in.Items {
@@ -124,9 +133,12 @@ func (s *Store) CopyChunks(ctx context.Context, in CopyIn) (CopyOut, error) {
 	// the ids are integers formatted here, never caller text, so they go into the statement as a literal list
 	q := `SELECT count(*) FROM chunks WHERE kind = ? AND parent_id IN (` + strings.Join(ids, ",") + `)`
 	if err := tx.QueryRowContext(ctx, q, in.Kind).Scan(&out.Present); err != nil {
-		return out, err
+		return CopyOut{}, err
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return CopyOut{}, err // rolled back: nothing of the batch is there
+	}
+	return out, nil
 }
 
 // EachChunk calls f with every vector of a kind, by parent id ascending, from the reader pool: a reader beside the
