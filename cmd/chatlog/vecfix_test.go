@@ -114,7 +114,7 @@ func bitsEqual(a, b []float32) bool {
 
 // TestVecFixCopiesEveryKind: a fixture chromem data dir -> doctor --fix -> the table holds every vector of each kind
 // under its id, bit-equal after Decode to what chromem held; the counts are printed per kind; the meta row records each
-// kind; the chromem directories are untouched; a second run copies 0 and still reports nothing missing.
+// kind; the chromem directories are untouched (a second run is TestVecFixRepeatCopiesNothing).
 func TestVecFixCopiesEveryKind(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

@@ -58,7 +58,7 @@ func TestReadLegacyAgreesWithChromem(t *testing.T) {
 		t.Fatalf("read %d, chromem serves %d, want 3 each", len(got), len(served))
 	}
 	for id, v := range served {
-		if !bitsEq(got[id], v) {
+		if !bitsEqual(got[id], v) {
 			t.Errorf("id %d: read %v, chromem serves %v", id, got[id], v)
 		}
 	}
@@ -77,9 +77,9 @@ func TestReadLegacyAgreesWithChromem(t *testing.T) {
 	}
 }
 
-// TestReadLegacyRefusesWhatChromemRefuses: vector files without a metadata file, and two collections of one name, are
+// TestReadLegacyErrorsOnBrokenDirs: vector files without a metadata file, and two collections of one name, are
 // errors, never a silent skip; LegacyCount says the same error, so doctor cannot call such a dir empty.
-func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
+func TestReadLegacyErrorsOnBrokenDirs(t *testing.T) {
 	dir, cdir := legacyFixture(t, 1, 2)
 	if err := os.Remove(filepath.Join(cdir, metaFile)); err != nil {
 		t.Fatal(err)
@@ -106,17 +106,4 @@ func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
 	if _, err := readAll(t, dir); err == nil || !strings.Contains(err.Error(), "two chromem collections") {
 		t.Errorf("two collections: err %v", err)
 	}
-}
-
-func bitsEq(a, b []float32) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	ea, eb := Encode(a), Encode(b)
-	for i := range ea {
-		if ea[i] != eb[i] {
-			return false
-		}
-	}
-	return true
 }
