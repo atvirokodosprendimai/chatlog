@@ -122,6 +122,7 @@ func (f *Fake) TypeLater(in TypeIn) (err error) {
 			err = f.typeErr
 		}
 	})
+	return err
 }
 
 // String is the calls one per line, for a test's message.
