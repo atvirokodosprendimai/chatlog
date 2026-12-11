@@ -74,12 +74,7 @@ func (in *Ingester) Files() ([]string, error) {
 		files = append(files, file{p, fi.ModTime()})
 	}
 	for _, src := range in.Sources {
-		var patterns []string
-		if fi, err := os.Stat(src); err == nil && fi.IsDir() {
-			patterns = []string{filepath.Join(src, "*", "*.jsonl"), filepath.Join(src, "*", "*", "subagents", "*.jsonl")}
-		} else {
-			patterns = []string{src}
-		}
+		patterns := SourcePatterns(src)
 		for _, pat := range patterns {
 			matches, err := filepath.Glob(pat)
 			if err != nil {
@@ -96,6 +91,61 @@ func (in *Ingester) Files() ([]string, error) {
 		out[i] = f.path
 	}
 	return out, nil
+}
+
+// SourcePatterns are the globs Files lists a source by: a directory's project transcripts and its subagents' ones, else
+// the source itself (a file or a glob). Files and Covers both read them, so what is listed and what is covered are one.
+func SourcePatterns(src string) []string {
+	if fi, err := os.Stat(src); err == nil && fi.IsDir() {
+		return []string{filepath.Join(src, "*", "*.jsonl"), filepath.Join(src, "*", "*", "subagents", "*.jsonl")}
+	}
+	return []string{src}
+}
+
+// Covers says whether path is a transcript of the sources: where it leads (every symlink and .. resolved) is a regular
+// file that one of SourcePatterns of a source (resolved the same way) matches. A path a caller names (a forwarded
+// hook's transcript_path) is held to what the sources list, and nothing but a regular file (no FIFO, no device) is
+// ever opened on its word. A path that cannot be resolved is not covered.
+func Covers(sources []string, path string) bool {
+	if path == "" {
+		return false
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	target, err = filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	if fi, err := os.Lstat(target); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	for _, src := range sources {
+		src, err := filepath.Abs(resolved(src))
+		if err != nil {
+			continue
+		}
+		for _, pat := range SourcePatterns(src) {
+			if ok, _ := filepath.Match(pat, target); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolved is p with the symlinks of its longest existing leading part resolved: a glob source's directory is
+// resolved, its pattern stays as written.
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(resolved(dir), filepath.Base(p))
 }
 
 // Scan reads what every file gained, then what every Hermes state.db gained. A Hermes file that cannot be read now

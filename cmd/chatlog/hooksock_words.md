@@ -1,0 +1,64 @@
+# A hook forwarded to the server (`chatlog hook` over the socket)
+
+## Intent
+`chatlog hook EVENT` opened the store in its own data dir and did every read and write there; only the notes' search by
+meaning went over the socket. On a fleet host the socket leads (ssh -R) to the owner's server, but the hook filled an
+empty host database and read none of the owner's hook notes, gates, karma, rules or counters: a failure there was never
+counted, never recalled, never owed a solution. Now the hook sends the whole event to the server it can reach, and the
+server runs the same handler (hook.Run) on its own store.
+
+## Invariants
+1. One handler. The server's POST /hook and the local path both run hook.Run with a hook.Deps made by hookDeps
+   (cmd/chatlog/hookdeps.go); nothing of the hook's logic exists twice.
+2. Never block the session. No socket, a socket nobody listens on, a server without /hook (404), a server that refused
+   the request before any hook ran (400), or a connection closed before any answer: the event is handled on the local
+   store, exactly as before. Every path exits 0.
+3. One event, one handling. Once the server has the request (an answer came, a 500, or the bound ran out after it was
+   sent), the local store is not written: a slow server costs that event's context, never a second record of it. One
+   exception, chosen: a connection closed before any answer is read as "no server" even when the request was written,
+   since that is how an ssh -R socket answers when the owner's machine is off; a server that dies between its commit
+   and its answer then records the event twice. The owner's word decides it: nothing may be lost (a rare double is the
+   lesser harm).
+4. The project is named where the cwd exists: on the client. It resolves the event's cwd (project.Resolve: the
+   override CHATLOG_PROJECT, else the repository's root commit, else "path:<root>") and sends the key; a fleet
+   worktree of a repository is then the same project as the owner's checkout of it.
+5. What the server prints is printed byte for byte.
+
+## Promise
+When `chatlog hook EVENT` returns after a server answered, the event was recorded, counted and judged by the server's
+store and notes, and stdout holds what that handler answered. When no server answered, the local store did all of it.
+
+## Deferred (on purpose)
+- A transcript path is read on the server only when it is a regular file under the server's own sources (--source,
+  ingest.Covers, the pattern list Files walks): a fleet host's transcript is not ingested by its hooks, and no caller on
+  the socket can make the server read another file (security review 2026-12-11: before, any path, /dev/zero grew the
+  server to 8 GB). Fleet transcripts are another task.
+- No cache of a repository's root commit on the client: measured at most 0.07 s per call on 22 fleet repositories; it
+  runs before the hook's budget starts, so git's own bound never spends the forward's.
+- No authentication beyond the socket's own file permissions, as for every other endpoint; no cap on concurrent
+  /hook requests (the socket's owner is trusted, as for /kv/write).
+- The server's config.json (hooks.off, sizes) governs a forwarded event, read at server start; a forwarded event keeps
+  a server started by `chatlog mcp` from idling out while sessions run.
+- A PreToolUse forwarded and its PostToolUse handled locally (the server went away between them) leave a half row in
+  each store.
+
+## The code in words
+Client (cmd/chatlog/hooks.go, hook command):
+1. Read stdin whole, at most 64 MiB (as hook.Run reads it); a read error is logged.
+2. Only a JSON object is forwarded. Decode only its cwd; resolve the project of that cwd on this host (project.Resolve
+   with no store cache), before the hook's budget starts.
+3. Ask the socket: POST /hook {event, input, project, know_hook, entrypoint} within the hook's bound (3 s).
+4. An answer with status 200: print its Out, exit 0. Local store never opened.
+5. No server (dial failed, 404, 400, or the connection closed before any answer, the ctx still live): open the local
+   store and run hook.Run on the bytes read in 1, as before.
+6. Any other failure (the bound passed after sending, a 500): log it to hooks.log, print nothing, exit 0.
+Server (POST /hook in internal/api, wired in cmd/chatlog/main.go serveHook):
+1. No Hook function given to Serve: 404 before the body is read (the client falls back).
+2. Read the body, at most hookMax; refuse unknown fields, and an input that is absent, null or not an object (400).
+3. Blank each transcript path of the input that ingest.Covers refuses (logged); the input is passed untouched when
+   none is.
+4. Run hook.Run(event, input) with hookDeps{the server's store, data dir and config; Recall = the same search
+   /kv/search runs; Project, KnowHook, Entrypoint from the request}, under its own bound (2/3 of the client's,
+   detached from the client's ctx, so a client that gives up never cuts an event half done); its error goes to the
+   server's hooks.log, never to the client.
+5. Answer {out: what hook.Run wrote}; a panic answers 500 (the client logs it, does not fall back).

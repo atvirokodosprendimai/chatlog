@@ -20,6 +20,17 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/hooksock (2026-12-11, not pushed; dc-ocr3, base 34c0989, hand-over 159003d)
+- `chatlog hook` forwards the whole input to the server over the socket (`POST /hook`, one handler `hook.Run`, the
+  server's store), project resolved on the client, fail-open to the local path (docs/hooks.md "Forwarded to the server").
+- Proof: red tests `cmd/chatlog/hooksock_test.go`, `internal/api/hookclient_test.go`, `hookserve_test.go`,
+  `servehook_test.go`, `internal/ingest/covers_test.go`; mutant `forward := false` killed; real-binary run in
+  `/tmp/hsr` on dc-ocr3; suite 32 packages ok, vet 0.
+- Waits on the owner: keep EOF-after-send as a local fallback (rare double) or drop it (rare loss); now kept.
+- Known, not fixed: `runServer` returns before Shutdown ends (store closed early), drain truncates before writing and
+  drops a bad spool line silently.
+- Next: install the branch on the server and the fleet hosts, then FLEET_CHATLOG_HOOKS=1.
+
 ## Branch task/tunnel (2026-12-11, not pushed; dc-ocr2, base/main-d451193 + task/kvrel d83fdc9, hand-over a4f9e65)
 - Parts: A `uses` note (read-only reach of named projects: kv_read, kv_search, the rag), B `o_project` on kv_link, C a
   deleted project note no longer hides the global one (contract change, waits the owner), D hook-note `before`/`when`

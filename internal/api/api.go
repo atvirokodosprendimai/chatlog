@@ -242,6 +242,10 @@ type ServeIn struct {
 	// FromCwd names the project of a request's cwd with the store as its root cache, so the root is recorded even when
 	// the request names its project (store/projectpath_words.md); nil: project.FromCwd. A test passes a fake.
 	FromCwd func(cwd string, c project.Cache) project.ID
+	// Hook runs one hook event forwarded to POST /hook (HookPath) on the server's own store and answers what the hook
+	// prints; nil: /hook answers 404, so a client sees a server without it as one from before it and handles the event
+	// itself (cmd/chatlog/hooksock_words.md).
+	Hook func(ctx context.Context, r HookRequest) (HookAnswer, error)
 }
 
 // pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
@@ -432,25 +436,9 @@ func Serve(in ServeIn) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ctx, project := requestProject(r.Context(), fromCwd, svc.Store, req.Project, req.Cwd)
+		ctx, project, hits, err := kvSearch(r.Context(), svc, fromCwd, req)
 		reads := req.Uses && !strings.HasPrefix(req.Prefix, store.GlobalPrefix)
-		if req.Uses {
-			ctx = store.WithUses(ctx)
-		}
-		switch req.Mode {
-		case "", KVModeSemantic:
-			hits, err := svc.KVSearch(ctx, project, req.Query, req.Prefix, req.Limit, req.WithDeleted)
-			replyUses(ctx, w, svc.Store, project, reads, hits, err)
-		case KVModeFTS:
-			found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
-			hits := make([]search.KVHit, len(found))
-			for i, f := range found {
-				hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
-			}
-			replyUses(ctx, w, svc.Store, project, reads, hits, err)
-		default:
-			http.Error(w, fmt.Sprintf("mode %q: %s or %s", req.Mode, KVModeSemantic, KVModeFTS), http.StatusBadRequest)
-		}
+		replyUses(ctx, w, svc.Store, project, reads, hits, err)
 	})
 	mux.HandleFunc("POST /archive", func(w http.ResponseWriter, r *http.Request) {
 		var req ArchiveRequest
@@ -498,6 +486,29 @@ func Serve(in ServeIn) http.Handler {
 			items = []store.Tailed{} // an empty page is a list, so a reader never has to tell null from nothing
 		}
 		reply(w, Tail{Items: items, Next: next}, err)
+	})
+	mux.HandleFunc("POST "+HookPath, func(w http.ResponseWriter, r *http.Request) {
+		// no handler: the answer of a server from before /hook, whatever the body, so the client handles the event itself
+		if in.Hook == nil {
+			http.NotFound(w, r)
+			return
+		}
+		// a new endpoint: an unknown field is refused, so a misspelt one never runs as its default
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, hookMax))
+		dec.DisallowUnknownFields()
+		var req HookRequest
+		if err := dec.Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// an input that is not a JSON object (absent, null, a list, a string) has no event to handle: refused before the
+		// hook runs, so the client, seeing a 400, handles it itself and nothing was done twice
+		if input := bytes.TrimSpace(req.Input); len(input) == 0 || input[0] != '{' {
+			http.Error(w, "input: not a JSON object", http.StatusBadRequest)
+			return
+		}
+		ans, err := in.Hook(r.Context(), req)
+		reply(w, ans, err)
 	})
 	return mux
 }
@@ -555,6 +566,49 @@ type readOnlyRoots struct{ st *store.Store }
 func (r readOnlyRoots) RootKey(root string) (string, bool) { return r.st.RootKey(root) }
 
 func (readOnlyRoots) PutRootKey(string, string) {}
+
+// kvSearch is one search of notes as POST /kv/search runs it: the request's project (requestProject), the projects it
+// uses when Uses asks, by meaning or by words. It answers the context and the project key the answer is read with; a
+// mode it does not know is a kvModeError, refused.
+func kvSearch(ctx context.Context, svc *search.Service, fromCwd func(string, project.Cache) project.ID, req KVSearchRequest) (context.Context, string, []search.KVHit, error) {
+	ctx, p := requestProject(ctx, fromCwd, svc.Store, req.Project, req.Cwd)
+	if req.Uses {
+		ctx = store.WithUses(ctx)
+	}
+	switch req.Mode {
+	case "", KVModeSemantic:
+		hits, err := svc.KVSearch(ctx, p, req.Query, req.Prefix, req.Limit, req.WithDeleted)
+		return ctx, p, hits, err
+	case KVModeFTS:
+		found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: p, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
+		hits := make([]search.KVHit, len(found))
+		for i, f := range found {
+			hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
+		}
+		return ctx, p, hits, err
+	default:
+		return ctx, p, nil, kvModeError(req.Mode)
+	}
+}
+
+// KVSearchFor is the hits POST /kv/search answers req with, for a caller in the server's own process: the server's
+// hook recall searches here what the socket's /kv/search searches. fromCwd nil: project.FromCwd.
+func KVSearchFor(ctx context.Context, svc *search.Service, fromCwd func(string, project.Cache) project.ID, req KVSearchRequest) ([]search.KVHit, error) {
+	if fromCwd == nil {
+		fromCwd = project.FromCwd
+	}
+	_, _, hits, err := kvSearch(ctx, svc, fromCwd, req)
+	return hits, err
+}
+
+// kvModeError is a kv search mode this server does not know: refused (store.ErrRefused, 400), naming the modes it knows.
+type kvModeError string
+
+func (m kvModeError) Error() string {
+	return fmt.Sprintf("mode %q: %s or %s", string(m), KVModeSemantic, KVModeFTS)
+}
+
+func (kvModeError) Is(target error) bool { return target == store.ErrRefused }
 
 // kvWriteMax bounds the body of one /kv/write: a value is at most 500 bytes and a body 8 KiB, so this is thousands of keys.
 const kvWriteMax = 4 << 20
