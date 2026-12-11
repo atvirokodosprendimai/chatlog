@@ -299,7 +299,10 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 		}
 	}
 	setScopes := map[string]bool{} // where each set key lands: the same key set and deleted under two spellings is still both
-	for k := range set {
+	for _, k := range keys {
+		if setScopes[colOf2(project, k)] {
+			return nil, refuse("key %q: the same note as another key of set (one spelling with global/, one without); name it once", k)
+		}
 		setScopes[colOf2(project, k)] = true
 	}
 	delScopes := map[string]bool{}
@@ -328,8 +331,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 			return nil, refuse("body.%s: the key is not in set; a body goes with a head (the set value, what a reader and the search see)", k)
 		}
 		switch {
-		case b == "":
-			return nil, refuse("body.%s: empty; leave it out", k)
+		case b == "": // an explicit drop: the key keeps its head and loses its body
 		case len(b) > KVBodyMax:
 			return nil, refuse("body.%s: %d bytes, over %d: keep the rest where it lies and point to it", k, len(b), KVBodyMax)
 		case !utf8.ValidString(b) || strings.ContainsRune(b, 0):
@@ -368,22 +370,8 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	if err := s.kvConditions(ctx, tx, project, p); err != nil {
 		return nil, err
 	}
-	// A write replaces the whole note, so a key that had a body and is written without one loses it from every read (the
-	// history keeps it): say so, instead of dropping it silently.
-	for _, k := range keys {
-		if _, has := p.Body[k]; has {
-			continue
-		}
-		col, stored := scoped(project, k)
-		var n int
-		err := tx.QueryRowContext(ctx, `SELECT CASE WHEN deleted = 0 THEN length(CAST(body AS BLOB)) ELSE 0 END FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&n)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if n > 0 {
-			warn = append(warn, fmt.Sprintf("%s: it had a body (%d bytes) and this write has none: the body is gone from reads, kept in the history (kv_read at)", k, n))
-		}
-	}
+	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
+	// key keeps its live body (liveBody); an entry "" drops it, and the write says so (the history keeps it).
 	now := time.Now().UTC().Format(kvStamp)
 	for _, k := range keys {
 		col, stored := scoped(project, k)
@@ -396,7 +384,19 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 		case err != nil:
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, expires, body) VALUES(?,?,?,0,?,?,?)`, stored, set[k], now, col, exp[k], p.Body[k]); err != nil {
+		body, named := p.Body[k]
+		if !named || body == "" {
+			had, err := liveBody(ctx, tx, col, stored)
+			if err != nil {
+				return nil, err
+			}
+			if !named {
+				body = had
+			} else if had != "" {
+				warn = append(warn, fmt.Sprintf("%s: body dropped (%d bytes) as this write asked (body \"\"): gone from reads, kept in the history (kv_read at)", k, len(had)))
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, expires, body) VALUES(?,?,?,0,?,?,?)`, stored, set[k], now, col, exp[k], body); err != nil {
 			return nil, err
 		}
 	}
@@ -411,6 +411,17 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	}
 	slices.SortStableFunc(res.Changed, func(a, b KVChanged) int { return strings.Compare(a.Key, b.Key) })
 	return warn, tx.Commit()
+}
+
+// liveBody is the body a key's last row in its scope holds, "" when that row is a delete or there is none: what a write
+// that does not name the body carries over (a set without a body entry, an inc or dec), so no write drops a body silently.
+func liveBody(ctx context.Context, tx *sql.Tx, col, stored string) (string, error) {
+	var b string
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN deleted = 0 THEN body ELSE '' END FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return b, err
 }
 
 // kvHeld is a key's last row in one scope as a refusal names it.

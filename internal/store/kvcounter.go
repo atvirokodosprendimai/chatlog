@@ -66,7 +66,11 @@ func (s *Store) kvIncTx(ctx context.Context, tx *sql.Tx, project string, inc map
 			continue
 		}
 		col, stored := scoped(project, k)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project) VALUES(?,?,?,0,?)`, stored, strconv.FormatInt(n, 10), now, col); err != nil {
+		body, err := liveBody(ctx, tx, col, stored)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, body) VALUES(?,?,?,0,?,?)`, stored, strconv.FormatInt(n, 10), now, col, body); err != nil {
 			return err
 		}
 		res.Counters[k] = n
