@@ -22,11 +22,22 @@ import (
 // directory under the data dir its vectors lived in before this version.
 var vecKinds = []struct{ kind, dir string }{{store.ChunkExchange, "vectors"}, {store.ChunkKV, "kv-vectors"}}
 
+// legacyDir is the chromem directory a kind's vectors lived in before the chunks table: the one place its name is
+// written, for the server, forget, kv autolink --similar and doctor.
+func legacyDir(dataDir, kind string) string {
+	for _, k := range vecKinds {
+		if k.kind == kind {
+			return filepath.Join(dataDir, k.dir)
+		}
+	}
+	panic("legacyDir: no chromem directory for kind " + kind) // a kind is one of vecKinds' constants: a typo in code
+}
+
 // vecBatch is how many vectors one transaction of the copy writes.
 const vecBatch = 500
 
 // errServerRunning is the refusal while the store's one writer, a server, runs.
-var errServerRunning = errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run doctor --fix again")
+var errServerRunning = errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run this again")
 
 // vecFixIn is one run of `chatlog doctor --fix`: the data dir whose chromem directories (vectors/, kv-vectors/) are
 // copied into its chatlog.db, the socket a running server would answer on, and where the per-kind lines go. Batch
@@ -154,8 +165,8 @@ func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 	var unmoved, counts []string
 	for _, k := range vecKinds {
 		have, err := vector.LegacyCount(filepath.Join(dataDir, k.dir))
-		if err != nil {
-			return "", err
+		if err != nil { // the server and doctor --fix read the same files: neither can start on them until this is fixed
+			return "", fmt.Errorf("%w (look at the directory, then move it aside; a server that has not copied it cannot start on it)", err)
 		}
 		copied, ok, err := st.VectorsMigrated(ctx, k.kind)
 		if err != nil {

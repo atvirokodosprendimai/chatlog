@@ -322,16 +322,21 @@ func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 	start := time.Now()
 	// the indexes live in memory, built from the chunks table (and, until doctor --fix recorded a kind as copied, from
 	// its older chromem directory, read-only); nothing is written back to a directory
-	ex, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkExchange, Legacy: filepath.Join(dir, "vectors")})
+	ex, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkExchange, Legacy: legacyDir(dir, store.ChunkExchange)})
 	if err != nil {
 		return fmt.Errorf("loading the exchange vectors: %w", err)
 	}
-	kv, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkKV, Legacy: filepath.Join(dir, "kv-vectors")})
+	kv, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkKV, Legacy: legacyDir(dir, store.ChunkKV)})
 	if err != nil {
 		return fmt.Errorf("loading the kv vectors: %w", err)
 	}
-	log.Printf("vectors loaded: exchanges %d from chunks, %d from vectors/; kv %d from chunks, %d from kv-vectors/; in %v",
-		ex.Chunks, ex.Legacy, kv.Chunks, kv.Legacy, time.Since(start).Round(time.Millisecond))
+	log.Printf("vectors loaded: exchanges %d (%d from chunks, %d from vectors/), kv %d (%d from chunks, %d from kv-vectors/) in %v",
+		ex.Index.Count(), ex.Chunks, ex.Legacy, kv.Index.Count(), kv.Chunks, kv.Legacy, time.Since(start).Round(time.Millisecond))
+	for _, l := range []vector.LoadOut{ex, kv} {
+		if l.Unread > 0 {
+			log.Printf("WARN %d vectors in a chromem directory written after doctor --fix (an older binary ran) are not served: run chatlog doctor --fix", l.Unread)
+		}
+	}
 	vec, kvVec := ex.Index, kv.Index
 	since, err := search.ParseSince(cmd.String("since"))
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -178,7 +177,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			case similar:
 				// the notes' vectors as the server loads them: the committed rows of chunks (over the older chromem
 				// directory until doctor --fix recorded it copied), read beside a running server, nothing written
-				legacy := filepath.Join(dataDir(cmd), "kv-vectors")
+				legacy := legacyDir(dataDir(cmd), store.ChunkKV)
 				loaded, err := vector.Load(ctx, vector.LoadIn{Rows: st, Kind: store.ChunkKV, Legacy: legacy})
 				if err != nil {
 					return fmt.Errorf("loading the kv vectors: %w", err)

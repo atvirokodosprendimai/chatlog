@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -37,11 +36,20 @@ func forgetCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			// the server holds the vectors in memory: the forgotten ones would still be served until it restarts
+			// the server holds the vectors in memory: the forgotten ones would still be served until it restarts; and it is
+			// the store's one writer: its lock is taken here too, so a server starting meanwhile cannot embed what goes
 			if c, err := net.DialTimeout("unix", socketPath(cmd), time.Second); err == nil {
-				c.Close()
-				return errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run forget again")
+				_ = c.Close() // a probe: nothing was sent on it
+				return errServerRunning
 			}
+			if err := os.MkdirAll(dataDir(cmd), 0o700); err != nil {
+				return err
+			}
+			unlock, err := lockServer(dataDir(cmd))
+			if err != nil {
+				return fmt.Errorf("%w (%v)", errServerRunning, err)
+			}
+			defer unlock()
 			st, err := openStore(cmd, 10*time.Second)
 			if err != nil {
 				return err
@@ -52,9 +60,13 @@ func forgetCmd() *cli.Command {
 				return err
 			}
 			// the store deleted their vectors from chunks with them; an older chromem directory, read until doctor --fix
-			// recorded it copied, loses them too, but only when it is there: vector.Open would create a missing one
-			legacy := filepath.Join(dataDir(cmd), "vectors")
-			if _, err := os.Stat(legacy); err == nil {
+			// recorded it copied, loses them too, but only when it holds vectors: vector.Open would create a collection
+			legacy := legacyDir(dataDir(cmd), store.ChunkExchange)
+			n, err := vector.LegacyCount(legacy)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
 				vec, err := vector.Open(legacy)
 				if err != nil {
 					return err
@@ -62,8 +74,6 @@ func forgetCmd() *cli.Command {
 				if err := vec.Delete(ctx, ids...); err != nil {
 					return err
 				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
 			}
 			fmt.Printf("forgot %d exchanges and %d hook records; the transcripts in Claude Code's own directory are untouched: delete those there if they must go too\n", len(ids), evs)
 			return nil
