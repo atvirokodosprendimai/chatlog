@@ -18,7 +18,7 @@ func TestForgetRemovesChunk(t *testing.T) {
 		t.Fatalf("pending %v %v", pend, err)
 	}
 	id := pend[0].ID
-	vec := []byte{0, 0, 128, 63} // 1.0 as one little-endian float32
+	vec := vecOne // 1024 float32, the first 1.0
 	for _, kind := range []string{ChunkExchange, ChunkKV} {
 		if _, err := s.CopyChunks(ctx, CopyIn{Kind: kind, Items: []Chunk{{Parent: id, Vec: vec}}}); err != nil {
 			t.Fatal(err)
