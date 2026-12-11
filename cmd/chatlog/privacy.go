@@ -37,7 +37,7 @@ func forgetCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			// the server holds the vectors in memory and writes them back: deleting under it would not last
+			// the server holds the vectors in memory: the forgotten ones would still be served until it restarts
 			if c, err := net.DialTimeout("unix", socketPath(cmd), time.Second); err == nil {
 				c.Close()
 				return errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run forget again")
@@ -51,11 +51,18 @@ func forgetCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			vec, err := vector.Open(filepath.Join(dataDir(cmd), "vectors"))
-			if err != nil {
-				return err
-			}
-			if err := vec.Delete(ctx, ids...); err != nil {
+			// the store deleted their vectors from chunks with them; an older chromem directory, read until doctor --fix
+			// recorded it copied, loses them too, but only when it is there: vector.Open would create a missing one
+			legacy := filepath.Join(dataDir(cmd), "vectors")
+			if _, err := os.Stat(legacy); err == nil {
+				vec, err := vector.Open(legacy)
+				if err != nil {
+					return err
+				}
+				if err := vec.Delete(ctx, ids...); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 			fmt.Printf("forgot %d exchanges and %d hook records; the transcripts in Claude Code's own directory are untouched: delete those there if they must go too\n", len(ids), evs)
