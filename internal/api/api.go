@@ -1014,6 +1014,21 @@ func (c *Client) Project(ctx context.Context, in ProjectIn) (ProjectOut, error) 
 	return out, c.do(ctx, http.MethodGet, "/project?"+q.Encode(), nil, &out)
 }
 
+// ProjectOf is id as the server names it: a caller that resolved its directory without the store (the MCP server, a
+// forwarded hook) asks for the key the server's root cache holds for id's root, the key the hooks and the CLI use there
+// (project.Settle). An override (Env), an ID with no root, or a server that does not answer leaves id as it is.
+func (c *Client) ProjectOf(ctx context.Context, id project.ID) project.ID {
+	if id.Env || id.Root == "" {
+		return id
+	}
+	out, err := c.Project(ctx, ProjectIn{Name: id.Key, Root: id.Root})
+	if err != nil || out.Key == "" {
+		return id
+	}
+	id.Key = out.Key
+	return id
+}
+
 // KVRead reads the session's notes. A follow of 2 or more answers another shape: KVReadWalk reads it; so does a limit
 // without a context: KVReadPage reads it.
 func (c *Client) KVRead(ctx context.Context, r KVReadRequest) ([]store.KV, error) {
