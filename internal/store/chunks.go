@@ -52,7 +52,7 @@ func (s *Store) NearChunks(ctx context.Context, in NearChunksIn) ([]ChunkHit, er
 		if err := rows.Scan(&h.ParentID, &d); err != nil {
 			return nil, err
 		}
-		h.Score = float32(1 - d)
+		h.Score = float32(1 - max(d, 0)) // a rounding d below 0 would give a cosine above 1
 		out = append(out, h)
 	}
 	return out, rows.Err()
@@ -63,6 +63,14 @@ func (s *Store) HasChunks(ctx context.Context, kind string) (bool, error) {
 	var n int
 	err := s.r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chunks WHERE kind = ?)`, kind).Scan(&n)
 	return n == 1, err
+}
+
+// CountChunks is how many vectors of kind chunks holds, on the reader pool: what a search weighs against the chromem
+// index to choose its source.
+func (s *Store) CountChunks(ctx context.Context, kind string) (int, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE kind = ?`, kind).Scan(&n)
+	return n, err
 }
 
 // PutChunksIn is vectors of one kind to store, each under its parent's id.
