@@ -203,7 +203,8 @@ Situations worth having (the starter set writes the first five; add the rest in 
 
 It writes the entry key, five situations, two standing lines, the failure loop (count a repeated failure, answer it with
 what memory holds, remind to write the solution), the act gate (it searches memory itself before the first changing call
-of a turn) and a wake that loads every rule linked to `wake/core`. All are `global/`, so every project gets them.
+of a turn) and a wake that loads every rule linked to `wake/core`. All are `global/`, so every project gets them. Six notes
+are written off, to turn on when you want them: `pendpush`, `denypush`, `toolrag`, `helpcut`, `cut` and `sleep`.
 
 ```json
 {"set": {
@@ -235,6 +236,21 @@ of a turn) and a wake that loads every rule linked to `wake/core`. All are `glob
  "global/hook/on/posttool/fixsay/action": "say fixed? write the solution and link the problem solved_by it",
  "global/hook/on/posttool/fixok": "on", "global/hook/on/posttool/fixok/tool": "Bash", "global/hook/on/posttool/fixok/err": "no",
  "global/hook/on/posttool/fixok/key": "none", "global/hook/on/posttool/fixok/counter": "fixed", "global/hook/on/posttool/fixok/action": "reset",
+ "global/hook/on/posttool/pendpush": "off", "global/hook/on/posttool/pendpush/tool": "Bash", "global/hook/on/posttool/pendpush/err": "yes",
+ "global/hook/on/posttool/pendpush/key": "none", "global/hook/on/posttool/pendpush/action": "push memo/pending",
+ "global/hook/on/denied/denypush": "off", "global/hook/on/denied/denypush/tool": ".*", "global/hook/on/denied/denypush/key": "none",
+ "global/hook/on/denied/denypush/action": "push memo/denied",
+ "global/hook/on/pretool/toolrag": "off", "global/hook/on/pretool/toolrag/tool": "Bash",
+ "global/hook/on/pretool/toolrag/in": "\\bpython3?\\s+(-c\\b|-\\s*<<)|\\bnode\\s+-e\\b|\\bperl\\s+-e\\b|\\bbash\\s+-c\\b|<<-?\\s*'?EOF\\b|\\bfor\\s+\\S+\\s+in\\s+.*;\\s*do\\b",
+ "global/hook/on/pretool/toolrag/action": "rag tool/", "global/hook/on/pretool/toolrag/deny": "yes", "global/hook/on/pretool/toolrag/minscore": "0.70",
+ "global/hook/on/pretool/helpcut": "off", "global/hook/on/pretool/helpcut/tool": "Bash",
+ "global/hook/on/pretool/helpcut/in": "(instructions|--help|-h|skills)\\b[^|]*\\|\\s*(tail|head|grep|cut)\\b",
+ "global/hook/on/pretool/helpcut/action": "deny the help is cut: write the whole help into a file and read that file",
+ "global/hook/on/pretool/cut": "off", "global/hook/on/pretool/cut/tool": "Bash",
+ "global/hook/on/pretool/cut/in": "(^|[|;&]\\s*)(tail|head)\\b", "global/hook/on/pretool/cut/notin": "^\\s*(timeout\\s+\\d+\\s+)?(ssh|\\S*ssh\\.sh)\\b",
+ "global/hook/on/pretool/cut/action": "deny a cut output hides lines: send the output to a file and read it whole with the file reader (a remote pipeline over ssh is allowed)",
+ "global/hook/on/pretool/sleep": "off", "global/hook/on/pretool/sleep/tool": "Bash", "global/hook/on/pretool/sleep/in": "(^|[;&|]\\s*)sleep\\b",
+ "global/hook/on/pretool/sleep/action": "deny no sleep: run it in the background, or wait on the event",
  "global/hook/on/denied/ask": "on",
  "global/hook/on/denied/ask/action": "say this call was refused: ask the person now, do not work round it",
  "global/hook/gate/act": "on",
@@ -260,6 +276,17 @@ The `rule/` keys linked above come from `chatlog seed`. Adapt freely: change a v
 piece off with its own note (`hook/on/<event>/<name>` = `off`, `hook/gate/act` = `off`). How each piece behaves, its
 parameters and its limits: [docs/hooks.md](docs/hooks.md) (hook notes, rag, the failure loop) and
 [docs/gates.md](docs/gates.md). A note that does not read is named at the next prompt as `kv rules NOT read`.
+The failure push `pendpush` is written off. Turned on (`global/hook/on/posttool/pendpush` = `on`), each failed Bash call
+becomes one item of the kv queue `memo/pending/<first 8 of the session id>` (time, tool, error head, input head, redacted),
+which a memory scribe claims with `kv_queue claim` and marks done when filed: [docs/hooks.md](docs/hooks.md), "push PREFIX".
+The denial push `denypush`, also written off, makes each auto-mode classifier denial one item of `memo/denied/<session8>`
+(time, tool, the rule that refused it, reason head, command head), so the denials are a list of their own (`kv_queue ls`).
+The tool check `toolrag` is written off too. Turned on, a Bash call shaped like an inline program or a shell loop is
+searched against the tool notes (`tool/`) by its description and command, and refused with the fitting tool's key and
+usage when one scores at least 0.70; reading that key lifts the refusal: [docs/hooks.md](docs/hooks.md), "rag at pretool, deny, intent".
+The guards `helpcut`, `cut` and `sleep` are written off as well. Turned on, they refuse a tool's help piped into a cut, a
+local `tail` or `head` (a pipeline run over ssh is let through by `notin`) and a `sleep`, until a recall in the turn:
+[docs/hooks.md](docs/hooks.md), "notin".
 
 ## 8. When something new is needed
 

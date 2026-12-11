@@ -4,6 +4,23 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 The code pass missed four bugs the review found (task/scribeq)
+- Who felt it: nobody; found before the hand-over. A dotenv call's output reached a push item with shape-only redaction,
+  one replace pass left " | " in "a | | b", a deny rag refused the recall its own message asks for, and an intent deny
+  rag was lifted by any recall in the turn.
+- Cause: each new path copied part of a rule the old paths keep in one place (the dotenv swap in outputField, the
+  free exemption written for `deny` alone, a look-back that builds its own match input).
+- Rule: a new action that refuses or stores reuses the one helper of the old path, and a review with an adversary runs
+  over every change to a gate (note only; tests TestPushItemHidesWhatADotenvCallPrinted,
+  TestADenyRagNeverRefusesTheRecallItAsksFor fence these cases).
+
+## 2026-12-11 A scratch check of a hook deny passed for the wrong reason (task/scribeq)
+- Who felt it: nobody; three scratch runs showed no deny before the cause was read.
+- Cause: a forwarded hook reads transcript_path only inside the server's configured sources; outside them the turn
+  is blanked and a deny with no turn passes by design. hooks.log said so on the first run.
+- Rule: read hooks.log after the first silent run, before any rerun; for a scratch check, stop the server so the event
+  runs on the store (note only).
+
 ## 2026-12-11 The held check first saw only stored rows, not what the same write sets (task/kvlock)
 - Who felt it: nobody; the adversary review built `set a/new` beside `del a` (a live child under a deleted parent) and a lock
   with `expires` that the sweep then removed, before landing.
