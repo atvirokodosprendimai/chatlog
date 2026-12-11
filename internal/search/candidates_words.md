@@ -45,13 +45,14 @@ through the scalar function vec1 registers on every connection.
 
 ## PROMISE
 - `Store.NearChunks(NearChunksIn{Kind, Query, K})`: at most K chunks of Kind, by cosine high to low, ties by the lower
-  parent_id; K <= 0 or an empty query: no hits, no error. Reads on the reader pool.
+  parent_id; K <= 0 or an empty query: no hits, no error; a query that is not 1024 floats: refused, naming its length.
+  Reads on the reader pool.
 - `Store.HasChunks(ctx, kind)`: whether chunks holds a vector of kind (an index seek on chunks_kind_parent).
 - `Store.ChunksCover(ChunksCoverIn{Kind, Dim})`: N, the chunks of Kind of Dim floats, and Missing, whether a recorded
   vector (kv_vec rid, embedded exchange) has no chunk of Dim floats; two index walks on the reader pool: the coverage rule's measure.
-- `Store.PutChunks(PutChunksIn{Kind, Chunks})`: writes each vector as raw little-endian float32 under (kind, parent_id),
-  replacing one there, in one transaction; a kind other than exchange or kv is refused. The writer the deferred filler
-  (doctor --fix, embed time) can use, and the one a test uses to fill chunks.
+- Writes: chunks has one writer, `putChunks` in store/chunks.go (docs/vectors.md): called in the transaction that marks
+  a row embedded (`MarkEmbedded`, `KVMarkEmbedded`) and by `CopyChunks` (doctor --fix, and the tests that fill chunks);
+  it refuses any vector that is not 1024 float32.
 - KVSearch answers what the old path answered (every vector ranked, then the live filter, own and global notes first up
   to the limit, a used project's filling what is left) while it reads the live notes of only a prefix of the ranking,
   up to the order of ties: chromem orders vectors at the same distance in no stable order (it can change from one call
@@ -61,7 +62,7 @@ through the scalar function vec1 registers on every connection.
   index, chromem answers exactly as before. Near and rank refuse before the embed only when neither KVVec nor any kv chunk exists.
 
 ## DEFERRED
-- Filling chunks (doctor --fix, embed time) and vectors only for live kv rows: docs/storage.md.
+- Vectors only for live kv rows: docs/vectors.md. (Filling chunks is done: the embed path and doctor --fix.)
 - kv near and kv rank still read every kv vector's id live (their filters are prefixes and scopes KVLatestWith does not
   take): a page loop for them is a later step, measured first.
 - Each page re-runs the exact scan (every chunk of the kind is read again): at most three scans per kv_search (first
@@ -79,23 +80,22 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
 ## The code, line by line
 
 ### store/chunks.go
-- f32Blob(v): a byte slice of 4 x len(v); for each i, bytes 4i..4i+3 are the little-endian bits of v[i].
-- NearChunks: when K <= 0 or len(Query) == 0, return no hits. Bind the query blob, Kind, the blob's length and K into
+- NearChunks: when K <= 0 or len(Query) == 0, return no hits; encode the query with vector.Encode (a length other than
+  1024 is refused, the error names it). Bind the query blob, Kind, the blob's length and K into
   `SELECT parent_id, vec1_cos_distance(vec, ?) AS d FROM chunks WHERE kind = ? AND length(vec) = ? ORDER BY d, parent_id
   LIMIT ?` on s.r; for each row append ChunkHit{ParentID, Score: float32(1 - max(d, 0))}; return the rows' error.
 - HasChunks: `SELECT EXISTS(SELECT 1 FROM chunks WHERE kind = ?)` on s.r; true when it is 1.
 - ChunksCover: N = `SELECT count(*) FROM chunks WHERE kind = ? AND length(vec) = 4*Dim`; Missing = EXISTS a row of the
   recorded set (`SELECT rid AS id FROM kv_vec`, or exchanges with embedded_sha <> '') with NOT EXISTS a chunk of the kind,
   that parent_id and length 4*Dim; both on s.r.
-- PutChunks: refuse a kind that is not exchange or kv; begin on s.w; for each chunk `INSERT INTO chunks(parent_id, kind,
-  vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO UPDATE SET vec = excluded.vec`; any error returns it (the deferred
-  rollback undoes the rest); commit.
-- migrate: first Exec chunksSchema (the two CREATE ... IF NOT EXISTS) on the writer, then the column checks as before.
+- migrate: chunksMissing (sqlite_master holds chunks and chunks_kind_parent?) looked at without the lock; when anything
+  is missing, in the IMMEDIATE transaction: Exec chunksSchema if chunks is still missing, then the column checks as before.
 
 ### search/candidates.go
 - allVectors = the largest int: "every vector there is".
-- fromChunks(kind, idx, dim): false when Store is nil or dim <= 0; else c = ChunksCover(kind, dim) (an error returns it);
-  false when c.N == 0; true when idx is nil; else true only when not c.Missing and c.N >= idx.Count().
+- fromChunks(kind, idx, dim): false when Store is nil or dim <= 0; when dim is not vector.Dim: an error naming dim when idx
+  is nil, else false (chromem answers); else c = ChunksCover(kind, dim) (an error returns it); false when c.N == 0; true
+  when idx is nil; else true only when not c.Missing and c.N >= idx.Count().
 - nearest(in): chunks = fromChunks(kind, idx) (an error returns it), then nearestFrom(in, chunks): the one-ask search.
 - nearestFrom(in, chunks): when chunks: NearChunks(kind, q, k), each hit as vector.Hit{ID: ParentID, Score}; all is
   len(hits) < k (fewer than asked: there are no more). Else: no chromem index -> the error "no vectors yet: chunks
