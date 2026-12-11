@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # macOS runs only by hand (Actions, run workflow): the free tier often gives it no runner, so a push or pull request
+  # would end cancelled with no step run and read as a failure.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -12,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
