@@ -16,6 +16,8 @@ part check it. No new table: a lock is an ordinary kv note.
 - A child that the SAME write also deletes does not count: one write that deletes a whole tree (`del [hook/on/x,
   hook/on/x/action, hook/on/x/tool]`) passes. A write that would leave a child behind is refused. (The owner may still
   pick the stricter reading, leaves first in one write and the parent in a later one; see DEFERRED.)
+- A key the SAME write sets or counts (`inc`/`dec`) under K is a live child after it: `set a/new` beside `del a` is
+  refused.
 - The refusal names up to 3 of the children that stay, sorted, as the caller spells keys (with `global/` for a global
   key), then the count when there are more.
 
@@ -29,9 +31,11 @@ part check it. No new table: a lock is an ordinary kv note.
     `global/lock/global` locks every global note, `global/lock/global/rule` the global `rule/` notes;
   - a project's own note (`lock/<p>`, `chatlog kv lock --project P`) covers `<p>` among that project's own keys only.
 - Under a lock `set` (a new row; old rows never change) and `inc`/`dec` pass; `del` is refused, naming the lock key and
-  the CLI command that removes it.
-- The lock notes themselves are never locked (a lock on `lock/...` is refused by the CLI and read as nothing by the store):
-  removing a lock is a delete of its note, and that is the CLI's.
+  the CLI command that removes it. A lock the same write sets to `append` holds that write's dels as one already live.
+- The lock notes themselves are never locked (a lock on `lock/...` or `global/lock/...` is refused by the CLI and read as
+  nothing by the store): removing a lock is a delete of its note, and that is the CLI's. A lock note takes no `expires`
+  (refused: it would go stale and be swept), and a project key is never one of the global notes (a project key named
+  exactly `global` is not under `global/lock/global`).
 
 ## 3. Who changes a lock
 
@@ -57,10 +61,11 @@ a lock on `hook/` still refuses the delete, and `set off` still passes.
 
 ## 5. chatlog kv sweep
 
-The sweep soft-deletes stale notes; it asks the store first which of them a delete would refuse (a lock, or a live child
-left behind; the children the same sweep deletes do not count), leaves those out, and says how many:
-`swept N global: n [abc1234]: n skipped M held (a lock or live children)` (the `skipped` part only when M > 0; `dry`
-for a dry run). A sweep never fails on a held key.
+The sweep soft-deletes stale notes; it asks the store first which of them a delete would refuse (a lock, a live child
+left behind, or a lock note itself; the children the same sweep deletes do not count), leaves those out, and says how
+many: `swept N global: n [abc1234]: n skipped M held (a lock or live children)` (the `skipped` part only when M > 0;
+`dry` for a dry run). When its write is still refused as held (a child or a lock came after the question), it asks again
+once and writes the rest. A sweep never fails on a held key, and N counts only what was written.
 
 ## Refusal texts (exact)
 
@@ -100,3 +105,5 @@ kv_write: set "global/lock/island": a lock key holds only "append", got "off"; r
 - Children are keys, not links: a note that only `kv_link`s point to is not a parent; link edges are not checked.
 - The whole-tree delete of section 1 is the predicted reading of the owner's rule; the owner has not picked it yet.
 - The old notes: nothing already deleted is brought back; the rule acts on new writes only.
+- No warning release: a del that was accepted before is refused from this version on, as the owner decided. A binary
+  older than this one opens the same store (no schema change) and does not know locks: a rollback drops the guard.
