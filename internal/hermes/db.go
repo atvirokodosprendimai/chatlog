@@ -7,12 +7,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"math"
-	"net/url"
 	"time"
 
-	_ "modernc.org/sqlite" // the driver chatlog's own store uses
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 // DefaultBusy is how long a read waits for a lock Hermes holds before the pass gives the file up until the next one.
@@ -37,9 +35,7 @@ func Open(in OpenIn) (*Reader, error) {
 	if busy == 0 {
 		busy = DefaultBusy
 	}
-	busy = max(busy, 0)
-	u := url.URL{Scheme: "file", OmitHost: true, Path: in.Path, RawQuery: fmt.Sprintf("mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", busy.Milliseconds())}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sqldb.Open(sqldb.OpenIn{Path: in.Path, Busy: busy, ReadOnly: true, QueryOnly: true}) // below zero is no wait
 	if err != nil {
 		return nil, err
 	}

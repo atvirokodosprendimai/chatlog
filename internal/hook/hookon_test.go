@@ -6,7 +6,6 @@ package hook
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/redact"
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -363,7 +363,7 @@ func TestNothingOwedTakesNoWriteLock(t *testing.T) {
 	}
 	defer st.Close()
 	r.d.Store = st
-	lock, err := sql.Open("sqlite", "file:"+filepath.Join(r.dir, "c.db"))
+	lock, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(r.dir, "c.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
