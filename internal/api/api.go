@@ -180,6 +180,10 @@ type KVSearchRequest struct {
 	Mode string `json:"mode,omitempty"`
 	// Uses also searches the projects the project uses (KVReadRequest.Uses); their notes fill what the project's leave.
 	Uses bool `json:"uses,omitempty"`
+	// Queries are other phrasings of the same question: each is searched as Query is and the hits are joined by note at
+	// the best score, then cut to Limit (docs/kv-cas.md section 6). Empty: Query alone, the answer as before. A server
+	// from before Queries ignores it and answers Query alone.
+	Queries []string `json:"queries,omitempty"`
 }
 
 // The modes of a kv search.
