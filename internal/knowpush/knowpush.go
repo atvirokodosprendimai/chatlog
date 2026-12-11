@@ -7,7 +7,8 @@
 // Knowledge is a global note that is a rule (rule/), a lesson (lesson/), how a tool every session uses works (tool/), a
 // known gap or a checked fact with a solution (known/ or fact/ with a solved_by edge out), or a solution itself (any note
 // a solved_by edge points at). A note that applies_to an island node (island/<name>, island/common) is that island's:
-// only sessions that follow the node hear it.
+// only sessions that follow the node hear it. A counter note (<note key>/sightings, raised by kv_write inc) is never
+// knowledge, whatever shelf it sits under: its value changes on every inc.
 //
 // Classify is the pure step; Collect joins it to the store (edges and heads, read once per write) and the clock.
 package knowpush
@@ -61,6 +62,9 @@ type ClassifyOut struct {
 // Classify says whether a written note is new global knowledge. The caller has already kept only notes whose value or
 // solution edge is new: a note rewritten with the value it holds never reaches it.
 func Classify(n Note) ClassifyOut {
+	if Counter(n.Key) {
+		return ClassifyOut{Skip: "a counter"}
+	}
 	if !n.Global {
 		return ClassifyOut{Skip: "a project's note"}
 	}
@@ -84,6 +88,26 @@ func Classify(n Note) ClassifyOut {
 }
 
 // solved says the edge is a solved_by (or its older name fixed_by).
+
+// CounterSegment is the last key segment of a counter note: <note key>/sightings, raised by kv_write inc each time the
+// note is seen again.
+const CounterSegment = "sightings"
+
+// Counter says the key names a counter note: its last segment is CounterSegment and what it counts is itself a key
+// with a shelf (lesson/x/sightings). tool/sightings (a note about a tool of that name) and lesson/x-sightings are not.
+func Counter(key string) bool {
+	note, last, ok := cutLast(key)
+	return ok && last == CounterSegment && strings.Contains(note, "/")
+}
+
+// cutLast splits a key at its last "/".
+func cutLast(key string) (before, last string, ok bool) {
+	i := strings.LastIndexByte(key, '/')
+	if i < 0 {
+		return key, "", false
+	}
+	return key[:i], key[i+1:], true
+}
 func solved(e store.Edge) bool { return store.KVRelation(e.P) == store.KVSolvedBy }
 
 // Islands are the island names the note applies_to (island/<name> or global/island/<name>), sorted, each once.
