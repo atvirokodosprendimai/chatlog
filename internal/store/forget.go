@@ -10,8 +10,9 @@ import (
 
 // Forget deletes the exchanges, their vectors in chunks and the hook records of one session, or of everything before a
 // time (either may be empty), in one transaction, and returns the ids of the exchanges removed, so the caller can drop
-// them from an older vector directory too. The ingest cursors stay, so the transcripts are not read in again; an
-// exchange still growing in a live session comes back with its next line.
+// them from an older vector directory too. Their chunks go in the same transaction: an exchange id is reused by the next
+// import, and an orphan chunk would give that exchange the old vector. The ingest cursors stay, so the transcripts are
+// not read in again; an exchange still growing in a live session comes back with its next line.
 func (s *Store) Forget(ctx context.Context, session string, before time.Time) (ids []int64, events int64, err error) {
 	cond, args := `session = ?`, []any{session}
 	if session == "" {
