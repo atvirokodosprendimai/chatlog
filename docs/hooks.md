@@ -132,7 +132,7 @@ and N more: kv_read changed_since <RFC3339 UTC at of the first line printed>
 
 ## Hook notes: `hook/on/<event>/<name>` (written before the code, 2026-12-10)
 
-The owner, 2026-12-10: hooks configurable from memory, one generic note-driven mechanism (not another hard-coded gate),
+Why: hooks configurable from memory, one generic note-driven mechanism (not another hard-coded gate),
 for experiments; the first use is the fail rule below. A note does what a script hook would, and is a `kv_write`.
 
 - `hook/on/<event>/<name>` = `on` | `off` (off until on; a value that is neither, a parameter it does not have, a
@@ -311,7 +311,7 @@ key from a pattern's group, a compaction of old counter rows.
 
 ## The notes near a written note: `hook/rel` (task/kvrel, 2026-12-11)
 
-The owner, 2026-12-11: when a note is written, the notes it repeats, replaces or contradicts must be found and linked in
+Why: when a note is written, the notes it repeats, replaces or contradicts must be found and linked in
 the same turn (a new way invalidates the old one). It is not a hook event: it is part of the `kv_write` answer (the
 server's `POST /kv/write`), so it reaches the model in the tool result, and a hook note can still act on it (below).
 

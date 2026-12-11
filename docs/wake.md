@@ -1,9 +1,8 @@
 # Wake: the whole load, owed until done
 
-M, 2026-11-13: "kai parasau \"wakeup\" tu tada jau rimtai uzsiloadintum visus rule ir t.t. o ne partial"; "kas butu jeigu
-pazadintu crontab? ne zodis wakeup mano prompt. irgi uzsiloadintum viska?"; "o wakeup.sh gal nori integruoti irgi i
-chatlog? kad butu keli hook ir instaliavus naujam kompe viskas taip pat veikia?"; "o tu kai loadini wakeup memory, gali
-concurrent visus irankius pakviest? pasiplanavus? kad greiciau uzsiloadint".
+Why: a wake must load every standing rule whole, not a search's partial hits; it must happen whatever starts the session
+(a scheduled tick, not only the word "wakeup"); it must work the same on a new machine once chatlog is installed; and the
+pages are read in parallel, so the load is fast.
 
 ## Words
 
