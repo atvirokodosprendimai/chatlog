@@ -264,3 +264,54 @@ func TestADenyOfEveryCallPassesAfterARecall(t *testing.T) {
 		t.Fatalf("no recall: %q", got)
 	}
 }
+
+// A push note (docs/hooks.md, "push PREFIX"): posttool only, one prefix of 1 to 3 segments (global/ cut), one trailing
+// "/" dropped; anything else names its action bad.
+func TestParseReadsAPushNote(t *testing.T) {
+	for _, c := range []struct {
+		name, event, action, text string
+	}{
+		{"posttool, a trailing slash dropped", "posttool", "push memo/pending/", "memo/pending"},
+		{"a global list", "posttool", "push global/memo/pending", "global/memo/pending"},
+		{"three segments", "posttool", "push a/b/c", "a/b/c"},
+		{"denied", "denied", "push memo/denied", "memo/denied"},
+		{"pretool", "pretool", "push memo/pending", ""},
+		{"four segments", "posttool", "push a/b/c/d", ""},
+		{"an empty segment", "posttool", "push a//b", ""},
+		{"two words", "posttool", "push a b", ""},
+		{"no prefix", "posttool", "push", ""},
+		{"global alone", "posttool", "push global/", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			k := "hook/on/" + c.event + "/p"
+			got := Parse(ParseIn{KVs: kvs(k, "on", k+"/action", c.action)})
+			if c.text == "" {
+				if len(got.Notes) != 0 || !slices.Equal(got.Bad, []string{k + "/action"}) {
+					t.Fatalf("bad: notes %+v bad %v", got.Notes, got.Bad)
+				}
+				return
+			}
+			if len(got.Bad) != 0 || len(got.Notes) != 1 || got.Notes[0].Action != "push" || got.Notes[0].Text != c.text {
+				t.Fatalf("notes %+v bad %v, want push %q", got.Notes, got.Bad, c.text)
+			}
+		})
+	}
+}
+
+// A push hit that acts is in Pushes and is one Fired row; one whose count is not reached is neither; with no session id
+// a push note hits nothing (its list is named by the session).
+func TestActPushesAPushHitThatActs(t *testing.T) {
+	ns := notes(t, "hook/on/posttool/pend", "on", "hook/on/posttool/pend/err", "yes", "hook/on/posttool/pend/key", "none", "hook/on/posttool/pend/action", "push memo/pending",
+		"hook/on/posttool/later", "on", "hook/on/posttool/later/key", "none", "hook/on/posttool/later/count", "2", "hook/on/posttool/later/action", "push memo/later")
+	in := MatchIn{Event: "posttool", Tool: "Bash", Input: bash("ls x"), Result: "Exit code 1", Failed: true, Session: "s1", Notes: ns}
+	m := Match(in)
+	got := Act(ActIn{Hits: m.Hits, Counts: map[string]int64{"counter/hook/later/s1/" + sha16(""): 1}})
+	if len(got.Pushes) != 1 || got.Pushes[0].Note.Name != "pend" || got.Pushes[0].Note.Text != "memo/pending" || got.Context != "" ||
+		!reflect.DeepEqual(got.Fired, []Fired{{"posttool", "pend", "push", sha16(""), 0}}) {
+		t.Fatalf("pushes %+v context %q fired %+v", got.Pushes, got.Context, got.Fired)
+	}
+	in.Session = ""
+	if m := Match(in); len(m.Hits) != 0 {
+		t.Fatalf("no session: no hit, got %+v", m.Hits)
+	}
+}
