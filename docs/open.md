@@ -20,6 +20,21 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/scribeq (2026-12-11, not pushed; dc-ocr3, base 54319ce, hand-over 8fd74a4)
+- Hook note action `push PREFIX` on posttool and denied (hooks.md, "push PREFIX"): one kv queue item at
+  `PREFIX/<session8>` per matching event through kvq (the store's one writer): time, tool, error or `[rule]` + reason
+  head (300 B), input head (120 B, the command for Bash), redacted; a dotenv call keeps no result, error or reason.
+- Pretool `rag` queries the Bash description then the command; `deny = yes` refuses with the found keys and heads when
+  the top key passes minscore, lifted by a recall after the last same call; `intent` matches the description
+  (hooks.md, "rag at pretool, deny, intent"). A deny rag never refuses a recall or a loosening write.
+- `notin` (same form as `in`): a match skips the note (no move, no say, no deny), in the one matcher (hooks.md, "notin").
+- Starter set (BOOTSTRAP section 7), all off: pendpush, denypush, toolrag, helpcut, cut (notin ssh), sleep.
+- Evidence: `go test ./...` rc 0 at 8fd74a4; one mutant (Act's push select) killed by 3 tests; real binary on a
+  scratch data dir: failures and denials queue one item each, successes none, a local tail refused, an ssh one passes.
+- Not run: the note-off case and toolrag on the binary (unit tests only); the toolrag `in` pattern was not compiled on
+  a store (a bad one turns the note off, named).
+- Next: a person turns pendpush on and writes the scribe that claims memo/pending; review, then merge.
+
 ## Branch task/kvbody (2026-12-11, not pushed; dc-ocr1, base 842a04f, hand-over 9feb101)
 - kv_write: a set without a `body` entry keeps the key's body; `body {key: ""}` drops it and warns; inc/dec keep it; one note named twice in
   set is refused (docs/kv-cas.md section 3). One helper `liveBody` in internal/store/kv.go used by kvWrite and kvIncTx.
