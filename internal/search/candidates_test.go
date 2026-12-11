@@ -134,10 +134,10 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 		limit  int
 		want   string // the old answer, written out once so the oracle itself is checked
 	}{
-		{"", 3, "b/k1@B g/k1@global b/k2@B"},
-		{"", 6, "b/k1@B g/k1@global b/k2@B b/k3@B uses@B a/k1@A"},
+		{"", 3, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222]"},
+		{"", 6, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222] b/k3@[bbbb222] uses@[bbbb222] a/k1@A"},
 		{"", 20, ""},
-		{"b/", 2, "b/k1@B b/k2@B"},
+		{"b/", 2, "b/k1@[bbbb222] b/k2@[bbbb222]"},
 		{"global/", 1, "g/k1@global"},
 	}
 	old := make([][]KVHit, len(cases))
