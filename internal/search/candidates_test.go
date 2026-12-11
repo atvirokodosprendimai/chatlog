@@ -231,8 +231,9 @@ func TestKVRankAndNearTakeTheChunksVectors(t *testing.T) {
 	}
 }
 
-// The exchange search takes its candidates from chunks when it holds exchange vectors: an exchange without a chunk is
-// not found by meaning, and no chromem index is needed.
+// The exchange search takes its candidates from chunks when no chromem index is open and chunks holds exchange vectors:
+// an exchange without a chunk is not found by meaning. A chromem index that holds more exchanges than chunks answers
+// in its place, so the exchange with no chunk is found again (a chunks table filled in part hides nothing).
 func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
 	svc := seeded(t)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,5 +258,75 @@ func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
 	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
 	if err != nil || uuids(got) != "a,b,m" || len(got.Degraded) != 0 {
 		t.Fatalf("exchanges 1-3 have chunks, 4 (z) none: %q %v %v", uuids(got), got.Degraded, err)
+	}
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := int64(1); id <= 4; id++ {
+		if err := idx.Add(ctx, id, []float32{1, float32(id) * 0.1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Vec = idx
+	got, err = svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
+	if err != nil || uuids(got) != "a,b,m,z" || len(got.Degraded) != 0 {
+		t.Fatalf("chromem holds 4 exchanges, chunks 3: chromem answers, z included: %q %v %v", uuids(got), got.Degraded, err)
+	}
+}
+
+// kvStore writes n notes k000.. (note i in project proj(i)), gives note i the vector vf(i) in a chromem index, and in
+// chunks those chunkIf picks.
+func kvStore(t *testing.T, n int, proj func(i int) string, vf func(i int) []float32, chunkIf func(i int) bool) (*Service, context.Context) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		if _, err := st.KVWrite(ctx, proj(i), map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := st.KVPending(ctx, 5000)
+	if err != nil || len(pending) != n {
+		t.Fatalf("%d pending %v", len(pending), err)
+	}
+	var chunks []store.Chunk
+	for i, p := range pending {
+		v := vf(i)
+		if err := idx.Add(ctx, p.ID, v); err != nil {
+			t.Fatal(err)
+		}
+		if chunkIf(i) {
+			chunks = append(chunks, store.Chunk{ParentID: p.ID, Vec: v})
+		}
+	}
+	if err := st.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: chunks}); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{Store: st, KVVec: idx}, ctx
+}
+
+func inP(int) string { return "P" }
+
+// Every note has a chromem vector, only half a chunk (chunks being filled): chromem answers, every note is found, as
+// the old path finds them.
+func TestKVSearchTakesChromemWhileChunksIsPartial(t *testing.T) {
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(i int) bool { return i%2 == 0 })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 10, false)
+	if err != nil || len(old) != 10 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 10, page: kvFirstPage(10)})
+	if err != nil || !sameHits(got, old) {
+		t.Fatalf("chunks hold 5 of 10: %q, old %q (%v)", hitsText(got), hitsText(old), err)
 	}
 }

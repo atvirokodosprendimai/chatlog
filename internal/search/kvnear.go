@@ -156,8 +156,12 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	hits := make([][]vector.Hit, len(in.Notes)) // each note's nearest vectors, then one read of the live notes for all
 	seen := map[int64]bool{}
 	var rids []int64
+	chunks, err := s.kvChunks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i := range in.Notes {
-		h, _, err := s.kvCandidates(ctx, vecs[i], allVectors)
+		h, _, err := s.kvCandidates(ctx, vecs[i], allVectors, chunks)
 		if err != nil {
 			return nil, err
 		}

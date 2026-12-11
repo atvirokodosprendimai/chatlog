@@ -12,8 +12,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
-// A vector search takes its candidates from SQLite's chunks table when it holds vectors of the kind asked, else from the
-// chromem index as before (candidates_words.md: the words, the promise, the code line by line).
+// A vector search takes its candidates from SQLite's chunks table when it covers the kind asked (fromChunks), else from
+// the chromem index as before (candidates_words.md: the words, the promise, the code line by line).
 
 // allVectors asks for every vector there is.
 const allVectors = math.MaxInt
@@ -28,7 +28,7 @@ const (
 	kvWiden = 4
 )
 
-// nearestIn asks for the k vectors of kind nearest q: from chunks when it holds that kind, else idx asked for fallback.
+// nearestIn asks for the k vectors of kind nearest q: from chunks when it covers that kind, else idx asked for fallback.
 type nearestIn struct {
 	kind        string
 	idx         *vector.Index
@@ -36,24 +36,42 @@ type nearestIn struct {
 	k, fallback int
 }
 
-// nearest returns the candidates best first, and all: whether they are every vector there was to ask.
+// fromChunks says whether a search of kind reads chunks: when chunks covers the kind, that is no chromem index is open
+// and chunks holds the kind, or chunks holds at least as many vectors of it as idx. A chunks table filled in part leaves
+// chromem the source, so no note with only a chromem vector is lost. Decided once per search.
+func (s *Service) fromChunks(ctx context.Context, kind string, idx *vector.Index) (bool, error) {
+	if s.Store == nil {
+		return false, nil
+	}
+	n, err := s.Store.CountChunks(ctx, kind)
+	if err != nil {
+		return false, err
+	}
+	return n > 0 && (idx == nil || n >= idx.Count()), nil
+}
+
+// nearest decides the source and asks it once: a search that asks one page (vectorList).
 func (s *Service) nearest(ctx context.Context, in nearestIn) ([]vector.Hit, bool, error) {
-	if s.Store != nil {
-		has, err := s.Store.HasChunks(ctx, in.kind)
+	chunks, err := s.fromChunks(ctx, in.kind, in.idx)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.nearestFrom(ctx, in, chunks)
+}
+
+// nearestFrom returns the candidates best first from chunks (chunks true) or idx, and all: whether they are every vector
+// there was to ask.
+func (s *Service) nearestFrom(ctx context.Context, in nearestIn, chunks bool) ([]vector.Hit, bool, error) {
+	if chunks {
+		got, err := s.Store.NearChunks(ctx, store.NearChunksIn{Kind: in.kind, Query: in.q, K: in.k})
 		if err != nil {
 			return nil, false, err
 		}
-		if has {
-			got, err := s.Store.NearChunks(ctx, store.NearChunksIn{Kind: in.kind, Query: in.q, K: in.k})
-			if err != nil {
-				return nil, false, err
-			}
-			hits := make([]vector.Hit, len(got))
-			for i, h := range got {
-				hits[i] = vector.Hit{ID: h.ParentID, Score: h.Score}
-			}
-			return hits, len(got) < in.k, nil
+		hits := make([]vector.Hit, len(got))
+		for i, h := range got {
+			hits[i] = vector.Hit{ID: h.ParentID, Score: h.Score}
 		}
+		return hits, len(got) < in.k, nil
 	}
 	if in.idx == nil {
 		return nil, false, errors.New("no vector index configured")
@@ -65,9 +83,15 @@ func (s *Service) nearest(ctx context.Context, in nearestIn) ([]vector.Hit, bool
 	return hits, in.fallback >= in.idx.Count(), nil
 }
 
-// kvCandidates is the k kv vectors nearest q; while chunks holds none, every vector of KVVec, as before.
-func (s *Service) kvCandidates(ctx context.Context, q []float32, k int) ([]vector.Hit, bool, error) {
-	return s.nearest(ctx, nearestIn{kind: store.ChunkKV, idx: s.KVVec, q: q, k: k, fallback: allVectors})
+// kvChunks says whether the kv searches read chunks (fromChunks over KVVec).
+func (s *Service) kvChunks(ctx context.Context) (bool, error) {
+	return s.fromChunks(ctx, store.ChunkKV, s.KVVec)
+}
+
+// kvCandidates is the k kv vectors nearest q from chunks (chunks: the search's kvChunks), else every vector of KVVec,
+// as before.
+func (s *Service) kvCandidates(ctx context.Context, q []float32, k int, chunks bool) ([]vector.Hit, bool, error) {
+	return s.nearestFrom(ctx, nearestIn{kind: store.ChunkKV, idx: s.KVVec, q: q, k: k, fallback: allVectors}, chunks)
 }
 
 // kvFirstPage is how many candidates kv_search reads live first.
@@ -92,10 +116,14 @@ type kvSearchIn struct {
 // kvSearch reads live only a prefix of the ranking, widening it until the project's own and global notes fill the
 // limit or every vector was seen: the answer the whole ranking gives (candidates_words.md, why the answer is equal).
 func (s *Service) kvSearch(ctx context.Context, in kvSearchIn) ([]KVHit, error) {
+	chunks, err := s.kvChunks(ctx) // once: every page reads the same source
+	if err != nil {
+		return nil, err
+	}
 	var t kvTake
 	seen := map[int64]bool{}
 	for k := in.page; ; k = widen(k) {
-		cands, all, err := s.kvCandidates(ctx, in.q, k)
+		cands, all, err := s.kvCandidates(ctx, in.q, k, chunks)
 		if err != nil {
 			return nil, err
 		}
