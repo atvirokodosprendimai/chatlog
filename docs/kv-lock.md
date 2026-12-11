@@ -14,8 +14,8 @@ part check it. No new table: a lock is an ordinary kv note.
   written to (a `global/` key: the global notes; any other: the project's own notes, never the global ones and never a
   project the reader uses). A child whose last row is a delete does not count.
 - A child that the SAME write also deletes does not count: one write that deletes a whole tree (`del [hook/on/x,
-  hook/on/x/action, hook/on/x/tool]`) passes. A write that would leave a child behind is refused. (The owner may still
-  pick the stricter reading, leaves first in one write and the parent in a later one; see DEFERRED.)
+  hook/on/x/action, hook/on/x/tool]`) passes. A write that would leave a child behind is refused. (The owner picked this
+  reading over the stricter one, leaves first in one write and the parent in a later one.)
 - A key the SAME write sets or counts (`inc`/`dec`) under K is a live child after it: `set a/new` beside `del a` is
   refused.
 - The refusal names up to 3 of the children that stay, sorted, as the caller spells keys (with `global/` for a global
@@ -103,7 +103,7 @@ kv_write: set "global/lock/island": a lock key holds only "append", got "off"; r
 - The socket API (`POST /kv/write`) accepts a lock change from any local caller: the refusal of section 3 is the MCP
   tool's. A local process with the socket is trusted like the CLI.
 - Children are keys, not links: a note that only `kv_link`s point to is not a parent; link edges are not checked.
-- The whole-tree delete of section 1 is the predicted reading of the owner's rule; the owner has not picked it yet.
+- The whole-tree delete of section 1 is the owner's pick (the stricter leaves-first reading was not taken).
 - The old notes: nothing already deleted is brought back; the rule acts on new writes only.
 - No warning release: a del that was accepted before is refused from this version on, as the owner decided. A binary
   older than this one opens the same store (no schema change) and does not know locks: a rollback drops the guard.
