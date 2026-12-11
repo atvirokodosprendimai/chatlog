@@ -18,7 +18,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
-	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
+
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -54,16 +54,14 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 				return nil
 			}
 			defer st.Close()
-			spool := filepath.Join(dir, "spool.jsonl")
 			// the notes' search by meaning needs the server's embedder; a server that is not running is not started for a hook
 			client := api.NewClient(socketPath(cmd))
 			recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
 				return client.KVSearch(ctx, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
 			}
 			// the knowledge lines: a session without a channel (claude -p) hears new global knowledge at its next prompt
-			d := hook.Deps{Store: st, Config: cfg, Now: time.Now, Spool: spool, Recall: recall,
-				EventsPath: filepath.Join(dir, kvq.EventsFile), CursorDir: hook.KnowCursorDir(dir),
-				KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")}
+			d := hookDeps(hookDepsIn{Dir: dir, Store: st, Config: cfg, Recall: recall,
+				KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 			if err := hook.Run(ctx, cmd.Args().First(), os.Stdin, os.Stdout, d); err != nil {
 				hook.Log(dir, time.Now(), "hook %s: %v", cmd.Args().First(), err)
 			}
