@@ -234,7 +234,7 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 	if len(vecs) != 1 {
 		return nil, fmt.Errorf("%d vectors for one context", len(vecs))
 	}
-	hits, err := s.KVVec.Query(ctx, vecs[0], s.KVVec.Count())
+	hits, _, err := s.kvCandidates(ctx, vecs[0], allVectors)
 	if err != nil {
 		return nil, err
 	}
