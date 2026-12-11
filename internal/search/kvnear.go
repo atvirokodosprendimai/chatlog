@@ -157,7 +157,7 @@ func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string]
 	seen := map[int64]bool{}
 	var rids []int64
 	for i := range in.Notes {
-		h, err := s.KVVec.Query(ctx, vecs[i], s.KVVec.Count())
+		h, _, err := s.kvCandidates(ctx, vecs[i], allVectors)
 		if err != nil {
 			return nil, err
 		}
