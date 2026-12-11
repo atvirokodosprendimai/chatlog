@@ -39,7 +39,7 @@ func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
 func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 	return &cli.Command{
 		Name: "hook", ArgsUsage: "EVENT",
-		Usage: "handle one Claude Code hook event, its JSON on stdin; always exits 0, failures go to hooks.log in the data dir",
+		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; always exits 0, failures go to hooks.log (the server's for a forwarded event)",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {

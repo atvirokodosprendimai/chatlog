@@ -50,7 +50,8 @@ const instructions = `chatlog: the record of what the user and the assistant sai
 
 One exchange = the user's message, then the assistant's text, tool calls with output, and its answer.
 ` + "`chatlog server`" + ` reads Claude Code transcripts into SQLite and vectors and opens a unix socket;
-search, status and mcp only talk to that socket. The hooks write SQLite themselves, as things happen.
+search, status and mcp only talk to that socket. The hooks send each event to that socket's server (POST /hook) when one
+takes it, else write SQLite themselves, as things happen.
 
   chatlog install [--dry-run] [--uninstall]   wire the hooks and the MCP server into Claude Code / take them out
   chatlog doctor                              check the install
