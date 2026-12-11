@@ -44,16 +44,27 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
 - `session start` returns after tmux holds a session NAME running the configured command with `-n NAME` (restore:
   `--resume ID -n NAME` when an id is recorded), every older tmux session NAME gone, and the terminal attached to it
   (switched to it inside tmux). `--wake` has a detached typist queued for `/wakeup NAME`.
-- A hook part never changes what the hook prints or records, never makes a hook fail, and does nothing outside tmux.
+- A hook part never changes what the hook prints or records and does nothing outside tmux or in a non-interactive child
+  (`CLAUDE_CODE_ENTRYPOINT` sdk-*); its one effect on the hook's exit is PreCompact's block (exit 2).
 - With `hooks.compact` unset nothing new happens at PreCompact; with `clear`, inside tmux, the compaction is blocked and
   `/clear` then `/wakeup NAME` are queued; outside tmux it is never blocked.
 - `compact-now` writes the marker only when `now/cursor/NAME` (any project) was written within `cursor_fresh`.
 
 ## DEFERRED
-- Whether the typed line reached the pane is not checked (tmux answers before the TUI reads it).
+- Whether the typed line reached the pane is not checked (tmux answers before the TUI reads it); a pane that dies
+  during the pause before `/clear` leaves PreCompact's block with nothing typed.
 - A session not started in tmux (no `$TMUX_PANE`) gets none of this: start it with `chatlog session start`.
 - `chatlog install` does not write session.json or hooks.compact: they are the user's choice.
-- The cursor is read from the store through the server's socket when it answers, else from the local data dir.
+- The cursor is read from the store through the server's socket when it answers, else from the local data dir (an
+  existing chatlog.db only; opening it runs the store's own migrations, there is no read-only open yet).
+- The session's program starts with the tmux server's environment plus session.env, not the caller's shell.
+- `session start|restore NAME` run from inside tmux session NAME kills its own caller first: run it from another
+  terminal.
+- Two PreCompact events before `/clear` lands queue two typists (two `/clear`).
+- A marker older than cursor_fresh is dropped by the next Stop; the typist failing to start puts the marker back.
+- The state is per data dir: two tmux servers with one session NAME share one record.
+- `hooks.compact` lives in config.json as asked: an older chatlog refuses a config.json naming it (its hook then runs on
+  defaults); session.json, a side file, has no such cost.
 
 ## Cases (each a test on the Fake port; the ones marked * are a selftest case of the scripts this replaces)
 Session: S1* no NAME: the folder's last part (`/home/u/code/my proj` gives `my-proj`); S2* `/` gives `claude`; S3* a folder

@@ -4,6 +4,23 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 Changed message text and a Fake failure mode without grepping the tests (task/chsess)
+- Who felt it: nobody; three tests went red at the final run, one more package run was needed (some test names ran four times).
+- Cause: compact-now's queued line and the PreCompact stale-pane rule were changed from review findings; the tests that pin the old
+  sentence and the old call list were not searched first.
+- Rule: before changing a sentence or a fake's behaviour, grep *_test.go for it (note only; known lesson changed-text-sibling-test).
+
+## 2026-12-11 A replace hunk dropped the line after the block it covered (task/chsess)
+- Who felt it: nobody; go vet refused the build ("missing return") before any test ran.
+- Cause: the replace of Fake.TypeLater's body ended on `})` and the new body did not carry the `return err` that followed.
+- Rule: a replace ends on the line read as the block's last, read one line past it first (note only; lesson mrw-range-past-read).
+
+## 2026-12-11 The scripts' tmux targets were copied without a run (task/chsess)
+- Who felt it: nobody yet; caught by a probe on a scratch tmux server before landing.
+- Cause: the replaced script typed into `-t =NAME` (tmux 3.6: "can't find pane") and allowed `.` in a session name (tmux renames
+  it to `_`); both were ported as written.
+- Rule: a ported call to an outside program is run once against the real program before it is called the same (note only).
+
 ## 2026-12-11 A replace hunk ended one line before the loop's closing brace (task/kvbody)
 - Who felt it: nobody; gofmt refused the file ("expected declaration, found 'for'") before any run.
 - Cause: the hunk's range stopped at the inner `}` and its body carried the loop's own `}`, so one brace was doubled.
