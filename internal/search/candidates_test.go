@@ -424,3 +424,13 @@ func TestKVSearchClampsItsSizes(t *testing.T) {
 		}
 	}
 }
+
+// A store with no vectors yet (no chunk of the kind, no chromem index open) says what is missing and what to do.
+func TestNoVectorsSaysWhatIsMissingAndWhatToDo(t *testing.T) {
+	s, ctx := kvStore(t, 1, inP, func(int) []float32 { return []float32{1, 0, 0} }, func(int) bool { return false })
+	s.KVVec = nil
+	_, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: []float32{1, 0, 0}, limit: 3, page: 3})
+	if err == nil || !strings.Contains(err.Error(), "no vectors yet: chunks holds none of kind kv") || !strings.Contains(err.Error(), "run chatlog doctor") {
+		t.Fatalf("want what is missing and what to do: %v", err)
+	}
+}
