@@ -95,11 +95,11 @@ func TestKVLockCommands(t *testing.T) {
 		args := append([]string{bad[0], "--project", "p"}, bad[1:]...)
 		if out, err := run(args...); err == nil {
 			t.Errorf("%q: accepted: %q", bad, out)
-		} else if len(bad) != 2 && !strings.Contains(err.Error(), "chatlog kv "+bad[0]+" PREFIX") {
+		} else if len(bad) != 2 && !strings.Contains(err.Error(), "chatlog kv "+bad[0]+" PREFIX") { // one argument: Key's own refusal, not the usage
 			t.Errorf("%q: the error names no usage: %v", bad, err)
 		}
 	}
-	if r := rows("p", "global/lock/x"); len(r) != 0 {
+	if r := rows("p", "lock/lock/x"); len(r) != 0 { // what a refused "lock --project p lock/x" would have written
 		t.Fatalf("a refused lock wrote: %+v", r)
 	}
 }
