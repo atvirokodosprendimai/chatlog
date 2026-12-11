@@ -80,7 +80,8 @@ A container image exists for running the MCP server without installing anything:
   searching by hand). Every gate is off until `hook/gate/<name>` = `on`; a write that turns gates off is never refused.
 - **More commands**: `chatlog wake done "LOADED ..."` finishes an owed wake after checking the dump; `chatlog kv autolink`
   turns references inside values into links (`--similar` links under-linked notes to their nearest by the stored vectors),
-  `chatlog kv sweep` soft-deletes stale notes; `chatlog score SESSION` counts
+  `chatlog kv sweep` soft-deletes stale notes; `chatlog kv lock PREFIX` makes a prefix append-only and `chatlog kv unlock`
+  removes the lock ([docs/kv-lock.md](docs/kv-lock.md)); `chatlog score SESSION` counts
   a session's corrections; `chatlog day [DATE]` prints one day of every session as a readable log.
 - **Server** (`chatlog server`): keeps the database current from every transcript (a scan every 30 s), makes vectors
   when an embedder is configured, and answers searches on a unix socket (mode 0600). `chatlog mcp` starts it when
