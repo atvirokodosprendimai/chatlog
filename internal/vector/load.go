@@ -80,16 +80,72 @@ func Load(ctx context.Context, in LoadIn) (LoadOut, error) {
 // ReadLegacy calls f with every vector of a chromem directory as this package's Open wrote it (dir/<collection hash>/
 // one gob file per vector, plus the collection's metadata file), in file-name order. It only reads: nothing in dir is
 // created, written or removed. A missing dir has no vectors. A file that does not decode, or whose id is not an integer,
-// is an error naming the file. It returns how many vectors it gave f.
+// is an error naming the file, and so is a directory chromem itself would refuse (see legacyCollection). It returns how
+// many vectors it gave f.
 func ReadLegacy(dir string, f func(id int64, v []float32) error) (int, error) {
-	subs, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+	cdir, err := legacyCollection(dir)
+	if err != nil || cdir == "" {
+		return 0, err
 	}
+	files, err := os.ReadDir(cdir)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
+	for _, e := range files {
+		if !legacyDoc(e) {
+			continue
+		}
+		path := filepath.Join(cdir, e.Name())
+		var d chromem.Document
+		if err := readGob(path, &d); err != nil {
+			return n, fmt.Errorf("chromem file %s: %w", path, err)
+		}
+		id, err := strconv.ParseInt(d.ID, 10, 64)
+		if err != nil {
+			return n, fmt.Errorf("chromem file %s: id %q is not an integer", path, d.ID)
+		}
+		if err := f(id, d.Embedding); err != nil {
+			return n, fmt.Errorf("chromem file %s: %w", path, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
+// LegacyHas says whether a chromem directory holds at least one vector file of the collection ReadLegacy reads, without
+// decoding a vector: doctor asks it on every run, and it answers yes exactly when ReadLegacy would give f something (or
+// fail on a file).
+func LegacyHas(dir string) (bool, error) {
+	cdir, err := legacyCollection(dir)
+	if err != nil || cdir == "" {
+		return false, err
+	}
+	files, err := os.ReadDir(cdir)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range files {
+		if legacyDoc(e) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// legacyCollection is the directory of the one collection named collection under dir, "" when there is none (dir
+// missing, or no subdirectory holds it). As chromem's own load does, a subdirectory with document files and no metadata
+// file is an error, never skipped: its vectors would be lost in silence. Two subdirectories naming the collection are an
+// error too: chromem would keep one of them, and a copy of both would count ids twice.
+func legacyCollection(dir string) (string, error) {
+	subs, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	found := ""
 	for _, sub := range subs {
 		if !sub.IsDir() {
 			continue
@@ -97,62 +153,29 @@ func ReadLegacy(dir string, f func(id int64, v []float32) error) (int, error) {
 		cdir := filepath.Join(dir, sub.Name())
 		name, err := legacyName(cdir)
 		if err != nil {
-			return n, err
+			return "", err
+		}
+		if name == "" {
+			files, err := os.ReadDir(cdir)
+			if err != nil {
+				return "", err
+			}
+			for _, e := range files {
+				if legacyDoc(e) {
+					return "", fmt.Errorf("chromem directory %s holds vector files but no %s metadata file: not read, so none is lost in silence", cdir, metaFile)
+				}
+			}
+			continue
 		}
 		if name != collection {
 			continue
 		}
-		files, err := os.ReadDir(cdir)
-		if err != nil {
-			return n, err
+		if found != "" {
+			return "", fmt.Errorf("two chromem collections named %q: %s and %s", collection, found, cdir)
 		}
-		for _, e := range files {
-			if !legacyDoc(e) {
-				continue
-			}
-			path := filepath.Join(cdir, e.Name())
-			var d chromem.Document
-			if err := readGob(path, &d); err != nil {
-				return n, fmt.Errorf("chromem file %s: %w", path, err)
-			}
-			id, err := strconv.ParseInt(d.ID, 10, 64)
-			if err != nil {
-				return n, fmt.Errorf("chromem file %s: id %q is not an integer", path, d.ID)
-			}
-			if err := f(id, d.Embedding); err != nil {
-				return n, fmt.Errorf("chromem file %s: %w", path, err)
-			}
-			n++
-		}
+		found = cdir
 	}
-	return n, nil
-}
-
-// LegacyHas says whether a chromem directory holds at least one vector file, without decoding any: doctor asks it on
-// every run.
-func LegacyHas(dir string) (bool, error) {
-	subs, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, sub := range subs {
-		if !sub.IsDir() {
-			continue
-		}
-		files, err := os.ReadDir(filepath.Join(dir, sub.Name()))
-		if err != nil {
-			return false, err
-		}
-		for _, e := range files {
-			if legacyDoc(e) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+	return found, nil
 }
 
 // metaFile is chromem's collection metadata file name; every other .gob file of a collection is one document.

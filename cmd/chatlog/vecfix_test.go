@@ -46,12 +46,17 @@ func vecFixture(t *testing.T, dir string) map[string]map[int64][]float32 {
 	}
 	add("vectors", 1, 2, 3, 4, 5)
 	add("kv-vectors", 10, 11, 12)
-	want := map[string]map[int64][]float32{store.ChunkExchange: {}, store.ChunkKV: {}}
-	for kind, sub := range map[string]string{store.ChunkExchange: "vectors", store.ChunkKV: "kv-vectors"} {
-		if _, err := vector.ReadLegacy(filepath.Join(dir, sub), func(id int64, v []float32) error {
-			want[kind][id] = v
-			return nil
-		}); err != nil {
+	// the want is what chromem itself serves for each id (its own load, not ReadLegacy, the code under test)
+	want := map[string]map[int64][]float32{}
+	for kind, c := range map[string]struct {
+		sub string
+		ids []int64
+	}{store.ChunkExchange: {"vectors", []int64{1, 2, 3, 4, 5}}, store.ChunkKV: {"kv-vectors", []int64{10, 11, 12}}} {
+		x, err := vector.Open(filepath.Join(dir, c.sub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want[kind], err = x.Get(ctx, c.ids); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,16 +66,25 @@ func vecFixture(t *testing.T, dir string) map[string]map[int64][]float32 {
 	return want
 }
 
-// treeSum is a digest of every file name and its bytes under dir: the chromem directories must be left as they were.
+// treeSum is a digest of every entry under dir, directories too, with its mode and a file's bytes: the chromem
+// directories must be left as they were, no entry made, removed or changed.
 func treeSum(t *testing.T, dir string) string {
 	t.Helper()
 	h := sha256.New()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s %v\n", p, info.Mode())
+		if d.IsDir() {
+			return nil
+		}
 		b, err := os.ReadFile(p)
-		fmt.Fprintf(h, "%s %d\n", p, len(b))
+		fmt.Fprintf(h, "%d\n", len(b))
 		h.Write(b)
 		return err
 	})
@@ -239,5 +253,36 @@ func TestVecFixRefusedWhileServerRuns(t *testing.T) {
 		if n, err := st.ChunkCount(ctx, kind); err != nil || n != 0 {
 			t.Errorf("%s: %d rows (%v) after a refused run, want 0", kind, n, err)
 		}
+	}
+}
+
+// TestVecFixRecordsNothingForAFailedKind: a kind whose chromem vectors cannot all go into the table (here they are of
+// another length than the kind's rows already there) fails the run, and that kind's meta row is not written, so the
+// server keeps reading its chromem directory; the kind that copied whole is recorded.
+func TestVecFixRecordsNothingForAFailedKind(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	vecFixture(t, dir)
+	st, err := store.Open(filepath.Join(dir, "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CopyChunks(ctx, store.CopyIn{Kind: store.ChunkKV, Items: []store.Chunk{{Parent: 99, Vec: vector.Encode(make([]float32, 8))}}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := vecFix(ctx, vecFixIn{DataDir: dir, Socket: filepath.Join(testenv.SockDir(t), "none.sock"), Out: &bytes.Buffer{}}); err == nil {
+		t.Fatal("a kv vector the table refuses: vecFix gave no error")
+	}
+	st, err = store.Open(filepath.Join(dir, "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, ok, err := st.VectorsMigrated(ctx, store.ChunkKV); err != nil || ok {
+		t.Errorf("kv recorded as copied (%v %v) after its copy failed", ok, err)
+	}
+	if n, ok, err := st.VectorsMigrated(ctx, store.ChunkExchange); err != nil || !ok || n != 5 {
+		t.Errorf("exchange: migrated %d %v %v, want 5 true", n, ok, err)
 	}
 }
