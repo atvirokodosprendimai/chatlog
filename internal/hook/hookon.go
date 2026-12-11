@@ -5,6 +5,7 @@ package hook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -139,7 +140,8 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	if len(notes) == 0 {
 		return out, errors.Join(errs...)
 	}
-	m := hookon.MatchIn{Event: event, Tool: in.ToolName, Input: in.ToolInput, Prompt: in.Prompt, Session: in.SessionID, Notes: notes}
+	m := hookon.MatchIn{Event: event, Tool: in.ToolName, Input: in.ToolInput, Prompt: in.Prompt, Session: in.SessionID, Notes: notes,
+		Description: description(in.ToolName, in.ToolInput)}
 	switch in.Event {
 	case "PostToolUse":
 		m.Result = text(in.ToolResponse)
@@ -209,8 +211,8 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		windowed[w] = hookon.Windowed(rows, since, cut)
 	}
 	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID}
-	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" }) {
-		t, err := turnOf(in) // a deny passes after a recall in the actor's turn
+	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" || h.Note.DenyRag }) {
+		t, err := turnOf(in) // a deny (and a deny rag) passes after a recall in the actor's turn
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
@@ -233,6 +235,18 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
 	return out, errors.Join(errs...)
+}
+
+// description is a Bash call's description (the few words Claude Code sends with it), "" for another tool, for none, or
+// for an input that does not parse (the notes then match the call as one with no description).
+func description(tool string, input json.RawMessage) string {
+	var v struct {
+		Description string `json:"description"`
+	}
+	if tool != "Bash" || json.Unmarshal(input, &v) != nil {
+		return ""
+	}
+	return v.Description
 }
 
 // ragLimit is how many notes each search of a rag reads (a word search per prefix, the meaning search once);
@@ -310,7 +324,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			}
 			answered = true
 			for _, k := range kvs {
-				fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.WordScore(h.Query, k.Key, k.Value)})
+				fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.WordScore(h.Query, k.Key, k.Value), Head: k.KV.Value})
 				of[said(k.KV)] = k.KV
 			}
 		}
@@ -328,7 +342,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			} else {
 				answered = true
 				for _, k := range ks {
-					fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.Score32(k.Score)})
+					fs = append(fs, hookon.Found{Key: said(k.KV), Score: hookon.Score32(k.Score), Head: k.KV.Value})
 					of[said(k.KV)] = k.KV
 				}
 			}
