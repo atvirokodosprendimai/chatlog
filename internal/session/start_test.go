@@ -175,7 +175,7 @@ func TestStartNoRunningSessionNoKill(t *testing.T) {
 func TestStartWakeQueuesWakeup(t *testing.T) {
 	f := NewFake(nil)
 	startOK(t, f, PlanIn{Name: "work", Cwd: "/w", Wake: true, Settings: config.Session{WakeDelay: "7s"}})
-	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "type =work 7s /wakeup work", "attach work")
+	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "type =work: 7s /wakeup work", "attach work")
 	if p := planOK(t, PlanIn{Name: "work", Cwd: "/w", Wake: true}); p.Wake.Lines[0].After != config.DefaultWakeDelay {
 		t.Fatalf("default wake = %s", p.Wake.Lines[0].After)
 	}

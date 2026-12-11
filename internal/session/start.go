@@ -63,7 +63,7 @@ func Plan(in PlanIn) (PlanOut, error) {
 	out := PlanOut{Name: name, New: NewIn{Name: name, Dir: in.Cwd, Argv: argv, Env: in.Settings.Env},
 		Attach: AttachIn{Name: name, Inside: in.Inside}}
 	if in.Wake {
-		out.Wake = TypeIn{Target: "=" + name, Lines: []Line{{After: in.Settings.Wake(), Text: "/wakeup " + name}}}
+		out.Wake = TypeIn{Target: "=" + name + ":", Lines: []Line{{After: in.Settings.Wake(), Text: "/wakeup " + name}}}
 		notes = append(notes, fmt.Sprintf("/wakeup %s will be typed in %s", name, in.Settings.Wake()))
 	}
 	out.Notes = notes
