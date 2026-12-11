@@ -30,8 +30,9 @@ through the scalar function vec1 registers on every connection.
   finds the table; an older binary never names it.
 - The order of candidates is total and repeatable: distance ascending, then the lower parent_id. A wider ask for the
   same query therefore starts with the narrower answer (no concurrent write between them), so a page loop can read only
-  the new ones. A write between two asks can shift that prefix; the loop skips an id it has already read, so no note
-  is counted twice.
+  the new ones. A write between two asks can shift that prefix; the loop skips an id it has already read, and add keeps
+  the first hit of each (project, key): a revision written between two pages (the old row live in one page, the new
+  row live in the next) is not taken twice.
 - One candidate function (`nearest`) serves every member of the class "ask every vector, then read every id live":
   KVSearch, kvNearByMeaning, kvScoreByMeaning (through kvCandidates) and vectorList.
 - The source (chunks or chromem) is decided once per search by one function (`fromChunks`, the coverage rule above) and
@@ -95,9 +96,10 @@ rest of the ranking is read in one ask. Each live read takes only the ids not re
 - kvChunks = fromChunks(kv, KVVec). kvCandidates(q, k, chunks): nearestFrom over kind kv with KVVec, fallback
   allVectors (the old ask: every kv vector).
 - kvFirstPage(limit) = max(limit x 50, 500). widen(k) = k x 4, or allVectors when k > allVectors / 4.
-- kvTake.add(page, live, limit), pure: for each hit of page in order: a live row marked Used goes to used; else a live
-  row goes to own while len(own) < limit; a hit with no live row is dropped. kvTake.answer(limit): own (a non-nil empty
-  slice when none) then the first limit - len(own) of used.
+- kvTake.add(page, live, limit), pure: for each hit of page in order: a hit with no live row, or whose (project, key)
+  was taken before, is dropped; a live row marked Used goes to used; else a live row goes to own while len(own) <
+  limit; a row taken is marked by its (project, key). kvTake.answer(limit): own (a non-nil empty slice when none) then
+  the first limit - len(own) of used.
 - kvSearch(in): chunks = kvChunks, once; then kvPages(in, ask) where ask(k) = kvCandidates(q, k, chunks).
 - kvPages(in, ask), the outer loop: k starts at in.page; seen is a set of ids. Each turn: ask(k); the page is the
   candidates whose id is not in seen, in order (each added to seen); when the page is not empty, KVLatestWith(project,
