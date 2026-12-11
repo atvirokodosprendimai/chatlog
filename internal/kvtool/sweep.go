@@ -31,13 +31,17 @@ type ProjectKeys struct {
 }
 
 // SweepOut is what a sweep found; Dry is true when nothing was deleted, because it was asked or there was nothing.
+// N and Projects count only the keys a write takes; Skipped counts the stale keys left out because the store would
+// hold their delete (a lock, or a live child left behind; docs/kv-lock.md), and a project left with none is not named.
 type SweepOut struct {
 	Dry      bool
 	N        int
 	Projects []ProjectKeys
+	Skipped  int
 }
 
-// String is the line the sweep prints: "swept N project: n ..." or "dry N project: n ...".
+// String is the line the sweep prints: "swept N project: n ..." or "dry N project: n ...", then
+// " skipped M held (a lock or live children)" only when M > 0.
 func (o SweepOut) String() string {
 	verb := "swept"
 	if o.Dry {
@@ -47,10 +51,15 @@ func (o SweepOut) String() string {
 	for i, p := range o.Projects {
 		counts[i] = fmt.Sprintf("%s: %d", p.Project, len(p.Keys))
 	}
-	return fmt.Sprintf("%s %d %s", verb, o.N, strings.Join(counts, " "))
+	line := fmt.Sprintf("%s %d %s", verb, o.N, strings.Join(counts, " "))
+	if o.Skipped > 0 {
+		line = strings.TrimSuffix(line, " ") + fmt.Sprintf(" skipped %d held (a lock or live children)", o.Skipped)
+	}
+	return line
 }
 
 // Sweep soft-deletes the stale notes older than MinAge, one write per project: kv_read with deleted still finds them.
+// A key the store would hold is left out and counted (in a dry run too), so a sweep never fails on one.
 func Sweep(ctx context.Context, in SweepIn) (SweepOut, error) {
 	var out SweepOut
 	notes, err := in.Store.KVRead(ctx, in.Project, nil, []string{""}, in.Now)
@@ -61,11 +70,18 @@ func Sweep(ctx context.Context, in SweepIn) (SweepOut, error) {
 	for _, e := range notes {
 		if e.Stale && in.Now.Sub(e.Time) >= in.MinAge {
 			by[e.Project] = append(by[e.Project], e.Key)
-			out.N++
 		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(by)) {
-		out.Projects = append(out.Projects, ProjectKeys{Project: p, Keys: by[p]})
+		keys, skipped, err := unheld(ctx, in.Store, p, by[p])
+		if err != nil {
+			return out, fmt.Errorf("sweep %s: %w", p, err)
+		}
+		out.Skipped += skipped
+		if len(keys) > 0 {
+			out.Projects = append(out.Projects, ProjectKeys{Project: p, Keys: keys})
+			out.N += len(keys)
+		}
 	}
 	if in.Dry || out.N == 0 {
 		out.Dry = true
@@ -77,4 +93,21 @@ func Sweep(ctx context.Context, in SweepIn) (SweepOut, error) {
 		}
 	}
 	return out, nil
+}
+
+// unheld leaves out of keys those whose delete the store would hold, asking again until none is: a parent passes while
+// its child is in the same write, and is held once that child is left out. It returns the rest and how many it left out.
+func unheld(ctx context.Context, s *store.Store, project string, keys []string) ([]string, int, error) {
+	n := len(keys)
+	for len(keys) > 0 {
+		held, err := s.KVDelHeld(ctx, project, keys)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(held) == 0 {
+			break
+		}
+		keys = slices.DeleteFunc(keys, func(k string) bool { _, h := held[k]; return h })
+	}
+	return keys, n - len(keys), nil
 }
