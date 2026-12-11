@@ -150,14 +150,19 @@ func TestHookForwardsToServer(t *testing.T) {
 	}
 }
 
-// No server took the event (no socket, a server without /hook, a connection closed before any answer): the local
-// store handles it, as before.
+// No server took the event (no socket, a server without /hook, a server that refused the request before any hook ran,
+// a connection closed before any answer): the local store handles it, once, as before.
 func TestHookFallsBackLocal(t *testing.T) {
 	t.Setenv("CHATLOG_PROJECT", "")
 	in, _ := hookInput(t)
 	for name, serve := range map[string]func(t *testing.T, sock string){
 		"no socket": func(*testing.T, string) {},
 		"404":       func(t *testing.T, sock string) { serveHookSock(t, sock, http.NotFoundHandler()) },
+		"400": func(t *testing.T, sock string) {
+			serveHookSock(t, sock, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, `json: unknown field "future"`, http.StatusBadRequest)
+			}))
+		},
 		"closed before any answer": func(t *testing.T, sock string) {
 			ln, err := net.Listen("unix", sock)
 			if err != nil {
@@ -179,45 +184,53 @@ func TestHookFallsBackLocal(t *testing.T) {
 			sock, dir := hookSock(t), t.TempDir()
 			serve(t, sock)
 			runHook(context.Background(), t, dir, sock, in)
-			if n := localEvents(t, dir); n < 1 {
-				t.Errorf("local events = %d, want the event recorded locally", n)
+			if n := localEvents(t, dir); n != 1 {
+				t.Errorf("local events = %d, want the event recorded locally once", n)
 			}
 		})
 	}
 }
 
-// A server that has the request but does not answer within the bound: nothing printed, the local store not written
-// (one event, one handling), the miss in hooks.log.
-func TestHookServerTooSlow(t *testing.T) {
+// A server that has the request but does not answer it (the bound passed after sending, or it failed with a 500):
+// nothing printed, the local store not written (one event, one handling), the miss in hooks.log.
+func TestHookServerHadIt(t *testing.T) {
 	t.Setenv("CHATLOG_PROJECT", "")
-	sock, dir := hookSock(t), t.TempDir()
 	in, _ := hookInput(t)
-	release, took := make(chan struct{}), make(chan struct{}, 1)
-	serveHookSock(t, sock, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case took <- struct{}{}:
-		default:
-		}
-		<-release
-	}))
-	t.Cleanup(func() { close(release) }) // runs before the server's Close: the handler returns first
-	// the hook's own bound is 3 s; a shorter one from the caller's ctx is kept by its context.WithTimeout
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	out := runHook(ctx, t, dir, sock, in)
-	if out != "" {
-		t.Errorf("stdout = %q, want nothing", out)
-	}
-	select {
-	case <-took:
-	default:
-		t.Fatal("the server never got the request")
-	}
-	if n := localEvents(t, dir); n != -1 {
-		t.Errorf("the local store exists with %d events; a sent event must not be recorded twice", n)
-	}
-	log, _ := os.ReadFile(hook.LogPath(dir))
-	if !strings.Contains(string(log), "forwarded, no answer") {
-		t.Errorf("hooks.log = %q, want the forwarded miss", log)
+	for _, name := range []string{"bound passed after sending", "500"} {
+		t.Run(name, func(t *testing.T) {
+			sock, dir := hookSock(t), t.TempDir()
+			release, took := make(chan struct{}), make(chan struct{}, 1)
+			serveHookSock(t, sock, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case took <- struct{}{}:
+				default:
+				}
+				if name == "500" {
+					http.Error(w, "panic in the hook", http.StatusInternalServerError)
+					return
+				}
+				<-release
+			}))
+			t.Cleanup(func() { close(release) }) // runs before the server's Close: the handler returns first
+			// the caller's ctx ends only once the server holds the request: no clock decides what this test sees
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan string, 1)
+			go func() { done <- runHook(ctx, t, dir, sock, in) }()
+			<-took
+			if name != "500" {
+				cancel()
+			}
+			if out := <-done; out != "" {
+				t.Errorf("stdout = %q, want nothing", out)
+			}
+			if n := localEvents(t, dir); n != -1 {
+				t.Errorf("the local store exists with %d events; a sent event must not be recorded twice", n)
+			}
+			log, _ := os.ReadFile(hook.LogPath(dir))
+			if !strings.Contains(string(log), "forwarded, no answer") {
+				t.Errorf("hooks.log = %q, want the forwarded miss", log)
+			}
+		})
 	}
 }
