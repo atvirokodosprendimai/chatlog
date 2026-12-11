@@ -20,8 +20,9 @@ server runs the same handler (hook.Run) on its own store.
    and its answer then records the event twice. The owner's word decides it: nothing may be lost (a rare double is the
    lesser harm).
 4. The project is named where the cwd exists: on the client. It resolves the event's cwd (project.Resolve: the
-   override CHATLOG_PROJECT, else the repository's root commit, else "path:<root>") and sends the key; a fleet
-   worktree of a repository is then the same project as the owner's checkout of it.
+   override CHATLOG_PROJECT, else the repository's root commit, else "path:<root>"), asks the server for the key its
+   root cache holds for that root (api.Client.ProjectOf, bounded on its own before the budget; no answer keeps the
+   client's key) and sends the key; a fleet worktree of a repository is then the same project as the owner's checkout.
 5. What the server prints is printed byte for byte.
 
 ## Promise
