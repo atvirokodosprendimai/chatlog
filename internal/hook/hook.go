@@ -74,10 +74,20 @@ type Deps struct {
 	// cursors into it, "" either: off; KnowHook and Entrypoint are CHATLOG_KNOW_HOOK and CLAUDE_CODE_ENTRYPOINT as read.
 	EventsPath, CursorDir string
 	KnowHook, Entrypoint  string
+	// Project, when set, is the project every read and write of this event acts for, as the caller named it: a hook
+	// forwarded to the server was resolved on the client from its own cwd, which need not exist where the store is.
+	// "": the project of the event's cwd (project.Resolve), as before.
+	Project string
 }
 
-// project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too.
-func (d Deps) project(in Input) string { return project.Resolve(in.Cwd, d.Store).Key }
+// project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too;
+// a caller that named the project (Deps.Project) is taken at its word.
+func (d Deps) project(in Input) string {
+	if d.Project != "" {
+		return d.Project
+	}
+	return project.Resolve(in.Cwd, d.Store).Key
+}
 
 // record writes one row; when the database refuses it the row goes to the spool, so a lock held longer than a hook may
 // wait costs a delay, not a record.
