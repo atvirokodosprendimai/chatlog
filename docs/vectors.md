@@ -14,11 +14,10 @@ UNIQUE (kind, parent_id)
 ```
 
 - `kind` names the collection: `exchange` (parent_id = `exchanges.id`) or `kv` (parent_id = `kv.rid`).
-- `vec` is the vector as raw little-endian float32, 4 bytes a float, nothing else: 1024 floats = 4 KiB for bge-m3.
-  `vector.Encode` and `vector.Decode` are the one pair every path uses. A vector is refused, named by its parent_id, when
-  it is empty, when its blob is not a whole number of floats, or when its length differs from the vectors of its kind
-  already in the table (the first one written fixes the kind's length; no length is a constant in code, so any embedder
-  works, one model per kind).
+- `vec` is the vector as raw little-endian float32, 4 bytes a float, nothing else. chatlog's embedder is always bge-m3, so
+  every vector is exactly 1024 floats, a 4096-byte blob: one constant, `vector.Dim`, checked by `vector.Encode` and
+  `vector.Decode` (the one pair every path uses), by the store's write and by `chatlog doctor --fix`. A vector of any other
+  length is refused, named by its kind and parent_id.
 - The table is created by the same `CREATE TABLE IF NOT EXISTS` every open runs, like every other table: an older binary
   opens the file and never reads it. No other table or column changes.
 - Its one writer is the store's writer pool. The server writes a vector in the same transaction that marks its row

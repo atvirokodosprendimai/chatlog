@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 	"strconv"
 	"strings"
 )
@@ -29,32 +30,17 @@ type Chunk struct {
 // its value is how many there were. Until it is there, a reader loads the chromem directory too.
 func migratedKey(kind string) string { return "vectors_sqlite/" + kind }
 
-// kindLen is the byte length of the kind's vectors in the table, 0 when it holds none yet: the first vector of a kind
-// fixes the length of all of them, so one model's vectors are never mixed with another's.
-func kindLen(ctx context.Context, tx *sql.Tx, kind string) (int, error) {
-	var n int
-	err := tx.QueryRowContext(ctx, `SELECT length(vec) FROM chunks WHERE kind = ? LIMIT 1`, kind).Scan(&n)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return n, err
-}
-
 // putChunks writes the chunks of one kind inside tx, the writer's. With replace a parent that has a row gets the new
 // vector (a re-embedded exchange); without it the row there is kept (a copy that must not undo a newer vector). Refused,
 // with nothing of tx committed by the caller: a kind other than ChunkExchange or ChunkKV; a parent given twice in one
-// call (its two vectors could differ, and one would be dropped); a vector that is empty, not a whole number of floats,
-// or of another length than the kind's, named by its parent. It returns how many rows were inserted or changed.
+// call (its two vectors could differ, and one would be dropped); a vector whose blob is not vector.BlobLen bytes
+// (1024 float32), named by its kind and parent. It returns how many rows were inserted or changed.
 func putChunks(ctx context.Context, tx *sql.Tx, kind string, items []Chunk, replace bool) (int64, error) {
 	if len(items) == 0 {
 		return 0, nil
 	}
 	if kind != ChunkExchange && kind != ChunkKV {
 		return 0, fmt.Errorf("chunks kind %q: only %q and %q exist", kind, ChunkExchange, ChunkKV)
-	}
-	want, err := kindLen(ctx, tx, kind)
-	if err != nil {
-		return 0, err
 	}
 	q := `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO NOTHING`
 	if replace {
@@ -67,14 +53,8 @@ func putChunks(ctx context.Context, tx *sql.Tx, kind string, items []Chunk, repl
 			return 0, fmt.Errorf("vector of %s %d given twice in one write", kind, c.Parent)
 		}
 		seen[c.Parent] = true
-		if len(c.Vec) == 0 || len(c.Vec)%4 != 0 {
-			return 0, fmt.Errorf("vector of %s %d: %d bytes, not a whole, non-empty number of 4-byte floats", kind, c.Parent, len(c.Vec))
-		}
-		if want == 0 {
-			want = len(c.Vec)
-		}
-		if len(c.Vec) != want {
-			return 0, fmt.Errorf("vector of %s %d: %d floats, the %s vectors in the table have %d (one embedding model per kind)", kind, c.Parent, len(c.Vec)/4, kind, want/4)
+		if len(c.Vec) != vector.BlobLen {
+			return 0, fmt.Errorf("vector of %s %d: %d bytes, chatlog keeps %d (%d float32, bge-m3)", kind, c.Parent, len(c.Vec), vector.BlobLen, vector.Dim)
 		}
 		res, err := tx.ExecContext(ctx, q, c.Parent, kind, c.Vec)
 		if err != nil {
