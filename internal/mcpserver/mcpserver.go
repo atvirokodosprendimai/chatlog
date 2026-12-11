@@ -205,7 +205,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return usesResult(out.Uses, out.Unknown, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
-		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (kv_read at reads history). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: notes draft -> chat:1234\"). Under 200 bytes; past that kept with a warning, past 500 refused. A key: at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339}: stale after that. A delete is soft: with_deleted 1 finds it. A del under a lock (docs/kv-lock.md) or leaving live children is refused; locks change only via chatlog kv lock|unlock. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key's value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a set without body keeps it, body {key: \"\"} drops it (warned; history kept)."),
+		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (kv_read at reads history). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: notes draft -> chat:1234\"). Under 200 bytes; past that kept with a warning, past 500 refused. A key: at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339}: stale after that. A delete is soft: kv_read / kv_search with_deleted 1 find it. A del leaving live children or under a lock/ note is refused; only chatlog kv lock|unlock changes locks. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key's value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a set without body keeps it, body {key: \"\"} drops it (warned; history kept)."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithObject("set", mcp.Description("key: value, both strings"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
 		mcp.WithArray("del", mcp.WithStringItems(), mcp.Description("keys to delete")),
@@ -218,7 +218,11 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvWriteRequest(r, here.Key)
 		if err == nil {
-			err = lockRefusal(req, r.GetString("project", here.Name))
+			proj := r.GetString("project", here.Name)
+			if proj == "" {
+				proj = here.Key // a project with no name is named by its key, so a project lock's unlock never reads as the global one
+			}
+			err = lockRefusal(req, proj)
 		}
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -429,8 +433,11 @@ func lockRefusal(req api.KVWriteRequest, project string) error {
 			continue
 		}
 		proj := project
-		if isGlobal {
+		switch {
+		case isGlobal:
 			proj = ""
+		case proj == "":
+			proj = "<this project>" // never "", which Unlock reads as the global lock
 		}
 		if slices.Contains(req.Del, k) {
 			return fmt.Errorf("kv_write: del %q: a lock is removed only through the CLI: %s", k, kvlock.Unlock(p, proj))
