@@ -4,6 +4,20 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 The held check first saw only stored rows, not what the same write sets (task/kvlock)
+- Who felt it: nobody; the adversary review built `set a/new` beside `del a` (a live child under a deleted parent) and a lock
+  with `expires` that the sweep then removed, before landing.
+- Cause: the words said "after the write", the code read the store before the write's own rows; and a lock note was treated as
+  an ordinary note by expiry and sweep.
+- Rule: a check that promises "after the write" reads the write's own sets and counts too; a test per same-write cell
+  (internal/store/kvlock_test.go TestKVHeldAChildTheSameWriteSetsOrCountsIsLive, TestKVHeldALockTheSameWriteSetsHolds).
+
+## 2026-12-11 mrw plans refused three times on line licences (task/kvlock)
+- Who felt it: nobody; each plan was refused whole, nothing written wrong.
+- Cause: a read sent to /dev/null licenses nothing; an anchor planned one line off after an earlier insert in the same file; a
+  replace needs the line after its range served.
+- Rule: read the range plus one line visibly before the plan, and read again after any write to that file (note only).
+
 ## 2026-12-11 Changed message text and a Fake failure mode without grepping the tests (task/chsess)
 - Who felt it: nobody; three tests went red at the final run, one more package run was needed (some test names ran four times).
 - Cause: compact-now's queued line and the PreCompact stale-pane rule were changed from review findings; the tests that pin the old
