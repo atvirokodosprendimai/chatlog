@@ -36,13 +36,22 @@ type nearestIn struct {
 	k, fallback int
 }
 
-// fromChunks says whether a search of kind, with a query of dim floats, reads chunks: when chunks covers the kind. With
-// no chromem index open, any chunk of kind of dim floats covers it (chunks is the only index there is). With idx open,
-// chunks covers it only when every vector chatlog recorded (kv_vec, an embedded exchange) has a chunk of dim floats and
-// those chunks are at least as many as idx's vectors: a chunks table filled in part, with rows of no note, or of another
-// model's length, leaves chromem the source, so no note with only a chromem vector is lost. Decided once per search.
+// fromChunks says whether a search of kind, with a query of dim floats, reads chunks: when chunks covers the kind. Chunks
+// hold only vectors of vector.Dim floats (putChunks writes no other), so a query of another length (an embedder answering
+// with another model) never reads them: with idx open chromem answers, with none open the search is refused, naming the
+// length, never an empty success. With no chromem index open, any chunk of kind of dim floats covers it (chunks is the
+// only index there is). With idx open, chunks covers it only when every vector chatlog recorded (kv_vec, an embedded
+// exchange) has a chunk of dim floats and those chunks are at least as many as idx's vectors: a chunks table filled in
+// part, with rows of no note, or of another model's length, leaves chromem the source, so no note with only a chromem
+// vector is lost. Decided once per search.
 func (s *Service) fromChunks(ctx context.Context, kind string, idx *vector.Index, dim int) (bool, error) {
 	if s.Store == nil || dim <= 0 {
+		return false, nil
+	}
+	if dim != vector.Dim {
+		if idx == nil {
+			return false, fmt.Errorf("a query vector of %d floats: chatlog keeps %d (bge-m3) and no chromem index is open", dim, vector.Dim)
+		}
 		return false, nil
 	}
 	c, err := s.Store.ChunksCover(ctx, store.ChunksCoverIn{Kind: kind, Dim: dim})

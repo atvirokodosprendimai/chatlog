@@ -102,7 +102,7 @@ func TestVectorsMigratedRow(t *testing.T) {
 	}
 }
 
-// readF32 reads a raw little-endian float32 file: the format of chunks.vec.
+// readF32 reads a raw little-endian float32 file (the .f32 fixtures, in the form chunks.vec holds).
 func readF32(t *testing.T, path string) ([]float32, []byte) {
 	t.Helper()
 	b, err := os.ReadFile(path)

@@ -192,16 +192,17 @@ type ChunkHit struct {
 }
 
 // NearChunks returns at most K chunks of Kind by cosine to Query, high to low, ties by the lower parent_id: an exact scan
-// through vec1_cos_distance on the reader pool. K <= 0, or a Query that is not vector.Dim floats: no hits, since putChunks
-// writes no chunk of another length (the length test in the statement keeps any older row away from vec1, which would
-// fail the statement on blobs of two lengths).
+// through vec1_cos_distance on the reader pool. K <= 0 or an empty Query: no hits. A Query that is not vector.Dim floats
+// is refused, naming its length (putChunks writes no chunk of another length, so no hits would be an empty success); the
+// length test in the statement keeps any older row of another length away from vec1, which fails a statement on blobs
+// of two lengths.
 func (s *Store) NearChunks(ctx context.Context, in NearChunksIn) ([]ChunkHit, error) {
-	if in.K <= 0 || len(in.Query) != vector.Dim {
+	if in.K <= 0 || len(in.Query) == 0 {
 		return nil, nil
 	}
 	q, err := vector.Encode(in.Query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("near chunks of %s: %w", in.Kind, err)
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT parent_id, vec1_cos_distance(vec, ?) AS d FROM chunks
 		WHERE kind = ? AND length(vec) = ? ORDER BY d, parent_id LIMIT ?`, q, in.Kind, len(q), in.K)
