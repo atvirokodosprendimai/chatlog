@@ -214,9 +214,11 @@ cause and its consequence, not a list of faults: it is whatever you want to happ
 ## Privacy
 
 - **Where**: `${XDG_DATA_HOME:-~/.local/share}/chatlog` (or `$CHATLOG_DIR`), mode 0700: `chatlog.db` (SQLite: exchanges
-  with their whole text, hook records, notes), `vectors/`, `kv-vectors/`, `hooks.log`, `server.log`, a `spool.jsonl` only
-  while the database was locked. The socket is under `$XDG_RUNTIME_DIR` or a private per-user temp dir. Nothing leaves
-  the machine, except the texts sent to an embedder and reranker you configure.
+  with their whole text, hook records, notes, and every vector, in its `chunks` table), `hooks.log`, `server.log`, a
+  `spool.jsonl` only while the database was locked; `vectors/` and `kv-vectors/` from an older version, read until
+  `chatlog doctor --fix` has copied them into `chatlog.db` (docs/vectors.md), then never needed again. The socket is
+  under `$XDG_RUNTIME_DIR` or a private per-user temp dir. Nothing leaves the machine, except the texts sent to an
+  embedder and reranker you configure.
 - **What**: your prompts and the assistant's answers and tool calls as Claude Code's transcripts hold them (thinking is
   not kept); per tool call its name, start, duration and the first `max_field_bytes` of its input and output.
 - **Redaction**: best-effort, by shape, before anything is stored: private keys, API keys and tokens of known formats,

@@ -31,7 +31,8 @@ The rules of the plain run (R1-R6, what is never linked), the undo file, `--dang
 
 ## How it works
 pipe: store.KVHeads (each live key in the project's scope with its last rid, one query) + store.KVEdges (one query per 400
-keys) + vector.OpenRead/Get (the kv-vectors chromem dir, read only, never created) -> kvtool.Similar (pure: vector.Unit,
+keys) + vector.Load/Get (the chunks rows of kind kv, and the kv-vectors chromem dir until doctor --fix recorded it copied;
+read only, nothing created) -> kvtool.Similar (pure: vector.Unit,
 vector.Nearest top-K per note, lanes side by side, one merge in key order) -> KVLink in batches of 200 (writeLinks, shared
 with autolink). kvtool reads the store only through the `Notes` port (KVRead, KVHeads, KVEdges, KVLink, AllAliases).
 Progress: a line to stderr at most every 3 s, by the clock passed in (a fake in tests).

@@ -36,8 +36,8 @@ const (
 // Ingester holds what a scan and an embed round need.
 type Ingester struct {
 	Store   *store.Store
-	Vec     *vector.Index
-	KVVec   *vector.Index // the notes' vectors; nil leaves the notes unembedded
+	Vec     *vector.Index // the exchanges' index in memory; their vectors are kept in the store's chunks table
+	KVVec   *vector.Index // the notes' index in memory; nil leaves the notes unembedded
 	TEI     *tei.Client
 	Sources []string // directories of projects, or files, or globs
 	Since   time.Time
@@ -272,6 +272,9 @@ func (in *Ingester) Embed(ctx context.Context, drain bool) error {
 	}
 }
 
+// embedBatch makes the batch's vectors, writes them to the store with the rows marked embedded (the durable write, one
+// transaction), and only then adds them to the index in memory. A vector the store refuses fails the round with its
+// error, which names the kind and the exchange, and nothing of the batch is marked.
 func (in *Ingester) embedBatch(ctx context.Context, batch []store.Pending) error {
 	texts := make([]string, len(batch))
 	for i, p := range batch {
@@ -281,15 +284,29 @@ func (in *Ingester) embedBatch(ctx context.Context, batch []store.Pending) error
 	if err != nil {
 		return err
 	}
-	for i, p := range batch {
-		if err := in.Vec.Add(ctx, p.ID, vecs[i]); err != nil {
+	vecOf := make(map[int64][]float32, len(batch))
+	for i := range batch {
+		if batch[i].Vec, err = vector.Encode(vecs[i]); err != nil {
+			return fmt.Errorf("exchange %d: %w", batch[i].ID, err)
+		}
+		vecOf[batch[i].ID] = vecs[i]
+	}
+	marked, err := in.Store.MarkEmbedded(ctx, batch)
+	if err != nil {
+		return err
+	}
+	// only the rows the store marked: one that changed or went while its vector was made keeps its old vector, in the
+	// table and so in memory
+	for _, id := range marked {
+		if err := in.Vec.Add(ctx, id, vecOf[id]); err != nil {
 			return err
 		}
 	}
-	return in.Store.MarkEmbedded(ctx, batch)
+	return nil
 }
 
-// embedKV gives every note waiting for one a vector. Notes are few and short, so one batch at a time, in order.
+// embedKV gives every note waiting for one a vector. Notes are few and short, so one batch at a time, in order. As for
+// exchanges, the store gets the vectors first (with the notes marked), the index in memory after.
 func (in *Ingester) embedKV(ctx context.Context) error {
 	if in.KVVec == nil {
 		return nil
@@ -307,13 +324,18 @@ func (in *Ingester) embedKV(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for i, p := range items {
-			if err := in.KVVec.Add(ctx, p.ID, vecs[i]); err != nil {
-				return err
+		for i := range items {
+			if items[i].Vec, err = vector.Encode(vecs[i]); err != nil {
+				return fmt.Errorf("kv %d: %w", items[i].ID, err)
 			}
 		}
 		if err := in.Store.KVMarkEmbedded(ctx, items); err != nil {
 			return err
+		}
+		for i, p := range items {
+			if err := in.KVVec.Add(ctx, p.ID, vecs[i]); err != nil {
+				return err
+			}
 		}
 	}
 }

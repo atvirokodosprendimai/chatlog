@@ -20,6 +20,29 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/vjoin (not pushed; dc-ocr2; task/vecsql 9a1d00b3 + task/sqlnc fdbf0a03, hand-over 7414f17a)
+- One branch for one PR: vectors in SQLite (task/vecsql) joined with the ncruces driver and the vec1 search (task/sqlnc).
+  Every vector lives in `chunks(id, parent_id, kind exchange|kv, vec)`, exactly 1024 float32 (bge-m3); the server writes
+  it in the transaction that marks its row embedded; `chatlog doctor --fix` copies the old chromem dirs once (meta row
+  `vectors_sqlite/<kind>`). Design: vectors.md (store, migration) and storage.md (driver, search).
+- One schema, one writer: `chunksSchema` in internal/store/migrate.go is the only DDL of chunks (added the additive way,
+  in migrate's transaction); `putChunks` in internal/store/chunks.go is the only function that writes chunk rows
+  (`MarkEmbedded`, `KVMarkEmbedded`, and `CopyChunks` for doctor --fix and tests). sqlnc's `PutChunks` and its encoder are
+  gone.
+- Search: one decision per search (`fromChunks`, `Store.ChunksCover`): chunks through vec1 when they cover every recorded
+  vector, else the chromem index in memory, the fallback before doctor --fix. A query that is not 1024 floats never reads
+  chunks: chromem answers, or with no index open the search is refused naming the length.
+- Measured end to end on a copy of a data dir the ee35ac05 server made (20960 kv vectors, chromem only): kv_search median
+  of 10 queries 747 ms on the old server; doctor --fix copied 20960, missing 0; the new server loaded 20960 from chunks in
+  354 ms; kv_search median 379 ms; top 5 equal for 10 of 10 queries. task/sqlnc measured 209 ms on its own copy of that
+  store: the gap is not explained yet.
+- Open for the maintainer: (1) the server still builds the chromem index in memory at every start, also after
+  doctor --fix, when vec1 answers every search (about 4 KiB per vector of RAM and the load time): keep it (the pick made
+  for now) or build none for a kind recorded as copied (ingest then needs a path without an index); (2) the live store's
+  run: stop the server, `chatlog doctor --fix`, start it; (3) an older binary run after the fix writes vectors only to
+  its chromem dir: they are not served until doctor --fix runs again (a WARN at start says how many).
+- Next: PR from task/vjoin; the profile of the 379 ms; doctor --fix on the live store with the maintainer's yes.
+
 ## Branch task/scribeq (2026-12-11, not pushed; dc-ocr3, base 54319ce, hand-over 8fd74a4)
 - Hook note action `push PREFIX` on posttool and denied (hooks.md, "push PREFIX"): one kv queue item at
   `PREFIX/<session8>` per matching event through kvq (the store's one writer): time, tool, error or `[rule]` + reason

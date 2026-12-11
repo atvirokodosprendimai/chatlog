@@ -5,10 +5,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 func keys(f []KVFound) []string {
@@ -95,7 +96,7 @@ func TestKVFindIndexesTheNotesOfAFileFromBeforeTheIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sqldb.Open(sqldb.OpenIn{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}

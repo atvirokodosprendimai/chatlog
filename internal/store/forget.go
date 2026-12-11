@@ -8,9 +8,11 @@ import (
 	"time"
 )
 
-// Forget deletes the exchanges and hook records of one session, or of everything before a time (either may be empty)
-// and returns the ids of the exchanges removed, so the caller can delete their vectors too. The ingest cursors stay, so
-// the transcripts are not read in again; an exchange still growing in a live session comes back with its next line.
+// Forget deletes the exchanges, their vectors in chunks and the hook records of one session, or of everything before a
+// time (either may be empty), in one transaction, and returns the ids of the exchanges removed, so the caller can drop
+// them from an older vector directory too. Their chunks go in the same transaction: an exchange id is reused by the next
+// import, and an orphan chunk would give that exchange the old vector. The ingest cursors stay, so the transcripts are
+// not read in again; an exchange still growing in a live session comes back with its next line.
 func (s *Store) Forget(ctx context.Context, session string, before time.Time) (ids []int64, events int64, err error) {
 	cond, args := `session = ?`, []any{session}
 	if session == "" {
@@ -34,7 +36,13 @@ func (s *Store) Forget(ctx context.Context, session string, before time.Time) (i
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM exchanges WHERE `+cond, args...); err != nil {
+		return nil, 0, err
+	}
+	if err := deleteChunks(ctx, tx, ChunkExchange, ids); err != nil {
 		return nil, 0, err
 	}
 	evArgs := args
@@ -45,7 +53,9 @@ func (s *Store) Forget(ctx context.Context, session string, before time.Time) (i
 	if err != nil {
 		return nil, 0, err
 	}
-	events, _ = res.RowsAffected()
+	if events, err = res.RowsAffected(); err != nil {
+		return nil, 0, err
+	}
 	return ids, events, tx.Commit()
 }
 

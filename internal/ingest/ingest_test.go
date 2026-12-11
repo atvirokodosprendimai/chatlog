@@ -5,7 +5,6 @@ package ingest
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -56,7 +56,7 @@ func setup(t *testing.T) (string, string, *Ingester) {
 
 func count(t *testing.T, dir string) (n int, answers string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "c.db"))
+	db, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(dir, "c.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestEmbedLaterWhenTEIReturns(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&req)
 		out := make([][]float32, len(req.Inputs))
 		for i := range out {
-			out[i] = []float32{1, 0}
+			out[i] = oneHot(0)
 		}
 		json.NewEncoder(w).Encode(out)
 	}))
@@ -215,7 +215,7 @@ func TestEmbedKeepsFewTextsInFlight(t *testing.T) {
 		inFlight.Add(-int32(len(req.Inputs)))
 		out := make([][]float32, len(req.Inputs))
 		for i := range out {
-			out[i] = []float32{1, 0}
+			out[i] = oneHot(0)
 		}
 		json.NewEncoder(w).Encode(out)
 	}))

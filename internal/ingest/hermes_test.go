@@ -5,13 +5,13 @@ package ingest
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hermes/hermestest"
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -41,7 +41,7 @@ type hrow struct {
 
 func hermesRows(t *testing.T, dir string) []hrow {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "c.db"))
+	db, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(dir, "c.db")})
 	if err != nil {
 		t.Fatal(err)
 	}

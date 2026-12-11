@@ -183,6 +183,9 @@ func TestNotesFoundByMeaningAreOnlyThoseOfTheProject(t *testing.T) {
 		}
 	}
 	// a rewritten note keeps one vector per row, and only its last row is live in a project
+	for i := range pend {
+		pend[i].Vec = vecOne
+	}
 	if err := s.KVMarkEmbedded(ctx, pend); err != nil {
 		t.Fatal(err)
 	}

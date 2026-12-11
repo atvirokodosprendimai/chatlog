@@ -5,7 +5,6 @@ package aam
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
@@ -40,7 +40,7 @@ CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT, content TEXT);`
 func Fixture(t testing.TB) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "memory.sqlite")
-	db, err := sql.Open("sqlite", path)
+	db, err := sqldb.Open(sqldb.OpenIn{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestPickTeamAndOpenRefuseWhatIsNotAFileOfThisKind(t *testing.T) {
 		t.Errorf("the only team: %s", got)
 	}
 	other := filepath.Join(t.TempDir(), "x.sqlite")
-	db, _ := sql.Open("sqlite", other)
+	db, _ := sqldb.Open(sqldb.OpenIn{Path: other})
 	db.Exec(`CREATE TABLE t(a)`)
 	db.Close()
 	if _, err := Open(other); err == nil || !strings.Contains(err.Error(), "not a file of this kind") {

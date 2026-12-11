@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // the pure Go driver; FTS5 is built in
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 const schema = `
@@ -74,11 +74,12 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		return nil, err
 	}
 	f.Close()
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", path, busy.Milliseconds())
+	common := sqldb.OpenIn{Path: path, Busy: busy, Journal: "WAL", Synchronous: "NORMAL"}
 	// A deferred transaction that reads, then writes, fails at once with SQLITE_BUSY when another process wrote between;
 	// IMMEDIATE takes the write lock at BEGIN, where busy_timeout waits for it. Only the writer pool writes.
-	wdsn := dsn + "&_txlock=immediate"
-	w, err := sql.Open("sqlite", wdsn)
+	wi := common
+	wi.TxLock = "immediate"
+	w, err := sqldb.Open(wi)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +100,9 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		w.Close()
 		return nil, fmt.Errorf("kv_fts: %w", err)
 	}
-	r, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	ri := common
+	ri.QueryOnly = true
+	r, err := sqldb.Open(ri)
 	if err != nil {
 		w.Close()
 		return nil, err
@@ -236,10 +239,23 @@ func parse(s string) time.Time {
 	return t
 }
 
-// Pending is an exchange waiting for a vector.
+// Pending is an exchange (or a kv note, by its rid) waiting for a vector. Vec is the vector made for it, as the blob
+// vector.Encode makes; empty until it is made, and an item handed to be marked embedded without one is refused.
 type Pending struct {
 	ID        int64
 	Sha, Text string
+	Vec       []byte
+}
+
+// requireVecs refuses a batch in which an item has no vector, naming the first such item by its kind and id: marked
+// embedded without one, the row would read as embedded with no vector anywhere, and nothing would make it again.
+func requireVecs(kind string, items []Pending) error {
+	for _, p := range items {
+		if len(p.Vec) == 0 {
+			return fmt.Errorf("%s %d: marked embedded without a vector", kind, p.ID)
+		}
+	}
+	return nil
 }
 
 // PendingEmbeds returns what needs a vector, newest first. An exchange still growing waits until it is quiet, or
@@ -267,19 +283,47 @@ func (s *Store) PendingEmbeds(ctx context.Context, n int, quietBefore time.Time)
 	return out, rows.Err()
 }
 
-// MarkEmbedded records vectors. The sha guard keeps an exchange pending if it changed while its vector was being made.
-func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) error {
+// MarkEmbedded records vectors, in one transaction, and returns the ids it marked. Every item must carry its Vec: an
+// item without one is refused, named, and nothing of the batch is written. Each item's row is marked embedded first,
+// guarded by its sha (UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?); only the rows that UPDATE marked get
+// their Vec written to chunks, replacing the exchange's old vector, and only they are returned (the caller's index in
+// memory takes those alone). A row whose text changed while its vector was made, or that was deleted, is not marked and
+// gets no chunk: it stays pending (if it is still there) and keeps whatever chunk it had. A vector the table refuses
+// fails the whole call and nothing is written, so a row never reads as embedded without its vector.
+func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) ([]int64, error) {
+	if err := requireVecs(ChunkExchange, items); err != nil {
+		return nil, err
+	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
+	var marked []Chunk
 	for _, p := range items {
-		if _, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha); err != nil {
-			return err
+		res, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha)
+		if err != nil {
+			return nil, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			marked = append(marked, Chunk{Parent: p.ID, Vec: p.Vec})
 		}
 	}
-	return tx.Commit()
+	if _, err := putChunks(ctx, tx, ChunkExchange, marked, true); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(marked))
+	for i, c := range marked {
+		ids[i] = c.Parent
+	}
+	return ids, nil
 }
 
 // The origin of an exchange: whose window it was typed into. A subagent's exchange carries an agent id, the user's own

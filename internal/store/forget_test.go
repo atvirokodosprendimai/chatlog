@@ -47,3 +47,39 @@ func TestForgetSessionAndBefore(t *testing.T) {
 		t.Fatalf("events left %+v", left)
 	}
 }
+
+// Forget deletes the chunks of the exchanges it removes: an exchange id is reused by the next import (no AUTOINCREMENT),
+// and an orphan chunk would give the new exchange the old vector. Another exchange's chunk stays.
+func TestForgetDeletesTheChunksOfTheExchangesRemoved(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	put(t, s, "p", 1, "gone") // session "s"
+	put(t, s, "q", 9, "kept")
+	s.w.Exec(`UPDATE exchanges SET session='keep' WHERE uuid='q-9'`)
+	var gone, kept int64
+	if err := s.r.QueryRow(`SELECT id FROM exchanges WHERE uuid='p-1'`).Scan(&gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.r.QueryRow(`SELECT id FROM exchanges WHERE uuid='q-9'`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CopyChunks(ctx, CopyIn{Kind: ChunkExchange, Items: []Chunk{{gone, f32(1024)}, {kept, f32(1024)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Forget(ctx, "s", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	var left []int64
+	rows, err := s.r.Query(`SELECT parent_id FROM chunks WHERE kind = ? ORDER BY parent_id`, ChunkExchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		left = append(left, id)
+	}
+	rows.Close()
+	if len(left) != 1 || left[0] != kept {
+		t.Fatalf("chunks left %v, want only %d (forgot %d)", left, kept, gone)
+	}
+}

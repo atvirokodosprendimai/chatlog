@@ -4,6 +4,62 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## A test ran after the edit it tested was refused (task/vjoin)
+- Who felt it: nobody; one test run was spent on unchanged code. An edit plan was refused (an anchor named the wrong
+  line), and the test chained after it in the same command ran anyway and passed, proving nothing.
+- Cause: the edit and the test were joined with `;`, not gated on the edit's exit code.
+- Rule: run a test only after the edit's exit code is read as 0 (`rc=$?; [ $rc = 0 ] || exit`) (note only; the same rule
+  is in the shared lessons for chained commits).
+
+## The join answered an empty success for a query of another length (task/vjoin)
+- Who felt it: nobody; the join review and the adversary found it before the hand-over. Chunks of another length and a
+  query of that length made the search pick chunks, and `NearChunks` returned no hits for any query that was not 1024
+  floats: the search answered empty where the chromem index held every note.
+- Cause: the conflict resolution turned the store's fixed length into "no hits" instead of a refusal, and the coverage
+  rule counted chunks of the query's length without asking whether chunks can hold that length at all.
+- Rule: a length chatlog never writes never reads chunks, and a vector read of the wrong length is refused, naming it;
+  where it lives: `fromChunks` and `NearChunks`, with TestKVSearchOfAnotherLengthNeverAnswersEmptyFromChunks.
+
+## 2026-12-11 A server's pid was taken from setsid's $!, and a live database was copied (task/vecsql)
+- Who felt it: nobody; a scratch run. The stop tool answered "not mine (or gone)" for the saved pid while the server ran
+  on, and a snapshot of its data dir was copied with it still writing; the copy was thrown away.
+- Cause: `setsid CMD &` forks, so `$!` is setsid's pid, not the server's; the next step trusted the saved number.
+- Rule: take a detached server's pid from the process list by its command line, and check the socket is gone before any
+  copy of its files (note only; the same rule is in the shared lessons for setsid).
+
+## 2026-12-11 Review fixes went in before their tests, so those tests never ran red (task/vecsql)
+- Who felt it: nobody; the mutant at the end was killed by them. Nine fixes from the review panel were written, then
+  tests for them, which first ran green.
+- Cause: a batch of findings was handled fix-first to keep the parallel agents unblocked.
+- Rule: a finding becomes a red test first, then its fix, even inside a batch (note only).
+
+## 2026-12-11 A test checked more than its invariant and broke on a later, correct change (task/vecsql)
+- Who felt it: nobody; one red run. The doctor --fix test hashed the whole data dir to prove the chromem dirs untouched;
+  taking the server lock (a new file in the data dir) turned it red.
+- Cause: the digest covered what the promise does not name.
+- Rule: a test checks exactly what the promise names, here the two chromem dirs (note only).
+
+## 2026-12-11 Two parallel agents in one package named test files and helpers alike (task/vecsql)
+- Who felt it: nobody; caught at the join. Both added internal/store/chunks_test.go (add/add conflict), and two test
+  helpers named legacyDir met in internal/vector.
+- Cause: the briefs split files to write but not the names of new test files and helpers in a shared package.
+- Rule: a brief for parallel work in one package names each agent's test file and helper prefix (note only).
+
+## 2026-12-11 The first vec1 search lost notes on a chunks table filled in part (task/sqlnc)
+- Who felt it: nobody; two adversary rounds found it before the hand-over. First any chunk of a kind switched every
+  search to chunks (5 of 10 notes answered); then an equal count switched it while the sets differed (rows of no note,
+  or of another model's vector length), losing a note or answering an empty success.
+- Cause: the choice of the derived index was made by presence, then by count, never by the set it must cover.
+- Rule: a search reads a derived index only when it covers every vector the store recorded, at the query's length
+  (Store.ChunksCover); tests TestKVSearchTakesChromemWhileChunksIsPartial, TestKVSearchTakesChromemWhenChunksCountsMatchButTheSetDiffers,
+  TestKVSearchTakesChromemWhenChunksHoldAnotherLength fence it.
+
+## 2026-12-11 The release-binary rollback e2e never ran in CI (found in task/sqlnc)
+- Who felt it: nobody known; every CI run since the test was added passed it as a skip.
+- Cause: actions/checkout clones depth 1, the test builds an older release from history and skips without it.
+- Rule: CI checks out the whole history (ci.yml fetch-depth: 0); a test that skips for a missing resource in CI is a gap
+  (note only).
+
 ## 2026-12-11 The code pass missed four bugs the review found (task/scribeq)
 - Who felt it: nobody; found before the hand-over. A dotenv call's output reached a push item with shape-only redaction,
   one replace pass left " | " in "a | | b", a deny rag refused the recall its own message asks for, and an intent deny

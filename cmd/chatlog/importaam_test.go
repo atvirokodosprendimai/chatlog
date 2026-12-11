@@ -4,19 +4,18 @@
 package main
 
 import (
-	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 // memoryFile writes a file shaped like the one import-aam reads: two wings, a drawer of two chunks, facts with and without a drawer.
 func memoryFile(t *testing.T, teams int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "memory.sqlite")
-	db, err := sql.Open("sqlite", path)
+	db, err := sqldb.Open(sqldb.OpenIn{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
