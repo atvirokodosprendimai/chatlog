@@ -23,9 +23,11 @@ func TestRagSaysTheSolvedProblemsFirst(t *testing.T) {
 		"known/rv-open", "run.sh: rv: unbound variable, cause not found",
 		"known/rv-unbound", "run.sh: rv: unbound variable under set -u",
 		"lesson/rv-fixed", "run.sh: rv: unbound variable broke the sync",
-		"rule/set-u-default", "give every variable a default: ${rv:-}")
+		"rule/set-u-default", "give every variable a default: ${rv:-}",
+		"rule/g", "the project's own rule/g, not the one named", "global/rule/g", "the global rule/g")
 	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{
 		{S: "known/rv-unbound", P: "solved_by", O: "rule/set-u-default"},
+		{S: "known/rv-unbound", P: "solved_by", O: "global/rule/g"}, // named under global/: the global head, not the own one
 		{S: "known/rv-unbound", P: "see_also", O: "known/rv-open"},
 		{S: "lesson/rv-fixed", P: "fixed_by", O: "chat:42"},
 	}, nil); err != nil {
@@ -35,7 +37,8 @@ func TestRagSaysTheSolvedProblemsFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "SOLVED: known/rv-unbound -> rule/set-u-default: give every variable a default: ${rv:-}\n" +
+	want := "SOLVED: known/rv-unbound -> global/rule/g: the global rule/g\n" +
+		"SOLVED: known/rv-unbound -> rule/set-u-default: give every variable a default: ${rv:-}\n" +
 		"SOLVED: lesson/rv-fixed -> chat:42\n" +
 		"memory open: known/rv-open"
 	if !strings.HasSuffix(got, want) {
