@@ -7,10 +7,12 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
@@ -78,10 +80,12 @@ func TestAConnectionOpenedWithoutTheExtensionsHasNeither(t *testing.T) {
 	}
 }
 
-// One place opens SQLite: no other non-test Go file of the module calls sql.Open or imports a driver, so no connection
-// is made without the extensions.
+// One place opens SQLite: no other non-test Go file of the module calls sql.Open or sql.OpenDB or imports a driver or
+// the bare driver package, so no connection is made without the extensions. Only internal/sqldb itself is exempt, by
+// its path: another directory named sqldb is read like any other.
 func TestOnlySqldbOpensSQLite(t *testing.T) {
 	root := filepath.Join("..", "..")
+	exempt := filepath.Join(root, "internal", "sqldb")
 	var bad []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -90,14 +94,14 @@ func TestOnlySqldbOpensSQLite(t *testing.T) {
 		if d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Base(filepath.Dir(p)) == "sqldb" {
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Dir(p) == exempt {
 			return nil
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		for _, s := range []string{"sql.Open(", `"modernc.org/sqlite"`, `"github.com/ncruces/go-sqlite3/driver"`} {
+		for _, s := range []string{"sql.Open(", "sql.OpenDB(", `"modernc.org/sqlite"`, `"github.com/ncruces/go-sqlite3"`, `"github.com/ncruces/go-sqlite3/driver"`} {
 			if strings.Contains(string(b), s) {
 				bad = append(bad, p+": "+s)
 			}
@@ -136,5 +140,33 @@ func TestOpenRefusesAWordOutsideSQLitesLists(t *testing.T) {
 			t.Fatalf("%+v ping: %v", in, err)
 		}
 		db.Close()
+	}
+}
+
+// busy_timeout as a connection reads it back: a positive Busy under a millisecond waits 1 ms, not 0; a Busy past
+// SQLite's int (about 24.8 days in milliseconds) is clamped to math.MaxInt32 ms, not wrapped or read as 0.
+func TestBusyIsClampedToSQLitesRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.db")
+	for _, c := range []struct {
+		busy time.Duration
+		want int64
+	}{
+		{-time.Second, 0},
+		{0, 0},
+		{time.Microsecond, 1},
+		{2 * time.Second, 2000},
+		{25 * 24 * time.Hour, math.MaxInt32},
+		{time.Duration(math.MaxInt64), math.MaxInt32},
+	} {
+		db, err := sqldb.Open(sqldb.OpenIn{Path: path, Busy: c.busy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int64
+		err = db.QueryRow(`PRAGMA busy_timeout`).Scan(&got)
+		db.Close()
+		if err != nil || got != c.want {
+			t.Errorf("Busy %v: busy_timeout %d %v, want %d", c.busy, got, err, c.want)
+		}
 	}
 }
