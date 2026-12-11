@@ -38,6 +38,14 @@ land in the one store the server owns, as if the session were local: errors, `NE
   host's hooks on (`FLEET_CHATLOG_HOOKS=1`) only after this branch is installed on both ends.
 
 
+**Named sessions** (docs/session.md, task/chsess): after the event is handled (forwarded or local), `chatlog hook` runs a
+session part in the hook process itself, the only place that has the session's `$TMUX_PANE`. Outside tmux, in a
+non-interactive child (`CLAUDE_CODE_ENTRYPOINT` sdk-*) or with a `$TMUX_PANE` that is not a pane id it does nothing.
+SessionStart records the tmux session name -> session id under `<data dir>/session/` (for `chatlog session restore`);
+Stop types `/compact` when `chatlog compact-now` left its marker; PreCompact with `hooks.compact` = `clear` blocks the
+compaction: the hook exits 2 with the reason on stderr and types `/clear`, then `/wakeup NAME`. With `hooks.compact`
+unset PreCompact is what it was. The part never changes what the hook printed; each tmux call is bounded at 2 s.
+
 | Event | Records (table `events`) | Injects | Pushes the transcript | Cost, measured |
 |---|---|---|---|---|
 | SessionStart | a row with `source` (startup, resume, clear, compact) | `recall`: the wake digest (`chatlog wake --kind compact` after a compaction, `clear` after /clear, `start` otherwise): the first-class rule, the notes, the latest exchanges with their tool calls, the fetch calls; capped at `hooks.wake_bytes` (24000) | yes, before the digest is made | ~20 ms + the digest's reads |
@@ -46,9 +54,9 @@ land in the one store the server owns, as if the session were local: errors, `NE
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
-| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read |
+| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
-| PreCompact | a row with `trigger` (manual, auto) | nothing | yes: nothing is lost to the compaction | as Stop |
+| PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), `/clear` then `/wakeup NAME` typed (session part) | yes: nothing is lost to the compaction | as Stop |
 | SessionEnd | a row with `reason` | nothing | yes | as Stop |
 
 **Pushing the transcript** (`ingest`) is the server's own idempotent step: read the file from its cursor, upsert each
