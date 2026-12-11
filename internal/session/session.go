@@ -15,13 +15,13 @@ import (
 )
 
 // NameRule says what a NAME may be, for messages.
-const NameRule = "letters, digits, . _ -, up to 64, the first a letter or a digit"
+const NameRule = "letters, digits, _ -, up to 64, the first a letter or a digit (tmux makes . and : into _, so they are not taken)"
 
 var (
-	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	idRE   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// otherRE is a character a default name does not keep.
-	otherRE = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+	otherRE = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 )
 
 // ValidName says whether s may name a session (and a file in Dir): NameRule.

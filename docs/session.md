@@ -26,7 +26,7 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
 - `<data dir>/session/<NAME>`: the id of the last session that started in tmux session NAME (also after /clear, which
   gives a new id). One writer: the SessionStart hook. Written whole (temp file + rename).
 - `<data dir>/session/<NAME>.compact`: the marker compact-now leaves; the Stop hook removes it.
-- NAME: letters, digits, `.`, `_`, `-`, up to 64, the first a letter or a digit. The default is the current folder's last
+- NAME: letters, digits, `_`, `-` (no `.`: tmux makes `.` and `:` into `_`), up to 64, the first a letter or a digit. The default is the current folder's last
   part with every other character made `-`, the leading characters that are not a letter or a digit dropped, cut to 64,
   and `claude` when nothing is left (`/`, `/x/...`). A NAME given that breaks the rule is refused (exit 2).
 - A session id is a lowercase UUID (8-4-4-4-12 hex); another shape is never recorded, and a record that holds another

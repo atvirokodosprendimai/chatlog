@@ -77,10 +77,16 @@ func (f *Fake) Kill(name string) (err error) {
 	return err
 }
 
+// New fails when the session already runs, as tmux's new-session does.
 func (f *Fake) New(in NewIn) (err error) {
 	f.do(func() {
 		f.calls = append(f.calls, fmt.Sprintf("new %s dir=%s %s", in.Name, in.Dir, ShellLine(in.Argv, in.Env)))
-		if err = f.err; err == nil {
+		switch {
+		case f.err != nil:
+			err = f.err
+		case f.sessions[in.Name]:
+			err = fmt.Errorf("fake tmux: duplicate session: %s", in.Name)
+		default:
 			f.sessions[in.Name] = true
 		}
 	})
@@ -99,7 +105,11 @@ func (f *Fake) Attach(in AttachIn) (err error) {
 	return err
 }
 
+// TypeLater refuses what Real refuses (checkType), and types nothing for no lines, as Real.
 func (f *Fake) TypeLater(in TypeIn) (err error) {
+	if err := checkType(in); err != nil || len(in.Lines) == 0 {
+		return err
+	}
 	f.do(func() {
 		for _, l := range in.Lines {
 			f.calls = append(f.calls, fmt.Sprintf("type %s %s %s", in.Target, l.After, l.Text))
