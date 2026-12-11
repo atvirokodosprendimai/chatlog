@@ -361,3 +361,17 @@ func TestKVSearchShortProjectAsksAtMostThreeTimes(t *testing.T) {
 		t.Fatalf("%d asks, want at most 3: %q, old %q (%v)", asks, hitsText(got), hitsText(old), err)
 	}
 }
+
+// A revision written between two pages: page 1 holds the old row of p's k live, page 2 the new row (and q's k, another
+// note). The first hit of each (project, key) is kept, own and used alike.
+func TestKVTakeKeepsTheFirstHitOfEachKey(t *testing.T) {
+	var tk kvTake
+	tk = tk.add([]vector.Hit{{ID: 1, Score: 0.9}, {ID: 4, Score: 0.85}}, map[int64]store.KV{
+		1: {Key: "k", Project: "p", Value: "old"}, 4: {Key: "u", Project: "a", Value: "old", Used: true}}, 5)
+	tk = tk.add([]vector.Hit{{ID: 2, Score: 0.8}, {ID: 3, Score: 0.7}, {ID: 5, Score: 0.6}}, map[int64]store.KV{
+		2: {Key: "k", Project: "p", Value: "new"}, 3: {Key: "k", Project: "q", Value: "v"}, 5: {Key: "u", Project: "a", Value: "new", Used: true}}, 5)
+	got := tk.answer(5)
+	if hitsText(got) != "k@p k@q u@a" || got[0].Value != "old" || got[2].Value != "old" {
+		t.Fatalf("the first hit of each key: %q %+v", hitsText(got), got)
+	}
+}

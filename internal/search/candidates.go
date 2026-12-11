@@ -163,17 +163,31 @@ func (s *Service) kvPages(ctx context.Context, in kvSearchIn, ask kvAsk) ([]KVHi
 }
 
 // kvTake is what kv_search has taken so far: the project's own and global notes (at most the limit) and a used
-// project's (store.KV.Used), each in the ranking's order.
-type kvTake struct{ own, used []KVHit }
+// project's (store.KV.Used), each in the ranking's order; took holds each taken note's (project, key).
+type kvTake struct {
+	own, used []KVHit
+	took      map[[2]string]bool
+}
 
 // add walks one page of the ranking: a live used note goes to used, any other live note to own while own is short of
-// limit; a hit with no live note is dropped. Pure.
+// limit; a hit with no live note, or of a (project, key) taken before (a revision written between two pages), is
+// dropped. Pure but for took, which the copies share.
 func (t kvTake) add(page []vector.Hit, live map[int64]store.KV, limit int) kvTake {
+	if t.took == nil {
+		t.took = map[[2]string]bool{}
+	}
 	for _, h := range page {
-		if e, ok := live[h.ID]; ok && e.Used {
+		e, ok := live[h.ID]
+		id := [2]string{e.Project, e.Key}
+		if !ok || t.took[id] {
+			continue
+		}
+		if e.Used {
 			t.used = append(t.used, KVHit{KV: e, Score: h.Score})
-		} else if ok && len(t.own) < limit {
+			t.took[id] = true
+		} else if len(t.own) < limit {
 			t.own = append(t.own, KVHit{KV: e, Score: h.Score})
+			t.took[id] = true
 		}
 	}
 	return t
