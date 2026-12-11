@@ -77,9 +77,9 @@ func TestPreCompactUnsetNothing(t *testing.T) {
 	wantCalls(t, f)
 }
 
-// P5: a tmux name breaking the rule, or none read: /wakeup with no name, the block holds.
+// P5: a tmux name breaking the rule: /wakeup with no name, the block holds.
 func TestPreCompactBadNameWakeupWithoutName(t *testing.T) {
-	for _, panes := range []map[string]string{{"%42": "-bad"}, {"%42": "my work"}, {}} {
+	for _, panes := range []map[string]string{{"%42": "-bad"}, {"%42": "my work"}, {"%42": "my.proj"}} {
 		f := NewFake(panes)
 		out, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput)
 		if err != nil || !out.Block {
@@ -90,6 +90,16 @@ func TestPreCompactBadNameWakeupWithoutName(t *testing.T) {
 		}
 		wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup ")
 	}
+}
+
+// A pane tmux does not answer for (a stale $TMUX_PANE): no block, nothing typed, the error for the log.
+func TestPreCompactUnknownPaneNotBlocked(t *testing.T) {
+	f := NewFake(map[string]string{})
+	out, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput)
+	if err == nil || out.Block {
+		t.Fatalf("out %+v err %v: want no block and the error", out, err)
+	}
+	wantCalls(t, f, "session-of %42")
 }
 
 // P6: a manual compaction is handled as an automatic one.

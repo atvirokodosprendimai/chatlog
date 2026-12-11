@@ -5,9 +5,13 @@ package session
 
 import (
 	"encoding/json"
+	"regexp"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 )
+
+// paneRE is a tmux pane id as $TMUX_PANE holds it: anything else is not given to tmux as a target.
+var paneRE = regexp.MustCompile(`^%[0-9]{1,9}$`)
 
 // HookIn is one hook event as the session part sees it. It runs in the hook process (`chatlog hook EVENT`), after the
 // event was recorded, never on the server: only the hook process has the session's $TMUX_PANE.
@@ -36,7 +40,7 @@ type event struct {
 // log; whatever it is, the hook's own output and exit stay as they were, but for HookOut.Block.
 func Hook(in HookIn) (HookOut, error) {
 	pane := in.Env("TMUX_PANE")
-	if pane == "" {
+	if !paneRE.MatchString(pane) {
 		return HookOut{}, nil
 	}
 	var ev event

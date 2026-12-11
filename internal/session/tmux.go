@@ -78,14 +78,18 @@ func (r Real) bin() string {
 	return "tmux"
 }
 
+// run is one tmux call bounded by shortWait; WaitDelay also bounds the wait for its output pipes, which a tmux server
+// started by the call could otherwise hold open. A failure wraps the *exec.ExitError (%w) and names tmux's stderr.
 func (r Real) run(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), shortWait)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, r.bin(), args...).Output()
+	c := exec.CommandContext(ctx, r.bin(), args...)
+	c.WaitDelay = time.Second
+	out, err := c.Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return "", fmt.Errorf("tmux %s: %v: %s", args[0], err, strings.TrimSpace(string(ee.Stderr)))
+			return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(string(ee.Stderr)))
 		}
 		return "", fmt.Errorf("tmux %s: %w", args[0], err)
 	}
@@ -96,13 +100,25 @@ func (r Real) SessionOf(pane string) (string, error) {
 	return r.run("display-message", "-p", "-t", pane, "#S")
 }
 
+// noSession is what tmux 3.x prints on stderr, exit 1, when the session or the server is not there.
+var noSession = []string{"can't find session", "no server running", "error connecting to"}
+
+// Has is true when the session runs, false when tmux says it or its server is not there; any other failure (a
+// timeout, a tmux that cannot run) is an error, so a caller never takes "cannot tell" for "none runs".
 func (r Real) Has(name string) (bool, error) {
 	_, err := r.run("has-session", "-t", "="+name)
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return false, nil // tmux says no such session (or no server): none runs
+	if err == nil {
+		return true, nil
 	}
-	return err == nil, err
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		for _, s := range noSession {
+			if strings.Contains(string(ee.Stderr), s) {
+				return false, nil
+			}
+		}
+	}
+	return false, err
 }
 
 func (r Real) Kill(name string) error {
@@ -127,27 +143,41 @@ func (r Real) Attach(in AttachIn) error {
 	return c.Run()
 }
 
-// TypeLater starts `sh -c SCRIPT sh TARGET TEXT1 TEXT2...` in a session of its own (setsid), not waited for: the
-// script sleeps each pause and types each line literally (send-keys -l), then Enter. The texts are arguments, never
-// part of the script, so no text is read by a shell.
+// TypeLater starts `sh -c SCRIPT sh TMUX TARGET TEXT1 TEXT2...` in a session of its own (setsid), not waited for: the
+// script sleeps each pause and types each line literally (send-keys -l), then Enter, each step only when the one
+// before worked. The texts are arguments, never part of the script, so no text is read by a shell. A text tmux would
+// read as a command separator (ending in ;) or holding a newline, and an empty target, are refused.
 func (r Real) TypeLater(in TypeIn) error {
-	if len(in.Lines) == 0 {
-		return nil
+	if err := checkType(in); err != nil || len(in.Lines) == 0 {
+		return err
 	}
-	var script strings.Builder
+	var steps []string
 	args := []string{"-c", "", "sh", r.bin(), in.Target}
 	for i, l := range in.Lines {
-		fmt.Fprintf(&script, "sleep %s; \"$1\" send-keys -t \"$2\" -l -- \"$%d\"; \"$1\" send-keys -t \"$2\" Enter; ",
-			strconv.FormatFloat(l.After.Seconds(), 'f', 3, 64), i+3)
+		steps = append(steps, "sleep "+strconv.FormatFloat(l.After.Seconds(), 'f', 3, 64),
+			fmt.Sprintf(`"$1" send-keys -t "$2" -l -- "$%d"`, i+3), `"$1" send-keys -t "$2" Enter`)
 		args = append(args, l.Text)
 	}
-	args[1] = script.String()
+	args[1] = strings.Join(steps, " && ")
 	c := exec.Command("sh", args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return fmt.Errorf("typing into %s: %w", in.Target, err)
 	}
 	return c.Process.Release()
+}
+
+// checkType says what in TypeIn tmux could not type as given, nil when nothing; Real and Fake both judge by it.
+func checkType(in TypeIn) error {
+	if in.Target == "" && len(in.Lines) > 0 {
+		return errors.New("typing: no target pane or session")
+	}
+	for _, l := range in.Lines {
+		if strings.HasSuffix(l.Text, ";") || strings.ContainsAny(l.Text, "\n\r") {
+			return fmt.Errorf("typing %q: a line may not end in ; or hold a line break", l.Text)
+		}
+	}
+	return nil
 }
 
 // ShellLine is the shell command tmux runs for a session: `exec env K=V... PROGRAM ARGS...`, each word quoted, the

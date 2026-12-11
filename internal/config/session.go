@@ -6,6 +6,8 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -64,6 +66,14 @@ func LoadSessionFrom(p string) (Session, string, error) {
 
 // check says what is wrong with the section, nil when nothing.
 func (s Session) check() error {
+	if strings.HasPrefix(s.Command, "-") || strings.Contains(s.Command, "=") {
+		return fmt.Errorf("session.command is %q: a program, not starting with - and holding no =", s.Command)
+	}
+	for k := range s.Env {
+		if !envKey.MatchString(k) {
+			return fmt.Errorf("session.env key %q: letters, digits and _, not starting with a digit", k)
+		}
+	}
 	for _, d := range []struct{ name, v string }{{"wake_delay", s.WakeDelay}, {"clear_delay", s.ClearDelay},
 		{"clear_wake_delay", s.ClearWakeDelay}, {"compact_delay", s.CompactDelay}, {"cursor_fresh", s.CursorFresh}} {
 		if d.v == "" {
@@ -75,6 +85,9 @@ func (s Session) check() error {
 	}
 	return nil
 }
+
+// envKey is a variable name env(1) takes as NAME=VALUE.
+var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // duration is v as read (check has passed), else def.
 func duration(v string, def time.Duration) time.Duration {
