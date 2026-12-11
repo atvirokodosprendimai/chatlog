@@ -19,9 +19,13 @@
 //   - journal_mode and synchronous are set only when named; query_only, mode=ro and immutable=1 only when asked.
 //
 // Open does not touch the file: the first connection is made at the first statement or Ping, so a missing or broken
-// file is said there, not here. An error from Open is a DSN the driver refused.
+// file is said there, not here. An error from Open is a setting it refused: a Journal, Synchronous or TxLock word that is
+// not one of SQLite's own (it would otherwise go into the URI, where '&' or ')' adds a parameter), or a DSN the driver
+// refused.
 //
 // The code in plain words:
+//  0. Journal, Synchronous and TxLock are each looked up, case aside, in SQLite's own list of words for them; one
+//     outside its list is an error naming it; the word found is written in the list's case.
 //  1. The path becomes a file: URI through net/url, so a path holding '?', '#' or '%' stays a path.
 //  2. busy_timeout comes first (the driver's doc: busy timeout and locking mode are set first), in milliseconds,
 //     a negative Busy clamped to 0.
@@ -63,23 +67,58 @@ type OpenIn struct {
 
 // Open opens a pool on in.Path whose every connection has FTS5 and vec1 and the settings in.
 func Open(in OpenIn) (*sql.DB, error) {
-	return driver.Open(dsn(in), extensions)
+	s, err := dsn(in)
+	if err != nil {
+		return nil, err
+	}
+	return driver.Open(s, extensions)
+}
+
+// SQLite's own words for each setting, in the case written to the URI.
+func journalWords() []string {
+	return []string{"DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"}
+}
+func syncWords() []string   { return []string{"OFF", "NORMAL", "FULL", "EXTRA"} }
+func txlockWords() []string { return []string{"deferred", "immediate", "exclusive"} }
+
+// word returns v as written in words, case aside; "" stays ""; any other word is an error naming the setting.
+func word(setting, v string, words []string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	for _, w := range words {
+		if strings.EqualFold(v, w) {
+			return w, nil
+		}
+	}
+	return "", fmt.Errorf("sqldb: %s %q is not one of %s", setting, v, strings.Join(words, ", "))
 }
 
 // dsn is the file: URI of in, in the order the package doc gives.
-func dsn(in OpenIn) string {
-	q := []string{fmt.Sprintf("_pragma=busy_timeout(%d)", max(in.Busy, 0).Milliseconds())}
-	if in.Journal != "" {
-		q = append(q, "_pragma=journal_mode("+in.Journal+")")
+func dsn(in OpenIn) (string, error) {
+	journal, err := word("journal_mode", in.Journal, journalWords())
+	if err != nil {
+		return "", err
 	}
-	if in.Synchronous != "" {
-		q = append(q, "_pragma=synchronous("+in.Synchronous+")")
+	sync, err := word("synchronous", in.Synchronous, syncWords())
+	if err != nil {
+		return "", err
+	}
+	txlock, err := word("transaction mode", in.TxLock, txlockWords())
+	if err != nil {
+		return "", err
+	}
+	q := []string{fmt.Sprintf("_pragma=busy_timeout(%d)", max(in.Busy, 0).Milliseconds())}
+	if journal != "" {
+		q = append(q, "_pragma=journal_mode("+journal+")")
+	}
+	if sync != "" {
+		q = append(q, "_pragma=synchronous("+sync+")")
 	}
 	q = append(q, "_pragma=foreign_keys(0)")
 	if in.QueryOnly {
 		q = append(q, "_pragma=query_only(1)")
 	}
-	txlock := in.TxLock
 	if txlock == "" {
 		txlock = "deferred"
 	}
@@ -91,7 +130,7 @@ func dsn(in OpenIn) string {
 		q = append(q, "immutable=1")
 	}
 	u := url.URL{Scheme: "file", OmitHost: true, Path: in.Path, RawQuery: strings.Join(q, "&")}
-	return u.String()
+	return u.String(), nil
 }
 
 // extensions registers fts5, then vec1, on one new connection.
