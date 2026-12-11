@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
-	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -33,7 +32,7 @@ func TestServeHookRunsTheHookOnTheServersStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := `{"session_id":"s1","cwd":"/no/such/fleet/checkout","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"go test ./x"},"error":"Exit code 1"}`
-	serveHook(ctx, dir, config.File{}, &search.Service{Store: st}, api.HookRequest{Event: "PostToolUseFailure", Input: json.RawMessage(input), Project: "p1"})
+	serveHook(ctx, serveHookIn{Dir: dir, Svc: &search.Service{Store: st}}, api.HookRequest{Event: "PostToolUseFailure", Input: json.RawMessage(input), Project: "p1"})
 	h := sha256.Sum256([]byte("go test ./x"))
 	key := "counter/hook/fail/s1/" + hex.EncodeToString(h[:])[:16]
 	sum, err := st.KVSum(ctx, store.KVSumIn{Project: "p1", Paths: []string{key}})
@@ -85,7 +84,7 @@ func TestServeHookReadsOnlyTranscriptsUnderItsSources(t *testing.T) {
 		return len(ids)
 	}
 	stop := func(field, p string) {
-		serveHook(ctx, dir, config.File{}, &search.Service{Store: st}, api.HookRequest{Event: "Stop",
+		serveHook(ctx, serveHookIn{Dir: dir, Svc: &search.Service{Store: st}, Sources: []string{src}}, api.HookRequest{Event: "Stop",
 			Input: json.RawMessage(fmt.Sprintf(`{"session_id":"s1",%q:%q}`, field, p))})
 	}
 	for _, field := range []string{"transcript_path", "agent_transcript_path", "Transcript_Path"} {
@@ -115,9 +114,19 @@ func TestServeHookNeverOpensATranscriptThatIsNotAFile(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	serveHook(ctx, dir, config.File{}, &search.Service{Store: st}, api.HookRequest{Event: "Stop",
+	serveHook(ctx, serveHookIn{Dir: dir, Svc: &search.Service{Store: st}, Sources: []string{src}}, api.HookRequest{Event: "Stop",
 		Input: json.RawMessage(fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, fifo))})
 	if s, err := st.Stats(ctx); err != nil || s.Chunks != 0 {
 		t.Fatalf("nothing ingested: %v %+v", err, s)
+	}
+}
+
+// A panic in the handler (here: no store) is an error, so POST /hook answers 500: the client logs it loud and does not
+// handle the event a second time, as it would after an empty 200 it took for an answer.
+func TestServeHookPanicIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	_, err := serveHook(context.Background(), serveHookIn{Dir: dir, Svc: &search.Service{}}, api.HookRequest{Event: "Stop", Input: json.RawMessage(`{"session_id":"s1"}`)})
+	if b, _ := os.ReadFile(hook.LogPath(dir)); err == nil || !strings.Contains(string(b), "panic") {
+		t.Fatalf("want an error and the panic in hooks.log: %v %q", err, b)
 	}
 }
