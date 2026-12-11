@@ -8,7 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
@@ -42,5 +46,78 @@ func TestServeHookRunsTheHookOnTheServersStore(t *testing.T) {
 	}
 	if b, err := os.ReadFile(hook.LogPath(dir)); err == nil {
 		t.Fatalf("hook.Run failed on the server: %s", b)
+	}
+}
+
+// transcriptLines is one exchange in the shape internal/hook's transcript fixture has, its prompt carrying word.
+func transcriptLines(word string) string {
+	return `{"type":"user","uuid":"u1","sessionId":"s1","cwd":"/u/webshop","timestamp":"2026-11-08T09:00:00Z","origin":{"kind":"human"},"message":{"content":"what changed ` + word + `"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","sessionId":"s1","timestamp":"2026-11-08T09:00:05Z","message":{"content":[{"type":"text","text":"two files"}]}}` + "\n"
+}
+
+// writeTranscript writes text to p, making its directory.
+func writeTranscript(t *testing.T, p, text string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A forwarded event names its transcript by a path on the server's host, and anyone on the socket can send one: a
+// transcript outside the server's --source list is never read (no file of the host is ingested on a caller's word),
+// while one under a source is read as on a laptop. The refusal is in the server's hooks.log.
+func TestServeHookReadsOnlyTranscriptsUnderItsSources(t *testing.T) {
+	ctx := context.Background()
+	dir, st := ownStore(t)
+	t.Cleanup(func() { st.Close() })
+	src := t.TempDir()
+	outside := writeTranscript(t, filepath.Join(t.TempDir(), "s1.jsonl"), transcriptLines("FOREIGNMARKER"))
+	inside := writeTranscript(t, filepath.Join(src, "proj", "s1.jsonl"), transcriptLines("FOREIGNMARKER"))
+	found := func() int {
+		ids, err := st.FTS(ctx, "FOREIGNMARKER", 10, store.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+	stop := func(field, p string) {
+		serveHook(ctx, dir, config.File{}, &search.Service{Store: st}, api.HookRequest{Event: "Stop",
+			Input: json.RawMessage(fmt.Sprintf(`{"session_id":"s1",%q:%q}`, field, p))})
+	}
+	for _, field := range []string{"transcript_path", "agent_transcript_path", "Transcript_Path"} {
+		if stop(field, outside); found() != 0 {
+			t.Fatalf("%s outside the sources was ingested", field)
+		}
+	}
+	if b, _ := os.ReadFile(hook.LogPath(dir)); !strings.Contains(string(b), outside) {
+		t.Fatalf("the refusal names the path in hooks.log: %q", b)
+	}
+	if stop("transcript_path", inside); found() != 1 {
+		t.Fatalf("a transcript under a source is ingested: %d", found())
+	}
+}
+
+// A transcript path under a source that is not a regular file (a FIFO: an open would wait for a writer forever; a
+// device such as /dev/zero would be read without end) is refused before anything opens it: serveHook returns.
+func TestServeHookNeverOpensATranscriptThatIsNotAFile(t *testing.T) {
+	ctx := context.Background()
+	dir, st := ownStore(t)
+	t.Cleanup(func() { st.Close() })
+	src := t.TempDir()
+	fifo := filepath.Join(src, "proj", "s1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(fifo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serveHook(ctx, dir, config.File{}, &search.Service{Store: st}, api.HookRequest{Event: "Stop",
+		Input: json.RawMessage(fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, fifo))})
+	if s, err := st.Stats(ctx); err != nil || s.Chunks != 0 {
+		t.Fatalf("nothing ingested: %v %+v", err, s)
 	}
 }
