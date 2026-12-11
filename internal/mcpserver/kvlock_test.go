@@ -87,3 +87,12 @@ func TestKVLockChangeRefusedByKVWrite(t *testing.T) {
 		t.Fatalf("a/b: %+v", r)
 	}
 }
+
+// A plain lock/<p> key lives in the caller's project; with no project name known the refusal still says --project,
+// never the global command, which would name another lock.
+func TestKVLockRefusalOfAProjectLockWithNoNameSaysProject(t *testing.T) {
+	err := lockRefusal(api.KVWriteRequest{Del: []string{"lock/x"}}, "")
+	if err == nil || err.Error() != `kv_write: del "lock/x": a lock is removed only through the CLI: chatlog kv unlock --project <this project> x` {
+		t.Fatalf("got %v", err)
+	}
+}

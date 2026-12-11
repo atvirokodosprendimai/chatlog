@@ -26,6 +26,8 @@ func TestKVLockKey(t *testing.T) {
 		{"/a", false, "", true},
 		{"lock", false, "", true},
 		{"lock/x", true, "", true},
+		{"global/lock/x", false, "", true},
+		{"global/lock", false, "", true},
 		{"locker/x", false, "global/lock/locker/x", false},
 	} {
 		got, err := Key(c.prefix, c.project)

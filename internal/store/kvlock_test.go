@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -222,4 +223,68 @@ func TestKVHeldKVDelHeldNamesTheSameTextsAndWritesNothing(t *testing.T) {
 	if got, err := s.KVDelHeld(ctx, "p", []string{"leaf"}); err != nil || len(got) != 0 {
 		t.Fatalf("none held is an empty map: %v %v", got, err)
 	}
+}
+
+// A write that deletes K and in the same breath sets or counts a key under K would leave a live child behind.
+func TestKVHeldAChildTheSameWriteSetsOrCountsIsLive(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a": "v", "b": "v"}})
+	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a/new": "v"}, Del: []string{"a"}})
+	refusedAs(t, err, parentText("a", 1, "a/new"))
+	_, err = s.KVWritePlan(ctx, KVPlan{Project: "p", Inc: map[string]int64{"b/n": 1}, Del: []string{"b"}})
+	refusedAs(t, err, parentText("b", 1, "b/n"))
+	if m := liveKeys(t, s, "p"); len(m) != 2 {
+		t.Fatalf("nothing of either write lands: %v", m)
+	}
+}
+
+// A lock the same write sets holds the dels under it, as one already live would.
+func TestKVHeldALockTheSameWriteSetsHolds(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"island/x": "v"}})
+	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append"}, Del: []string{"island/x"}})
+	refusedAs(t, err, lockText("island/x", "global/lock/island", "chatlog kv unlock island"))
+}
+
+// A project key named exactly global is not one of the global notes: the lock on them does not cover it.
+func TestKVHeldABareProjectKeyGlobalIsNotUnderTheGlobalNotesLock(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/global": "append", "global": "a project note"}})
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"global"}); err != nil {
+		t.Fatalf("the project's own key: %v", err)
+	}
+}
+
+// A lock note never goes stale, so nothing that deletes stale notes can remove it; and a caller that asks first (the
+// sweep) is told a lock note is held: only the CLI's unlock removes one.
+func TestKVHeldALockNoteTakesNoExpiresAndIsHeldForAsking(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/now": "append"}, Expires: map[string]string{"global/lock/now": "1h"}})
+	if err == nil || !errors.Is(err, ErrRefused) {
+		t.Fatalf("a lock note with an expiry: %v", err)
+	}
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/now": "append", "lock/x": "append"}})
+	got, err := s.KVDelHeld(ctx, "p", []string{"global/lock/now", "lock/x"})
+	if err != nil || len(got) != 2 || got["global/lock/now"] != `del "global/lock/now": a lock note; remove it with: chatlog kv unlock now` ||
+		!strings.HasPrefix(got["lock/x"], `del "lock/x": a lock note; remove it with: chatlog kv unlock --project `) {
+		t.Fatalf("held for asking: %q %v", got, err)
+	}
+}
+
+// Exactly 3 children are named without a count; a lock on a folder of the global notes covers only that folder; a key
+// that is both under a lock and a parent is named for the lock.
+func TestKVHeldThreeChildrenGlobalFolderLockAndLockBeforeParent(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a": "v", "a/1": "v", "a/2": "v", "a/3": "v",
+		"global/lock/global/rule": "append", "global/rule/x": "v", "global/other": "v",
+		"global/lock/island": "append", "island/y": "v", "island/y/c": "v"}})
+	_, err := s.KVWrite(ctx, "p", nil, []string{"a"})
+	refusedAs(t, err, parentText("a", 3, "a/1, a/2, a/3"))
+	_, err = s.KVWrite(ctx, "p", nil, []string{"global/rule/x"})
+	refusedAs(t, err, lockText("global/rule/x", "global/lock/global/rule", "chatlog kv unlock global/rule"))
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/other"}); err != nil {
+		t.Fatalf("a global note outside the locked folder: %v", err)
+	}
+	_, err = s.KVWrite(ctx, "p", nil, []string{"island/y"})
+	refusedAs(t, err, lockText("island/y", "global/lock/island", "chatlog kv unlock island"))
 }
