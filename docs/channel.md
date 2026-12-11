@@ -43,7 +43,9 @@ A new piece of global knowledge reaches every live session, not only the next wa
 - Knowledge = a GLOBAL note that is `rule/*`, `lesson/*` or `tool/*` (kind `tool`: how a tool every session uses works,
   task/chatpush65 2026-12-08); `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge out; or any other note a
   `solved_by` edge points at (kind `solution`; a `tool/` note keeps kind `tool`). A project's note never; a note rewritten
-  with the value it holds never (no second event); a link added again never.
+  with the value it holds never (no second event); a link added again never. A counter note never: a key
+  `<note key>/sightings` (raised by `kv_write inc` each time a note is seen again, e.g. `lesson/x/sightings`) is skipped
+  first whatever its shelf, as is a `solved_by` to or from one (`knowpush.Counter`, task/kpsight).
 - When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem and, when it
   is a global note, its solution. A `known/` written first and linked after is sent at the link.
 - The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",
