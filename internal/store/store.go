@@ -239,22 +239,22 @@ func parse(s string) time.Time {
 }
 
 // Pending is an exchange (or a kv note, by its rid) waiting for a vector. Vec is the vector made for it, as the blob
-// vector.Encode makes; empty until it is made, and an empty one writes no chunk.
+// vector.Encode makes; empty until it is made, and an item handed to be marked embedded without one is refused.
 type Pending struct {
 	ID        int64
 	Sha, Text string
 	Vec       []byte
 }
 
-// pendingChunks is the chunk of each item that carries a vector, the item's ID as its parent.
-func pendingChunks(items []Pending) []Chunk {
-	var out []Chunk
+// requireVecs refuses a batch in which an item has no vector, naming the first such item by its kind and id: marked
+// embedded without one, the row would read as embedded with no vector anywhere, and nothing would make it again.
+func requireVecs(kind string, items []Pending) error {
 	for _, p := range items {
-		if len(p.Vec) > 0 {
-			out = append(out, Chunk{Parent: p.ID, Vec: p.Vec})
+		if len(p.Vec) == 0 {
+			return fmt.Errorf("%s %d: marked embedded without a vector", kind, p.ID)
 		}
 	}
-	return out
+	return nil
 }
 
 // PendingEmbeds returns what needs a vector, newest first. An exchange still growing waits until it is quiet, or
@@ -282,23 +282,37 @@ func (s *Store) PendingEmbeds(ctx context.Context, n int, quietBefore time.Time)
 	return out, rows.Err()
 }
 
-// MarkEmbedded records vectors: each item's Vec goes into chunks (a new one replaces the exchange's old vector) and the
-// row is marked embedded, in one transaction, so a row never reads as embedded without its vector in the table. A vector
-// the table refuses fails the whole call and nothing is written. The sha guard keeps an exchange pending if it changed
-// while its vector was being made.
+// MarkEmbedded records vectors, in one transaction. Every item must carry its Vec: an item without one is refused,
+// named, and nothing of the batch is written. Each item's row is marked embedded first, guarded by its sha
+// (UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?); only the rows that UPDATE marked get their Vec written to
+// chunks, replacing the exchange's old vector. A row whose text changed while its vector was made, or that was deleted,
+// is not marked and gets no chunk: it stays pending (if it is still there) and keeps whatever chunk it had. A vector the
+// table refuses fails the whole call and nothing is written, so a row never reads as embedded without its vector.
 func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) error {
+	if err := requireVecs(ChunkExchange, items); err != nil {
+		return err
+	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := putChunks(ctx, tx, ChunkExchange, pendingChunks(items), true); err != nil {
-		return err
-	}
+	var marked []Chunk
 	for _, p := range items {
-		if _, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha); err != nil {
+		res, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha)
+		if err != nil {
 			return err
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			marked = append(marked, Chunk{Parent: p.ID, Vec: p.Vec})
+		}
+	}
+	if _, err := putChunks(ctx, tx, ChunkExchange, marked, true); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
