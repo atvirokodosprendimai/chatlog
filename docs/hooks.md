@@ -145,6 +145,9 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `tool`: a pattern over the whole tool name (the gates' tool form); default any tool. Tool events only.
   - `in`: a pattern, case-insensitive, per line (the gates' input form), over the Bash command, any other tool's input
     JSON, the prompt (`prompt`), or the turn's prompt (`stop`, `substop`); default any.
+  - `notin`: a pattern in the same form as `in` (case-insensitive, per line, over the same text); a call or prompt
+    with a line it matches skips the note: no counter move, no say, no deny, no rag, no push. Default none. Go RE2 has no
+    negative lookahead, so "this, except that" is `in` plus `notin` (below, "notin").
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -309,6 +312,40 @@ this, a note matched `in` against the command only and a rag searched with a fai
                                   /deny = yes    /minscore = 0.70
   ```
 - Rollback: an older chatlog names `deny` and `intent` bad and keeps the note off.
+
+### notin (task/scribeq)
+
+Why: a guard outside chatlog refused `tail`, `head` and `sleep` everywhere. Two of its harms are real: a tool's help or
+instructions piped into a cut (the session reads a fifth of a manual and guesses the rest), and a local file read by
+`tail`/`head` instead of the file reader. But a pipeline that runs on a remote host (`ssh host 'cmd | tail'`) is
+legitimate: the file reader cannot reach that host. One pattern cannot say "tail, except after ssh" in RE2.
+
+- `notin PATTERN`: compiled as `in` is (the gates' input form: case-insensitive, `(?m)` per line); matched against the
+  same text as `in` (the Bash command, another tool's input JSON, the prompt, the turn's prompt). A note acts only when
+  `in` matches (or is unset) AND `notin` does not match (or is unset). One matcher decides both, so every place that asks
+  "does this note match this call" (the event itself, a deny's look back for the last call of the same key) agrees.
+- A note skipped by `notin` is as a note that did not match: no counter moves, nothing is said, refused, searched or
+  pushed, no `HookOn` row.
+- A pattern that does not compile keeps the note off and is named at the next prompt, as a bad `in`.
+- PROMISE: for the same event, adding `notin` to a note can only make it act on fewer calls, never on more; a call
+  `notin` does not match is answered exactly as before.
+- DEFERRED, on purpose: `notin` is per line like `in`, so one matching line skips the whole call: a two-line command
+  whose first line is `ssh host '...'` and whose second line is a local `cat f | tail` is skipped as a whole (a session
+  could hide a local cut behind a first ssh line; the note is a reminder at the action, not a sandbox); no `notout`
+  (posttool results) yet; quoted text and heredoc bodies are still matched as text (the guard's quote awareness is not
+  here).
+- The notes (the starter set writes them off), each `pretool`, `tool = Bash`:
+  ```
+  helpcut  /in = (instructions|--help|-h|skills)\b[^|]*\|\s*(tail|head|grep|cut)\b
+           /action = deny the help is cut: write the whole help into a file and read that file
+  cut      /in = (^|[|;&]\s*)(tail|head)\b   /notin = ^\s*(timeout\s+\d+\s+)?(ssh|\S*ssh\.sh)\b
+           /action = deny a cut output hides lines: send the output to a file and read it whole with the file reader (a remote pipeline over ssh is allowed)
+  sleep    /in = (^|[;&|]\s*)sleep\b
+           /action = deny no sleep: run it in the background, or wait on the event
+  ```
+  A deny lifts as every deny does (a recall or a scout in the turn after the last call of the same key); `pkill` is
+  not among these: it stays a hard refusal in the guard outside chatlog.
+- Rollback: an older chatlog names `notin` bad and keeps the note off.
 
 ### window DUR
 
