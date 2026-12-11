@@ -47,6 +47,9 @@ func (c *Client) Hook(ctx context.Context, r HookRequest) (HookAnswer, error) {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return HookAnswer{}, fmt.Errorf("%w: %s answers 404", ErrNoHookServer, HookPath)
+	case http.StatusBadRequest: // refused before any hook ran (a field an older server does not know): ours to handle
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
+		return HookAnswer{}, fmt.Errorf("%w: %s answers 400: %s", ErrNoHookServer, HookPath, bytes.TrimSpace(msg))
 	default:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
 		return HookAnswer{}, fmt.Errorf("hook: %s: %s", resp.Status, bytes.TrimSpace(msg))

@@ -50,19 +50,29 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			if cfgErr != nil {
 				hook.Log(dir, time.Now(), "config ignored, defaults used: %v", cfgErr)
 			}
-			ctx, cancel := context.WithTimeout(ctx, hookBudget)
-			defer cancel()
 			// read whole, as hook.Run reads it, so the same bytes go to the server or to the local store
 			in, rerr := io.ReadAll(io.LimitReader(cmd.Root().Reader, 64<<20))
-			out := cmd.Root().Writer
-			client := api.NewClient(socketPath(cmd))
-			// the server that answers handles the event on its store; an input that does not parse is left to the local
-			// path, whose hook.Run logs it
+			if rerr != nil {
+				hook.Log(dir, time.Now(), "hook %s: stdin: %v", event, rerr)
+			}
+			// the project is named before the budget starts: git may take its own bound (project.gitWait), and a
+			// forward that starts with a spent budget would reach no store at all
 			var head struct {
 				Cwd string `json:"cwd"`
 			}
-			if rerr == nil && json.Unmarshal(in, &head) == nil {
-				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: project.Resolve(head.Cwd, nil).Key,
+			forward := rerr == nil && bytes.HasPrefix(bytes.TrimSpace(in), []byte("{")) && json.Unmarshal(in, &head) == nil
+			key := ""
+			if forward {
+				key = project.Resolve(head.Cwd, nil).Key
+			}
+			ctx, cancel := context.WithTimeout(ctx, hookBudget)
+			defer cancel()
+			out := cmd.Root().Writer
+			client := api.NewClient(socketPath(cmd))
+			// the server that answers handles the event on its store; an input that is not a JSON object is left to the
+			// local path, whose hook.Run logs it
+			if forward {
+				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: key,
 					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 				switch {
 				case err == nil:
