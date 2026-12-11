@@ -120,10 +120,21 @@ func (s *Service) kvSearch(ctx context.Context, in kvSearchIn) ([]KVHit, error) 
 	if err != nil {
 		return nil, err
 	}
+	return s.kvPages(ctx, in, func(k int) ([]vector.Hit, bool, error) { return s.kvCandidates(ctx, in.q, k, chunks) })
+}
+
+// kvAsk asks for the k nearest candidates, best first, and all: whether they are every vector there was.
+type kvAsk func(k int) ([]vector.Hit, bool, error)
+
+// kvPages is kvSearch's page loop over ask.
+func (s *Service) kvPages(ctx context.Context, in kvSearchIn, ask kvAsk) ([]KVHit, error) {
 	var t kvTake
 	seen := map[int64]bool{}
-	for k := in.page; ; k = widen(k) {
-		cands, all, err := s.kvCandidates(ctx, in.q, k, chunks)
+	for turn, k := 1, in.page; ; turn, k = turn+1, widen(k) {
+		if turn > 2 { // two pages left the answer short: the rest of the ranking in one ask (at most three scans)
+			k = allVectors
+		}
+		cands, all, err := ask(k)
 		if err != nil {
 			return nil, err
 		}

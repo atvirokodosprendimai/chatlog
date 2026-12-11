@@ -330,3 +330,34 @@ func TestKVSearchTakesChromemWhileChunksIsPartial(t *testing.T) {
 		t.Fatalf("chunks hold 5 of 10: %q, old %q (%v)", hitsText(got), hitsText(old), err)
 	}
 }
+
+// A project whose own and global notes are fewer than the limit (two of Q's among 198 of P's) reads the whole ranking
+// in at most three asks (first page, x4, every vector), not one per x4 up to the store's size; the answer is the old one.
+func TestKVSearchShortProjectAsksAtMostThreeTimes(t *testing.T) {
+	const n = 200
+	short := func(i int) bool { return i >= n-2 }
+	s, ctx := kvStore(t, n, func(i int) string {
+		if short(i) {
+			return "Q"
+		}
+		return "P"
+	}, func(i int) []float32 {
+		if short(i) {
+			return []float32{float32(i-n+3) * 0.1, 1, 0} // no tie: chromem orders ties at random
+		}
+		return []float32{1, float32(i) * 0.001, 0}
+	}, func(int) bool { return true })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "Q", q, "", 10, false)
+	if err != nil || len(old) != 2 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	asks := 0
+	got, err := s.kvPages(ctx, kvSearchIn{project: "Q", q: q, limit: 10, page: 1}, func(k int) ([]vector.Hit, bool, error) {
+		asks++
+		return s.kvCandidates(ctx, q, k, true)
+	})
+	if err != nil || !sameHits(got, old) || asks > 3 {
+		t.Fatalf("%d asks, want at most 3: %q, old %q (%v)", asks, hitsText(got), hitsText(old), err)
+	}
+}

@@ -58,15 +58,17 @@ through the scalar function vec1 registers on every connection.
 - Filling chunks (doctor --fix, embed time) and vectors only for live kv rows: docs/storage.md.
 - kv near and kv rank still read every kv vector's id live (their filters are prefixes and scopes KVLatestWith does not
   take): a page loop for them is a later step, measured first.
-- Each widening re-runs the exact scan (every chunk of the kind is read again). A store where the project's own notes
-  are rare pays a scan per widening; a trained vec1 index or a scan that returns more per call is for when it is the cost.
+- Each page re-runs the exact scan (every chunk of the kind is read again): at most three scans per kv_search (first
+  page, x4, every vector). A trained vec1 index or a scan that returns more per call is for when it is the cost.
 
 ## The page size and the widening
 First page: max(limit x 50, 500) candidates. 500 ids is one KVLatestWith batch (its statements bind 500 ids), the unit of
 its cost (~15 ms on the measured store: 612 ms / 42 batches). On that store (8 projects x 5 revisions) about one vector in
 40 is a live note in a given project's scope, so 50 per wanted hit expects about 1.25 x the limit on the first page.
-Widening: x4 each time (500, 2000, 8000, ...): the number of scans grows with the log of the store's size, and each live
-read takes only the ids not read before.
+Widening: x4 once (500, then 2000); a second page still short asks every vector at once, so a search pays at most three
+scans. A project whose own and global notes are fewer than the limit (a used project's notes fill it) never fills own,
+so x4 on every page would pay a scan per widening up to the store's size (500, 2000, 8000, ...); after two pages the
+rest of the ranking is read in one ask. Each live read takes only the ids not read before.
 
 ## The code, line by line
 
@@ -96,12 +98,12 @@ read takes only the ids not read before.
 - kvTake.add(page, live, limit), pure: for each hit of page in order: a live row marked Used goes to used; else a live
   row goes to own while len(own) < limit; a hit with no live row is dropped. kvTake.answer(limit): own (a non-nil empty
   slice when none) then the first limit - len(own) of used.
-- kvSearch(in), the outer loop: chunks = kvChunks, once, before the loop; k starts at in.page; seen is a set of ids. Each
-  turn: kvCandidates(q, k, chunks); the page is the
+- kvSearch(in): chunks = kvChunks, once; then kvPages(in, ask) where ask(k) = kvCandidates(q, k, chunks).
+- kvPages(in, ask), the outer loop: k starts at in.page; seen is a set of ids. Each turn: ask(k); the page is the
   candidates whose id is not in seen, in order (each added to seen); when the page is not empty, KVLatestWith(project,
   page ids, prefix, withDeleted) and add the page. Stop and answer when len(own) >= limit (the rest of the ranking can
   only add used notes, and none of them is taken once own is full), or all (every vector was seen), or the page is
-  empty (the ask did not grow). Else k = widen(k).
+  empty (the ask did not grow). Else k = widen(k) after the first turn, allVectors after the second (at most three asks).
 - KVSearch: as before up to the embed; then kvSearch with the page kvFirstPage(limit).
 - kvNearByMeaning, kvScoreByMeaning: chunks = kvChunks; kvCandidates(q, allVectors, chunks) in place of
   KVVec.Query(q, Count); the rest unchanged.
