@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-// Package vector is the persistent vector collection, behind which chromem-go sits. It keeps vectors only: the text is in SQLite.
+// Package vector is the search index of vectors in memory, behind which chromem-go sits, and the one blob form of a
+// vector (Encode/Decode). The vectors themselves live in SQLite (the chunks table); Load builds an index from them.
 package vector
 
 import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 
@@ -33,7 +32,9 @@ func noEmbed(context.Context, string) ([]float32, error) {
 	return nil, errors.New("vector: documents carry their own embeddings")
 }
 
-// Open loads the collection in dir; chromem reads every document into memory here.
+// Open loads the collection in a chromem directory, the form vectors were kept in before the chunks table; an Add then
+// writes a gob file there. Only forget (cleaning the old directory) and test fixtures use it: the server builds its
+// index with Load.
 func Open(dir string) (*Index, error) {
 	db, err := chromem.NewPersistentDB(dir, false)
 	if err != nil {
@@ -42,23 +43,6 @@ func Open(dir string) (*Index, error) {
 	c, err := db.GetOrCreateCollection("exchanges", nil, noEmbed)
 	if err != nil {
 		return nil, err
-	}
-	return &Index{c: c}, nil
-}
-
-// OpenRead loads the collection in dir for a reader beside its writer (the server): it creates neither the directory nor
-// the collection, so it writes nothing there. A file the writer replaces while it loads can fail the load: run it again.
-func OpenRead(dir string) (*Index, error) {
-	if _, err := os.Stat(dir); err != nil {
-		return nil, fmt.Errorf("no vectors at %s (the server writes them as it embeds): %w", dir, err)
-	}
-	db, err := chromem.NewPersistentDB(dir, false)
-	if err != nil { // chromem loads every file; one the server was replacing just then fails the whole load
-		return nil, fmt.Errorf("reading the vectors at %s: %w (if the server was writing one just then, run it again)", dir, err)
-	}
-	c := db.GetCollection("exchanges", noEmbed)
-	if c == nil {
-		return nil, fmt.Errorf("no vectors at %s yet: the server writes them as it embeds", dir)
 	}
 	return &Index{c: c}, nil
 }
