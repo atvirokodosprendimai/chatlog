@@ -57,11 +57,11 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 	switch {
 	case err != nil:
 		return CompactNowOut{1, fmt.Sprintf("%s (the read failed: %v)", refused, err)}, nil
-	case !found || in.Now.Sub(at) > fresh:
+	case !found || in.Now.Sub(at) > fresh || at.Sub(in.Now) > fresh: // a cursor stamped far ahead is a clock to fix, not fresh
 		return CompactNowOut{1, refused}, nil
 	}
 	if err := writeWhole(MarkerFile(in.Dir, name), nil); err != nil {
 		return CompactNowOut{1, fmt.Sprintf("compact-now: the marker of %s is not written: %v", name, err)}, err
 	}
-	return CompactNowOut{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact, then /clear and /wakeup %s", name, name)}, nil
+	return CompactNowOut{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup %s instead)", name, name)}, nil
 }

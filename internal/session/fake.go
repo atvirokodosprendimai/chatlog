@@ -17,6 +17,7 @@ type Fake struct {
 	sessions map[string]bool   // sessions that run
 	calls    []string
 	err      error // returned by every call when set
+	typeErr  error // returned by TypeLater alone when set
 }
 
 // NewFake is a Fake where each pane (key) is in a session (value), and those sessions run.
@@ -30,6 +31,9 @@ func NewFake(panes map[string]string) *Fake {
 
 // Fail makes every later call return err (nil: answer again).
 func (f *Fake) Fail(err error) { f.do(func() { f.err = err }) }
+
+// FailType makes TypeLater alone return err: the typist cannot start while tmux still answers.
+func (f *Fake) FailType(err error) { f.do(func() { f.typeErr = err }) }
 
 // Calls is every call so far, in order.
 func (f *Fake) Calls() []string {
@@ -114,9 +118,10 @@ func (f *Fake) TypeLater(in TypeIn) (err error) {
 		for _, l := range in.Lines {
 			f.calls = append(f.calls, fmt.Sprintf("type %s %s %s", in.Target, l.After, l.Text))
 		}
-		err = f.err
+		if err = f.err; err == nil {
+			err = f.typeErr
+		}
 	})
-	return err
 }
 
 // String is the calls one per line, for a test's message.

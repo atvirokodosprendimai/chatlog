@@ -55,7 +55,9 @@ takes it, else write SQLite themselves, as things happen.
 
   chatlog install [--dry-run] [--uninstall]   wire the hooks and the MCP server into Claude Code / take them out
   chatlog doctor                              check the install
-  chatlog hook EVENT                          what the hooks run (stdin: the event's JSON); always exits 0
+  chatlog hook EVENT                          what the hooks run (stdin: the event's JSON); exits 0 (PreCompact with hooks.compact clear in tmux: 2)
+  chatlog session start|restore [NAME] [--wake] [-- ARGS]   a named Claude Code session in tmux; restore resumes NAME's last id
+  chatlog compact-now [NAME]                  queue /compact for this turn's end, only when now/cursor/NAME is fresh
   chatlog ingest --all | FILE...              read transcripts once, from where each was left
   chatlog server [--source DIR]... [--once]   ingest and serve (--once: ingest, embed, exit)
   chatlog search QUERY [--since] [--until] [--role user|assistant|any] [--repo] [--limit] [--json]

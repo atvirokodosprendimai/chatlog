@@ -61,7 +61,7 @@ type TypeIn struct {
 }
 
 // shortWait bounds every tmux call but Attach: an OS wait, so wall time (tmux answers in milliseconds).
-const shortWait = 5 * time.Second
+const shortWait = 2 * time.Second
 
 // Real runs the tmux binary.
 type Real struct {
