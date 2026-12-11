@@ -69,9 +69,16 @@ func TestPlanDefaultNameDropsLeadingDot(t *testing.T) {
 	}
 }
 
-// S4, S5
+// a '.' in the folder's name is made '-' (the NAME rule has no '.')
+func TestPlanDefaultNameMapsDot(t *testing.T) {
+	if out := planOK(t, PlanIn{Cwd: "/x/a.b"}); out.Name != "a-b" {
+		t.Fatalf("name = %q, want a-b", out.Name)
+	}
+}
+
+// S4, S5, and a NAME with '.' (tmux rewrites '.' to '_', so has-session =NAME would miss it)
 func TestPlanBadNameRefused(t *testing.T) {
-	for _, n := range []string{"a b", "-x"} {
+	for _, n := range []string{"a b", "-x", "a.b"} {
 		_, err := Plan(PlanIn{Name: n, Cwd: "/w"})
 		if !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), NameRule) {
 			t.Errorf("Plan(%q) = %v, want ErrBadName with the rule", n, err)
