@@ -29,7 +29,7 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   key speller internal/kvlock, cmd/chatlog/kvlock.go, mcpserver lockRefusal, kvtool sweep (retry once on a held write).
 - Proof: red tests per cell (store, kvlock, sweep, CLI, MCP), mutant on the same-write exclusion killed, review flow (Sonnet,
   4 Haiku, rv-adversary two rounds: round 1 two breaks fixed with red tests, round 2 none), go test ./... at de449a38: 31 ok.
-- Waits on the owner: a whole tree deleted in one write passes (predicted reading); the stricter one is a one-line change.
+- The owner picked the whole-tree delete in one write; the stricter leaves-first reading was not taken.
 - Next: land; then `chatlog kv lock global/rule` (or what the owner names) on the live store.
 
 ## Branch task/kvbody (2026-12-11, not pushed; dc-ocr1, base 842a04f, hand-over 9feb101)
