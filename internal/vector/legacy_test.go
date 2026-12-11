@@ -38,7 +38,7 @@ func readAll(t *testing.T, dir string) (map[int64][]float32, error) {
 	return got, err
 }
 
-// TestReadLegacyAgreesWithChromem: every id chromem serves is read, with the vector chromem serves; LegacyHas agrees;
+// TestReadLegacyAgreesWithChromem: every id chromem serves is read, with the vector chromem serves; LegacyCount agrees;
 // a missing dir has none and is not created.
 func TestReadLegacyAgreesWithChromem(t *testing.T) {
 	dir, _ := legacyFixture(t, 3, 1, 2)
@@ -62,14 +62,14 @@ func TestReadLegacyAgreesWithChromem(t *testing.T) {
 			t.Errorf("id %d: read %v, chromem serves %v", id, got[id], v)
 		}
 	}
-	if has, err := LegacyHas(dir); err != nil || !has {
-		t.Errorf("LegacyHas %v %v, want true", has, err)
+	if n, err := LegacyCount(dir); err != nil || n != 3 {
+		t.Errorf("LegacyCount %d %v, want 3", n, err)
 	}
 	missing := filepath.Join(t.TempDir(), "none")
 	if n, err := ReadLegacy(missing, func(int64, []float32) error { return nil }); n != 0 || err != nil {
 		t.Errorf("missing dir: %d %v", n, err)
 	}
-	if has, err := LegacyHas(missing); has || err != nil {
+	if has, err := LegacyCount(missing); has != 0 || err != nil {
 		t.Errorf("missing dir: has %v %v", has, err)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
@@ -78,7 +78,7 @@ func TestReadLegacyAgreesWithChromem(t *testing.T) {
 }
 
 // TestReadLegacyRefusesWhatChromemRefuses: vector files without a metadata file, and two collections of one name, are
-// errors, never a silent skip; LegacyHas says the same error, so doctor cannot call such a dir empty.
+// errors, never a silent skip; LegacyCount says the same error, so doctor cannot call such a dir empty.
 func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
 	dir, cdir := legacyFixture(t, 1, 2)
 	if err := os.Remove(filepath.Join(cdir, metaFile)); err != nil {
@@ -87,8 +87,8 @@ func TestReadLegacyRefusesWhatChromemRefuses(t *testing.T) {
 	if _, err := readAll(t, dir); err == nil || !strings.Contains(err.Error(), "no "+metaFile) {
 		t.Errorf("no metadata: err %v", err)
 	}
-	if _, err := LegacyHas(dir); err == nil {
-		t.Error("no metadata: LegacyHas gave no error")
+	if _, err := LegacyCount(dir); err == nil {
+		t.Error("no metadata: LegacyCount gave no error")
 	}
 
 	dir, cdir = legacyFixture(t, 1)

@@ -119,7 +119,10 @@ func TestVecFixCopiesEveryKind(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	want := vecFixture(t, dir)
-	before := treeSum(t, dir)
+	chromemSum := func() string {
+		return treeSum(t, filepath.Join(dir, "vectors")) + treeSum(t, filepath.Join(dir, "kv-vectors"))
+	}
+	before := chromemSum()
 	var out bytes.Buffer
 	in := vecFixIn{DataDir: dir, Socket: filepath.Join(testenv.SockDir(t), "none.sock"), Out: &out}
 	got, err := vecFix(ctx, in)
@@ -155,14 +158,9 @@ func TestVecFixCopiesEveryKind(t *testing.T) {
 		}
 	}
 	st.Close()
-	// the chromem files, the database aside, are byte for byte as before (the database is new in dir)
-	if err := os.Rename(filepath.Join(dir, "chatlog.db"), filepath.Join(t.TempDir(), "db")); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"chatlog.db-wal", "chatlog.db-shm"} {
-		os.Remove(filepath.Join(dir, f))
-	}
-	if after := treeSum(t, dir); after != before {
+	// the chromem directories are entry for entry, byte for byte as before (the data dir itself gains the database and
+	// the server lock the copy holds)
+	if after := chromemSum(); after != before {
 		t.Fatal("doctor --fix changed the chromem directories")
 	}
 }

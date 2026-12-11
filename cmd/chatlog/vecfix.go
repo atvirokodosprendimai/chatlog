@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,12 +25,18 @@ var vecKinds = []struct{ kind, dir string }{{store.ChunkExchange, "vectors"}, {s
 // vecBatch is how many vectors one transaction of the copy writes.
 const vecBatch = 500
 
+// errServerRunning is the refusal while the store's one writer, a server, runs.
+var errServerRunning = errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run doctor --fix again")
+
 // vecFixIn is one run of `chatlog doctor --fix`: the data dir whose chromem directories (vectors/, kv-vectors/) are
-// copied into its chatlog.db, the socket a running server would answer on, and where the per-kind lines go.
+// copied into its chatlog.db, the socket a running server would answer on, and where the per-kind lines go. Batch
+// (0: vecBatch) and Copy (nil: the store's CopyChunks) are ports a test sets.
 type vecFixIn struct {
 	DataDir string
 	Socket  string
 	Out     io.Writer
+	Batch   int
+	Copy    func(context.Context, *store.Store, store.CopyIn) (store.CopyOut, error)
 }
 
 // vecFixKind is what the copy found for one kind: Chromem vectors in its directory, Chunks rows of the kind in the
@@ -44,52 +51,72 @@ type vecFixOut struct {
 	Kinds []vecFixKind
 }
 
-// vecFix copies every chromem vector into the chunks table (see docs/vectors.md). It is refused, writing nothing, while
-// a server answers on the socket: the store has one writer. Per kind it prints `<kind>: chromem N, chunks M, copied K,
-// missing X` and, when X is 0, records the kind as copied with N; a kind with X > 0 is not recorded and the run returns
-// an error naming every such kind. The chromem directories are only read.
+// vecFix copies every chromem vector into the chunks table (see docs/vectors.md). It holds the server's own lock for
+// the whole run, so it is refused, writing nothing, while a server runs on the data dir, and a server started meanwhile
+// (chatlog mcp autostarts one) exits at once instead of writing beside it. Each kind is copied on its own: its line
+// `<kind>: chromem N, chunks M, copied K, missing X` is printed even when its copy failed part way, and it is recorded
+// as copied (with N) only when its copy ran to the end with X == 0. Every failed kind is named in the returned error,
+// after the other kind had its turn. The chromem directories are only read.
 func vecFix(ctx context.Context, in vecFixIn) (vecFixOut, error) {
 	var out vecFixOut
 	if c, err := net.DialTimeout("unix", in.Socket, time.Second); err == nil {
-		c.Close() // a probe: the answer was the connection, its close changes nothing
-		return out, errors.New("the chatlog server is running: stop it (and Claude Code sessions, whose chatlog mcp restarts it, or set CHATLOG_AUTOSTART=0), then run doctor --fix again")
+		_ = c.Close() // a probe: the answer was the connection, and nothing was sent on it
+		return out, errServerRunning
 	}
+	if err := os.MkdirAll(in.DataDir, 0o700); err != nil {
+		return out, err
+	}
+	unlock, err := lockServer(in.DataDir)
+	if err != nil { // a server on another socket, or one starting just now: either is a second writer
+		return out, fmt.Errorf("%w (%v)", errServerRunning, err)
+	}
+	defer unlock()
 	st, err := store.Open(filepath.Join(in.DataDir, "chatlog.db"))
 	if err != nil {
 		return out, err
 	}
 	defer st.Close()
-	var missing []string
-	for _, k := range vecKinds {
-		r, err := copyKind(ctx, st, k.kind, filepath.Join(in.DataDir, k.dir))
-		if err != nil {
-			return out, fmt.Errorf("%s vectors: %w", k.kind, err)
+	if in.Batch <= 0 {
+		in.Batch = vecBatch
+	}
+	if in.Copy == nil {
+		in.Copy = func(ctx context.Context, st *store.Store, c store.CopyIn) (store.CopyOut, error) {
+			return st.CopyChunks(ctx, c)
 		}
+	}
+	var failed []string
+	for _, k := range vecKinds {
+		r, cerr := copyKind(ctx, st, in, k.kind, filepath.Join(in.DataDir, k.dir))
 		out.Kinds = append(out.Kinds, r)
 		if _, err := fmt.Fprintf(in.Out, "%s: chromem %d, chunks %d, copied %d, missing %d\n", r.Kind, r.Chromem, r.Chunks, r.Copied, r.Missing); err != nil {
 			return out, err
 		}
-		if r.Missing > 0 {
-			missing = append(missing, fmt.Sprintf("%s %d", r.Kind, r.Missing))
-			continue
-		}
-		if err := st.SetVectorsMigrated(ctx, r.Kind, r.Chromem); err != nil {
-			return out, err
+		switch {
+		case cerr != nil:
+			failed = append(failed, fmt.Sprintf("%s: %v", r.Kind, cerr))
+		case r.Missing > 0:
+			failed = append(failed, fmt.Sprintf("%s: %d chromem vectors without a row after the copy", r.Kind, r.Missing))
+		default:
+			if err := st.SetVectorsMigrated(ctx, r.Kind, r.Chromem); err != nil {
+				failed = append(failed, fmt.Sprintf("%s: recording the copy: %v", r.Kind, err))
+			}
 		}
 	}
-	if len(missing) > 0 {
-		return out, fmt.Errorf("chromem vectors without a row in chunks after the copy (%s): those kinds are not recorded as copied", strings.Join(missing, ", "))
+	if len(failed) > 0 {
+		return out, fmt.Errorf("not recorded as copied, the server keeps reading their chromem directory: %s", strings.Join(failed, "; "))
 	}
 	return out, nil
 }
 
-// copyKind copies one chromem directory into the chunks rows of its kind, vecBatch vectors to a transaction, a row
-// already there kept. Missing counts, batch by batch, the chromem ids that have no row after their batch committed.
-func copyKind(ctx context.Context, st *store.Store, kind, dir string) (vecFixKind, error) {
+// copyKind copies one chromem directory into the chunks rows of its kind, in.Batch vectors to a transaction, a row
+// already there kept. Missing counts, batch by batch, the chromem ids that have no row after their batch committed. On
+// an error the counts so far come back with it (the batches before it stay committed: harmless rows, the kind is not
+// recorded); Chromem is then what was read before the error.
+func copyKind(ctx context.Context, st *store.Store, in vecFixIn, kind, dir string) (vecFixKind, error) {
 	r := vecFixKind{Kind: kind}
-	batch := make([]store.Chunk, 0, vecBatch)
+	batch := make([]store.Chunk, 0, in.Batch)
 	flush := func() error {
-		c, err := st.CopyChunks(ctx, store.CopyIn{Kind: kind, Items: batch})
+		c, err := in.Copy(ctx, st, store.CopyIn{Kind: kind, Items: batch})
 		if err != nil {
 			return err
 		}
@@ -100,24 +127,24 @@ func copyKind(ctx context.Context, st *store.Store, kind, dir string) (vecFixKin
 	}
 	n, err := vector.ReadLegacy(dir, func(id int64, v []float32) error {
 		batch = append(batch, store.Chunk{Parent: id, Vec: vector.Encode(v)})
-		if len(batch) == vecBatch {
+		if len(batch) == in.Batch {
 			return flush()
 		}
 		return nil
 	})
-	if err != nil {
-		return r, err
-	}
-	if err := flush(); err != nil {
-		return r, err
-	}
 	r.Chromem = int64(n)
-	r.Chunks, err = st.ChunkCount(ctx, kind)
-	return r, err
+	if err == nil {
+		err = flush()
+	}
+	var cerr error
+	r.Chunks, cerr = st.ChunkCount(ctx, kind)
+	return r, errors.Join(err, cerr)
 }
 
-// vectorsCheck is the doctor check "vectors in SQLite" on a data dir: a doctorWarn naming the kinds whose chromem
-// directory holds vectors while the kind is not recorded as copied, else the rows of each kind in chunks.
+// vectorsCheck is the doctor check "vectors in SQLite" on a data dir. A doctorWarn names each kind whose chromem
+// directory holds vectors the server does not read from the table: the kind is not recorded as copied, or its directory
+// holds more vectors than the copy counted (an older binary ran after the copy and wrote new ones there). Else the
+// rows of each kind in chunks.
 func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 	st, err := store.OpenWith(filepath.Join(dataDir, "chatlog.db"), 5*time.Second)
 	if err != nil {
@@ -126,16 +153,19 @@ func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 	defer st.Close()
 	var unmoved, counts []string
 	for _, k := range vecKinds {
-		has, err := vector.LegacyHas(filepath.Join(dataDir, k.dir))
+		have, err := vector.LegacyCount(filepath.Join(dataDir, k.dir))
 		if err != nil {
 			return "", err
 		}
-		_, ok, err := st.VectorsMigrated(ctx, k.kind)
+		copied, ok, err := st.VectorsMigrated(ctx, k.kind)
 		if err != nil {
 			return "", err
 		}
-		if has && !ok {
+		switch {
+		case have > 0 && !ok:
 			unmoved = append(unmoved, k.kind)
+		case ok && int64(have) > copied:
+			unmoved = append(unmoved, fmt.Sprintf("%s: %d in its chromem directory, %d at the copy", k.kind, have, copied))
 		}
 		n, err := st.ChunkCount(ctx, k.kind)
 		if err != nil {
@@ -144,7 +174,7 @@ func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 		counts = append(counts, fmt.Sprintf("%s %d", k.kind, n))
 	}
 	if len(unmoved) > 0 {
-		return "", doctorWarn{fmt.Errorf("vectors not in SQLite: run chatlog doctor --fix (%s)", strings.Join(unmoved, ", "))}
+		return "", doctorWarn{fmt.Errorf("vectors not in SQLite: run chatlog doctor --fix (%s)", strings.Join(unmoved, "; "))}
 	}
 	return strings.Join(counts, ", ") + " in chunks", nil
 }

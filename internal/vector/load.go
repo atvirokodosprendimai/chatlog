@@ -113,24 +113,24 @@ func ReadLegacy(dir string, f func(id int64, v []float32) error) (int, error) {
 	return n, nil
 }
 
-// LegacyHas says whether a chromem directory holds at least one vector file of the collection ReadLegacy reads, without
-// decoding a vector: doctor asks it on every run, and it answers yes exactly when ReadLegacy would give f something (or
-// fail on a file).
-func LegacyHas(dir string) (bool, error) {
+// LegacyCount is how many vector files a chromem directory holds in the collection ReadLegacy reads, without decoding
+// one: doctor asks it on every run. It is what ReadLegacy would read (or fail on), the same walk.
+func LegacyCount(dir string) (int, error) {
 	cdir, err := legacyCollection(dir)
 	if err != nil || cdir == "" {
-		return false, err
+		return 0, err
 	}
 	files, err := os.ReadDir(cdir)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
+	n := 0
 	for _, e := range files {
 		if legacyDoc(e) {
-			return true, nil
+			n++
 		}
 	}
-	return false, nil
+	return n, nil
 }
 
 // legacyCollection is the directory of the one collection named collection under dir, "" when there is none (dir
