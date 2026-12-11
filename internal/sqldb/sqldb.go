@@ -13,7 +13,8 @@
 //   - every connection the pool opens, the first and any later one, knows the fts5 and vec1 modules: they are
 //     registered per connection by the driver's open callback, never through process-wide state;
 //   - each connection waits busy_timeout(Busy) for a lock, Busy 0 (or below) included as 0: no wait, as modernc had;
-//     the driver's own default of one minute never applies;
+//     a positive Busy under 1 ms waits 1 ms, one past SQLite's int (about 24.8 days) math.MaxInt32 ms; the driver's
+//     own default of one minute never applies;
 //   - foreign key enforcement is off, as it was under modernc (this SQLite build turns it on by default);
 //   - a transaction begins deferred unless TxLock names another mode (the driver's own default is immediate);
 //   - journal_mode and synchronous are set only when named; query_only, mode=ro and immutable=1 only when asked.
@@ -28,7 +29,7 @@
 //     outside its list is an error naming it; the word found is written in the list's case.
 //  1. The path becomes a file: URI through net/url, so a path holding '?', '#' or '%' stays a path.
 //  2. busy_timeout comes first (the driver's doc: busy timeout and locking mode are set first), in milliseconds,
-//     a negative Busy clamped to 0.
+//     a negative Busy clamped to 0, a positive one to between 1 and math.MaxInt32.
 //  3. journal_mode and synchronous follow when not empty, then foreign_keys(0), then query_only(1) when asked.
 //  4. _txlock is always written: TxLock, or deferred when it is empty.
 //  5. mode=ro and immutable=1 when asked.
@@ -39,6 +40,7 @@ package sqldb
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -56,7 +58,7 @@ const DriverName = "sqlite3"
 // begins deferred transactions.
 type OpenIn struct {
 	Path        string        // the file; it becomes a file: URI
-	Busy        time.Duration // busy_timeout, always written; below zero is 0
+	Busy        time.Duration // busy_timeout, always written; below zero is 0, else 1 ms to math.MaxInt32 ms
 	Journal     string        // "" leaves journal_mode alone; "WAL", "DELETE"
 	Synchronous string        // "" leaves synchronous alone; "NORMAL"
 	TxLock      string        // "" is "deferred"; "immediate" makes BEGIN take the write lock
@@ -108,7 +110,7 @@ func dsn(in OpenIn) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	q := []string{fmt.Sprintf("_pragma=busy_timeout(%d)", max(in.Busy, 0).Milliseconds())}
+	q := []string{fmt.Sprintf("_pragma=busy_timeout(%d)", busyMillis(in.Busy))}
 	if journal != "" {
 		q = append(q, "_pragma=journal_mode("+journal+")")
 	}
@@ -131,6 +133,15 @@ func dsn(in OpenIn) (string, error) {
 	}
 	u := url.URL{Scheme: "file", OmitHost: true, Path: in.Path, RawQuery: strings.Join(q, "&")}
 	return u.String(), nil
+}
+
+// busyMillis is d in milliseconds as SQLite's int busy_timeout takes it: 0 at or below zero, at least 1 above it (a
+// positive wait is a wait), at most math.MaxInt32 (a larger value would not parse, leaving the driver's default).
+func busyMillis(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return min(max(d.Milliseconds(), 1), math.MaxInt32)
 }
 
 // extensions registers fts5, then vec1, on one new connection.
