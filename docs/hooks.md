@@ -247,8 +247,15 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
   never the score; `Killed` alone scores 0.25 against a note holding it).
 - The pick: keys under the prefixes (a `global/` key counts under its bare prefix; a `global/` PREFIX is refused; no
   prefix is every shelf but `hook/` and `counter/`), at or over minscore, each once at its best score, best first, ties
-  by key, at most 3. Said as one line `memory x{count}: k1 k2 k3` (`memory: ...` at count 0); none: the miss, or nothing.
-  When no part of the search answered, nothing is said, not the miss.
+  by key, at most 3; none: the miss, or nothing. When no part of the search answered, nothing is said, not the miss.
+- The solutions (internal/hook/ragsolved_words.md): for the picked keys the rag reads their links one hop, as
+  `kv_read follow 1` does (`KVEdges`, one read per project the notes live in), keeps the `solved_by` edges (`fixed_by`,
+  its older name, is the same), at most 3 per key, and reads each solution's head. It says, in the pick's order, one line
+  per solution first, `SOLVED: <problem> -> <solution>: <head>` (the head's first line, cut to 200 bytes; a solution that
+  is no note, `chat:<id>` or `repo@sha`, ends at its name; one in another project is `<key>@<label>`), then the keys with
+  none as `memory x{count} open: k1 k2` (`memory open: ...` at count 0). When the links could not be read the keys are
+  said as before, `memory x{count}: k1 k2 k3`, never called open; a head that could not be read leaves its line
+  headless. Either failure is logged and the call passes.
 - minscore 0.70 was measured on a live kv (kv_search cosine over real error words): true hits 0.874, 0.763, 0.730, the
   highest false hit 0.670, errors no note holds 0.538 to 0.594; two true hits (0.685, 0.611) fall under it, on purpose:
   a missed key costs a recall the agent can still make, a false key costs trust in every later line. The table is in
@@ -293,7 +300,9 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
   names it at the next prompt.
 - A rag searches inside the hook: up to 1.5 s of meaning search per acting rag note (also at a denied event, whose output
-  is owed); two rag notes with one query search twice.
+  is owed); two rag notes with one query search twice. Its solutions cost one links read per project its keys live in
+  and one or two head reads per project the solutions live in, on the same store, after the search.
+- An older chatlog says a rag's keys without their solutions (`memory x{count}: ...`), the same notes and links.
 - Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
   lookup slower; "temp" is the window of the read, not a delete.
 
