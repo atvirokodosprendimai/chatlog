@@ -319,7 +319,12 @@ func Serve(in ServeIn) http.Handler {
 		q := r.URL.Query()
 		name := q.Get("name")
 		if root := q.Get("root"); root != "" {
-			name = project.Settle(project.ID{Key: name, Root: root}, readOnlyRoots{svc.Store}).Key
+			// a cached key is the answer as it stands: no alias lookup (the CLI takes it as it is) and no store read
+			// that could fail and leave the caller with git's key
+			if id := project.Settle(project.ID{Key: name, Root: root}, readOnlyRoots{svc.Store}); id.Key != name {
+				reply(w, ProjectOut{Key: id.Key}, nil)
+				return
+			}
 		}
 		key, err := svc.Store.ResolveProject(r.Context(), name)
 		reply(w, ProjectOut{Key: key}, err)

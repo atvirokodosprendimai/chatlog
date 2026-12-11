@@ -29,8 +29,9 @@ import (
 )
 
 const (
-	hookBudget = 3 * time.Second // the whole hook; Claude Code's own timeout for it is set to 10 s by install
-	hookBusy   = time.Second     // the longest a hook waits for the server's write lock
+	hookBudget = 3 * time.Second        // the whole hook; Claude Code's own timeout for it is set to 10 s by install
+	hookBusy   = time.Second            // the longest a hook waits for the server's write lock
+	hookSettle = 500 * time.Millisecond // the longest the forward asks the server for its directory's key, before the budget
 )
 
 func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
@@ -80,16 +81,19 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			if forward {
 				id = project.Resolve(head.Cwd, nil)
 			}
+			client := api.NewClient(socketPath(cmd))
+			if forward { // the key the server's root cache holds for this root, the CLI's there; unchanged if the server does not answer
+				sctx, scancel := context.WithTimeout(ctx, hookSettle) // its own bound: never spends the forward's budget
+				id = client.ProjectOf(sctx, id)
+				scancel()
+			}
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()
 			out := cmd.Root().Writer
-			client := api.NewClient(socketPath(cmd))
 			// the server that answers handles the event on its store; an input that is not a JSON object is left to the
 			// local path, whose hook.Run logs it
 			if forward {
-				// the key the server's root cache holds for this root, the CLI's there; unchanged if the server does not answer
-				key := client.ProjectOf(ctx, id).Key
-				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: key,
+				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: id.Key,
 					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 				switch {
 				case err == nil:
