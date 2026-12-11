@@ -5,6 +5,7 @@ package kvtool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -87,12 +88,43 @@ func Sweep(ctx context.Context, in SweepIn) (SweepOut, error) {
 		out.Dry = true
 		return out, nil
 	}
+	var done []ProjectKeys // what was written, so a failed project leaves out and N saying only what landed
+	n := 0
 	for _, p := range out.Projects {
-		if _, err := in.Store.KVWrite(ctx, p.Project, nil, p.Keys); err != nil {
+		keys, skipped, err := sweepWrite(ctx, in.Store, p)
+		if err != nil {
+			out.Projects, out.N = done, n
 			return out, fmt.Errorf("sweep %s: %w", p.Project, err)
 		}
+		out.Skipped += skipped
+		if len(keys) > 0 {
+			done = append(done, ProjectKeys{Project: p.Project, Keys: keys})
+			n += len(keys)
+		}
 	}
+	out.Projects, out.N = done, n
 	return out, nil
+}
+
+// sweepWrite deletes one project's keys in one write. The store judges them again in that write's transaction; when it
+// holds some (a child or a lock that came after the question), the keys are asked about again once and the rest is
+// written, the held ones counted: a sweep never fails on a held key.
+func sweepWrite(ctx context.Context, s *store.Store, p ProjectKeys) ([]string, int, error) {
+	_, err := s.KVWrite(ctx, p.Project, nil, p.Keys)
+	switch {
+	case err == nil:
+		return p.Keys, 0, nil
+	case !errors.Is(err, store.ErrHeld):
+		return nil, 0, err
+	}
+	keys, skipped, err := unheld(ctx, s, p.Project, slices.Clone(p.Keys))
+	if err != nil || len(keys) == 0 {
+		return nil, skipped, err
+	}
+	if _, err := s.KVWrite(ctx, p.Project, nil, keys); err != nil {
+		return nil, skipped, err
+	}
+	return keys, skipped, nil
 }
 
 // unheld leaves out of keys those whose delete the store would hold, asking again until none is: a parent passes while
