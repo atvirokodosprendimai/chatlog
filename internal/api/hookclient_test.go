@@ -46,7 +46,7 @@ func TestClientHookTellsNoServerApart(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sock := filepath.Join(testenv.SockDir(t), "s.sock") // a unix socket path stays under 104 bytes: never t.TempDir()
+			sock := filepath.Join(testenv.SockDir(t), "s.sock")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.serve != nil {
