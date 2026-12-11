@@ -4,9 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -37,10 +41,10 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 		Name: "hook", ArgsUsage: "EVENT",
 		Usage: "handle one Claude Code hook event, its JSON on stdin; always exits 0, failures go to hooks.log in the data dir",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			dir := dataDir(cmd)
+			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {
 				if r := recover(); r != nil {
-					hook.Log(dir, time.Now(), "hook %s: panic: %v", cmd.Args().First(), r)
+					hook.Log(dir, time.Now(), "hook %s: panic: %v", event, r)
 				}
 			}()
 			if cfgErr != nil {
@@ -48,22 +52,44 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			}
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()
+			// read whole, as hook.Run reads it, so the same bytes go to the server or to the local store
+			in, rerr := io.ReadAll(io.LimitReader(cmd.Root().Reader, 64<<20))
+			out := cmd.Root().Writer
+			client := api.NewClient(socketPath(cmd))
+			// the server that answers handles the event on its store; an input that does not parse is left to the local
+			// path, whose hook.Run logs it
+			var head struct {
+				Cwd string `json:"cwd"`
+			}
+			if rerr == nil && json.Unmarshal(in, &head) == nil {
+				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: project.Resolve(head.Cwd, nil).Key,
+					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
+				switch {
+				case err == nil:
+					if _, err := io.WriteString(out, ans.Out); err != nil {
+						hook.Log(dir, time.Now(), "hook %s: %v", event, err)
+					}
+					return nil
+				case !errors.Is(err, api.ErrNoHookServer): // the server may have it: never a second record here
+					hook.Log(dir, time.Now(), "hook %s: forwarded, no answer: %v", event, err)
+					return nil
+				}
+			}
 			st, err := openStore(cmd, hookBusy)
 			if err != nil {
-				hook.Log(dir, time.Now(), "hook %s: %v", cmd.Args().First(), err)
+				hook.Log(dir, time.Now(), "hook %s: %v", event, err)
 				return nil
 			}
 			defer st.Close()
 			// the notes' search by meaning needs the server's embedder; a server that is not running is not started for a hook
-			client := api.NewClient(socketPath(cmd))
 			recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
 				return client.KVSearch(ctx, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
 			}
 			// the knowledge lines: a session without a channel (claude -p) hears new global knowledge at its next prompt
 			d := hookDeps(hookDepsIn{Dir: dir, Store: st, Config: cfg, Recall: recall,
 				KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
-			if err := hook.Run(ctx, cmd.Args().First(), os.Stdin, os.Stdout, d); err != nil {
-				hook.Log(dir, time.Now(), "hook %s: %v", cmd.Args().First(), err)
+			if err := hook.Run(ctx, event, bytes.NewReader(in), out, d); err != nil {
+				hook.Log(dir, time.Now(), "hook %s: %v", event, err)
 			}
 			return nil
 		},
