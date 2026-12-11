@@ -89,8 +89,8 @@ func TestParseReadsRagMinscoreMissAndSimilar(t *testing.T) {
 }
 
 func TestPickKeepsAtMostThreeKeysAtOrOverMinscore(t *testing.T) {
-	found := []Found{{"known/a", 0.71}, {"known/b", 0.9}, {"lesson/c", 0.8}, {"known/a", 0.95}, {"sit/x", 0.99}, {"global/known/g", 0.8},
-		{"known/low", 0.69}, {"known/z", 0.8}, {"known/at", 0.7}}
+	found := []Found{{"known/a", 0.71, ""}, {"known/b", 0.9, ""}, {"lesson/c", 0.8, ""}, {"known/a", 0.95, ""}, {"sit/x", 0.99, ""}, {"global/known/g", 0.8, ""},
+		{"known/low", 0.69, ""}, {"known/z", 0.8, ""}, {"known/at", 0.7, ""}}
 	if got := Pick(found, []string{"known/", "lesson/"}, 0.7); !slices.Equal(got, []string{"known/a", "known/b", "global/known/g"}) {
 		t.Fatalf("best first, each once, global/ under its bare prefix, ties by key: %v", got)
 	}
@@ -100,7 +100,7 @@ func TestPickKeepsAtMostThreeKeysAtOrOverMinscore(t *testing.T) {
 	if got := Pick(found, []string{"known/"}, 0.96); got != nil {
 		t.Fatalf("none at or over minscore: %v", got)
 	}
-	if got := Pick([]Found{{"known/at", 0.7}}, []string{"known/"}, 0.7); !slices.Equal(got, []string{"known/at"}) {
+	if got := Pick([]Found{{"known/at", 0.7, ""}}, []string{"known/"}, 0.7); !slices.Equal(got, []string{"known/at"}) {
 		t.Fatalf("a score equal to minscore passes: %v", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 		t.Fatalf("keys %v", m.Keys)
 	}
 	h := sha16(Similar(errText))
-	found := map[string][]Found{"r": {{"known/bind", 0.8}, {"lesson/x", 0.99}, {"known/low", 0.5}}}
+	found := map[string][]Found{"r": {{"known/bind", 0.8, ""}, {"lesson/x", 0.99, ""}, {"known/low", 0.5, ""}}}
 	for _, c := range []struct {
 		name    string
 		in      ActIn
@@ -147,7 +147,7 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 		{"below the count: nothing, no search used", ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Found: found}, "", nil, nil},
 		{"keys found: one line", ActIn{Hits: m.Hits, Counts: map[string]int64{key: 4}, Found: found}, "memory x4: known/bind",
 			[]Fired{{"posttool", "r", "rag", h, 4}}, map[string]int{"r": 1}},
-		{"none found: the miss", ActIn{Hits: m.Hits, Counts: map[string]int64{key: 5}, Found: map[string][]Found{"r": {{"known/low", 0.5}}}},
+		{"none found: the miss", ActIn{Hits: m.Hits, Counts: map[string]int64{key: 5}, Found: map[string][]Found{"r": {{"known/low", 0.5, ""}}}},
 			"you keep failing here (5 times)", []Fired{{"posttool", "r", "miss", h, 5}}, map[string]int{"r": 0}},
 		{"none found, no miss: nothing said, the row still kept", ActIn{Hits: Match(MatchIn{Event: "posttool", Tool: "Bash", Input: bash("x"), Result: errText, Failed: true, Session: "s1", Notes: quiet}).Hits,
 			Found: map[string][]Found{"r": nil}}, "", []Fired{{"posttool", "r", "rag", h, 0}}, map[string]int{"r": 0}},
@@ -175,7 +175,7 @@ func TestActRagSaysTheKeysOrTheMissOrNothing(t *testing.T) {
 func TestActRagWithNoSearchSaysNothing(t *testing.T) {
 	n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag known/", "hook/on/prompt/r/miss", "nothing in memory")
 	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound", Session: "s1", Notes: n})
-	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"other": {{"known/x", 0.9}}}})
+	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"other": {{"known/x", 0.9, ""}}}})
 	if got.Context != "" || got.Fired != nil || got.Found != nil {
 		t.Fatalf("not searched: %+v", got)
 	}
@@ -298,7 +298,7 @@ func TestSimilarTakesALetterOnlyHexIdOfEight(t *testing.T) {
 
 // A cosine comes as float32; widened as is, 0.7 is 0.69999998 and misses a minscore of 0.70.
 func TestScore32KeepsTheCosineAsWritten(t *testing.T) {
-	if got := Pick([]Found{{"known/x", Score32(0.7)}}, nil, 0.70); !slices.Equal(got, []string{"known/x"}) {
+	if got := Pick([]Found{{"known/x", Score32(0.7), ""}}, nil, 0.70); !slices.Equal(got, []string{"known/x"}) {
 		t.Fatalf("a cosine 0.7 at minscore 0.70: %v (%v)", got, Score32(0.7))
 	}
 }
@@ -319,7 +319,7 @@ func TestParseTakesMinscoreAtItsEndsAndAWindowOnADeny(t *testing.T) {
 // With no prefix (every shelf) a rag never says a hook note or a counter: its own miss text or a counter is no memory
 // (Sonnet review); under a prefix the note's author chose the shelf.
 func TestPickWithNoPrefixSaysNoHookNoteOrCounter(t *testing.T) {
-	found := []Found{{"hook/on/posttool/r/miss", 0.99}, {"counter/hook/fail/s1/ab", 0.98}, {"global/hook/on/x", 0.97}, {"known/x", 0.8}}
+	found := []Found{{"hook/on/posttool/r/miss", 0.99, ""}, {"counter/hook/fail/s1/ab", 0.98, ""}, {"global/hook/on/x", 0.97, ""}, {"known/x", 0.8, ""}}
 	if got := Pick(found, nil, 0.7); !slices.Equal(got, []string{"known/x"}) {
 		t.Fatalf("%v", got)
 	}
@@ -329,7 +329,7 @@ func TestPickWithNoPrefixSaysNoHookNoteOrCounter(t *testing.T) {
 func TestARagLineWithNoCountOmitsIt(t *testing.T) {
 	n := notes(t, "hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag")
 	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound variable", Notes: n})
-	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/x", 0.9}}}}).Context; got != "memory: known/x" {
+	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/x", 0.9, ""}}}}).Context; got != "memory: known/x" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -342,13 +342,13 @@ func TestARagSaysSolvedThenOpen(t *testing.T) {
 	m := Match(MatchIn{Event: "prompt", Prompt: "rv unbound variable", Notes: n})
 	long := strings.Repeat("é", 150) // 300 bytes: cut to 200 on a character
 	solved := map[string]map[string][]Solution{"r": {"known/b": {{"rule/1", long + "\nsecond line"}, {"chat:7", ""}, {"rule/3", "three"}, {"rule/4", "past the cap"}}}}
-	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9}, {"known/b", 0.95}}}, Solved: solved}).Context
+	got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9, ""}, {"known/b", 0.95, ""}}}, Solved: solved}).Context
 	want := "SOLVED: known/b -> rule/1: " + strings.Repeat("é", 100) + "\nSOLVED: known/b -> chat:7\nSOLVED: known/b -> rule/3: three\nmemory open: known/a"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 	solved["r"]["known/a"] = []Solution{{"rule/a", "a's"}}
-	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9}}}, Solved: solved}).Context; got != "SOLVED: known/a -> rule/a: a's" {
+	if got := Act(ActIn{Hits: m.Hits, Found: map[string][]Found{"r": {{"known/a", 0.9, ""}}}, Solved: solved}).Context; got != "SOLVED: known/a -> rule/a: a's" {
 		t.Fatalf("every key solved: no open line, got %q", got)
 	}
 }
