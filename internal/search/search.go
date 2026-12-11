@@ -114,25 +114,15 @@ type KVHit struct {
 
 // KVSearch returns the notes nearest the query, each key at its last value; prefix narrows to a subtree. It sees the notes
 // of project and the global ones ("*": every project's). withDeleted also finds deleted notes, at the value they had.
+// It is KVSearchMany with one phrasing: the same answer as before the phrasings.
 func (s *Service) KVSearch(ctx context.Context, project, q, prefix string, limit int, withDeleted bool) ([]KVHit, error) {
 	if strings.TrimSpace(q) == "" {
 		return nil, errors.New("empty query")
 	}
-	if _, err := s.Store.ResolveProject(ctx, project); err != nil { // before the embedder is asked: a request that names none is no work
-		return nil, err
-	}
 	if limit <= 0 {
 		limit = 10
 	}
-	ectx, cancel := context.WithTimeout(ctx, queryEmbedWait)
-	defer cancel()
-	vecs, err := s.TEI.Embed(ectx, []string{q})
-	if err != nil {
-		return nil, err
-	}
-	// the notes of a hundred projects share one index: the ranking is read live a page at a time, what is not this
-	// project's is dropped, until the limit is met or every vector was seen (candidates_words.md)
-	return s.kvSearch(ctx, kvSearchIn{project: project, prefix: prefix, q: vecs[0], limit: limit, page: kvFirstPage(limit), withDeleted: withDeleted})
+	return s.kvSearchMany(ctx, KVSearchManyIn{Project: project, Prefix: prefix, Limit: limit, WithDeleted: withDeleted}, []string{q})
 }
 
 // Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats.
