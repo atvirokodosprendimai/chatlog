@@ -48,6 +48,8 @@ CREATE INDEX IF NOT EXISTS project_alias_key ON project_alias(key);
 CREATE TABLE IF NOT EXISTS project_root(root TEXT PRIMARY KEY, key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS row_ref(row INTEGER NOT NULL, ref TEXT NOT NULL, PRIMARY KEY(row, ref)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_ref_ref ON row_ref(ref);
+CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, kind TEXT NOT NULL, vec BLOB NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS chunks_kind_parent ON chunks(kind, parent_id);
 `
 
 // kvIndexes run after migrate: they name columns a file from before them lacks until migrate adds them. kv_key_project
