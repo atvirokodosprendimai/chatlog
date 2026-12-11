@@ -137,7 +137,11 @@ func copyKind(ctx context.Context, st *store.Store, in vecFixIn, kind, dir strin
 		return nil
 	}
 	n, err := vector.ReadLegacy(dir, func(id int64, v []float32) error {
-		batch = append(batch, store.Chunk{Parent: id, Vec: vector.Encode(v)})
+		blob, err := vector.Encode(v)
+		if err != nil {
+			return fmt.Errorf("%s %d: %w", kind, id, err)
+		}
+		batch = append(batch, store.Chunk{Parent: id, Vec: blob})
 		if len(batch) == in.Batch {
 			return flush()
 		}

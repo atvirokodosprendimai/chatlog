@@ -286,7 +286,9 @@ func (in *Ingester) embedBatch(ctx context.Context, batch []store.Pending) error
 	}
 	vecOf := make(map[int64][]float32, len(batch))
 	for i := range batch {
-		batch[i].Vec = vector.Encode(vecs[i])
+		if batch[i].Vec, err = vector.Encode(vecs[i]); err != nil {
+			return fmt.Errorf("exchange %d: %w", batch[i].ID, err)
+		}
 		vecOf[batch[i].ID] = vecs[i]
 	}
 	marked, err := in.Store.MarkEmbedded(ctx, batch)
@@ -323,7 +325,9 @@ func (in *Ingester) embedKV(ctx context.Context) error {
 			return err
 		}
 		for i := range items {
-			items[i].Vec = vector.Encode(vecs[i])
+			if items[i].Vec, err = vector.Encode(vecs[i]); err != nil {
+				return fmt.Errorf("kv %d: %w", items[i].ID, err)
+			}
 		}
 		if err := in.Store.KVMarkEmbedded(ctx, items); err != nil {
 			return err
