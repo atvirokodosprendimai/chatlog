@@ -157,13 +157,19 @@ for experiments; the first use is the fail rule below. A note does what a script
     of its counter's key in the last DUR by the hook's clock, not the whole total (below). Bad on inc, dec and reset.
   - `minscore`: a rag note only: the least score a key is said with, 0 to 1; default 0.70 (below).
   - `miss`: a rag note only: TEXT said when the rag acts and no key passes (`{count}`, `{key}` as in say).
+  - `intent`: `pretool` only, Bash only: a pattern, case-insensitive, over the call's `description` (the 5-10 words
+    Claude Code sends with a Bash call); a call with an empty or absent description does not match a note that has it,
+    nor does any other tool. Default any.
+  - `deny`: `yes` | `no` (default), on a `pretool` `rag` note only (elsewhere bad): when the rag's best key passes
+    minscore the call is refused with the keys it found and their heads (below, "rag at pretool"); else it passes.
   - `action`: `say TEXT` (added to the event's context) | `deny TEXT` (`pretool` only: the call is refused with TEXT,
     until a recall tool or a scout agent ran in the turn after the last call of the same key; the act gate's recall
     pattern and scout list) | `inc [KEY]` | `dec [KEY]` | `reset [KEY]`. Without KEY the note's own counter
     `counter/hook/<counter>/<session>/<16 hex of sha256 of the key>`; with KEY that kv key (any shape, docs/kv-counter.md).
     TEXT may hold `{count}` (the counter) and `{key}` (the key text, cut to 200 bytes).
     `rag [PREFIX ...]`: a reading action (as say, with count and window): it searches memory with the failure's
-    similar text and adds at most 3 KEYS, never a value or a body (below). `deny` is pretool's only; `err` posttool's only.
+    similar text (at `pretool`: the call's own text, below) and adds at most 3 KEYS, never a value or a body (below; at
+    `pretool` with `deny yes` the found keys' heads go into the refusal). `deny` is pretool's only; `err` posttool's only.
     `push PREFIX`: `posttool` and `denied` only, a reading action (as say): the failure or the denial itself becomes one
     item of the kv queue `PREFIX/<session8>`, for a reader to claim (below, "push PREFIX").
 - One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
@@ -265,6 +271,44 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - The `HookOn` row: `rag key=<hash> count=<n> found=<k>` or `miss ... found=0`.
 - Decided: the miss is said when the word search answered though the meaning search did not (the embedder down): a
   failure that repeats is worth saying even when memory was read by words only.
+
+### rag at pretool, deny, intent (task/scribeq)
+
+Why: sessions write one-liners and inline programs (`python3 -c`, heredoc scripts, shell loops) for jobs a tool they
+already have does. A Bash call carries its intent in `description`, which reaches PreToolUse in `tool_input`; before
+this, a note matched `in` against the command only and a rag searched with a failure's text only. Now memory can answer
+"a tool for this already exists" before the call runs, and refuse it until the session has looked.
+
+- The query at `pretool` is the call's own text: for Bash the `description`, a space, then the `command` (no
+  description: the command alone); for any other tool its input JSON. It is made similar and cut as a failure's text is
+  (the same rule, the same 2000-byte cut). One rag implementation serves `posttool` and `pretool`; only the query's
+  source differs. `in` and the counter key still read the command alone (`key input`), as before.
+- `intent PATTERN` (Bash only): the note matches only when the description matches. A call with no description never
+  matches a note with `intent`; a note without `intent` matches on `in` (the command) alone, as before.
+- `deny yes` (a `pretool` rag only): the search runs as any rag's (words, and meaning when the embedder answers within
+  its budget); the pick is the same (prefixes, minscore, at most 3 keys, best first). When at least one key passes, the
+  call is refused with
+  `chatlog hook/on/pretool/<name>: a tool for this exists: <key>: <head> | <key>: <head> ...: use it, or read a key
+  named (kv_read) and run the call again` (each head its first line, cut to 200 bytes; `{keys}` names this list). When
+  none passes, nothing is said and nothing is refused (a `miss` text is still said when set). The refusal is lifted as
+  `deny`'s is today: a recall tool (the act gate's recall pattern: `kv_read` of a named key is one) or a scout ran in
+  the turn after the last call of the same key. A call no turn can be read for passes (as a `deny` does).
+- The `HookOn` row: `deny key=<hash> count=<n> found=<k>` when it refused, `rag ... found=0` when it passed.
+- A global PREFIX is still refused on a rag (a `global/` key counts under its bare prefix): `rag tool/` reads
+  `tool/<x>` and `global/tool/<x>` both.
+- PROMISE: a pretool rag note with `deny yes` refuses a call only when a key under its prefixes scored at or over
+  minscore for the call's description and command, and the refusal names those keys with their heads; a call that
+  matches nothing passes byte for byte as before; posttool rags search as before.
+- DEFERRED, on purpose: the search runs inside PreToolUse (words always, meaning up to 1.5 s), so keep `in`/`intent`
+  narrow (the starter note matches only inline-program shapes); no learning of false refusals (a wrong key is lifted
+  by reading it, then the same call passes); the tool keys themselves (`tool/<name>` with each tool's usage) are written
+  by whoever owns the tools, not by this note; no check that the found tool really does the job.
+- The note (the starter set writes it off):
+  ```
+  hook/on/pretool/toolrag = off   /tool = Bash   /in = <inline program or one-liner shapes>   /action = rag tool/
+                                  /deny = yes    /minscore = 0.70
+  ```
+- Rollback: an older chatlog names `deny` and `intent` bad and keeps the note off.
 
 ### window DUR
 
