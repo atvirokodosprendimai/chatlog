@@ -728,14 +728,23 @@ func (s *Store) KVPending(ctx context.Context, n int) ([]Pending, error) {
 }
 
 // KVMarkEmbedded records that these notes have vectors: each item's Vec goes into chunks under its rid and the rid into
-// kv_vec, in one transaction; a vector the table refuses fails the whole call and nothing is written.
+// kv_vec, in one transaction. Every item must carry its Vec: an item without one is refused, named, and nothing of the
+// batch is written; so is the whole call when the table refuses a vector. A note is never changed in place nor deleted
+// (a rewrite is a new rid), so no guard is needed here.
 func (s *Store) KVMarkEmbedded(ctx context.Context, items []Pending) error {
+	if err := requireVecs(ChunkKV, items); err != nil {
+		return err
+	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := putChunks(ctx, tx, ChunkKV, pendingChunks(items), true); err != nil {
+	chunks := make([]Chunk, len(items))
+	for i, p := range items {
+		chunks[i] = Chunk{Parent: p.ID, Vec: p.Vec}
+	}
+	if _, err := putChunks(ctx, tx, ChunkKV, chunks, true); err != nil {
 		return err
 	}
 	for _, p := range items {
