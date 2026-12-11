@@ -43,17 +43,20 @@ var Events = map[string]string{
 type Note struct {
 	Event, Name   string
 	Tool, In, Out *regexp.Regexp // nil: any
+	NotIn         *regexp.Regexp // a line of the text it matches skips the note (in's form, in's text); nil: none
 	Err           string         // posttool: "yes" (the call failed), "no", or "" (any)
 	Key           string         // what the counter is kept by: input, tool, none or similar
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
-	Action        string         // say, deny, inc, dec, reset or rag
-	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none
+	Action        string         // say, deny, inc, dec, reset, rag or push
+	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
 	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
 	When          string         // a counter name: the note acts only while that counter's session key (key none) is 1 or more
+	Intent        *regexp.Regexp // pretool, Bash: the call's description must match (an empty one never does); nil: any
+	DenyRag       bool           // a pretool rag: refuse the call when a key passes, naming the keys and their heads
 }
 
 // ParseIn is the notes a hook read (any keys; only hook/on/ ones are looked at).
@@ -149,7 +152,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when":
+	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny":
 		return true
 	}
 	return false
@@ -171,7 +174,11 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		}
 		return r
 	}
-	n.Tool, n.In, n.Out = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX)
+	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
+	n.NotIn = rx("notin", gate.InputRX)
+	if _, ok := p["intent"]; ok && event != "pretool" {
+		bad = append(bad, key("intent")) // only a call about to run has its description to match
+	}
 	if v, ok := p["err"]; ok {
 		switch v {
 		case "yes", "no":
@@ -232,6 +239,8 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		if rest != "" {
 			n.Rag = strings.Fields(rest) // none: nil, every shelf
 		}
+	case word == "push" && (event == "posttool" || event == "denied") && pushPrefix(rest):
+		n.Action, n.Text = word, strings.TrimSuffix(rest, "/")
 	default:
 		bad = append(bad, key("action"))
 	}
@@ -265,6 +274,13 @@ func read(event, name string, p map[string]string) (Note, []string) {
 			n.When = v
 		}
 	}
+	if v, ok := p["deny"]; ok {
+		if v != "yes" && v != "no" || event != "pretool" || word != "rag" {
+			bad = append(bad, key("deny")) // only a call about to run can be refused, and only a rag has keys to name
+		} else {
+			n.DenyRag = v == "yes"
+		}
+	}
 	return n, bad
 }
 
@@ -280,6 +296,17 @@ func prefixes(words string) bool {
 	return true
 }
 
+// pushPrefix says whether a push's word is one kv prefix its items fit under: one trailing "/" dropped, a key the kv
+// would take, and with global/ cut 1 to 3 segments, none empty, so <prefix>/<session8>/<seq> fits the store's depth.
+func pushPrefix(words string) bool {
+	if len(strings.Fields(words)) != 1 {
+		return false
+	}
+	p := strings.TrimSuffix(words, "/")
+	segs := strings.Split(strings.TrimPrefix(p, store.GlobalPrefix), "/")
+	return p != store.GlobalProject && store.CheckKey(p) == nil && len(segs) <= store.KVDepth-2 && !slices.Contains(segs, "")
+}
+
 func sorted(set map[string]bool) []string {
 	var out []string
 	for k := range set {
@@ -291,14 +318,17 @@ func sorted(set map[string]bool) []string {
 
 // MatchIn is one event: its note word (Events), the call or the prompt, and the notes on.
 type MatchIn struct {
-	Event   string
-	Tool    string          // tool events: the tool name
-	Input   json.RawMessage // tool events: the tool's input
-	Prompt  string          // prompt: the prompt; stop, substop: the turn's prompt
-	Result  string          // posttool: the result text, or the failure's error; denied: the classifier's reason
-	Failed  bool            // posttool: the call failed (PostToolUseFailure)
-	Session string
-	Notes   []Note
+	Event  string
+	Tool   string          // tool events: the tool name
+	Input  json.RawMessage // tool events: the tool's input
+	Prompt string          // prompt: the prompt; stop, substop: the turn's prompt
+	Result string          // posttool: the result text, or the failure's error; denied: the classifier's reason
+	Failed bool            // posttool: the call failed (PostToolUseFailure)
+	// Description is a Bash call's description (the few words Claude Code sends with it), "" none: an intent note
+	// matches it, and at pretool it opens the rag's query.
+	Description string
+	Session     string
+	Notes       []Note
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
@@ -341,6 +371,9 @@ func Match(in MatchIn) MatchOut {
 			continue
 		}
 		q := text
+		if in.Event == "pretool" && in.Tool == "Bash" && in.Description != "" {
+			q = in.Description + " " + text // the call's intent first, then its command
+		}
 		if in.Failed && Similar(tei.Clip(in.Result, MaxSimilar)) != "" { // a blank error, or one of only numbers: every such failure would share one key
 			q = in.Result
 		}
@@ -351,8 +384,8 @@ func Match(in MatchIn) MatchOut {
 			h.Key = n.Text
 		case session:
 			h.Key = "counter/hook/" + n.Counter + "/" + in.Session + "/" + h.Hash
-		case n.Count > 0 || moving(n.Action):
-			continue // it needs its own counter and has none: it passes
+		case n.Count > 0 || moving(n.Action) || n.Action == "push":
+			continue // it needs its own counter (a push: the session its list is named by) and has none: it passes
 		}
 		if n.When != "" {
 			if !session {
@@ -397,10 +430,13 @@ func Match(in MatchIn) MatchOut {
 
 // matches says whether a note's conditions hold for the event; text is what in is matched against.
 func (n Note) matches(in MatchIn, text string) bool {
-	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) {
+	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
 		return false
 	}
 	if n.Err == "yes" && !in.Failed || n.Err == "no" && in.Failed {
+		return false
+	}
+	if n.Intent != nil && (in.Tool != "Bash" || in.Description == "" || !n.Intent.MatchString(in.Description)) {
 		return false
 	}
 	return n.Out == nil || n.Out.MatchString(in.Result)
@@ -455,6 +491,8 @@ type ActOut struct {
 	Context, Deny string
 	Fired         []Fired
 	Found         map[string]int
+	// Pushes are the push hits that acted, in name order: the hook queues one item for each (docs/hooks.md, "push PREFIX").
+	Pushes []Hit
 }
 
 // CountIn is a hit's count: the events of its window when the note has one (windowed, by key and window), else the
@@ -503,7 +541,14 @@ func Act(in ActIn) ActOut {
 				continue // no search answered (the hook logged why): neither keys nor the miss, said of a memory never read
 			}
 			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
+			if h.Note.DenyRag && len(keys) > 0 && (out.Deny != "" || passes(in, h)) {
+				continue // the session looked (a recall after the last same call), or another deny won: silent
+			}
 			switch {
+			case h.Note.DenyRag && len(keys) > 0:
+				out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": a tool for this exists: " + toolList(found, keys) +
+					": use it, or read a key named (kv_read) and run the call again"
+				action = "deny"
 			case len(keys) > 0:
 				head := "memory"
 				if count != 0 { // a rag with no counter says no count
@@ -535,6 +580,8 @@ func Act(in ActIn) ActOut {
 				out.Found = map[string]int{}
 			}
 			out.Found[h.Note.Name] = len(keys)
+		case "push":
+			out.Pushes = append(out.Pushes, h)
 		}
 		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: action, Hash: h.Hash, Count: count})
 	}
