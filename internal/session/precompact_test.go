@@ -129,5 +129,5 @@ func TestPreCompactTypeLaterFailsNotBlocked(t *testing.T) {
 	if out.Block || !errors.Is(err, boom) {
 		t.Fatalf("out %+v err %v: want no block and the typing error", out, err)
 	}
-	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup ")
+	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup work")
 }
