@@ -77,8 +77,11 @@ func lock(ctx context.Context, c *api.Client, base api.KVWriteRequest, p, key st
 	switch {
 	case rerr != nil:
 		return "", errors.Join(err, rerr)
-	case len(vals) == 0:
-		return "", err
+	case len(vals) == 0: // the note was deleted between the write and the read: the first write once more
+		if _, err := c.KVWrite(ctx, req); err != nil {
+			return "", err
+		}
+		return done, nil
 	case allAppend(vals):
 		return p + " is already locked (" + key + ")", nil
 	case len(vals) > 1:
