@@ -55,7 +55,9 @@ takes it, else write SQLite themselves, as things happen.
 
   chatlog install [--dry-run] [--uninstall]   wire the hooks and the MCP server into Claude Code / take them out
   chatlog doctor                              check the install
-  chatlog hook EVENT                          what the hooks run (stdin: the event's JSON); always exits 0
+  chatlog hook EVENT                          what the hooks run (stdin: the event's JSON); exits 0 (PreCompact with hooks.compact clear in tmux: 2)
+  chatlog session start|restore [NAME] [--wake] [-- ARGS]   a named Claude Code session in tmux; restore resumes NAME's last id
+  chatlog compact-now [NAME]                  queue /compact for this turn's end, only when now/cursor/NAME is fresh
   chatlog ingest --all | FILE...              read transcripts once, from where each was left
   chatlog server [--source DIR]... [--once]   ingest and serve (--once: ingest, embed, exit)
   chatlog search QUERY [--since] [--until] [--role user|assistant|any] [--repo] [--limit] [--json]
@@ -69,6 +71,7 @@ takes it, else write SQLite themselves, as things happen.
   chatlog kv autolink --undo-file F | --undo F  keep the edges a run wrote as JSON lines; delete exactly those again
   chatlog kv autolink --dangling [--apply]      edges to keys that are gone, each with its fix (repoint or delete); --apply writes
   chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
+  chatlog kv lock | unlock PREFIX [--project P]  make a prefix append-only (global/lock/<p> = append, a del under it refused) and back
   chatlog q push|claim|done|release|ls|read|ack|archive PREFIX ...   a kv prefix as a queue / task list (claim atomic, done keeps it) and pub/sub (a cursor per reader); MCP kv_queue
   chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
@@ -242,7 +245,7 @@ func main() {
 			&cli.StringFlag{Name: "socket", Sources: cli.EnvVars("CHATLOG_SOCKET"), Usage: "default: a short per-data-dir path under $XDG_RUNTIME_DIR, else the temp dir"},
 		},
 		Commands: []*cli.Command{serverCmd(cfg), searchCmd(), statusCmd(), mcpCmd(), hookCmd(cfg, cfgErr), ingestCmd(cfg), eventsCmd(),
-			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), {
+			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), sessionCmd(cfg), compactNowCmd(cfg), {
 				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone)",
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "core", Usage: "print only the rules every session follows; the same text the MCP server gives at initialize"}},
 				Action: func(_ context.Context, cmd *cli.Command) error {

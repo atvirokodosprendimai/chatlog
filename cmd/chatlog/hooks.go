@@ -22,14 +22,16 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/session"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 const (
-	hookBudget = 3 * time.Second // the whole hook; Claude Code's own timeout for it is set to 10 s by install
-	hookBusy   = time.Second     // the longest a hook waits for the server's write lock
+	hookBudget = 3 * time.Second        // the whole hook; Claude Code's own timeout for it is set to 10 s by install
+	hookBusy   = time.Second            // the longest a hook waits for the server's write lock
+	hookSettle = 500 * time.Millisecond // the longest the forward asks the server for its directory's key, before the budget
 )
 
 func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
@@ -39,8 +41,8 @@ func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
 func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 	return &cli.Command{
 		Name: "hook", ArgsUsage: "EVENT",
-		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; always exits 0, failures go to hooks.log (the server's for a forwarded event)",
-		Action: func(ctx context.Context, cmd *cli.Command) error {
+		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; exits 0 (but PreCompact with hooks.compact clear inside tmux: 2, the reason on stderr), failures go to hooks.log (the server's for a forwarded event)",
+		Action: func(ctx context.Context, cmd *cli.Command) (retErr error) {
 			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {
 				if r := recover(); r != nil {
@@ -55,24 +57,43 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			if rerr != nil {
 				hook.Log(dir, time.Now(), "hook %s: stdin: %v", event, rerr)
 			}
+			// the named-session part runs here, in the hook process, after the event is handled (forwarded or local):
+			// only this process has the session's $TMUX_PANE (docs/session.md). It never changes what was printed;
+			// PreCompact's block alone makes the hook exit 2, its reason on stderr.
+			defer func() {
+				out, err := session.Hook(session.HookIn{Event: event, Input: in, Env: session.RealEnv, Tmux: session.Real{},
+					Dir: session.Dir(dir), Compact: cfg.Hooks.Compact, Settings: cfg.Session,
+					Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT"), Now: time.Now()})
+				if err != nil {
+					hook.Log(dir, time.Now(), "hook %s: session: %v", event, err)
+				}
+				if out.Block {
+					retErr = cli.Exit(out.Reason, 2)
+				}
+			}()
 			// the project is named before the budget starts: git may take its own bound (project.gitWait), and a
 			// forward that starts with a spent budget would reach no store at all
 			var head struct {
 				Cwd string `json:"cwd"`
 			}
 			forward := rerr == nil && bytes.HasPrefix(bytes.TrimSpace(in), []byte("{")) && json.Unmarshal(in, &head) == nil
-			key := ""
+			var id project.ID
 			if forward {
-				key = project.Resolve(head.Cwd, nil).Key
+				id = project.Resolve(head.Cwd, nil)
+			}
+			client := api.NewClient(socketPath(cmd))
+			if forward { // the key the server's root cache holds for this root, the CLI's there; unchanged if the server does not answer
+				sctx, scancel := context.WithTimeout(ctx, hookSettle) // its own bound: never spends the forward's budget
+				id = client.ProjectOf(sctx, id)
+				scancel()
 			}
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()
 			out := cmd.Root().Writer
-			client := api.NewClient(socketPath(cmd))
 			// the server that answers handles the event on its store; an input that is not a JSON object is left to the
 			// local path, whose hook.Run logs it
 			if forward {
-				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: key,
+				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: id.Key,
 					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 				switch {
 				case err == nil:

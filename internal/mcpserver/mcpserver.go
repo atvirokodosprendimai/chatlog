@@ -9,15 +9,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
+	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
@@ -75,7 +78,20 @@ How to use chatlog (rules):
 // server in the project's directory); split from Serve so a test can read what a client would be told.
 func newServer(c *api.Client, version string) *server.MCPServer {
 	cwd, _ := os.Getwd()
-	return newServerFor(c, version, project.Resolve(cwd, nil)) // the one resolver: chat_tail's default and every kv call's
+	return newServerFor(c, version, hereOf(c, cwd)) // the one resolver: chat_tail's default and every kv call's
+}
+
+// hereOf is the project of the directory the MCP server runs in, keyed as the server's root cache keys it, so the
+// MCP default is the key the hooks and the CLI use there. No client (a test) or no answer leaves the resolved key.
+func hereOf(c *api.Client, cwd string) project.ID {
+	id := project.Resolve(cwd, nil)
+	if c == nil {
+		return id
+	}
+	// wall time: the wait is an OS wait on the socket, and a server that does not answer must not hold the start
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return c.ProjectOf(ctx, id)
 }
 
 // newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
@@ -203,7 +219,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return usesResult(out.Uses, out.Unknown, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
-		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (the history stays for kv_read at). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: release notes draft -> chat:1234\"). Keep it under 200 bytes: past that it is kept with a warning; past 500 the whole write is refused. A key has at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339} says when the note goes old; past it kv_read marks it stale. A delete is soft: kv_read / kv_search with_deleted 1 find it. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key with its value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a set without body keeps it, body {key: \"\"} drops it (warned; history kept)."),
+		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (kv_read at reads history). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: notes draft -> chat:1234\"). Under 200 bytes; past that kept with a warning, past 500 refused. A key: at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339}: stale after that. A delete is soft: kv_read / kv_search with_deleted 1 find it. A del leaving live children or under a lock/ note is refused; only chatlog kv lock|unlock changes locks. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key's value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a set without body keeps it, body {key: \"\"} drops it (warned; history kept)."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithObject("set", mcp.Description("key: value, both strings"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
 		mcp.WithArray("del", mcp.WithStringItems(), mcp.Description("keys to delete")),
@@ -215,6 +231,13 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithObject("dec", mcp.Description("key: N to subtract"), mcp.AdditionalProperties(map[string]any{"type": []string{"integer", "string"}})),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		req, err := kvWriteRequest(r, here.Key)
+		if err == nil {
+			proj := r.GetString("project", here.Name)
+			if proj == "" {
+				proj = here.Key // a project with no name is named by its key, so a project lock's unlock never reads as the global one
+			}
+			err = lockRefusal(req, proj)
+		}
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -409,6 +432,35 @@ func kvWriteRequest(r mcp.CallToolRequest, here string) (api.KVWriteRequest, err
 	}
 	req.Project = r.GetString("project", here)
 	return req, nil
+}
+
+// lockRefusal refuses, before any write, a kv_write that would remove a lock or turn one into another value
+// (docs/kv-lock.md section 3): a del of a lock key, or a set of one to anything but kvlock.Value. Only the CLI changes a
+// lock, and each refusal names its command. project is the project as the caller named it (a plain lock/<p> key lives
+// there); keys are judged in key order, so the first refusal is the same each time.
+func lockRefusal(req api.KVWriteRequest, project string) error {
+	keys := slices.Concat(req.Del, slices.Collect(maps.Keys(req.Set)))
+	slices.Sort(keys)
+	for _, k := range keys {
+		p, isGlobal, ok := kvlock.PrefixOf(k)
+		if !ok {
+			continue
+		}
+		proj := project
+		switch {
+		case isGlobal:
+			proj = ""
+		case proj == "":
+			proj = "<this project>" // never "", which Unlock reads as the global lock
+		}
+		if slices.Contains(req.Del, k) {
+			return fmt.Errorf("kv_write: del %q: a lock is removed only through the CLI: %s", k, kvlock.Unlock(p, proj))
+		}
+		if v := req.Set[k]; v != kvlock.Value {
+			return fmt.Errorf("kv_write: set %q: a lock key holds only %q, got %q; remove a lock through the CLI: %s", k, kvlock.Value, v, kvlock.Unlock(p, proj))
+		}
+	}
+	return nil
 }
 
 // deltaMap reads an inc or dec argument: an object of key: N, N a JSON number (a float64 from a client, an int from a Go
