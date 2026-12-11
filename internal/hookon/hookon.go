@@ -43,6 +43,7 @@ var Events = map[string]string{
 type Note struct {
 	Event, Name   string
 	Tool, In, Out *regexp.Regexp // nil: any
+	NotIn         *regexp.Regexp // a line of the text it matches skips the note (in's form, in's text); nil: none
 	Err           string         // posttool: "yes" (the call failed), "no", or "" (any)
 	Key           string         // what the counter is kept by: input, tool, none or similar
 	Counter       string         // the counter's name: the note's own unless set
@@ -151,7 +152,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny":
+	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny":
 		return true
 	}
 	return false
@@ -174,6 +175,7 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		return r
 	}
 	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
+	n.NotIn = rx("notin", gate.InputRX)
 	if _, ok := p["intent"]; ok && event != "pretool" {
 		bad = append(bad, key("intent")) // only a call about to run has its description to match
 	}
@@ -428,7 +430,7 @@ func Match(in MatchIn) MatchOut {
 
 // matches says whether a note's conditions hold for the event; text is what in is matched against.
 func (n Note) matches(in MatchIn, text string) bool {
-	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) {
+	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
 		return false
 	}
 	if n.Err == "yes" && !in.Failed || n.Err == "no" && in.Failed {
