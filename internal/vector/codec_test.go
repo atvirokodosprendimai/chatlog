@@ -7,16 +7,37 @@ import (
 	"bytes"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
+// pad is a Dim-float vector whose first values are vs and the rest zero: the length every stored vector has.
+func pad(vs ...float32) []float32 {
+	v := make([]float32, Dim)
+	copy(v, vs)
+	return v
+}
+
+// mustEncode is Encode for a vector a test knows is Dim floats long.
+func mustEncode(t testing.TB, v []float32) []byte {
+	t.Helper()
+	b, err := Encode(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // TestCodecRoundTrip: Decode(Encode(v)) is v bit for bit, NaN, infinities and negative zero too, and the blob is the
-// little-endian bytes of each float in order (the shape the table promises to any other reader).
+// little-endian bytes of each float in order (the shape the table promises to any other reader), 4096 bytes.
 func TestCodecRoundTrip(t *testing.T) {
-	v := []float32{1, -0.5, float32(math.Inf(1)), float32(math.Copysign(0, -1)), float32(math.NaN()), math.MaxFloat32, math.SmallestNonzeroFloat32}
-	b := Encode(v)
-	if len(b) != 4*len(v) {
-		t.Fatalf("blob %d bytes, want %d", len(b), 4*len(v))
+	v := pad(1, -0.5, float32(math.Inf(1)), float32(math.Copysign(0, -1)), float32(math.NaN()), math.MaxFloat32, math.SmallestNonzeroFloat32)
+	for i := 7; i < Dim; i++ {
+		v[i] = float32(i) / 7
+	}
+	b := mustEncode(t, v)
+	if len(b) != 4096 {
+		t.Fatalf("blob %d bytes, want 4096", len(b))
 	}
 	if !bytes.Equal(b[:8], []byte{0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0xbf}) {
 		t.Fatalf("first two floats encode as % x, want 1.0 and -0.5 little-endian", b[:8])
@@ -33,20 +54,22 @@ func TestCodecRoundTrip(t *testing.T) {
 		return out
 	}
 	if !slices.Equal(bits(got), bits(v)) {
-		t.Fatalf("round trip %v, want %v", got, v)
-	}
-	big := make([]float32, 1024)
-	for i := range big {
-		big[i] = float32(i) / 7
-	}
-	if b := Encode(big); len(b) != 4096 {
-		t.Fatalf("a 1024-float vector is %d bytes, want 4 KiB", len(b))
+		t.Fatalf("round trip differs")
 	}
 }
 
-// TestDecodeRefusesTornBlob: a blob that is empty or not a whole number of floats was not made by Encode.
-func TestDecodeRefusesTornBlob(t *testing.T) {
-	for _, n := range []int{0, 1, 3, 4097} {
+// TestCodecRefusesOtherLengths: chatlog's embedder is bge-m3, so a vector is exactly 1024 float32; Encode refuses any
+// other length and Decode any blob that is not 4096 bytes, saying the length they got.
+func TestCodecRefusesOtherLengths(t *testing.T) {
+	if Dim != 1024 {
+		t.Fatalf("Dim %d, want 1024 (bge-m3)", Dim)
+	}
+	for _, n := range []int{0, 1, 1023, 1025} {
+		if _, err := Encode(make([]float32, n)); err == nil || !strings.Contains(err.Error(), "1024") {
+			t.Errorf("Encode of %d floats: %v, want a refusal naming 1024", n, err)
+		}
+	}
+	for _, n := range []int{0, 1, 3, 4092, 4097, 4100} {
 		if _, err := Decode(make([]byte, n)); err == nil {
 			t.Errorf("Decode of %d bytes: no error", n)
 		}

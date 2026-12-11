@@ -44,9 +44,9 @@ func TestEmbedWritesChunks(t *testing.T) {
 	// a note gets one vector, an exchange another, so each kind's row is told apart by its content
 	vecOf := func(text string) []float32 {
 		if strings.HasPrefix(text, "rule/a") {
-			return []float32{0, 1}
+			return oneHot(1)
 		}
-		return []float32{1, 0}
+		return oneHot(0)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -74,7 +74,7 @@ func TestEmbedWritesChunks(t *testing.T) {
 		kind   string
 		parent int64
 		want   []float32
-	}{{store.ChunkExchange, ex[0].ID, []float32{1, 0}}, {store.ChunkKV, kv[0].ID, []float32{0, 1}}} {
+	}{{store.ChunkExchange, ex[0].ID, oneHot(0)}, {store.ChunkKV, kv[0].ID, oneHot(1)}} {
 		var parents []int64
 		err := in.Store.EachChunk(ctx, c.kind, func(parent int64, blob []byte) error {
 			parents = append(parents, parent)
@@ -116,4 +116,11 @@ func TestEmbedWritesChunks(t *testing.T) {
 			t.Fatalf("a chromem dir %s was made: %v", sub, err)
 		}
 	}
+}
+
+// oneHot is a 1024-float vector (the length every stored vector has) with a 1 at i.
+func oneHot(i int) []float32 {
+	v := make([]float32, vector.Dim)
+	v[i] = 1
+	return v
 }

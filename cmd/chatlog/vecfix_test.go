@@ -35,7 +35,7 @@ func vecFixture(t *testing.T, dir string) map[string]map[int64][]float32 {
 			t.Fatal(err)
 		}
 		for _, id := range ids {
-			v := make([]float32, 16)
+			v := make([]float32, vector.Dim)
 			for i := range v {
 				v[i] = float32(math.Sin(float64(id*31 + int64(i))))
 			}
@@ -194,9 +194,9 @@ func TestVecFixKeepsNewerRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer := make([]float32, 16)
+	newer := make([]float32, vector.Dim)
 	newer[0] = 1
-	if _, err := st.CopyChunks(ctx, store.CopyIn{Kind: store.ChunkExchange, Items: []store.Chunk{{Parent: 3, Vec: vector.Encode(newer)}}}); err != nil {
+	if _, err := st.CopyChunks(ctx, store.CopyIn{Kind: store.ChunkExchange, Items: []store.Chunk{{Parent: 3, Vec: encodeOK(t, newer)}}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -254,33 +254,47 @@ func TestVecFixRefusedWhileServerRuns(t *testing.T) {
 	}
 }
 
-// TestVecFixRecordsNothingForAFailedKind: a kind whose chromem vectors cannot all go into the table (here they are of
-// another length than the kind's rows already there) fails the run, and that kind's meta row is not written, so the
+// TestVecFixRefusesOtherLengths: a chromem vector that is not 1024 floats (1023 or 1025; chromem kept any length) is
+// refused by doctor --fix with its kind and id named; that kind fails the run and its meta row is not written, so the
 // server keeps reading its chromem directory; the kind that copied whole is recorded.
-func TestVecFixRecordsNothingForAFailedKind(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	vecFixture(t, dir)
-	st, err := store.Open(filepath.Join(dir, "chatlog.db"))
+func TestVecFixRefusesOtherLengths(t *testing.T) {
+	for _, n := range []int{1023, 1025} {
+		ctx := context.Background()
+		dir := t.TempDir()
+		vecFixture(t, dir)
+		x, err := vector.Open(filepath.Join(dir, "kv-vectors"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		odd := make([]float32, n)
+		odd[0] = 1
+		if err := x.Add(ctx, 13, odd); err != nil {
+			t.Fatal(err)
+		}
+		_, err = vecFix(ctx, vecFixIn{DataDir: dir, Socket: filepath.Join(testenv.SockDir(t), "none.sock"), Out: &bytes.Buffer{}})
+		if err == nil || !strings.Contains(err.Error(), "kv 13") || !strings.Contains(err.Error(), "1024") {
+			t.Fatalf("%d floats: err %v, want a refusal naming kv 13 and 1024", n, err)
+		}
+		st, err := store.Open(filepath.Join(dir, "chatlog.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := st.VectorsMigrated(ctx, store.ChunkKV); err != nil || ok {
+			t.Errorf("%d floats: kv recorded as copied (%v %v) after its copy failed", n, ok, err)
+		}
+		if m, ok, err := st.VectorsMigrated(ctx, store.ChunkExchange); err != nil || !ok || m != 5 {
+			t.Errorf("%d floats: exchange migrated %d %v %v, want 5 true", n, m, ok, err)
+		}
+		st.Close()
+	}
+}
+
+// encodeOK is vector.Encode for a vector the test made 1024 floats long.
+func encodeOK(t testing.TB, v []float32) []byte {
+	t.Helper()
+	b, err := vector.Encode(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CopyChunks(ctx, store.CopyIn{Kind: store.ChunkKV, Items: []store.Chunk{{Parent: 99, Vec: vector.Encode(make([]float32, 8))}}}); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	if _, err := vecFix(ctx, vecFixIn{DataDir: dir, Socket: filepath.Join(testenv.SockDir(t), "none.sock"), Out: &bytes.Buffer{}}); err == nil {
-		t.Fatal("a kv vector the table refuses: vecFix gave no error")
-	}
-	st, err = store.Open(filepath.Join(dir, "chatlog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, ok, err := st.VectorsMigrated(ctx, store.ChunkKV); err != nil || ok {
-		t.Errorf("kv recorded as copied (%v %v) after its copy failed", ok, err)
-	}
-	if n, ok, err := st.VectorsMigrated(ctx, store.ChunkExchange); err != nil || !ok || n != 5 {
-		t.Errorf("exchange: migrated %d %v %v, want 5 true", n, ok, err)
-	}
+	return b
 }
