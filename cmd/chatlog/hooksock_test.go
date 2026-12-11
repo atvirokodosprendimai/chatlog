@@ -26,18 +26,14 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
-// hookSock is a socket path in a short dir of its own: a unix socket path must stay under 104 bytes, which
-// t.TempDir() does not.
+// hookSock is a socket path in testenv.SockDir: a unix socket path must stay under 104 bytes, which t.TempDir() does
+// not on macOS.
 func hookSock(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "hsc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(d) })
-	return filepath.Join(d, "s.sock")
+	return filepath.Join(testenv.SockDir(t), "s.sock")
 }
 
 // serveHookSock serves h on a unix socket at sock until the test ends.
