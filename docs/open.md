@@ -31,6 +31,14 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   drops a bad spool line silently.
 - Next: install the branch on the server and the fleet hosts, then FLEET_CHATLOG_HOOKS=1.
 
+## Branch task/ragsol (2026-12-11, not pushed; dc-ocr2, base/main-34c0989, hand-over cca8fb3)
+- A rag says the solutions its problem notes already name: `SOLVED: <problem> -> <solution>: <head>` first, then
+  `memory xN open: <keys>`; links read one hop with KVEdges, fixed_by read as solved_by (internal/hook/ragsolved_words.md).
+- Proof: red test hookon_ragsolved_test.go, pure Act test TestARagSaysSolvedThenOpen, one mutant (links dropped: red),
+  the real binary on a scratch store (installed binary: `memory: k1 k2`; this branch: the SOLVED line, then open).
+- Waits main: rebase onto a main with the hooksock work (none reachable on dc-ocr2). Deferred: the act gate's recall says
+  keys only; no test of a used project's problem or an o_project solution (see the words file, Deferred).
+
 ## Branch task/tunnel (2026-12-11, not pushed; dc-ocr2, base/main-d451193 + task/kvrel d83fdc9, hand-over a4f9e65)
 - Parts: A `uses` note (read-only reach of named projects: kv_read, kv_search, the rag), B `o_project` on kv_link, C a
   deleted project note no longer hides the global one (contract change, waits the owner), D hook-note `before`/`when`

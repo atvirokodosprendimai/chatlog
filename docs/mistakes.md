@@ -16,6 +16,19 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Cause: `mrw write ... ; git commit` with `;` and the write output not read.
 - Rule: chain a commit to a write with `&&` and read the write's receipt first (note only; known lesson mrw-chained-commit).
 
+## 2026-12-11 A sighting written as a project key beside the global one (task/ragsol)
+- Who felt it: nobody; caught on read-back the same minute. A kv_write of `known/go-cache-vanished-dc-ocr2-2245` (found
+  as a global note) landed in the project's scope, a second key of one problem.
+- Cause: kv_search shows a global note's key bare with `project: global`; the write took the bare key.
+- Rule: a sighting of a note found with `project: global` is written as `global/<key>` (note only).
+
+## 2026-12-11 A replay's link was refused, its write not yet landed (task/ragsol)
+- Who felt it: nobody; the first replay of the hook printed `memory open` for a key that should have been solved.
+- Cause: two MCP tools/call lines sent back to back on one stdio are answered concurrently: kv_link ran before kv_write
+  and was refused ("is not a key; write it first").
+- Rule: a scripted MCP replay waits for a write's answer before a call that depends on it (note only: the replay script
+  sleeps between them).
+
 ## 2026-12-11 Join bugs found only by the whole-suite run after the merges (task/tunnel)
 - Who felt it: nobody outside; one extra fix round. Parts A2 and F were joined with only build and vet: F's []usesProject
   reached SQL args through A2's KVFind call (`unsupported type store.usesProject`), and A2's "uses only when asked" was
