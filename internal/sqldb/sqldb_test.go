@@ -80,10 +80,12 @@ func TestAConnectionOpenedWithoutTheExtensionsHasNeither(t *testing.T) {
 	}
 }
 
-// One place opens SQLite: no other non-test Go file of the module calls sql.Open or imports a driver, so no connection
-// is made without the extensions.
+// One place opens SQLite: no other non-test Go file of the module calls sql.Open or sql.OpenDB or imports a driver or
+// the bare driver package, so no connection is made without the extensions. Only internal/sqldb itself is exempt, by
+// its path: another directory named sqldb is read like any other.
 func TestOnlySqldbOpensSQLite(t *testing.T) {
 	root := filepath.Join("..", "..")
+	exempt := filepath.Join(root, "internal", "sqldb")
 	var bad []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -92,14 +94,14 @@ func TestOnlySqldbOpensSQLite(t *testing.T) {
 		if d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Base(filepath.Dir(p)) == "sqldb" {
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Dir(p) == exempt {
 			return nil
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		for _, s := range []string{"sql.Open(", `"modernc.org/sqlite"`, `"github.com/ncruces/go-sqlite3/driver"`} {
+		for _, s := range []string{"sql.Open(", "sql.OpenDB(", `"modernc.org/sqlite"`, `"github.com/ncruces/go-sqlite3"`, `"github.com/ncruces/go-sqlite3/driver"`} {
 			if strings.Contains(string(b), s) {
 				bad = append(bad, p+": "+s)
 			}
