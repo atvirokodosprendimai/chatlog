@@ -33,3 +33,8 @@ type vecFixOut struct {
 func vecFix(ctx context.Context, in vecFixIn) (vecFixOut, error) {
 	return vecFixOut{}, errors.New("doctor --fix: not built yet")
 }
+
+// vectorsCheck is the doctor check "vectors in SQLite" on a data dir (see docs/vectors.md).
+func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
+	return "", errors.New("vectors in SQLite: not built yet")
+}
