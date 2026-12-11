@@ -75,7 +75,12 @@ How to use chatlog (rules):
 // server in the project's directory); split from Serve so a test can read what a client would be told.
 func newServer(c *api.Client, version string) *server.MCPServer {
 	cwd, _ := os.Getwd()
-	return newServerFor(c, version, project.Resolve(cwd, nil)) // the one resolver: chat_tail's default and every kv call's
+	return newServerFor(c, version, hereOf(c, cwd)) // the one resolver: chat_tail's default and every kv call's
+}
+
+// hereOf is the project of the directory the MCP server runs in.
+func hereOf(_ *api.Client, cwd string) project.ID {
+	return project.Resolve(cwd, nil)
 }
 
 // newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
