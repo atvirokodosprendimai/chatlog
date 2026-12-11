@@ -58,24 +58,22 @@ func TestKVLockCommands(t *testing.T) {
 		}
 	}
 
-	step("locked island: global/lock/island = append\n", "lock", "--project", "p", "island/")
+	// without --project the lock is a global note, written from the current directory's project
+	step("locked island: global/lock/island = append\n", "lock", "island/")
 	if r := rows("p", "global/lock/island"); len(r) != 1 || r[0].Value != "append" {
 		t.Fatalf("lock: %+v", r)
 	}
-	step("island is already locked (global/lock/island)\n", "lock", "--project", "p", "island")
+	step("island is already locked (global/lock/island)\n", "lock", "island")
 	if r := rows("p", "global/lock/island"); len(r) != 1 {
 		t.Fatalf("lock again wrote a row: %+v", r)
 	}
-	step("unlocked island (global/lock/island deleted; its history stays)\n", "unlock", "--project", "p", "island/")
+	step("unlocked island (global/lock/island deleted; its history stays)\n", "unlock", "island/")
 	if r := rows("p", "global/lock/island"); len(r) != 2 || r[1].DeletedAt == nil {
 		t.Fatalf("unlock: %+v", r)
 	}
-	if out, err := run("unlock", "--project", "p", "island"); err == nil || err.Error() != "island is not locked: no global/lock/island = append" {
+	if out, err := run("unlock", "island"); err == nil || err.Error() != "island is not locked: no global/lock/island = append" {
 		t.Fatalf("unlock of what is not locked: %v %q", err, out)
 	}
-	// without --project the global lock is written from the current directory's project
-	step("locked island: global/lock/island = append\n", "lock", "island")
-	step("unlocked island (global/lock/island deleted; its history stays)\n", "unlock", "island")
 
 	// --project: the project's own note
 	step("locked island: lock/island = append\n", "lock", "--project", "p", "island")
@@ -88,7 +86,7 @@ func TestKVLockCommands(t *testing.T) {
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"global/lock/sea": "off"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	step("locked sea: global/lock/sea = append\n", "lock", "--project", "p", "sea")
+	step("locked sea: global/lock/sea = append\n", "lock", "sea")
 	if r := rows("p", "global/lock/sea"); len(r) != 2 || r[1].Value != "append" {
 		t.Fatalf("lock over off: %+v", r)
 	}
