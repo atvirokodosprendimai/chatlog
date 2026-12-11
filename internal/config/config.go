@@ -37,6 +37,9 @@ type File struct {
 	// Hermes is the Hermes homes (HERMES_HOME) or state.db files read beside the transcripts, from hermes.json (HermesPath),
 	// never from config.json, for the same reason.
 	Hermes []string `json:"-"`
+	// Session is the named-session settings, from session.json (SessionPath), never from config.json, for the same
+	// reason.
+	Session Session `json:"-"`
 	// Warnings are what Load read past without refusing: an unknown key of a side file (wake.json, hermes.json).
 	Warnings []string `json:"-"`
 }
@@ -49,6 +52,8 @@ type Hooks struct {
 	KarmaBytes    int      `json:"karma_bytes,omitempty"`     // cap of the linked notes a matched situation prints whole; default DefaultKarmaBytes
 	ContextWindow int      `json:"context_window,omitempty"`  // tokens of the model's context, for the meter; default DefaultContextWindow
 	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
+	// Compact is what PreCompact does inside tmux: "" (nothing new: the compaction runs) or CompactClear.
+	Compact string `json:"compact,omitempty"`
 }
 
 // Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field but RecentMinutes is off at its zero value: a dump
@@ -148,7 +153,7 @@ const (
 var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceKnowledge}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, karma_bytes, context_window, sleep} (wake: wake.json; Hermes: hermes.json)`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, karma_bytes, context_window, sleep, compact} (wake: wake.json; Hermes: hermes.json; named sessions: session.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -287,6 +292,9 @@ func Load() (File, error) {
 	if f.Hooks.KarmaBytes < 0 {
 		return File{}, fmt.Errorf("%s: hooks.karma_bytes is bytes, 0 (the default %d) or more", Path(), DefaultKarmaBytes)
 	}
+	if c := f.Hooks.Compact; c != "" && c != CompactClear {
+		return File{}, fmt.Errorf("%s: hooks.compact is %q (the compaction runs, as always) or %q (inside tmux: /clear and a wake instead), not %q", Path(), "", CompactClear, c)
+	}
 	w, warning, err := LoadWake()
 	if err != nil {
 		return File{}, err
@@ -296,7 +304,11 @@ func Load() (File, error) {
 	if f.Hermes, hwarning, err = loadHermes(); err != nil {
 		return File{}, err
 	}
-	for _, s := range []string{warning, hwarning} {
+	var swarning string
+	if f.Session, swarning, err = LoadSession(); err != nil {
+		return File{}, err
+	}
+	for _, s := range []string{warning, hwarning, swarning} {
 		if s != "" {
 			f.Warnings = append(f.Warnings, s)
 		}

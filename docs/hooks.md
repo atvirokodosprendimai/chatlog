@@ -15,8 +15,10 @@ a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `co
 <Event>` reads stdin whole and sends it as `POST /hook` `{event, input, project, know_hook, entrypoint}`. The server runs
 the same `hook.Run` on its own store and answers `{out}`; the client prints `out` and is done. So a fleet host's hooks
 land in the one store the server owns, as if the session were local: errors, `NEW` lines and counters are the server's.
-- The project is resolved on the CLIENT from the event's `cwd` (CHATLOG_PROJECT, else the root commit, else `path:<root>`)
-  and sent as `project`; the server does not resolve paths it may not have.
+- The project is resolved on the CLIENT from the event's `cwd` (CHATLOG_PROJECT, else the root commit, else `path:<root>`),
+  then settled against the server's root cache (`GET /project?name=&root=`, its own 500 ms bound before the hook budget), so
+  a repository whose history was replaced keeps the key the CLI uses; it is sent as `project`, and the server does not
+  resolve paths it may not have.
 - Fail-open: no socket, a refused dial, 404 (an older server without `/hook`), 400 (an input that is not a JSON object), or
   the connection closed before an answer: the client runs today's local path on the same bytes (its own `CHATLOG_DIR`).
   An answer that took too long or a 500 after the server had it: the client logs `forwarded, no answer` to its
@@ -38,6 +40,14 @@ land in the one store the server owns, as if the session were local: errors, `NE
   host's hooks on (`FLEET_CHATLOG_HOOKS=1`) only after this branch is installed on both ends.
 
 
+**Named sessions** (docs/session.md, task/chsess): after the event is handled (forwarded or local), `chatlog hook` runs a
+session part in the hook process itself, the only place that has the session's `$TMUX_PANE`. Outside tmux, in a
+non-interactive child (`CLAUDE_CODE_ENTRYPOINT` sdk-*) or with a `$TMUX_PANE` that is not a pane id it does nothing.
+SessionStart records the tmux session name -> session id under `<data dir>/session/` (for `chatlog session restore`);
+Stop types `/compact` when `chatlog compact-now` left its marker; PreCompact with `hooks.compact` = `clear` blocks the
+compaction: the hook exits 2 with the reason on stderr and types `/clear`, then `/wakeup NAME`. With `hooks.compact`
+unset PreCompact is what it was. The part never changes what the hook printed; each tmux call is bounded at 2 s.
+
 | Event | Records (table `events`) | Injects | Pushes the transcript | Cost, measured |
 |---|---|---|---|---|
 | SessionStart | a row with `source` (startup, resume, clear, compact) | `recall`: the wake digest (`chatlog wake --kind compact` after a compaction, `clear` after /clear, `start` otherwise): the first-class rule, the notes, the latest exchanges with their tool calls, the fetch calls; capped at `hooks.wake_bytes` (24000) | yes, before the digest is made | ~20 ms + the digest's reads |
@@ -46,9 +56,9 @@ land in the one store the server owns, as if the session were local: errors, `NE
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
-| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read |
+| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
-| PreCompact | a row with `trigger` (manual, auto) | nothing | yes: nothing is lost to the compaction | as Stop |
+| PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), `/clear` then `/wakeup NAME` typed (session part) | yes: nothing is lost to the compaction | as Stop |
 | SessionEnd | a row with `reason` | nothing | yes | as Stop |
 
 **Pushing the transcript** (`ingest`) is the server's own idempotent step: read the file from its cursor, upsert each
@@ -179,7 +189,10 @@ for experiments; the first use is the fail rule below. A note does what a script
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
   `chatlog events` (event `HookOn`, tool `<event>/<name>`, input the action, the key's hash and the count).
-- Never locked out: a `kv_write` that only turns `hook/on/` notes off or deletes them is never refused by a note. A read
+- Never locked out: a `kv_write` that only turns `hook/on/` notes off or deletes them is never refused by a note (a gate
+  or a hook note). The store is not a note: it refuses a delete of a `hook/on/` note while its parameters (`.../action`,
+  `.../tool`) stay, and any delete under a lock (docs/kv-lock.md section 4); turning a note off is `set off`, which passes,
+  and a whole note goes with its parameters in one write. A read
   or a write that fails is logged and the call passes; a session id that is not `[A-Za-z0-9-]{1,64}` has no counter and
   its counted notes pass. No `hook/on/` note on: every hook answers byte for byte what it did (the PreToolUse read of
   `sit/` and `hook/gate/` also reads `hook/on/`; the other events read `hook/on/` once).

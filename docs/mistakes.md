@@ -21,6 +21,47 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Rule: read hooks.log after the first silent run, before any rerun; for a scratch check, stop the server so the event
   runs on the store (note only).
 
+## 2026-12-11 The held check first saw only stored rows, not what the same write sets (task/kvlock)
+- Who felt it: nobody; the adversary review built `set a/new` beside `del a` (a live child under a deleted parent) and a lock
+  with `expires` that the sweep then removed, before landing.
+- Cause: the words said "after the write", the code read the store before the write's own rows; and a lock note was treated as
+  an ordinary note by expiry and sweep.
+- Rule: a check that promises "after the write" reads the write's own sets and counts too; a test per same-write cell
+  (internal/store/kvlock_test.go TestKVHeldAChildTheSameWriteSetsOrCountsIsLive, TestKVHeldALockTheSameWriteSetsHolds).
+
+## 2026-12-11 mrw plans refused three times on line licences (task/kvlock)
+- Who felt it: nobody; each plan was refused whole, nothing written wrong.
+- Cause: a read sent to /dev/null licenses nothing; an anchor planned one line off after an earlier insert in the same file; a
+  replace needs the line after its range served.
+- Rule: read the range plus one line visibly before the plan, and read again after any write to that file (note only).
+## 2026-12-11 Two answers for one directory's project key (task/projkey)
+- Who felt it: the main chatlog session; its MCP kv reads with no project came back empty and the cockpit showed nothing of it.
+- Cause: the repository's history was replaced (a new root commit). Callers holding the store read the root cache's old key;
+  the MCP server and the forwarded hook asked git and got the new one. Two resolvers, one with the cache and one without.
+- Rule: every caller in a directory names one key: the cached one, through project.Settle / api.Client.ProjectOf; held by the
+  matrix test internal/mcpserver/projkey_matrix_test.go.
+
+## 2026-12-11 A number in a decision question was not counted (task/projkey)
+- Who felt it: nobody yet; a decision brief said about 2000 notes sat under the cached key, the count was 58.
+- Cause: the number came from memory of a wake page, not from a command run in that turn.
+- Rule: a number in a decision question comes from a command run in the same turn (note only).
+
+## 2026-12-11 Changed message text and a Fake failure mode without grepping the tests (task/chsess)
+- Who felt it: nobody; three tests went red at the final run, one more package run was needed (some test names ran four times).
+- Cause: compact-now's queued line and the PreCompact stale-pane rule were changed from review findings; the tests that pin the old
+  sentence and the old call list were not searched first.
+- Rule: before changing a sentence or a fake's behaviour, grep *_test.go for it (note only; known lesson changed-text-sibling-test).
+
+## 2026-12-11 A replace hunk dropped the line after the block it covered (task/chsess)
+- Who felt it: nobody; go vet refused the build ("missing return") before any test ran.
+- Cause: the replace of Fake.TypeLater's body ended on `})` and the new body did not carry the `return err` that followed.
+- Rule: a replace ends on the line read as the block's last, read one line past it first (note only; lesson mrw-range-past-read).
+
+## 2026-12-11 The scripts' tmux targets were copied without a run (task/chsess)
+- Who felt it: nobody yet; caught by a probe on a scratch tmux server before landing.
+- Cause: the replaced script typed into `-t =NAME` (tmux 3.6: "can't find pane") and allowed `.` in a session name (tmux renames
+  it to `_`); both were ported as written.
+- Rule: a ported call to an outside program is run once against the real program before it is called the same (note only).
 
 ## 2026-12-11 A replace hunk ended one line before the loop's closing brace (task/kvbody)
 - Who felt it: nobody; gofmt refused the file ("expected declaration, found 'for'") before any run.
