@@ -4,6 +4,20 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 The first vec1 search lost notes on a chunks table filled in part (task/sqlnc)
+- Who felt it: nobody; two adversary rounds found it before the hand-over. First any chunk of a kind switched every
+  search to chunks (5 of 10 notes answered); then an equal count switched it while the sets differed (rows of no note,
+  or of another model's vector length), losing a note or answering an empty success.
+- Cause: the choice of the derived index was made by presence, then by count, never by the set it must cover.
+- Rule: a search reads a derived index only when it covers every vector the store recorded, at the query's length
+  (Store.ChunksCover); tests TestKVSearchTakesChromemWhileChunksIsPartial, TestKVSearchTakesChromemWhenChunksCountsMatchButTheSetDiffers,
+  TestKVSearchTakesChromemWhenChunksHoldAnotherLength fence it.
+
+## 2026-12-11 The release-binary rollback e2e never ran in CI (found in task/sqlnc)
+- Who felt it: nobody known; every CI run since the test was added passed it as a skip.
+- Cause: actions/checkout clones depth 1, the test builds an older release from history and skips without it.
+- Rule: CI checks out the whole history (ci.yml fetch-depth: 0); a test that skips for a missing resource in CI is a gap
+  (note only).
 ## 2026-12-11 The code pass missed four bugs the review found (task/scribeq)
 - Who felt it: nobody; found before the hand-over. A dotenv call's output reached a push item with shape-only redaction,
   one replace pass left " | " in "a | | b", a deny rag refused the recall its own message asks for, and an intent deny
