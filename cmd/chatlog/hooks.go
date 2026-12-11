@@ -22,6 +22,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/session"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -39,8 +40,8 @@ func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
 func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 	return &cli.Command{
 		Name: "hook", ArgsUsage: "EVENT",
-		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; always exits 0, failures go to hooks.log (the server's for a forwarded event)",
-		Action: func(ctx context.Context, cmd *cli.Command) error {
+		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; exits 0 (but PreCompact with hooks.compact clear inside tmux: 2, the reason on stderr), failures go to hooks.log (the server's for a forwarded event)",
+		Action: func(ctx context.Context, cmd *cli.Command) (retErr error) {
 			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {
 				if r := recover(); r != nil {
@@ -55,6 +56,20 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			if rerr != nil {
 				hook.Log(dir, time.Now(), "hook %s: stdin: %v", event, rerr)
 			}
+			// the named-session part runs here, in the hook process, after the event is handled (forwarded or local):
+			// only this process has the session's $TMUX_PANE (docs/session.md). It never changes what was printed;
+			// PreCompact's block alone makes the hook exit 2, its reason on stderr.
+			defer func() {
+				out, err := session.Hook(session.HookIn{Event: event, Input: in, Env: session.RealEnv, Tmux: session.Real{},
+					Dir: session.Dir(dir), Compact: cfg.Hooks.Compact, Settings: cfg.Session,
+					Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT"), Now: time.Now()})
+				if err != nil {
+					hook.Log(dir, time.Now(), "hook %s: session: %v", event, err)
+				}
+				if out.Block {
+					retErr = cli.Exit(out.Reason, 2)
+				}
+			}()
 			// the project is named before the budget starts: git may take its own bound (project.gitWait), and a
 			// forward that starts with a spent budget would reach no store at all
 			var head struct {
