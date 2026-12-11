@@ -66,3 +66,26 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
 ## 5. Descriptions <= 1500 characters
 
 A test asserts it for every tool description and for the server instructions (`mcpserver.Core`). What does not fit moves to `chatlog instructions`, which the descriptions point to.
+
+## 6. kv_search `queries`: several phrasings of one question
+
+Why: one question asked in other words finds notes the first wording misses. Measured on 30 notes of a live store, each with one
+question and two rephrasings, limit 20: one query found 27 of 30 (MRR .70); the three joined by the best score found 29 (MRR .80);
+joined by reciprocal rank fusion, MRR .79 (so the best score, not RRF).
+
+- `queries: [text, ...]` beside `query`: other phrasings of the same question. The server searches each phrasing (by meaning: one
+  embedder call for all of them, then one search per vector side by side; `mode fts`: one word search per phrasing) and joins the
+  hits by note, `(project, key)`, keeping each note once, at its best score among the phrasings.
+- PROMISE: a caller that sends only `query` (or `queries` empty, or only blank strings in it) gets byte for byte the answer it got
+  before. With more phrasings, each note in the answer appears once, with the highest score any phrasing gave it, and the answer
+  holds at most `limit` notes, cut after the join: the project's own and global notes by score (larger first; ties by key, then
+  project), then the used projects' notes (`uses`) by the same order in what is left of `limit`, as one search answers them.
+- Blank phrasings are dropped; an exact repeat of a phrasing is searched once. At most 8 phrasings, `query` included: more is a
+  refusal (400), nothing searched. `query` blank and `queries` holding text searches the texts.
+- Scores are compared as one search's are: cosine for meaning, bm25 (larger is better) for words; the modes are never mixed.
+- Cost: one embedder call however many phrasings; the searches run side by side, so the time is about the slowest one's, not the sum.
+- Compatibility: additive. A server from before this field ignores it (an unknown JSON field) and answers `query` alone: a client
+  that sends `queries` to an older server gets the one-query answer, not an error. Restart the server with the binary.
+- DEFERRED: a context sentence ranked by the reranker (measured MRR .82, close to the joined .80, at the reranker's cost); a
+  context ranked by embedding cosine (measured worse, MRR .55: never); several phrasings for `chat_search` (the same class, not
+  measured); a phrasing weight (every phrasing counts alike).
