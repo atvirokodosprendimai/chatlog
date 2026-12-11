@@ -25,10 +25,18 @@ var addedColumns = []struct{ table, col, ddl string }{
 	{"exchanges", "archived", "INTEGER NOT NULL DEFAULT 0"},
 }
 
-// migrate brings a file written by an older version up to the schema: each missing column is added, in one transaction, so
-// an interrupted run leaves the file as it was and a repeat does nothing.
+// chunksSchema is the table of every embedding (chunks.go, docs/storage.md), added the additive way: created when
+// missing on every open by the writer; an older binary never names it.
+const chunksSchema = `CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, kind TEXT NOT NULL, vec BLOB NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS chunks_kind_parent ON chunks(kind, parent_id);`
+
+// migrate brings a file written by an older version up to the schema: the chunks table is created when missing, then each
+// missing column is added, in one transaction, so an interrupted run leaves the file as it was and a repeat does nothing.
 func migrate(db *sql.DB) error {
 	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, chunksSchema); err != nil {
+		return fmt.Errorf("chunks: %w", err)
+	}
 	// Looked at without the write lock: a file that is up to date (nearly every open) must not wait for it, or a hook
 	// that gives the lock a second would lose its event whenever the server is writing.
 	missing := false

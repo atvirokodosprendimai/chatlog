@@ -130,29 +130,9 @@ func (s *Service) KVSearch(ctx context.Context, project, q, prefix string, limit
 	if err != nil {
 		return nil, err
 	}
-	// every vector is asked for: the notes of a hundred projects share one index, and what is not this project's is dropped after
-	hits, err := s.KVVec.Query(ctx, vecs[0], s.KVVec.Count())
-	if err != nil {
-		return nil, err
-	}
-	rids := make([]int64, len(hits))
-	for i, h := range hits {
-		rids[i] = h.ID
-	}
-	live, err := s.Store.KVLatestWith(ctx, project, rids, prefix, withDeleted)
-	if err != nil {
-		return nil, err
-	}
-	// the limit goes to the project's own and global notes first, a used project's (store.KV.Used) fill what is left
-	out, used := []KVHit{}, []KVHit{}
-	for _, h := range hits {
-		if e, ok := live[h.ID]; ok && e.Used {
-			used = append(used, KVHit{KV: e, Score: h.Score})
-		} else if ok && len(out) < limit {
-			out = append(out, KVHit{KV: e, Score: h.Score})
-		}
-	}
-	return append(out, used[:min(len(used), limit-len(out))]...), nil
+	// the notes of a hundred projects share one index: the ranking is read live a page at a time, what is not this
+	// project's is dropped, until the limit is met or every vector was seen (candidates_words.md)
+	return s.kvSearch(ctx, kvSearchIn{project: project, prefix: prefix, q: vecs[0], limit: limit, page: kvFirstPage(limit), withDeleted: withDeleted})
 }
 
 // Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats.
@@ -358,7 +338,7 @@ func (s *Service) vectorList(ctx context.Context, q string, f store.Filter) ([]i
 	if err != nil {
 		return nil, err
 	}
-	hits, err := s.Vec.Query(ctx, vecs[0], vectorFetch)
+	hits, _, err := s.nearest(ctx, nearestIn{kind: store.ChunkExchange, idx: s.Vec, q: vecs[0], k: vectorFetch, fallback: vectorFetch})
 	if err != nil {
 		return nil, err
 	}
