@@ -327,3 +327,11 @@ Known limits (review of 2026-12-10, accepted):
   keys said, no row. With no key passing it is any rag's: the miss when set, else nothing, a `rag` row with `found=0`.
 - The hook reads the description from a Bash call's input, gives each found key its value as its head, and reads the
   turn when a hit is a deny or a deny rag.
+
+## notin (docs/hooks.md, "notin")
+
+- Parse: `notin` is a pattern in the gates' input form, any event, as `in`; one that does not compile is bad and keeps
+  the note off.
+- Match: a note matches only when `in` is unset or matches the text AND `notin` is unset or does not match it. It is
+  the one matcher, so the event, its counter moves and a deny's look back for the last same-key call all agree: a
+  skipped call moves nothing, says nothing and writes no row.
