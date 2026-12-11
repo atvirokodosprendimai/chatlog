@@ -68,7 +68,7 @@ func TestSessionCmdWakeInsideExtra(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"has work", "new work dir=/w exec claude -n work --model x", "type =work 20s /wakeup work", "switch work"}
+	want := []string{"has work", "new work dir=/w exec claude -n work --model x", "type =work: 20s /wakeup work", "switch work"}
 	if got := f.Calls(); !slices.Equal(got, want) {
 		t.Fatalf("calls:\n%s", f)
 	}
