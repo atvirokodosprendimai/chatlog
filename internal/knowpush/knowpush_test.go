@@ -74,6 +74,7 @@ func TestClassifySkipsACounterNote(t *testing.T) {
 		{Key: "tool/fleet-guard-head-word", Global: true},
 		{Key: "tool/sightings", Global: true},
 		{Key: "lesson/sightings-count", Global: true},
+		{Key: "lesson/x-sightings", Global: true},
 	} {
 		if got := Classify(n); !got.Send {
 			t.Errorf("%s: %+v, want sent", n.Key, got)
