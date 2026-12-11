@@ -12,6 +12,8 @@ the one `chatlog.db` file.
 chunks(id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, kind TEXT NOT NULL, vec BLOB NOT NULL)
 UNIQUE (kind, parent_id)
 ```
+The statement itself is `chunksSchema` in internal/store/migrate.go, the one place it is written; migrate adds it to a file
+that lacks it, in its own transaction.
 
 - `kind` names the collection: `exchange` (parent_id = `exchanges.id`) or `kv` (parent_id = `kv.rid`).
 - `vec` is the vector as raw little-endian float32, 4 bytes a float, nothing else. chatlog's embedder is always bge-m3, so

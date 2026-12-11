@@ -70,11 +70,11 @@ chunks cover its vectors.
 - `Store.Forget` deletes the chunks of the exchanges it removes, in the same transaction.
 
 ## DEFERRED
-- Copying the chromem vectors into chunks (`chatlog doctor --fix`, task vecsql) and writing chunks at embed time.
+- (Done in the joined branch: doctor --fix copies the chromem vectors into chunks, and the embed path writes them.)
 - Vectors only for live kv rows (old revisions keep theirs).
 - kv_search with several queries.
 - A trained vec1 index (IVF/PQ): the exact scan is measured first; an index only when the scan is the cost.
 - kv near and kv rank still read every candidate id live (their prefix and scope filters do not fit a paged read).
 - The chromem fallback is about a fifth slower on this driver (measured above) until chunks covers a store.
-- `Store.PutChunks` is the only writer of chunks here and has no product caller yet; the filler of the other task may
-  bring its own: one of the two stays at the join.
+- chunks has one writer, `putChunks` (vectors.md); every vector is 1024 float32, and a query of another length never
+  reads chunks.

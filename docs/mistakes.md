@@ -4,6 +4,22 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## A test ran after the edit it tested was refused (task/vjoin)
+- Who felt it: nobody; one test run was spent on unchanged code. An edit plan was refused (an anchor named the wrong
+  line), and the test chained after it in the same command ran anyway and passed, proving nothing.
+- Cause: the edit and the test were joined with `;`, not gated on the edit's exit code.
+- Rule: run a test only after the edit's exit code is read as 0 (`rc=$?; [ $rc = 0 ] || exit`) (note only; the same rule
+  is in the shared lessons for chained commits).
+
+## The join answered an empty success for a query of another length (task/vjoin)
+- Who felt it: nobody; the join review and the adversary found it before the hand-over. Chunks of another length and a
+  query of that length made the search pick chunks, and `NearChunks` returned no hits for any query that was not 1024
+  floats: the search answered empty where the chromem index held every note.
+- Cause: the conflict resolution turned the store's fixed length into "no hits" instead of a refusal, and the coverage
+  rule counted chunks of the query's length without asking whether chunks can hold that length at all.
+- Rule: a length chatlog never writes never reads chunks, and a vector read of the wrong length is refused, naming it;
+  where it lives: `fromChunks` and `NearChunks`, with TestKVSearchOfAnotherLengthNeverAnswersEmptyFromChunks.
+
 ## 2026-12-11 A server's pid was taken from setsid's $!, and a live database was copied (task/vecsql)
 - Who felt it: nobody; a scratch run. The stop tool answered "not mine (or gone)" for the saved pid while the server ran
   on, and a snapshot of its data dir was copied with it still writing; the copy was thrown away.

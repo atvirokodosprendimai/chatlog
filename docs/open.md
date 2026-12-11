@@ -20,29 +20,28 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
-## Branch task/vecsql (2026-12-11, not pushed; dc-ocr1, base ee35ac05, hand-over 83f0af0a)
-- Every vector lives in SQLite: table `chunks(id, parent_id, kind exchange|kv, vec)` (raw little-endian float32), unique
-  (kind, parent_id), additive. The server writes a vector in the transaction that marks its row embedded and builds its
-  index in memory from the table at start; no gob file is written. Design, PROMISE, rollback, DEFERRED: vectors.md.
-- `chatlog doctor --fix` copies the old chromem dirs once (under the server lock, 500 a transaction, counts per kind,
-  meta row `vectors_sqlite/<kind>`); `chatlog doctor` WARNs until it ran. Real-binary run on a scratch data dir built by
-  the older binary (723 exchange + 2224 kv vectors): missing 0, 1.05 s for the whole doctor; the new server loaded 2947
-  vectors in 64 ms; 18 of 20 query lists identical, the other 2 differ only in the order of exact ties.
-- Open for the maintainer: (1) no fixed vector length in code (one length per kind, the first row fixes it) instead of a
-  fixed 1024: a pick made for the maintainer, waiting for the word; (2) the live store's run: stop the server,
-  `chatlog doctor --fix`, start it; (3) the deferred items in vectors.md (vectors only for live kv rows, the 5 s search).
-- Next: land task/vecsql, install, run doctor --fix on the live store with the maintainer's yes.
-
-## Branch task/sqlnc (2026-12-11, not pushed; dc-ocr2, base ee35ac05, hand-over a9f82e2b)
-- SQLite driver modernc.org/sqlite -> github.com/ncruces/go-sqlite3 v0.39.0 + upstream go-sqlite3-wasm/v6 v6.8.35500;
-  every connection through internal/sqldb.Open (fts5 + vec1 per connection, busy_timeout always, foreign keys off,
-  deferred unless the writer). storage.md has the words, the numbers and the coverage rule.
-- chunks table (additive) and vector search through vec1_cos_distance over it, chromem until chunks covers every
-  recorded vector; kv_search 707 -> 206 ms on a 20960-vector store, top 5 unchanged for 10 of 10 queries.
-- CI checks out the whole history now: the release-binary rollback e2e skipped on a depth-1 checkout.
-- Waits on: main joins it with task/vecsql (doctor --fix fills chunks; one writer of chunks stays), then PR; a live
-  store keeps the chromem path (and its cost, a fifth higher on this driver) until its chunks are filled.
-- Next: join with vecsql; fill chunks at embed time; measure on the real store.
+## Branch task/vjoin (not pushed; dc-ocr2; task/vecsql 9a1d00b3 + task/sqlnc fdbf0a03, hand-over 7414f17a)
+- One branch for one PR: vectors in SQLite (task/vecsql) joined with the ncruces driver and the vec1 search (task/sqlnc).
+  Every vector lives in `chunks(id, parent_id, kind exchange|kv, vec)`, exactly 1024 float32 (bge-m3); the server writes
+  it in the transaction that marks its row embedded; `chatlog doctor --fix` copies the old chromem dirs once (meta row
+  `vectors_sqlite/<kind>`). Design: vectors.md (store, migration) and storage.md (driver, search).
+- One schema, one writer: `chunksSchema` in internal/store/migrate.go is the only DDL of chunks (added the additive way,
+  in migrate's transaction); `putChunks` in internal/store/chunks.go is the only function that writes chunk rows
+  (`MarkEmbedded`, `KVMarkEmbedded`, and `CopyChunks` for doctor --fix and tests). sqlnc's `PutChunks` and its encoder are
+  gone.
+- Search: one decision per search (`fromChunks`, `Store.ChunksCover`): chunks through vec1 when they cover every recorded
+  vector, else the chromem index in memory, the fallback before doctor --fix. A query that is not 1024 floats never reads
+  chunks: chromem answers, or with no index open the search is refused naming the length.
+- Measured end to end on a copy of a data dir the ee35ac05 server made (20960 kv vectors, chromem only): kv_search median
+  of 10 queries 747 ms on the old server; doctor --fix copied 20960, missing 0; the new server loaded 20960 from chunks in
+  354 ms; kv_search median 379 ms; top 5 equal for 10 of 10 queries. task/sqlnc measured 209 ms on its own copy of that
+  store: the gap is not explained yet.
+- Open for the maintainer: (1) the server still builds the chromem index in memory at every start, also after
+  doctor --fix, when vec1 answers every search (about 4 KiB per vector of RAM and the load time): keep it (the pick made
+  for now) or build none for a kind recorded as copied (ingest then needs a path without an index); (2) the live store's
+  run: stop the server, `chatlog doctor --fix`, start it; (3) an older binary run after the fix writes vectors only to
+  its chromem dir: they are not served until doctor --fix runs again (a WARN at start says how many).
+- Next: PR from task/vjoin; the profile of the 379 ms; doctor --fix on the live store with the maintainer's yes.
 
 ## Branch task/scribeq (2026-12-11, not pushed; dc-ocr3, base 54319ce, hand-over 8fd74a4)
 - Hook note action `push PREFIX` on posttool and denied (hooks.md, "push PREFIX"): one kv queue item at
