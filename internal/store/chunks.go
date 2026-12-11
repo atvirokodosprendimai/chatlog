@@ -65,6 +65,14 @@ func (s *Store) HasChunks(ctx context.Context, kind string) (bool, error) {
 	return n == 1, err
 }
 
+// CountChunks is how many vectors of kind chunks holds, on the reader pool: what a search weighs against the chromem
+// index to choose its source.
+func (s *Store) CountChunks(ctx context.Context, kind string) (int, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE kind = ?`, kind).Scan(&n)
+	return n, err
+}
+
 // PutChunksIn is vectors of one kind to store, each under its parent's id.
 type PutChunksIn struct {
 	Kind   string
