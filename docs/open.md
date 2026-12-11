@@ -20,6 +20,18 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/kvlock (2026-12-11, not pushed; dc-ocr2, base 0c98a77c, hand-over de449a38)
+- kv deletes keep the tree (docs/kv-lock.md): a del of a key with live children after the write is refused (children the same
+  write deletes do not count, ones it sets or counts do); a note `lock/<p>` = `append` refuses every del under `<p>` (a global
+  note covers every project, `<p>` starting `global/` locks global notes, a project's own covers its keys); a lock note takes no
+  expires and only `chatlog kv lock|unlock` changes one (MCP kv_write refuses); sweep skips held keys and counts them.
+- Code: one check in internal/store/kvlock.go (checkDels inside kvWrite's tx, KVDelHeld for callers that ask first), the pure
+  key speller internal/kvlock, cmd/chatlog/kvlock.go, mcpserver lockRefusal, kvtool sweep (retry once on a held write).
+- Proof: red tests per cell (store, kvlock, sweep, CLI, MCP), mutant on the same-write exclusion killed, review flow (Sonnet,
+  4 Haiku, rv-adversary two rounds: round 1 two breaks fixed with red tests, round 2 none), go test ./... at de449a38: 31 ok.
+- Waits on the owner: a whole tree deleted in one write passes (predicted reading); the stricter one is a one-line change.
+- Next: land; then `chatlog kv lock global/rule` (or what the owner names) on the live store.
+
 ## Branch task/kvbody (2026-12-11, not pushed; dc-ocr1, base 842a04f, hand-over 9feb101)
 - kv_write: a set without a `body` entry keeps the key's body; `body {key: ""}` drops it and warns; inc/dec keep it; one note named twice in
   set is refused (docs/kv-cas.md section 3). One helper `liveBody` in internal/store/kv.go used by kvWrite and kvIncTx.
