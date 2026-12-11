@@ -238,10 +238,23 @@ func parse(s string) time.Time {
 	return t
 }
 
-// Pending is an exchange waiting for a vector.
+// Pending is an exchange (or a kv note, by its rid) waiting for a vector. Vec is the vector made for it, as the blob
+// vector.Encode makes; empty until it is made, and an empty one writes no chunk.
 type Pending struct {
 	ID        int64
 	Sha, Text string
+	Vec       []byte
+}
+
+// pendingChunks is the chunk of each item that carries a vector, the item's ID as its parent.
+func pendingChunks(items []Pending) []Chunk {
+	var out []Chunk
+	for _, p := range items {
+		if len(p.Vec) > 0 {
+			out = append(out, Chunk{Parent: p.ID, Vec: p.Vec})
+		}
+	}
+	return out
 }
 
 // PendingEmbeds returns what needs a vector, newest first. An exchange still growing waits until it is quiet, or
@@ -269,13 +282,19 @@ func (s *Store) PendingEmbeds(ctx context.Context, n int, quietBefore time.Time)
 	return out, rows.Err()
 }
 
-// MarkEmbedded records vectors. The sha guard keeps an exchange pending if it changed while its vector was being made.
+// MarkEmbedded records vectors: each item's Vec goes into chunks (a new one replaces the exchange's old vector) and the
+// row is marked embedded, in one transaction, so a row never reads as embedded without its vector in the table. A vector
+// the table refuses fails the whole call and nothing is written. The sha guard keeps an exchange pending if it changed
+// while its vector was being made.
 func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) error {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := putChunks(ctx, tx, ChunkExchange, pendingChunks(items), true); err != nil {
+		return err
+	}
 	for _, p := range items {
 		if _, err := tx.ExecContext(ctx, `UPDATE exchanges SET embedded_sha=? WHERE id=? AND sha=?`, p.Sha, p.ID, p.Sha); err != nil {
 			return err
