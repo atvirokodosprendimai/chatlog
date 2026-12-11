@@ -299,7 +299,10 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 		}
 	}
 	setScopes := map[string]bool{} // where each set key lands: the same key set and deleted under two spellings is still both
-	for k := range set {
+	for _, k := range keys {
+		if setScopes[colOf2(project, k)] {
+			return nil, refuse("key %q: the same note as another key of set (one spelling with global/, one without); name it once", k)
+		}
 		setScopes[colOf2(project, k)] = true
 	}
 	delScopes := map[string]bool{}
@@ -368,18 +371,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 		return nil, err
 	}
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
-	// key keeps the body its live last row has; an entry "" drops it, and the write says so (the history keeps it).
-	// The bodies are read before any insert, so two spellings of one note in this set both see the body it had.
-	bodies := make(map[string]string, len(keys))
-	for _, k := range keys {
-		col, stored := scoped(project, k)
-		var b string
-		err := tx.QueryRowContext(ctx, `SELECT CASE WHEN deleted = 0 THEN body ELSE '' END FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&b)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		bodies[k] = b // a deleted last row ended the note, body too
-	}
+	// key keeps its live body (liveBody); an entry "" drops it, and the write says so (the history keeps it).
 	now := time.Now().UTC().Format(kvStamp)
 	for _, k := range keys {
 		col, stored := scoped(project, k)
@@ -393,11 +385,16 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 			return nil, err
 		}
 		body, named := p.Body[k]
-		switch {
-		case !named:
-			body = bodies[k]
-		case body == "" && bodies[k] != "":
-			warn = append(warn, fmt.Sprintf("%s: body dropped (%d bytes) as this write asked (body \"\"): gone from reads, kept in the history (kv_read at)", k, len(bodies[k])))
+		if !named || body == "" {
+			had, err := liveBody(ctx, tx, col, stored)
+			if err != nil {
+				return nil, err
+			}
+			if !named {
+				body = had
+			} else if had != "" {
+				warn = append(warn, fmt.Sprintf("%s: body dropped (%d bytes) as this write asked (body \"\"): gone from reads, kept in the history (kv_read at)", k, len(had)))
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, expires, body) VALUES(?,?,?,0,?,?,?)`, stored, set[k], now, col, exp[k], body); err != nil {
 			return nil, err
@@ -414,6 +411,17 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	}
 	slices.SortStableFunc(res.Changed, func(a, b KVChanged) int { return strings.Compare(a.Key, b.Key) })
 	return warn, tx.Commit()
+}
+
+// liveBody is the body a key's last row in its scope holds, "" when that row is a delete or there is none: what a write
+// that does not name the body carries over (a set without a body entry, an inc or dec), so no write drops a body silently.
+func liveBody(ctx context.Context, tx *sql.Tx, col, stored string) (string, error) {
+	var b string
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN deleted = 0 THEN body ELSE '' END FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return b, err
 }
 
 // kvHeld is a key's last row in one scope as a refusal names it.

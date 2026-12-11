@@ -133,17 +133,31 @@ func TestKVSetKeepsOrDropsEachKeyByItsOwnBodyEntry(t *testing.T) {
 	}
 }
 
-func TestKVSetOfOneNoteUnderTwoSpellingsCarriesTheBodyItHad(t *testing.T) {
+func TestKVSetOfOneNoteUnderTwoSpellingsIsRefused(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"global/g": "v1"}, Body: map[string]string{"global/g": "old"}})
-	// from the global scope "g" and "global/g" are one note: the later insert of the two wins, as before
-	warn, err := s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"g": "v2", "global/g": "v2"}, Body: map[string]string{"g": ""}})
-	if err != nil {
-		t.Fatal(err)
+	// from the global scope "g" and "global/g" are one note: which head and which body would it keep?
+	_, err := s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"g": "v2", "global/g": "v3"}, Body: map[string]string{"g": ""}})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the same note") {
+		t.Fatalf("one note named twice in set is refused: %v", err)
 	}
 	got, _ := s.KVReadFull(ctx, GlobalProject, []string{"g"}, nil, time.Time{}, false, true)
-	if len(got) != 1 || got[0].Body != "old" || len(warn) != 1 {
-		t.Fatalf("global/g, written last without an entry, carries the body read before the write: %+v %v", got, warn)
+	if len(got) != 1 || got[0].Value != "v1" || got[0].Body != "old" {
+		t.Fatalf("nothing written: %+v", got)
+	}
+}
+
+func TestKVIncKeepsTheBodyOfACountedKey(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"c": "5"}, Body: map[string]string{"c": "what the count means"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Inc: map[string]int64{"c": 2}}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.KVReadFull(ctx, "p", []string{"c"}, nil, time.Time{}, false, true)
+	if len(got) != 1 || got[0].Value != "7" || got[0].Body != "what the count means" {
+		t.Fatalf("an inc changes the number, the body stays: %+v", got)
 	}
 }
 
