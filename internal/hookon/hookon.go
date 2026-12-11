@@ -367,7 +367,7 @@ func Match(in MatchIn) MatchOut {
 	session := sessionRX.MatchString(in.Session)
 	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
-		if n.Event != in.Event || !n.matches(in, text) || n.Action == "deny" && free {
+		if n.Event != in.Event || !n.matches(in, text) || (n.Action == "deny" || n.DenyRag) && free {
 			continue
 		}
 		q := text
@@ -608,9 +608,22 @@ func passes(in ActIn, h Hit) bool {
 			continue
 		}
 		t := know.ToolText(u.Name, u.Input)
-		if h.Note.matches(MatchIn{Event: h.Note.Event, Tool: u.Name, Input: u.Input}, t) && keyText(h.Note, u.Name, t, t) == h.KeyText {
+		if h.Note.matches(MatchIn{Event: h.Note.Event, Tool: u.Name, Input: u.Input, Description: Description(u.Name, u.Input)}, t) && keyText(h.Note, u.Name, t, t) == h.KeyText {
 			last = i
 		}
 	}
 	return recall(uses[last+1:])
+}
+
+// Description is a Bash call's description (the few words Claude Code sends with it), "" for another tool, for none, or
+// for an input that does not parse (the notes then match the call as one with no description). The hook reads the
+// call's with it, and passes reads each earlier call's, so an intent note matches both alike.
+func Description(tool string, input json.RawMessage) string {
+	var v struct {
+		Description string `json:"description"`
+	}
+	if tool != "Bash" || json.Unmarshal(input, &v) != nil {
+		return ""
+	}
+	return v.Description
 }
