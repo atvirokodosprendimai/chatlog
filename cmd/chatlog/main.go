@@ -379,9 +379,13 @@ func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 	return nil
 }
 
+// hookServeBudget bounds one forwarded event on the server: under the client's hookBudget, leaving it time to read the
+// answer (a fleet host's socket is an ssh -R forward).
+const hookServeBudget = hookBudget * 2 / 3
+
 // serveHook is POST /hook on the server: the one hook handler (hook.Run) on the server's store, its deps made by
-// hookDeps as the local path makes them, the notes' recall the search /kv/search runs. Within the hook's own budget,
-// so a stuck event never holds a server goroutine. What hook.Run wrote is the answer; its error and a panic go to the
+// hookDeps as the local path makes them, the notes' recall the search /kv/search runs. Within hookServeBudget, so a
+// stuck event never holds a server goroutine. What hook.Run wrote is the answer; its error and a panic go to the
 // server's hooks.log, never to the client, which prints the answer as it is (cmd/chatlog/hooksock_words.md).
 func serveHook(ctx context.Context, dir string, cfg config.File, svc *search.Service, req api.HookRequest) (out api.HookAnswer) {
 	defer func() {
@@ -390,7 +394,9 @@ func serveHook(ctx context.Context, dir string, cfg config.File, svc *search.Ser
 			out = api.HookAnswer{}
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, hookBudget)
+	// the client giving up (its own budget, a dropped ssh -R) must not cut an event half done: the server's bound is its
+	// own, and shorter than the client's, so the answer is back before the client stops waiting
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookServeBudget)
 	defer cancel()
 	recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
 		return api.KVSearchFor(ctx, svc, nil, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})

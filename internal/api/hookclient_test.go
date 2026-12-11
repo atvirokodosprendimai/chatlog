@@ -9,10 +9,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"os"
+
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
 // TestClientHookTellsNoServerApart: only no listener, a 404 and a connection closed before any answer are
@@ -41,12 +43,7 @@ func TestClientHookTellsNoServerApart(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := os.MkdirTemp("/tmp", "hsc") // a unix socket path stays under 104 bytes: never t.TempDir()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.RemoveAll(d) })
-			sock := filepath.Join(d, "s.sock")
+			sock := filepath.Join(testenv.SockDir(t), "s.sock") // a unix socket path stays under 104 bytes: never t.TempDir()
 			if tc.serve != nil {
 				tc.serve(t, sock)
 			}
