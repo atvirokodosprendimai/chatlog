@@ -111,3 +111,30 @@ func TestOnlySqldbOpensSQLite(t *testing.T) {
 		t.Fatalf("SQLite opened outside internal/sqldb:\n%s", strings.Join(bad, "\n"))
 	}
 }
+
+// A word that is not one of SQLite's own for journal_mode, synchronous or the transaction mode is refused by Open: it
+// never reaches the URI, where '&' or ')' would add a parameter of its own.
+func TestOpenRefusesAWordOutsideSQLitesLists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	for _, in := range []sqldb.OpenIn{
+		{Path: path, Journal: "WAL)&_pragma=query_only(1"},
+		{Path: path, Synchronous: "NORMAL&mode=ro"},
+		{Path: path, TxLock: "immediate#"},
+		{Path: path, Journal: "wall"},
+	} {
+		if db, err := sqldb.Open(in); err == nil {
+			db.Close()
+			t.Errorf("%+v opened, want refused", in)
+		}
+	}
+	for _, in := range []sqldb.OpenIn{{Path: path, Journal: "wal", Synchronous: "normal", TxLock: "IMMEDIATE"}, {Path: path, Journal: "DELETE"}} {
+		db, err := sqldb.Open(in)
+		if err != nil {
+			t.Fatalf("%+v: %v", in, err)
+		}
+		if err := db.Ping(); err != nil {
+			t.Fatalf("%+v ping: %v", in, err)
+		}
+		db.Close()
+	}
+}
