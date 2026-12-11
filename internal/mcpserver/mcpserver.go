@@ -210,12 +210,17 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithNumber("limit", mcp.Description("default 10")),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also finds deleted notes; default 0")),
 		mcp.WithString("mode", mcp.Description("semantic (default: by meaning) or fts (by words, fast, no embedder)")),
+		mcp.WithArray("queries", mcp.WithStringItems(), mcp.Description("other phrasings of query; a key's best score wins")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := r.RequireString("query")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", ""), Uses: true})
+		qs, err := stringList(r, "queries")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		out, err := c.KVSearchWithUses(ctx, api.KVSearchRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Query: q, Queries: qs, Prefix: r.GetString("prefix", ""), Limit: r.GetInt("limit", 10), WithDeleted: r.GetInt("with_deleted", 0) == 1, Mode: r.GetString("mode", ""), Uses: true})
 		return usesResult(out.Uses, out.Unknown, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
