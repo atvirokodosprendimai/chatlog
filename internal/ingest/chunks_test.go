@@ -6,6 +6,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,7 +22,7 @@ import (
 )
 
 // An embed round writes each vector to the chunks table (one row per exchange and per kv note, Decode equal to what TEI
-// gave), a server start loads them back from that table and answers by them, and no chromem directory is made.
+// gave), a server start loads them back from that table into the index bit for bit, and no chromem directory is made.
 func TestEmbedWritesChunks(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
@@ -93,9 +94,21 @@ func TestEmbedWritesChunks(t *testing.T) {
 		if err != nil || out.Chunks != 1 || out.Legacy != 0 {
 			t.Fatalf("%s load: chunks %d legacy %d: %v", c.kind, out.Chunks, out.Legacy, err)
 		}
-		hits, err := out.Index.Query(ctx, c.want, 1)
-		if err != nil || len(hits) != 1 || hits[0].ID != c.parent {
-			t.Fatalf("%s query after load: %v %v", c.kind, hits, err)
+		// the index serves the loaded vector itself, not just the one id it holds. chromem scales a vector to unit length
+		// on Add, so the want is vector.Unit of what TEI gave; the fake TEI gives unit vectors, so that is the same bits.
+		got, err := out.Index.Get(ctx, []int64{c.parent})
+		if err != nil {
+			t.Fatalf("%s get after load: %v", c.kind, err)
+		}
+		want := vector.Unit(c.want)
+		v, ok := got[c.parent]
+		if !ok || len(v) != len(want) {
+			t.Fatalf("%s %d after load: vector %v, want %v", c.kind, c.parent, v, want)
+		}
+		for i := range want {
+			if math.Float32bits(v[i]) != math.Float32bits(want[i]) {
+				t.Fatalf("%s %d after load: vector %v, want %v bit for bit", c.kind, c.parent, v, want)
+			}
 		}
 	}
 	for _, sub := range []string{"vectors", "kv-vectors"} {

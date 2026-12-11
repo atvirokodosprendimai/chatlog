@@ -27,6 +27,9 @@ func TestKVPendingIsTheLastValueOfEachLiveKeyNotYetEmbedded(t *testing.T) {
 	if len(p) != 2 || !got["fact/kv/frame: RULE frame"] || !got["fact/jur/api: STATE live"] {
 		t.Fatalf("pending %+v: want the two live keys at their last value", p)
 	}
+	for i := range p {
+		p[i].Vec = vecOne
+	}
 	if err := s.KVMarkEmbedded(ctx, p); err != nil {
 		t.Fatal(err)
 	}
