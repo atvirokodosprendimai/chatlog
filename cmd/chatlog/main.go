@@ -71,6 +71,7 @@ takes it, else write SQLite themselves, as things happen.
   chatlog kv autolink --undo-file F | --undo F  keep the edges a run wrote as JSON lines; delete exactly those again
   chatlog kv autolink --dangling [--apply]      edges to keys that are gone, each with its fix (repoint or delete); --apply writes
   chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
+  chatlog kv lock | unlock PREFIX [--project P]  make a prefix append-only (global/lock/<p> = append, a del under it refused) and back
   chatlog q push|claim|done|release|ls|read|ack|archive PREFIX ...   a kv prefix as a queue / task list (claim atomic, done keeps it) and pub/sub (a cursor per reader); MCP kv_queue
   chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
 
