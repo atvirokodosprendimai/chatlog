@@ -4,6 +4,31 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-11 A server's pid was taken from setsid's $!, and a live database was copied (task/vecsql)
+- Who felt it: nobody; a scratch run. The stop tool answered "not mine (or gone)" for the saved pid while the server ran
+  on, and a snapshot of its data dir was copied with it still writing; the copy was thrown away.
+- Cause: `setsid CMD &` forks, so `$!` is setsid's pid, not the server's; the next step trusted the saved number.
+- Rule: take a detached server's pid from the process list by its command line, and check the socket is gone before any
+  copy of its files (note only; the same rule is in the shared lessons for setsid).
+
+## 2026-12-11 Review fixes went in before their tests, so those tests never ran red (task/vecsql)
+- Who felt it: nobody; the mutant at the end was killed by them. Nine fixes from the review panel were written, then
+  tests for them, which first ran green.
+- Cause: a batch of findings was handled fix-first to keep the parallel agents unblocked.
+- Rule: a finding becomes a red test first, then its fix, even inside a batch (note only).
+
+## 2026-12-11 A test checked more than its invariant and broke on a later, correct change (task/vecsql)
+- Who felt it: nobody; one red run. The doctor --fix test hashed the whole data dir to prove the chromem dirs untouched;
+  taking the server lock (a new file in the data dir) turned it red.
+- Cause: the digest covered what the promise does not name.
+- Rule: a test checks exactly what the promise names, here the two chromem dirs (note only).
+
+## 2026-12-11 Two parallel agents in one package named test files and helpers alike (task/vecsql)
+- Who felt it: nobody; caught at the join. Both added internal/store/chunks_test.go (add/add conflict), and two test
+  helpers named legacyDir met in internal/vector.
+- Cause: the briefs split files to write but not the names of new test files and helpers in a shared package.
+- Rule: a brief for parallel work in one package names each agent's test file and helper prefix (note only).
+
 ## 2026-12-11 The code pass missed four bugs the review found (task/scribeq)
 - Who felt it: nobody; found before the hand-over. A dotenv call's output reached a push item with shape-only redaction,
   one replace pass left " | " in "a | | b", a deny rag refused the recall its own message asks for, and an intent deny
