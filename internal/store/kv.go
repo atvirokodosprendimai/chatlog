@@ -370,6 +370,9 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	if err := s.kvConditions(ctx, tx, project, p); err != nil {
 		return nil, err
 	}
+	if err := s.checkDels(ctx, tx, project, del); err != nil {
+		return nil, err
+	}
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
 	// key keeps its live body (liveBody); an entry "" drops it, and the write says so (the history keeps it).
 	now := time.Now().UTC().Format(kvStamp)
