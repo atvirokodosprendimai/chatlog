@@ -35,14 +35,21 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
 ## 3. Long notes: `body`
 
 - `kv_write body: {key: text}`: the key must be in `set` and the head (`set` value, <= 200 B soft as today) stays required: the head is what a reader and the search see.
-  Body: at most 8192 bytes, not empty, valid UTF-8, newlines allowed. Over: the whole write is refused.
-- A write replaces the whole note: a rewrite of a key without `body` has no body. The old row, body included, stays in the history (`kv_read at`).
+  Body: at most 8192 bytes, valid UTF-8, newlines allowed. Over: the whole write is refused. An empty body (`body {key: ""}`) is a drop (below).
+- A set changes what it names (since task/kvbody, 2026-12-11; before, a rewrite without `body` dropped it with a warning): a set without a `body` entry
+  for a key KEEPS that key's body (its live last row's; a deleted or new key has none); `body {key: ""}` drops it, and the write warns
+  `key: body dropped (N bytes) ...` when there was one. An `inc`/`dec` keeps the body too. One note named twice in one set (from the global scope `g`
+  and `global/g`) is refused. The old row, body included, stays in the history (`kv_read at`). One place: `store.kvWrite` and `kvIncTx` through
+  `liveBody` (internal/store/kvbody_words.md); every set path (MCP kv_write, CLI over the socket, kv_queue push/claim/done, hooks, wake) reaches it.
+- Compatibility: no client is known to rely on the drop. A client that wants a body gone now says `body {key: ""}`; an older server refuses that
+  ("empty; leave it out"), loud, nothing written. While an older and a newer binary write one database, a plain set on the older one still drops
+  the body: send `body {key: ""}` only once every writer runs this version.
 - `kv_read`: `has_body: true` on a key that has one; the `body` only with `full: 1` (the database is asked for the body only then).
 - `kv_search` indexes the HEAD only. The vector is made from `key: value`; an 8 KiB body would dilute it and can pass the embedder's window, and the head is the pointer
   that says what the note is. Search hits carry `has_body`; read the key with `full: 1` for the body.
 - Migration: additive, at start: `kv.body` and `kv.expires` (TEXT NOT NULL DEFAULT ''), through the migration table (`addedColumns`) that main already runs at open, only if missing. An OLDER binary on a newer
   database keeps working: its inserts name their columns, so `body` and `project` take the defaults; it reads the head and never shows a body; a note it rewrites loses its body
-  (the old row keeps it). It does not know the new arguments: its MCP refuses them as unknown arguments.
+  (the old row keeps it; that older binary still drops on a plain set, see Compatibility above). It does not know the new arguments: its MCP refuses them as unknown arguments.
 
 ## 4. chat_search `until`, `role`
 
