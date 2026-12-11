@@ -16,8 +16,9 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
-// TestClientHookTellsNoServerApart: only no listener, a 404 and a connection closed before any answer are
-// ErrNoHookServer (the caller then handles the event itself); a server that may have the event is a plain error.
+// TestClientHookTellsNoServerApart: only no listener, a 404, a 400 (refused before any hook ran) and a connection
+// closed before any answer are ErrNoHookServer (the caller then handles the event itself); a server that may have the
+// event is a plain error.
 func TestClientHookTellsNoServerApart(t *testing.T) {
 	cases := []struct {
 		name     string
