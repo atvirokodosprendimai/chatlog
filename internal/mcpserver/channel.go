@@ -69,7 +69,7 @@ func Serve(in ServeIn) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	cwd, _ := os.Getwd()
-	here := project.Resolve(cwd, nil) // the one resolver: chat_tail's default, every kv call's, and the channel's filter
+	here := hereOf(in.Client, cwd) // the one resolver: chat_tail's default, every kv call's, and the channel's filter
 	st := stdioIn{Server: newServerFor(in.Client, in.Version, here), Stdin: os.Stdin, Stdout: os.Stdout,
 		Log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
 	ch, err := channelFor(channelForIn{Ctx: ctx, Channel: in.Channel, Here: here, Client: in.Client})

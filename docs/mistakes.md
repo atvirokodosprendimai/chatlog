@@ -17,6 +17,17 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Cause: a read sent to /dev/null licenses nothing; an anchor planned one line off after an earlier insert in the same file; a
   replace needs the line after its range served.
 - Rule: read the range plus one line visibly before the plan, and read again after any write to that file (note only).
+## 2026-12-11 Two answers for one directory's project key (task/projkey)
+- Who felt it: the main chatlog session; its MCP kv reads with no project came back empty and the cockpit showed nothing of it.
+- Cause: the repository's history was replaced (a new root commit). Callers holding the store read the root cache's old key;
+  the MCP server and the forwarded hook asked git and got the new one. Two resolvers, one with the cache and one without.
+- Rule: every caller in a directory names one key: the cached one, through project.Settle / api.Client.ProjectOf; held by the
+  matrix test internal/mcpserver/projkey_matrix_test.go.
+
+## 2026-12-11 A number in a decision question was not counted (task/projkey)
+- Who felt it: nobody yet; a decision brief said about 2000 notes sat under the cached key, the count was 58.
+- Cause: the number came from memory of a wake page, not from a command run in that turn.
+- Rule: a number in a decision question comes from a command run in the same turn (note only).
 
 ## 2026-12-11 Changed message text and a Fake failure mode without grepping the tests (task/chsess)
 - Who felt it: nobody; three tests went red at the final run, one more package run was needed (some test names ran four times).
