@@ -48,8 +48,8 @@ type Note struct {
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
-	Action        string         // say, deny, inc, dec, reset or rag
-	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none
+	Action        string         // say, deny, inc, dec, reset, rag or push
+	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
 	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
@@ -232,6 +232,8 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		if rest != "" {
 			n.Rag = strings.Fields(rest) // none: nil, every shelf
 		}
+	case word == "push" && (event == "posttool" || event == "denied") && pushPrefix(rest):
+		n.Action, n.Text = word, strings.TrimSuffix(rest, "/")
 	default:
 		bad = append(bad, key("action"))
 	}
@@ -278,6 +280,17 @@ func prefixes(words string) bool {
 		}
 	}
 	return true
+}
+
+// pushPrefix says whether a push's word is one kv prefix its items fit under: one trailing "/" dropped, a key the kv
+// would take, and with global/ cut 1 to 3 segments, none empty, so <prefix>/<session8>/<seq> fits the store's depth.
+func pushPrefix(words string) bool {
+	if len(strings.Fields(words)) != 1 {
+		return false
+	}
+	p := strings.TrimSuffix(words, "/")
+	segs := strings.Split(strings.TrimPrefix(p, store.GlobalPrefix), "/")
+	return p != store.GlobalProject && store.CheckKey(p) == nil && len(segs) <= store.KVDepth-2 && !slices.Contains(segs, "")
 }
 
 func sorted(set map[string]bool) []string {
@@ -351,8 +364,8 @@ func Match(in MatchIn) MatchOut {
 			h.Key = n.Text
 		case session:
 			h.Key = "counter/hook/" + n.Counter + "/" + in.Session + "/" + h.Hash
-		case n.Count > 0 || moving(n.Action):
-			continue // it needs its own counter and has none: it passes
+		case n.Count > 0 || moving(n.Action) || n.Action == "push":
+			continue // it needs its own counter (a push: the session its list is named by) and has none: it passes
 		}
 		if n.When != "" {
 			if !session {
@@ -455,6 +468,8 @@ type ActOut struct {
 	Context, Deny string
 	Fired         []Fired
 	Found         map[string]int
+	// Pushes are the push hits that acted, in name order: the hook queues one item for each (docs/hooks.md, "push PREFIX").
+	Pushes []Hit
 }
 
 // CountIn is a hit's count: the events of its window when the note has one (windowed, by key and window), else the
@@ -535,6 +550,8 @@ func Act(in ActIn) ActOut {
 				out.Found = map[string]int{}
 			}
 			out.Found[h.Note.Name] = len(keys)
+		case "push":
+			out.Pushes = append(out.Pushes, h)
 		}
 		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: action, Hash: h.Hash, Count: count})
 	}

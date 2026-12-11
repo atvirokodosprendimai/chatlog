@@ -299,3 +299,17 @@ Known limits (review of 2026-12-10, accepted):
   count and `{count}` are 0.
 - An older binary marks fixsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
   keeps fixinc and fixok running: nothing is said, the counters still move.
+
+## push PREFIX (docs/hooks.md, "push PREFIX")
+
+- Parse: `action = push PREFIX` reads only on posttool and denied, with exactly one word after push: one trailing `/`
+  is dropped, the kv must take it as a key, and with `global/` cut it has 1 to 3 segments, none empty (`global` alone
+  is no prefix). The note's Text is the prefix. Anything else, or any other event, names `/action` bad. `minscore` and
+  `miss` stay a rag's only.
+- Match: a push note hits as a say does, but its list is named by the session: with no valid session id it passes, as
+  a move without KEY does.
+- Act: a push hit that acts says nothing; it goes into Pushes and is one Fired row with the action `push`.
+- The hook: for each of Pushes it builds the item (pushItem, internal/hook/hookpush.go) and pushes it through kvq's push
+  to `PREFIX/<session8>` in the hook's project; a push that fails is logged and the call passes.
+- The item of a denial (PermissionDenied) keeps the classifier's rule, the text of the reason's leading `[...]`, apart
+  from the rest of the reason; a reason that does not open with `[` or never closes it has no rule and is all reason.
