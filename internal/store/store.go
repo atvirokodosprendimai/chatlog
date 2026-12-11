@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // the pure Go driver; FTS5 is built in
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 const schema = `
@@ -74,11 +74,12 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		return nil, err
 	}
 	f.Close()
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", path, busy.Milliseconds())
+	common := sqldb.OpenIn{Path: path, Busy: busy, Journal: "WAL", Synchronous: "NORMAL"}
 	// A deferred transaction that reads, then writes, fails at once with SQLITE_BUSY when another process wrote between;
 	// IMMEDIATE takes the write lock at BEGIN, where busy_timeout waits for it. Only the writer pool writes.
-	wdsn := dsn + "&_txlock=immediate"
-	w, err := sql.Open("sqlite", wdsn)
+	wi := common
+	wi.TxLock = "immediate"
+	w, err := sqldb.Open(wi)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +100,9 @@ func OpenWith(path string, busy time.Duration) (*Store, error) {
 		w.Close()
 		return nil, fmt.Errorf("kv_fts: %w", err)
 	}
-	r, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	ri := common
+	ri.QueryOnly = true
+	r, err := sqldb.Open(ri)
 	if err != nil {
 		w.Close()
 		return nil, err

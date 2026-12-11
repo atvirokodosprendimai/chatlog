@@ -5,10 +5,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 // legacySchema is the schema of the version before projects had keys (commit 23ab403), verbatim: the fixture a migration
@@ -46,7 +47,7 @@ CREATE INDEX IF NOT EXISTS events_tool_use ON events(tool_use_id) WHERE tool_use
 func legacyDB(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "chatlog.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sqldb.Open(sqldb.OpenIn{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
