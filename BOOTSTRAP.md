@@ -235,6 +235,8 @@ of a turn) and a wake that loads every rule linked to `wake/core`. All are `glob
  "global/hook/on/posttool/fixsay/action": "say fixed? write the solution and link the problem solved_by it",
  "global/hook/on/posttool/fixok": "on", "global/hook/on/posttool/fixok/tool": "Bash", "global/hook/on/posttool/fixok/err": "no",
  "global/hook/on/posttool/fixok/key": "none", "global/hook/on/posttool/fixok/counter": "fixed", "global/hook/on/posttool/fixok/action": "reset",
+ "global/hook/on/posttool/pendpush": "off", "global/hook/on/posttool/pendpush/tool": "Bash", "global/hook/on/posttool/pendpush/err": "yes",
+ "global/hook/on/posttool/pendpush/key": "none", "global/hook/on/posttool/pendpush/action": "push memo/pending",
  "global/hook/on/denied/ask": "on",
  "global/hook/on/denied/ask/action": "say this call was refused: ask the person now, do not work round it",
  "global/hook/gate/act": "on",
@@ -260,6 +262,9 @@ The `rule/` keys linked above come from `chatlog seed`. Adapt freely: change a v
 piece off with its own note (`hook/on/<event>/<name>` = `off`, `hook/gate/act` = `off`). How each piece behaves, its
 parameters and its limits: [docs/hooks.md](docs/hooks.md) (hook notes, rag, the failure loop) and
 [docs/gates.md](docs/gates.md). A note that does not read is named at the next prompt as `kv rules NOT read`.
+The failure push `pendpush` is written off. Turned on (`global/hook/on/posttool/pendpush` = `on`), each failed Bash call
+becomes one item of the kv queue `memo/pending/<first 8 of the session id>` (time, tool, error head, input head, redacted),
+which a memory scribe claims with `kv_queue claim` and marks done when filed: [docs/hooks.md](docs/hooks.md), "push PREFIX".
 
 ## 8. When something new is needed
 
