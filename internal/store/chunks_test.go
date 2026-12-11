@@ -80,6 +80,12 @@ func TestNearChunksAnswersTheNearestParentsInTheOrderOfThePureScan(t *testing.T)
 	if got, err := st.NearChunks(ctx, NearChunksIn{Kind: "kv", Query: query, K: 0}); err != nil || len(got) != 0 {
 		t.Fatalf("K 0: %+v %v", got, err)
 	}
+	if got, err := st.NearChunks(ctx, NearChunksIn{Kind: "kv", Query: query, K: -1}); err != nil || len(got) != 0 {
+		t.Fatalf("K -1: %+v %v", got, err)
+	}
+	if got, err := st.NearChunks(ctx, NearChunksIn{Kind: "kv", K: 5}); err != nil || len(got) != 0 {
+		t.Fatalf("empty query: %+v %v", got, err)
+	}
 	if got, err := st.NearChunks(ctx, NearChunksIn{Kind: "exchange", Query: query, K: 5}); err != nil || len(got) != 1 || got[0].ParentID != 1 {
 		t.Fatalf("exchange kind: %+v %v", got, err)
 	}

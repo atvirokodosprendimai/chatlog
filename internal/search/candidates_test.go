@@ -396,3 +396,33 @@ func TestKVRankAndNearAnswerFromChunksWithoutAChromemIndex(t *testing.T) {
 		t.Fatalf("near from chunks: a car note first: %+v", near)
 	}
 }
+
+// The page sizes and the answer at their edges: a first page for a huge limit is every vector, not an overflow; an
+// answer for a limit <= 0 is empty, not a panic; a page <= 0 reads kvPageMin first, not nothing.
+func TestKVSearchClampsItsSizes(t *testing.T) {
+	for _, limit := range []int{math.MaxInt, math.MaxInt/kvPagePerHit + 1} {
+		if got := kvFirstPage(limit); got != allVectors {
+			t.Errorf("kvFirstPage(%d) = %d, want every vector", limit, got)
+		}
+	}
+	if got := kvFirstPage(0); got != kvPageMin {
+		t.Errorf("kvFirstPage(0) = %d, want %d", got, kvPageMin)
+	}
+	tk := kvTake{used: []KVHit{{KV: store.KV{Key: "u", Project: "a", Used: true}}}}
+	for _, limit := range []int{0, -1} {
+		if got := tk.answer(limit); got == nil || len(got) != 0 {
+			t.Errorf("answer(%d) = %+v, want empty", limit, got)
+		}
+	}
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(int) bool { return true })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 3, false)
+	if err != nil || len(old) != 3 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	for _, page := range []int{0, -5} {
+		if got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 3, page: page}); err != nil || !sameHits(got, old) {
+			t.Errorf("page %d: %q, old %q (%v)", page, hitsText(got), hitsText(old), err)
+		}
+	}
+}
