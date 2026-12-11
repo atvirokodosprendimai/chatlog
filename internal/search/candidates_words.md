@@ -1,0 +1,105 @@
+# Vector candidates from SQLite chunks, in words
+
+Up: ../../docs/storage.md (the intent, PROMISE and DEFERRED of the storage task; this file is the vector-search part).
+
+## Intent
+A vector search asks SQLite's `chunks` table for its nearest vectors (vec1's `vec1_cos_distance` over `chunks.vec`) when
+the table holds vectors of the kind asked; while it holds none of that kind, chromem answers exactly as before. kv_search
+reads the live notes (`KVLatestWith`, 87% of its time on a 20960-note store) only for the top candidates, not for every
+vector, and still gives the answer the old path gave.
+
+## Why no vec1 virtual table
+vec1 is a virtual table that keeps its own copy of every vector in shadow tables (`%_base`); for an untrained table its
+search is the plain SQL `SELECT *, vec1_cos_distance(?, vector) AS d FROM base ... ORDER BY d LIMIT k`. That copy would be
+a second store of every vector to keep in step with `chunks`. The same exact scan is run here over `chunks.vec` directly,
+through the scalar function vec1 registers on every connection.
+
+## What vec1_cos_distance does (sqlite ext/vec1/vec1.c, vec1DistanceFuncCos and vec1CosDist)
+- Both arguments must be BLOBs of the same byte length, a multiple of 4: float32 in machine byte order (little-endian on
+  the wasm build, so the raw little-endian `chunks.vec` reads the same on every host). Otherwise it raises the SQL error
+  `vec1_cos_distance: bad arguments`, which fails the whole statement: one row of another length would fail every
+  search. So the SQL keeps only rows with `length(vec) = 4 x len(query)` (WHERE runs before the result column is
+  computed); a row of another length is never a hit, as `vector.Nearest` treats one ("near nothing").
+- It returns 1 - dot/sqrt(|a|^2 |b|^2), the cosine distance; a zero vector on either side gives 1 (orthogonal). A hit's
+  Score is 1 - d: the cosine, the scale chromem's similarity has (chromem keeps unit vectors and returns their dot).
+
+## Invariants
+- `chunks` is created by the writer on every open, additively (CREATE ... IF NOT EXISTS in migrate), so every reader
+  finds the table; an older binary never names it.
+- The order of candidates is total and repeatable: distance ascending, then the lower parent_id. A wider ask for the
+  same query therefore starts with the narrower answer (no concurrent write between them), so a page loop can read only
+  the new ones. A write between two asks can shift that prefix; the loop skips an id it has already read, so no note
+  is counted twice.
+- One candidate function (`nearest`) serves every member of the class "ask every vector, then read every id live":
+  KVSearch, kvNearByMeaning, kvScoreByMeaning (through kvCandidates) and vectorList.
+- The chromem path is taken as a whole: every kv vector (`Query(Count)`), so `all` is true and the page loop runs once
+  over every hit, which is the old KVSearch step for step.
+
+## PROMISE
+- `Store.NearChunks(NearChunksIn{Kind, Query, K})`: at most K chunks of Kind, by cosine high to low, ties by the lower
+  parent_id; K <= 0 or an empty query: no hits, no error. Reads on the reader pool.
+- `Store.HasChunks(ctx, kind)`: whether chunks holds a vector of kind (an index seek on chunks_kind_parent).
+- `Store.PutChunks(PutChunksIn{Kind, Chunks})`: writes each vector as raw little-endian float32 under (kind, parent_id),
+  replacing one there, in one transaction; a kind other than exchange or kv is refused. The writer the deferred filler
+  (doctor --fix, embed time) can use, and the one a test uses to fill chunks.
+- KVSearch answers what the old path answered (every vector ranked, then the live filter, own and global notes first up
+  to the limit, a used project's filling what is left) while it reads the live notes of only a prefix of the ranking.
+- kv near, kv rank and the exchange search take their candidates from chunks when chunks holds that kind, with the
+  same filters after as before.
+
+## DEFERRED
+- Filling chunks (doctor --fix, embed time) and vectors only for live kv rows: docs/storage.md.
+- kv near and kv rank still read every kv vector's id live (their filters are prefixes and scopes KVLatestWith does not
+  take): a page loop for them is a later step, measured first.
+- Each widening re-runs the exact scan (every chunk of the kind is read again). A store where the project's own notes
+  are rare pays a scan per widening; a trained vec1 index or a scan that returns more per call is for when it is the cost.
+
+## The page size and the widening
+First page: max(limit x 50, 500) candidates. 500 ids is one KVLatestWith batch (its statements bind 500 ids), the unit of
+its cost (~15 ms on the measured store: 612 ms / 42 batches). On that store (8 projects x 5 revisions) about one vector in
+40 is a live note in a given project's scope, so 50 per wanted hit expects about 1.25 x the limit on the first page.
+Widening: x4 each time (500, 2000, 8000, ...): the number of scans grows with the log of the store's size, and each live
+read takes only the ids not read before.
+
+## The code, line by line
+
+### store/chunks.go
+- f32Blob(v): a byte slice of 4 x len(v); for each i, bytes 4i..4i+3 are the little-endian bits of v[i].
+- NearChunks: when K <= 0 or len(Query) == 0, return no hits. Bind the query blob, Kind, the blob's length and K into
+  `SELECT parent_id, vec1_cos_distance(vec, ?) AS d FROM chunks WHERE kind = ? AND length(vec) = ? ORDER BY d, parent_id
+  LIMIT ?` on s.r; for each row append ChunkHit{ParentID, Score: float32(1 - d)}; return the rows' error.
+- HasChunks: `SELECT EXISTS(SELECT 1 FROM chunks WHERE kind = ?)` on s.r; true when it is 1.
+- PutChunks: refuse a kind that is not exchange or kv; begin on s.w; for each chunk `INSERT INTO chunks(parent_id, kind,
+  vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO UPDATE SET vec = excluded.vec`; any error returns it (the deferred
+  rollback undoes the rest); commit.
+- migrate: first Exec chunksSchema (the two CREATE ... IF NOT EXISTS) on the writer, then the column checks as before.
+
+### search/candidates.go
+- allVectors = the largest int: "every vector there is".
+- nearest(in): when Store is set, ask HasChunks(kind); an error returns it. When true: NearChunks(kind, q, k), each hit
+  as vector.Hit{ID: ParentID, Score}; all is len(hits) < k (fewer than asked: there are no more). When false (or no
+  Store): no chromem index -> the error "no vector index configured"; else idx.Query(q, fallback) (Query takes at most
+  Count), and all is fallback >= idx.Count().
+- kvCandidates(q, k): nearest over kind kv with KVVec, fallback allVectors (the old ask: every kv vector).
+- kvFirstPage(limit) = max(limit x 50, 500). widen(k) = k x 4, or allVectors when k > allVectors / 4.
+- kvTake.add(page, live, limit), pure: for each hit of page in order: a live row marked Used goes to used; else a live
+  row goes to own while len(own) < limit; a hit with no live row is dropped. kvTake.answer(limit): own (a non-nil empty
+  slice when none) then the first limit - len(own) of used.
+- kvSearch(in), the outer loop: k starts at in.page; seen is a set of ids. Each turn: kvCandidates(q, k); the page is the
+  candidates whose id is not in seen, in order (each added to seen); when the page is not empty, KVLatestWith(project,
+  page ids, prefix, withDeleted) and add the page. Stop and answer when len(own) >= limit (the rest of the ranking can
+  only add used notes, and none of them is taken once own is full), or all (every vector was seen), or the page is
+  empty (the ask did not grow). Else k = widen(k).
+- KVSearch: as before up to the embed; then kvSearch with the page kvFirstPage(limit).
+- kvNearByMeaning, kvScoreByMeaning: kvCandidates(q, allVectors) in place of KVVec.Query(q, Count); the rest unchanged.
+- vectorList: nearest over kind exchange with Vec, k and fallback vectorFetch; the rest unchanged.
+
+## Why the answer equals the old one
+The old path ranked every vector, read every hit live, then walked the ranking: own and global hits into out until the
+limit, used hits into used, answer out + used[:limit - len(out)]. kvSearch walks a prefix of the same ranking with the
+same step. If own reaches the limit inside the prefix, it holds the same first `limit` own hits as the old walk, and the
+old answer took no used hit (limit - len(out) = 0). Otherwise the loop ends only when every vector was seen: the whole
+walk. Tested by TestKVSearchFromChunksAnswersAsTheOldPath (candidates_test.go): a store where the nearest vectors are old
+revisions, another project's notes and a used project's, so a first page of 2 holds no own hit (the test checks that);
+the answers from chunks (page 2, and the default page) and from the chromem path equal the old algorithm's (copied into
+the test) for several limits and a prefix.
