@@ -115,20 +115,35 @@ func TestKVSearchIndexesTheHeadOnly(t *testing.T) {
 
 func TestKVSetKeepsOrDropsEachKeyByItsOwnBodyEntry(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1", "b": "v1", "c": "v1", "n": "v1"}, Body: map[string]string{"a": "long a", "b": "long b", "c": "long c"}})
-	warn, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v2", "b": "v2", "c": "v2", "n": "v2", "new": "v1"}, Body: map[string]string{"b": "longer", "c": "", "n": ""}})
-	if err != nil || len(warn) != 1 || !strings.HasPrefix(warn[0], "c:") {
-		t.Fatalf("only c, whose body this write drops, is named: %v %v", warn, err)
+	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1", "b": "v1", "c": "v1", "n": "v1", "global/g": "v1"}, Body: map[string]string{"a": "long a", "b": "long b", "c": "long c", "global/g": "long g"}})
+	warn, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v2", "b": "v2", "c": "v2", "n": "v2", "new": "v1", "global/g": "v2"}, Body: map[string]string{"b": "longer", "c": "", "n": ""}})
+	if err != nil || len(warn) != 1 || !strings.HasPrefix(warn[0], "c: body dropped (6 bytes)") {
+		t.Fatalf("only c, whose body this write drops, is named with its size: %v %v", warn, err)
 	}
-	got, _ := s.KVReadFull(ctx, "p", []string{"a", "b", "c", "n", "new"}, nil, time.Time{}, false, true)
-	want := map[string]string{"a": "long a", "b": "longer", "c": "", "n": "", "new": ""}
+	got, _ := s.KVReadFull(ctx, "p", []string{"a", "b", "c", "n", "new", "global/g"}, nil, time.Time{}, false, true)
+	want := map[string]string{"a": "long a", "b": "longer", "c": "", "n": "", "new": "", "g": "long g"} // a read names a global note by its stored key
 	for _, n := range got {
-		if n.Body != want[n.Key] || n.HasBody != (want[n.Key] != "") {
-			t.Fatalf("%s: body %q has_body %v, want %q", n.Key, n.Body, n.HasBody, want[n.Key])
+		w, ok := want[n.Key]
+		if !ok || n.Body != w || n.HasBody != (w != "") {
+			t.Fatalf("%s: body %q has_body %v, want %q", n.Key, n.Body, n.HasBody, w)
 		}
 	}
-	if len(got) != 5 {
-		t.Fatalf("five notes: %+v", got)
+	if len(got) != 6 {
+		t.Fatalf("six notes, the global one too: %+v", got)
+	}
+}
+
+func TestKVSetOfOneNoteUnderTwoSpellingsCarriesTheBodyItHad(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"global/g": "v1"}, Body: map[string]string{"global/g": "old"}})
+	// from the global scope "g" and "global/g" are one note: the later insert of the two wins, as before
+	warn, err := s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"g": "v2", "global/g": "v2"}, Body: map[string]string{"g": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.KVReadFull(ctx, GlobalProject, []string{"g"}, nil, time.Time{}, false, true)
+	if len(got) != 1 || got[0].Body != "old" || len(warn) != 1 {
+		t.Fatalf("global/g, written last without an entry, carries the body read before the write: %+v %v", got, warn)
 	}
 }
 

@@ -369,27 +369,35 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	}
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
 	// key keeps the body its live last row has; an entry "" drops it, and the write says so (the history keeps it).
+	// The bodies are read before any insert, so two spellings of one note in this set both see the body it had.
+	bodies := make(map[string]string, len(keys))
+	for _, k := range keys {
+		col, stored := scoped(project, k)
+		var b string
+		err := tx.QueryRowContext(ctx, `SELECT CASE WHEN deleted = 0 THEN body ELSE '' END FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&b)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		bodies[k] = b // a deleted last row ended the note, body too
+	}
 	now := time.Now().UTC().Format(kvStamp)
 	for _, k := range keys {
 		col, stored := scoped(project, k)
-		var old, oldBody string
+		var old string
 		var gone int
-		err := tx.QueryRowContext(ctx, `SELECT value, deleted, COALESCE(body, '') FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&old, &gone, &oldBody)
+		err := tx.QueryRowContext(ctx, `SELECT value, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&old, &gone)
 		switch {
 		case errors.Is(err, sql.ErrNoRows), err == nil && (gone != 0 || old != set[k]):
 			res.Changed = append(res.Changed, KVChanged{Key: k, Stored: stored, Global: col == ""})
 		case err != nil:
 			return nil, err
 		}
-		if gone != 0 {
-			oldBody = "" // a delete ended the note, body too
-		}
 		body, named := p.Body[k]
 		switch {
 		case !named:
-			body = oldBody
-		case body == "" && oldBody != "":
-			warn = append(warn, fmt.Sprintf("%s: body dropped (%d bytes) as this write asked (body \"\"): gone from reads, kept in the history (kv_read at)", k, len(oldBody)))
+			body = bodies[k]
+		case body == "" && bodies[k] != "":
+			warn = append(warn, fmt.Sprintf("%s: body dropped (%d bytes) as this write asked (body \"\"): gone from reads, kept in the history (kv_read at)", k, len(bodies[k])))
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project, expires, body) VALUES(?,?,?,0,?,?,?)`, stored, set[k], now, col, exp[k], body); err != nil {
 			return nil, err
