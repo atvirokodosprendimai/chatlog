@@ -46,6 +46,9 @@ const (
 // never stored half); the head carries no " | " (kvq keeps it to separate an item from its state) and fits kvq.ItemMax.
 func pushItem(in pushIn) pushOut {
 	at := in.Now.UTC()
+	if touchesEnv(in.Input) {
+		in.Result = redact.DotenvOutput // as the call's tool row (outputField): a result or an error may quote the dotenv values
+	}
 	head := in.Tool + " at " + at.Format("15:04:05Z")
 	var lines []string // the body lines between tool and input
 	switch {
@@ -71,7 +74,11 @@ func pushItem(in pushIn) pushOut {
 		head += ": " + r
 		lines = append(lines, "result: "+r)
 	}
-	item := tei.Clip(strings.ReplaceAll(oneLine(head), " | ", " / "), kvq.ItemMax)
+	item := oneLine(head)
+	for strings.Contains(item, " | ") { // one pass leaves one in a run ("a | | b"); each pass takes a "|" away, so it ends
+		item = strings.ReplaceAll(item, " | ", " / ")
+	}
+	item = tei.Clip(item, kvq.ItemMax)
 	body := append([]string{"time: " + at.Format(time.RFC3339), "tool: " + oneLine(in.Tool)}, lines...)
 	body = append(body, "input: "+pushInput(in.Tool, in.Input), "session: "+in.Session)
 	if in.ToolUseID != "" {
