@@ -54,6 +54,8 @@ type Note struct {
 	MinScore      float64        // rag: the least score a key is said with
 	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
 	When          string         // a counter name: the note acts only while that counter's session key (key none) is 1 or more
+	Intent        *regexp.Regexp // pretool, Bash: the call's description must match (an empty one never does); nil: any
+	DenyRag       bool           // a pretool rag: refuse the call when a key passes, naming the keys and their heads
 }
 
 // ParseIn is the notes a hook read (any keys; only hook/on/ ones are looked at).
@@ -149,7 +151,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when":
+	case "in", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny":
 		return true
 	}
 	return false
@@ -171,7 +173,10 @@ func read(event, name string, p map[string]string) (Note, []string) {
 		}
 		return r
 	}
-	n.Tool, n.In, n.Out = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX)
+	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
+	if _, ok := p["intent"]; ok && event != "pretool" {
+		bad = append(bad, key("intent")) // only a call about to run has its description to match
+	}
 	if v, ok := p["err"]; ok {
 		switch v {
 		case "yes", "no":
@@ -267,6 +272,13 @@ func read(event, name string, p map[string]string) (Note, []string) {
 			n.When = v
 		}
 	}
+	if v, ok := p["deny"]; ok {
+		if v != "yes" && v != "no" || event != "pretool" || word != "rag" {
+			bad = append(bad, key("deny")) // only a call about to run can be refused, and only a rag has keys to name
+		} else {
+			n.DenyRag = v == "yes"
+		}
+	}
 	return n, bad
 }
 
@@ -304,14 +316,17 @@ func sorted(set map[string]bool) []string {
 
 // MatchIn is one event: its note word (Events), the call or the prompt, and the notes on.
 type MatchIn struct {
-	Event   string
-	Tool    string          // tool events: the tool name
-	Input   json.RawMessage // tool events: the tool's input
-	Prompt  string          // prompt: the prompt; stop, substop: the turn's prompt
-	Result  string          // posttool: the result text, or the failure's error; denied: the classifier's reason
-	Failed  bool            // posttool: the call failed (PostToolUseFailure)
-	Session string
-	Notes   []Note
+	Event  string
+	Tool   string          // tool events: the tool name
+	Input  json.RawMessage // tool events: the tool's input
+	Prompt string          // prompt: the prompt; stop, substop: the turn's prompt
+	Result string          // posttool: the result text, or the failure's error; denied: the classifier's reason
+	Failed bool            // posttool: the call failed (PostToolUseFailure)
+	// Description is a Bash call's description (the few words Claude Code sends with it), "" none: an intent note
+	// matches it, and at pretool it opens the rag's query.
+	Description string
+	Session     string
+	Notes       []Note
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
@@ -354,6 +369,9 @@ func Match(in MatchIn) MatchOut {
 			continue
 		}
 		q := text
+		if in.Event == "pretool" && in.Tool == "Bash" && in.Description != "" {
+			q = in.Description + " " + text // the call's intent first, then its command
+		}
 		if in.Failed && Similar(tei.Clip(in.Result, MaxSimilar)) != "" { // a blank error, or one of only numbers: every such failure would share one key
 			q = in.Result
 		}
@@ -414,6 +432,9 @@ func (n Note) matches(in MatchIn, text string) bool {
 		return false
 	}
 	if n.Err == "yes" && !in.Failed || n.Err == "no" && in.Failed {
+		return false
+	}
+	if n.Intent != nil && (in.Tool != "Bash" || in.Description == "" || !n.Intent.MatchString(in.Description)) {
 		return false
 	}
 	return n.Out == nil || n.Out.MatchString(in.Result)
@@ -518,7 +539,14 @@ func Act(in ActIn) ActOut {
 				continue // no search answered (the hook logged why): neither keys nor the miss, said of a memory never read
 			}
 			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
+			if h.Note.DenyRag && len(keys) > 0 && (out.Deny != "" || passes(in, h)) {
+				continue // the session looked (a recall after the last same call), or another deny won: silent
+			}
 			switch {
+			case h.Note.DenyRag && len(keys) > 0:
+				out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": a tool for this exists: " + toolList(found, keys) +
+					": use it, or read a key named (kv_read) and run the call again"
+				action = "deny"
 			case len(keys) > 0:
 				head := "memory"
 				if count != 0 { // a rag with no counter says no count

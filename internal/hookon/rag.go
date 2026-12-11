@@ -64,10 +64,35 @@ func Similar(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// Found is a note a rag's search found: its key and its score from 0 to 1 (a cosine, or WordScore).
+// Found is a note a rag's search found: its key, its score from 0 to 1 (a cosine, or WordScore), and its value (the
+// head a deny rag names it with).
 type Found struct {
 	Key   string
 	Score float64
+	Head  string
+}
+
+// toolHead bounds each head a deny rag names a key with, in bytes.
+const toolHead = 200
+
+// toolList is how a deny rag names the keys it found: "<key>: <head>" each (the head's first line cut to toolHead; a key
+// with no head alone), joined by " | ", in the keys' order. A key's head is the first one found for it.
+func toolList(found []Found, keys []string) string {
+	heads := map[string]string{}
+	for _, f := range found {
+		if _, ok := heads[f.Key]; !ok || heads[f.Key] == "" {
+			heads[f.Key] = f.Head
+		}
+	}
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k
+		head, _, _ := strings.Cut(heads[k], "\n")
+		if head = strings.TrimSpace(head); head != "" {
+			parts[i] += ": " + tei.Clip(head, toolHead)
+		}
+	}
+	return strings.Join(parts, " | ")
 }
 
 // Solution is a problem's solution a rag says (internal/hook/ragsolved_words.md): the name its solved_by (or fixed_by)
