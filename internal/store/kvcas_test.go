@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
 func TestKVIfAbsentClaimsAKeyOnceAndTheRefusalNamesTheHolder(t *testing.T) {
@@ -126,7 +127,7 @@ func TestKVConditionEdges(t *testing.T) {
 
 func TestOpenAddsTheColumnsToAnOlderFileAndAnOlderWriterStillWorks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
-	old, err := sql.Open("sqlite", path)
+	old, err := sqldb.Open(sqldb.OpenIn{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestKVParallelClaimsFromTwoStoresOnOneFileLeaveOneWinnerAndRefusedLosers(t 
 	}
 }
 func TestAddKVColumnToleratesAnotherProcessHavingAddedIt(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "old.db"))
+	db, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(t.TempDir(), "old.db")})
 	if err != nil {
 		t.Fatal(err)
 	}

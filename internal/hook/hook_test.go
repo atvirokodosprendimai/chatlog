@@ -6,7 +6,6 @@ package hook
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -287,7 +287,7 @@ func TestLockedDatabaseSpoolsInsteadOfDropping(t *testing.T) {
 	}
 	defer st.Close()
 	r.d.Store, r.d.Spool = st, filepath.Join(r.dir, "spool.jsonl")
-	lock, err := sql.Open("sqlite", "file:"+filepath.Join(r.dir, "c.db"))
+	lock, err := sqldb.Open(sqldb.OpenIn{Path: filepath.Join(r.dir, "c.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
