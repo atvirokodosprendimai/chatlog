@@ -1,7 +1,6 @@
 # hook notes: rag, similar, miss, window, in words (written before the code, 2026-12-10)
 
-The owner, 2026-12-10 (kv global/rule/flaky-node-and-fail-rag-2227, global/rule/hook-rag-top3-keys-2230,
-global/rule/hook-fail-no-memory-tmp-2231): when a failure repeats N times, show what memory already holds about it, only
+Why: when a failure repeats N times, show what memory already holds about it, only
 the top 3 KEYS by a very high score (a key names itself); when memory holds nothing, a counter of the SIMILAR error over a
 time window says "you keep failing here" after more than 3. The contract grows docs/hooks.md, "Hook notes".
 

@@ -2,7 +2,7 @@
 
 Up: index.md
 
-The owner, 2026-12-10: a counter (inc/dec) on ANY kv key; a read of a path as a tree by prefix sums the counters under
+Why: a counter (inc/dec) on ANY kv key; a read of a path as a tree by prefix sums the counters under
 it; a get of a counter (one key, or a prefix as its tree sum) that the hook notes call in their conditions
 (docs/hooks.md, "Hook notes"). Written before the code; the tests named in each part check it.
 
