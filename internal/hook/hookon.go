@@ -225,6 +225,9 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOn, Session: in.SessionID, Cwd: in.Cwd,
 			Tool: f.Event + "/" + f.Name, Input: input}))
 	}
+	for _, h := range a.Pushes {
+		errs = append(errs, d.pushNote(ctx, in, m, project, h))
+	}
 	out.Deny = a.Deny
 	if a.Context != "" {
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
