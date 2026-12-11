@@ -13,7 +13,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
-// M, 2026-11-12: "description mcp endpointu nevirsyk 1500 chars". What does not fit goes to `chatlog instructions`.
+// A tool's description stays under 1500 characters; what does not fit goes to `chatlog instructions`.
 const maxChars = 1500
 
 // describe is everything a client reads to use the tool: its description and the description of each parameter.

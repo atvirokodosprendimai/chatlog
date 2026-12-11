@@ -35,7 +35,7 @@ follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel
 - Ports: File (OSFile / memFile), Watcher (inotify / a channel), Send (mcp-go / a channel); Translate is pure.
 
 ## Knowledge lines (internal/knowpush, task/kpush, 2026-12-07)
-A new piece of global knowledge reaches every live session, not only the next wake (owner, 12-07: above all a solution).
+A new piece of global knowledge reaches every live session, not only the next wake (above all a solution).
 - pipe: kv_write / kv_link (server, the one writer) -> the store says in the write's own transaction which set keys changed
   (`KVWriteOut`: no live row, or another value) and which added links are new (`KVLinkOut`) -> `knowpush.Collect` reads
   their edges and heads once -> `Classify` (pure) -> one line per note on the same `queue-events.jsonl` ->
