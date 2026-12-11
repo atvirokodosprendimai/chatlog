@@ -23,15 +23,17 @@ const (
 // Key is the lock key, as a caller writes it to kv_write, that locks prefix: "global/lock/<p>" (a global note, which
 // locks <p> in every project; <p> may itself start with global/ to lock the global notes) or, with project, "lock/<p>"
 // (the project's own note, which locks <p> among that project's keys only). p is prefix without one trailing "/".
-// Refused: an empty prefix, an empty segment, and a prefix under lock/ (a lock key is never itself locked).
+// Refused: an empty prefix, an empty segment, and a prefix under lock/, global/lock/ included (a lock key is never itself
+// locked: such a lock would cover nothing).
 func Key(prefix string, project bool) (string, error) {
 	p := strings.TrimSuffix(prefix, "/")
+	bare := strings.TrimPrefix(p, global)
 	switch {
 	case p == "":
 		return "", errors.New("a lock names a prefix, e.g. island/ or global/")
 	case strings.Contains("/"+p+"/", "//"):
 		return "", errors.New("prefix " + prefix + ": an empty segment")
-	case p == Root || strings.HasPrefix(p, Root+"/"):
+	case bare == Root || strings.HasPrefix(bare, Root+"/"):
 		return "", errors.New("prefix " + prefix + ": the lock keys themselves are not locked; unlock is the way to remove one")
 	}
 	if project {
