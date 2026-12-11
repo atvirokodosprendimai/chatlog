@@ -313,3 +313,17 @@ Known limits (review of 2026-12-10, accepted):
   to `PREFIX/<session8>` in the hook's project; a push that fails is logged and the call passes.
 - The item of a denial (PermissionDenied) keeps the classifier's rule, the text of the reason's leading `[...]`, apart
   from the rest of the reason; a reason that does not open with `[` or never closes it has no rule and is all reason.
+
+## rag at pretool, deny, intent (docs/hooks.md, "rag at pretool, deny, intent")
+
+- Parse: `intent` is a pattern in the gates' input form, on pretool only (elsewhere bad). `deny` is yes or no, on a
+  pretool rag only; any other value, event or action is bad.
+- Match: a note with `intent` hits only a Bash call whose description is not empty and matches it. At pretool a Bash
+  call's query is its description, a space, then its command (no description: the command alone); a failure's query is
+  still its error. The counter's key text (`key input`) stays the command.
+- Act, a rag with `deny yes` whose pick holds a key: when no deny is chosen yet and the deny does not pass (passes: no
+  turn read, or a recall or scout after the last same-key call), Deny names each key with its head's first line cut to
+  200 bytes, joined by ` | `, and the row's action is `deny` with `found=`. When it passes it is silent: no deny, no
+  keys said, no row. With no key passing it is any rag's: the miss when set, else nothing, a `rag` row with `found=0`.
+- The hook reads the description from a Bash call's input, gives each found key its value as its head, and reads the
+  turn when a hit is a deny or a deny rag.
