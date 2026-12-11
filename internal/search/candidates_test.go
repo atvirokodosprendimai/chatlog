@@ -136,7 +136,7 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	}{
 		{"", 3, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222]"},
 		{"", 6, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222] b/k3@[bbbb222] uses@[bbbb222] a/k1@A"},
-		{"", 20, ""},
+		{"", 20, "b/k1@[bbbb222] g/k1@global b/k2@[bbbb222] b/k3@[bbbb222] uses@[bbbb222] a/k1@A a/k2@A"},
 		{"b/", 2, "b/k1@[bbbb222] b/k2@[bbbb222]"},
 		{"global/", 1, "g/k1@global"},
 	}
@@ -145,7 +145,7 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 		if old[i], err = oldKVSearch(ctx, s, "B", q, c.prefix, c.limit, false); err != nil {
 			t.Fatal(err)
 		}
-		if c.want != "" && hitsText(old[i]) != c.want {
+		if hitsText(old[i]) != c.want {
 			t.Fatalf("old %q limit %d: %q, want %q", c.prefix, c.limit, hitsText(old[i]), c.want)
 		}
 		got, err := s.kvSearch(ctx, kvSearchIn{project: "B", prefix: c.prefix, q: q, limit: c.limit, page: kvFirstPage(c.limit)})
@@ -165,10 +165,8 @@ func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range live {
-		if !e.Used {
-			t.Fatalf("the first page of 2 must hold no note of B's own scope, so the search widens: %+v", e)
-		}
+	if len(live) != 0 { // r01 is an old revision of b/k1, r02 is C's: nothing of B's scope, so the search widens
+		t.Fatalf("the first page of 2 must hold no live note of B's scope: %+v", live)
 	}
 	for i, c := range cases {
 		for _, page := range []int{2, kvFirstPage(c.limit)} {
@@ -231,8 +229,9 @@ func TestKVRankAndNearTakeTheChunksVectors(t *testing.T) {
 	}
 }
 
-// The exchange search takes its candidates from chunks when it holds exchange vectors: an exchange without a chunk is
-// not found by meaning, and no chromem index is needed.
+// The exchange search takes its candidates from chunks when no chromem index is open and chunks holds exchange vectors:
+// an exchange without a chunk is not found by meaning. A chromem index that holds more exchanges than chunks answers
+// in its place, so the exchange with no chunk is found again (a chunks table filled in part hides nothing).
 func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
 	svc := seeded(t)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,5 +256,181 @@ func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
 	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
 	if err != nil || uuids(got) != "a,b,m" || len(got.Degraded) != 0 {
 		t.Fatalf("exchanges 1-3 have chunks, 4 (z) none: %q %v %v", uuids(got), got.Degraded, err)
+	}
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := int64(1); id <= 4; id++ {
+		if err := idx.Add(ctx, id, []float32{1, float32(id) * 0.1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Vec = idx
+	got, err = svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
+	if err != nil || uuids(got) != "a,b,m,z" || len(got.Degraded) != 0 {
+		t.Fatalf("chromem holds 4 exchanges, chunks 3: chromem answers, z included: %q %v %v", uuids(got), got.Degraded, err)
+	}
+}
+
+// kvStore writes n notes k000.. (note i in project proj(i)), gives note i the vector vf(i) in a chromem index, and in
+// chunks those chunkIf picks.
+func kvStore(t *testing.T, n int, proj func(i int) string, vf func(i int) []float32, chunkIf func(i int) bool) (*Service, context.Context) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	idx, err := vector.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		if _, err := st.KVWrite(ctx, proj(i), map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := st.KVPending(ctx, 5000)
+	if err != nil || len(pending) != n {
+		t.Fatalf("%d pending %v", len(pending), err)
+	}
+	var chunks []store.Chunk
+	for i, p := range pending {
+		v := vf(i)
+		if err := idx.Add(ctx, p.ID, v); err != nil {
+			t.Fatal(err)
+		}
+		if chunkIf(i) {
+			chunks = append(chunks, store.Chunk{ParentID: p.ID, Vec: v})
+		}
+	}
+	if err := st.PutChunks(ctx, store.PutChunksIn{Kind: store.ChunkKV, Chunks: chunks}); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{Store: st, KVVec: idx}, ctx
+}
+
+func inP(int) string { return "P" }
+
+// Every note has a chromem vector, only half a chunk (chunks being filled): chromem answers, every note is found, as
+// the old path finds them.
+func TestKVSearchTakesChromemWhileChunksIsPartial(t *testing.T) {
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(i int) bool { return i%2 == 0 })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 10, false)
+	if err != nil || len(old) != 10 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 10, page: kvFirstPage(10)})
+	if err != nil || !sameHits(got, old) {
+		t.Fatalf("chunks hold 5 of 10: %q, old %q (%v)", hitsText(got), hitsText(old), err)
+	}
+}
+
+// A project whose own and global notes are fewer than the limit (two of Q's among 198 of P's) reads the whole ranking
+// in at most three asks (first page, x4, every vector), not one per x4 up to the store's size; the answer is the old one.
+func TestKVSearchShortProjectAsksAtMostThreeTimes(t *testing.T) {
+	const n = 200
+	short := func(i int) bool { return i >= n-2 }
+	s, ctx := kvStore(t, n, func(i int) string {
+		if short(i) {
+			return "Q"
+		}
+		return "P"
+	}, func(i int) []float32 {
+		if short(i) {
+			return []float32{float32(i-n+3) * 0.1, 1, 0} // no tie: chromem orders ties at random
+		}
+		return []float32{1, float32(i) * 0.001, 0}
+	}, func(int) bool { return true })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "Q", q, "", 10, false)
+	if err != nil || len(old) != 2 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	asks := 0
+	got, err := s.kvPages(ctx, kvSearchIn{project: "Q", q: q, limit: 10, page: 1}, func(k int) ([]vector.Hit, bool, error) {
+		asks++
+		return s.kvCandidates(ctx, q, k, true)
+	})
+	if err != nil || !sameHits(got, old) || asks > 3 {
+		t.Fatalf("%d asks, want at most 3: %q, old %q (%v)", asks, hitsText(got), hitsText(old), err)
+	}
+}
+
+// A revision written between two pages: page 1 holds the old row of p's k live, page 2 the new row (and q's k, another
+// note). The first hit of each (project, key) is kept, own and used alike.
+func TestKVTakeKeepsTheFirstHitOfEachKey(t *testing.T) {
+	var tk kvTake
+	tk = tk.add([]vector.Hit{{ID: 1, Score: 0.9}, {ID: 4, Score: 0.85}}, map[int64]store.KV{
+		1: {Key: "k", Project: "p", Value: "old"}, 4: {Key: "u", Project: "a", Value: "old", Used: true}}, 5)
+	tk = tk.add([]vector.Hit{{ID: 2, Score: 0.8}, {ID: 3, Score: 0.7}, {ID: 5, Score: 0.6}}, map[int64]store.KV{
+		2: {Key: "k", Project: "p", Value: "new"}, 3: {Key: "k", Project: "q", Value: "v"}, 5: {Key: "u", Project: "a", Value: "new", Used: true}}, 5)
+	got := tk.answer(5)
+	if hitsText(got) != "k@p k@q u@a" || got[0].Value != "old" || got[2].Value != "old" {
+		t.Fatalf("the first hit of each key: %q %+v", hitsText(got), got)
+	}
+}
+
+// With no chromem index open, the rank and the near search answer from the kv chunks by embed, not "no vector index".
+func TestKVRankAndNearAnswerFromChunksWithoutAChromemIndex(t *testing.T) {
+	s, _, reached := rankFixture(t)
+	putSwapped(t, s)
+	s.KVVec = nil
+	if keys, out := rank(t, s, KVRankIn{Reached: reached, Context: "apple"}); keys[0] != "fact/vehicle" || out.RankedBy != RankedByEmbed {
+		t.Fatalf("rank from chunks: the car (an apple in chunks) first, by embed: %v %+v", keys, out)
+	}
+
+	n, _ := nearFixture(t)
+	putSwapped(t, n)
+	n.KVVec = nil
+	out, err := n.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	if err != nil || out.By != RankedByEmbed {
+		t.Fatalf("near from chunks: %+v %v", out, err)
+	}
+	if near := out.Near["rule/new"]; len(near) == 0 || !strings.Contains(near[0].Value, "car") {
+		t.Fatalf("near from chunks: a car note first: %+v", near)
+	}
+}
+
+// The page sizes and the answer at their edges: a first page for a huge limit is every vector, not an overflow; an
+// answer for a limit <= 0 is empty, not a panic; a page <= 0 reads kvPageMin first, not nothing.
+func TestKVSearchClampsItsSizes(t *testing.T) {
+	for _, limit := range []int{math.MaxInt, math.MaxInt/kvPagePerHit + 1} {
+		if got := kvFirstPage(limit); got != allVectors {
+			t.Errorf("kvFirstPage(%d) = %d, want every vector", limit, got)
+		}
+	}
+	if got := kvFirstPage(0); got != kvPageMin {
+		t.Errorf("kvFirstPage(0) = %d, want %d", got, kvPageMin)
+	}
+	tk := kvTake{used: []KVHit{{KV: store.KV{Key: "u", Project: "a", Used: true}}}}
+	for _, limit := range []int{0, -1} {
+		if got := tk.answer(limit); got == nil || len(got) != 0 {
+			t.Errorf("answer(%d) = %+v, want empty", limit, got)
+		}
+	}
+	s, ctx := kvStore(t, 10, inP, func(i int) []float32 { return []float32{1, float32(i) * 0.1, 0} }, func(int) bool { return true })
+	q := []float32{1, 0, 0}
+	old, err := oldKVSearch(ctx, s, "P", q, "", 3, false)
+	if err != nil || len(old) != 3 {
+		t.Fatalf("old: %q %v", hitsText(old), err)
+	}
+	for _, page := range []int{0, -5} {
+		if got, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: q, limit: 3, page: page}); err != nil || !sameHits(got, old) {
+			t.Errorf("page %d: %q, old %q (%v)", page, hitsText(got), hitsText(old), err)
+		}
+	}
+}
+
+// A store with no vectors yet (no chunk of the kind, no chromem index open) says what is missing and what to do.
+func TestNoVectorsSaysWhatIsMissingAndWhatToDo(t *testing.T) {
+	s, ctx := kvStore(t, 1, inP, func(int) []float32 { return []float32{1, 0, 0} }, func(int) bool { return false })
+	s.KVVec = nil
+	_, err := s.kvSearch(ctx, kvSearchIn{project: "P", q: []float32{1, 0, 0}, limit: 3, page: 3})
+	if err == nil || !strings.Contains(err.Error(), "no vectors yet: chunks holds none of kind kv") || !strings.Contains(err.Error(), "run chatlog doctor") {
+		t.Fatalf("want what is missing and what to do: %v", err)
 	}
 }
