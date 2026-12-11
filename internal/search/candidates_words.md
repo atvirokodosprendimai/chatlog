@@ -51,7 +51,9 @@ through the scalar function vec1 registers on every connection.
   replacing one there, in one transaction; a kind other than exchange or kv is refused. The writer the deferred filler
   (doctor --fix, embed time) can use, and the one a test uses to fill chunks.
 - KVSearch answers what the old path answered (every vector ranked, then the live filter, own and global notes first up
-  to the limit, a used project's filling what is left) while it reads the live notes of only a prefix of the ranking.
+  to the limit, a used project's filling what is left) while it reads the live notes of only a prefix of the ranking,
+  up to the order of ties: chromem orders vectors at the same distance in no stable order (it can change from one call
+  to the next), chunks by the lower parent_id, so where two candidates tie the two paths may pick or order them apart.
 - kv near, kv rank and the exchange search take their candidates from chunks when chunks covers that kind (the coverage
   rule: no chromem index and chunks holds the kind, or count(chunks of kind) >= the chromem index's Count), with the same
   filters after as before. While chunks covers less than the chromem index, chromem answers exactly as before.
@@ -125,3 +127,7 @@ walk. Tested by TestKVSearchFromChunksAnswersAsTheOldPath (candidates_test.go): 
 revisions, another project's notes and a used project's, so a first page of 2 holds no own hit (the test checks that);
 the answers from chunks (page 2, and the default page) and from the chromem path equal the old algorithm's (copied into
 the test) for several limits and a prefix.
+
+Ties are the one difference: chromem's order among vectors at the same distance is unstable (the adversary saw it
+change from call to call), while chunks puts the lower parent_id first. The answer equals the old one up to chromem's
+tie order; a test that compares the two paths gives its vectors distinct distances.
