@@ -237,6 +237,8 @@ of a turn) and a wake that loads every rule linked to `wake/core`. All are `glob
  "global/hook/on/posttool/fixok/key": "none", "global/hook/on/posttool/fixok/counter": "fixed", "global/hook/on/posttool/fixok/action": "reset",
  "global/hook/on/posttool/pendpush": "off", "global/hook/on/posttool/pendpush/tool": "Bash", "global/hook/on/posttool/pendpush/err": "yes",
  "global/hook/on/posttool/pendpush/key": "none", "global/hook/on/posttool/pendpush/action": "push memo/pending",
+ "global/hook/on/denied/denypush": "off", "global/hook/on/denied/denypush/tool": ".*", "global/hook/on/denied/denypush/key": "none",
+ "global/hook/on/denied/denypush/action": "push memo/denied",
  "global/hook/on/denied/ask": "on",
  "global/hook/on/denied/ask/action": "say this call was refused: ask the person now, do not work round it",
  "global/hook/gate/act": "on",
@@ -265,6 +267,8 @@ parameters and its limits: [docs/hooks.md](docs/hooks.md) (hook notes, rag, the 
 The failure push `pendpush` is written off. Turned on (`global/hook/on/posttool/pendpush` = `on`), each failed Bash call
 becomes one item of the kv queue `memo/pending/<first 8 of the session id>` (time, tool, error head, input head, redacted),
 which a memory scribe claims with `kv_queue claim` and marks done when filed: [docs/hooks.md](docs/hooks.md), "push PREFIX".
+The denial push `denypush`, also written off, makes each auto-mode classifier denial one item of `memo/denied/<session8>`
+(time, tool, the rule that refused it, reason head, command head), so the denials are a list of their own (`kv_queue ls`).
 
 ## 8. When something new is needed
 
