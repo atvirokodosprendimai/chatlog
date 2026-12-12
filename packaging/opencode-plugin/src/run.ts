@@ -9,42 +9,94 @@ import { spawn } from "node:child_process"
 import { translate } from "./translate.ts"
 import type { Api, Applied, Ctx, Effect } from "./types.ts"
 
-// Runner runs one chatlog hook event; code -1 means it did not run to an exit (no binary, killed at the bound).
-export type Runner = (event: string, stdin: string) => Promise<{ code: number; stdout: string }>
+// Runner runs one chatlog hook event. code is the child's exit code, or a negative code when it did not run to an exit
+// of its own (below); why then says so in words, for the log line.
+export type Runner = (event: string, stdin: string) => Promise<{ code: number; stdout: string; why?: string }>
+
+export const NOT_STARTED = -1 // no binary, or spawn refused
+export const TIMED_OUT = -2 // killed at the bound
+export const OVER_CAP = -3 // killed: stdout past STDOUT_CAP
+export const KILLED = -4 // ended by a signal the plugin did not send
+
+// DRAIN_MS is how long stdout may still flow after the child exits. A grandchild that inherited the pipe (a server
+// `chatlog hook` autostarted) holds it open, so `close` may come only when the bound kills the call.
+const DRAIN_MS = 100
+// STDOUT_CAP bounds what one answer may print; chatlog prints one hook JSON object, far below it.
+const STDOUT_CAP = 1 << 20
+
+// Outside is what realRunner touches beyond its arguments, passed in so a test drives a fake child and clock.
+type Outside = {
+  spawn?: typeof spawn
+  setTimeout?: (fn: () => void, ms: number) => unknown
+  clearTimeout?: (t: any) => void
+}
 
 // realRunner spawns `${bin} hook EVENT`. bin defaults to CHATLOG_BIN, else "chatlog"; the bound to
-// CHATLOG_OPENCODE_TIMEOUT_MS, else 5000. It never throws or rejects.
-export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Runner {
+// CHATLOG_OPENCODE_TIMEOUT_MS, else 5000. spawn and the timers default to Node's. It never throws or rejects.
+export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } & Outside = {}): Runner {
   const env = opts.env ?? process.env
   const bin = opts.bin ?? (env.CHATLOG_BIN || "chatlog")
   const fromEnv = Number(env.CHATLOG_OPENCODE_TIMEOUT_MS)
   // a bound past what a timer holds (2^31-1 ms) would fire at once and kill every call: such a value takes the default
   const timeoutMs = opts.timeoutMs ?? (Number.isFinite(fromEnv) && fromEnv > 0 && fromEnv <= 2_147_483_647 ? fromEnv : 5000)
+  const spawnFn = opts.spawn ?? spawn
+  const setT = opts.setTimeout ?? setTimeout
+  const clearT = opts.clearTimeout ?? clearTimeout
+  const notStarted = (e: unknown) =>
+    `could not start "${bin}" (${e instanceof Error ? e.message : String(e)}); CHATLOG_BIN or PATH names it`
   return (event, stdin) =>
     new Promise((resolve) => {
       let done = false
       let stdout = ""
-      const finish = (code: number) => {
+      let bytes = 0
+      let timer: unknown
+      let drain: unknown
+      let child: ReturnType<typeof spawn> | undefined
+      const finish = (code: number, why = "") => {
         if (done) return
         done = true
-        clearTimeout(timer)
-        resolve({ code, stdout })
+        clearT(timer)
+        if (drain !== undefined) clearT(drain)
+        resolve(why ? { code, stdout, why } : { code, stdout })
       }
-      let child: ReturnType<typeof spawn>
+      const kill = () => {
+        try {
+          child?.kill("SIGKILL")
+        } catch {}
+      }
+      // exited: an exit code of its own is the result; no code means a signal the plugin did not send
+      const exited = (code: number | null, signal: string | null) =>
+        code !== null ? finish(code) : finish(KILLED, `was killed by ${signal ?? "a signal"}`)
       try {
-        child = spawn(bin, ["hook", event], { env, stdio: ["pipe", "pipe", "ignore"] })
-      } catch {
-        resolve({ code: -1, stdout: "" })
+        child = spawnFn(bin, ["hook", event], { env, stdio: ["pipe", "pipe", "ignore"] })
+      } catch (e) {
+        finish(NOT_STARTED, notStarted(e))
         return
       }
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL")
-        finish(-1)
+      timer = setT(() => {
+        kill()
+        finish(TIMED_OUT, `timed out after ${timeoutMs} ms (killed)`)
       }, timeoutMs)
-      child.on("error", () => finish(-1))
-      child.on("close", (code) => finish(code ?? -1))
+      child.on("error", (e) => finish(NOT_STARTED, notStarted(e)))
+      // exit starts a short drain of stdout, then finishes with what came; close (stdio done) finishes at once
+      child.on("exit", (code, signal) => {
+        if (done || drain !== undefined) return
+        drain = setT(() => {
+          child?.stdout?.destroy()
+          exited(code, signal)
+        }, DRAIN_MS)
+      })
+      child.on("close", (code, signal) => exited(code, signal))
       child.stdout?.setEncoding("utf8")
       child.stdout?.on("data", (s: string) => {
+        if (done) return
+        bytes += Buffer.byteLength(s)
+        if (bytes > STDOUT_CAP) {
+          kill()
+          stdout = ""
+          finish(OVER_CAP, `printed over ${STDOUT_CAP} bytes (killed)`)
+          return
+        }
         stdout += s
       })
       child.stdin?.on("error", () => {}) // a child that exits before reading its stdin: EPIPE is not ours to report
@@ -96,7 +148,7 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     let effect: Effect | null = null
     if (t) {
       const r = await deps.run(t.event, JSON.stringify(t.input))
-      if (r.code !== 0) deps.log(`chatlog: hook ${t.event} exited ${r.code}; opencode left unchanged`)
+      if (r.code !== 0) deps.log(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`)
       else effect = answer(t.event, r.stdout)
     }
     if (held) {
