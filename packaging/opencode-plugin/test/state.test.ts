@@ -80,3 +80,13 @@ test("v1: session.deleted drops the session's held context, its calls' held cont
   )
   assert.deepStrictEqual(events, ["SessionStart", "PreToolUse", "SubagentStop", "SessionEnd", "SessionEnd", "PostToolUse", "Stop"])
 })
+test("heldStore defaults: 1000 keys and 64 KiB per key (README promise 6)", async () => {
+  const { heldStore, MAX_KEYS, MAX_HELD_BYTES } = await import("../src/state.ts")
+  assert.deepEqual([MAX_KEYS, MAX_HELD_BYTES], [1000, 65536])
+  const h = heldStore()
+  for (let i = 0; i <= 1000; i++) h.add(`k${i}`, "x")
+  assert.equal(h.drain("k0"), "", "the 1001st key evicts the first")
+  assert.equal(h.drain("k1000"), "x")
+  h.add("big", "a".repeat(70000))
+  assert.equal(h.drain("big").length, 65536, "a piece over 64 KiB keeps its last 64 KiB")
+})
