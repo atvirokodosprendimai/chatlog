@@ -20,6 +20,19 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/kvmq (not pushed; dc-ocr3; base main 147a8672, hand-over 5a365228)
+- kv_search takes `queries`, other phrasings of the same question beside `query`: by meaning one embed call for all, one
+  paged search per vector side by side (one vector source per request), joined by note at the best score, cut to limit
+  after the join, own notes before used ones. `mode fts`: one KVFind per phrasing, same join (approximate: bm25 compares
+  within one query only). Without `queries` the old paths run unchanged. Design, promise, limits: kv-cas.md section 6;
+  code in words: internal/search/kvjoin_words.md.
+- Measured before the code (30 notes, live store, limit 20): one query MRR .70 found 27/30; three phrasings by max MRR .80
+  found 29/30 (three client calls, 3.3 s). Not measured yet: one server call with 3 phrasings on the live store.
+- Proven: search (with -race), api, mcpserver packages green at 5a365228; one mutant (first-seen hit wins) killed by
+  TestJoinKVHits and TestKVSearchManyJoinsThePhrasings; MCP tool text under the 1500 cap (kv_search 992 characters).
+- Untested: the MCP handler reading `queries` (no test reaches the MCP argument; it uses the existing stringList reader).
+- Next: main fetches task/kvmq from dc-ocr3, opens the PR, installs, measures one call with 3 phrasings against 3 calls.
+
 ## Branch task/vjoin (not pushed; dc-ocr2; task/vecsql 9a1d00b3 + task/sqlnc fdbf0a03, hand-over 7414f17a)
 - One branch for one PR: vectors in SQLite (task/vecsql) joined with the ncruces driver and the vec1 search (task/sqlnc).
   Every vector lives in `chunks(id, parent_id, kind exchange|kv, vec)`, exactly 1024 float32 (bge-m3); the server writes
