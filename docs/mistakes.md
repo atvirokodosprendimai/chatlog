@@ -4,6 +4,13 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## A replace that ended on a loop's closing brace added the function's brace again (task/notool)
+- Who felt it: nobody; mrw's balance advisory (`{ +0 -> -1`) showed it and a read-back found the second `}` before any
+  test ran. The replace covered a test loop up to its own `}` and the body ended with the function's `}` too.
+- Cause: the body was written as the whole tail of the function while the range stopped one line short of that tail.
+- Rule: a replace body ends on the same structure the range ends on; read past the range after a multi-line replace and
+  act on mrw's balance advisory at once (note only; mrw prints the advisory).
+
 ## A test row was inserted one line too far, inside the loop header (task/kpsight)
 - Who felt it: nobody; go vet refused the file (`expected 1 expression`) before any test ran. A one-line insert-after was
   numbered at the `} {` line that closes a table literal instead of the last row above it.
