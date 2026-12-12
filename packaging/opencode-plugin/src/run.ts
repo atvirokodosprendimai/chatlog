@@ -18,7 +18,8 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
   const env = opts.env ?? process.env
   const bin = opts.bin ?? (env.CHATLOG_BIN || "chatlog")
   const fromEnv = Number(env.CHATLOG_OPENCODE_TIMEOUT_MS)
-  const timeoutMs = opts.timeoutMs ?? (fromEnv > 0 ? fromEnv : 5000)
+  // a bound past what a timer holds (2^31-1 ms) would fire at once and kill every call: such a value takes the default
+  const timeoutMs = opts.timeoutMs ?? (Number.isFinite(fromEnv) && fromEnv > 0 && fromEnv <= 2_147_483_647 ? fromEnv : 5000)
   return (event, stdin) =>
     new Promise((resolve) => {
       let done = false
@@ -103,12 +104,14 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     if (!effect) return NONE
     for (const line of effect.log) deps.log(line)
     if (holdOnly) return { throw: "", hold: effect.context }
+    // a refusal is decided before apply may fail on the argument: fail-open never lets a refused call run
+    if (hook === "tool.execute.before" && effect.deny !== "") return { throw: effect.deny, hold: "" }
     const applied = apply(api, hook, effect, arg)
     writeBack(arg, applied.arg)
     return { throw: applied.throw, hold: applied.hold }
   } catch (e) {
     deps.log(`chatlog: ${hook} failed: ${e instanceof Error ? e.message : String(e)}; opencode left unchanged`)
-    return NONE
+    return { throw: "", hold: held } // context drained for this point is kept for the next one, not lost
   }
 }
 

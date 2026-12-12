@@ -30,7 +30,7 @@ export function answer(event: string, out: string): Effect {
   const canRefuse = event === "PreToolUse"
   if (hso.permissionDecision === "deny") {
     const reason = str(hso.permissionDecisionReason)
-    if (canRefuse) effect.deny = reason
+    if (canRefuse) effect.deny = reason || NO_REASON
     else {
       if (reason !== "") parts.push(reason)
       effect.log.push(`chatlog asked to deny at ${event} (only PreToolUse can): ${reason}`)
@@ -38,7 +38,7 @@ export function answer(event: string, out: string): Effect {
   }
   if (o.decision === "block") {
     const reason = str(o.reason)
-    if (canRefuse) effect.deny ||= reason
+    if (canRefuse) effect.deny ||= reason || NO_REASON
     else {
       if (reason !== "") parts.push(reason)
       effect.log.push(`chatlog asked to block ${event} (opencode cannot): ${reason}`)
@@ -48,6 +48,9 @@ export function answer(event: string, out: string): Effect {
   effect.context = parts.join("\n")
   return effect
 }
+
+// NO_REASON stands for a refusal chatlog sent without a reason: an empty deny would read as "no refusal" and let the call run.
+const NO_REASON = "refused by chatlog (no reason given)"
 
 function str(v: unknown): string {
   return typeof v === "string" ? v : ""

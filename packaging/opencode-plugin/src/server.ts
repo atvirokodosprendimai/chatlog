@@ -25,30 +25,38 @@ export function makeSetup(deps: Deps) {
       seen.add(session)
       done(session, await fire(deps, "v2", "session.start", { sessionID: session }, c, "", true))
     }
+    const sid = (arg: any): string => String(arg?.sessionID ?? "")
+    // reg registers one hook; a hook this opencode does not offer is logged and the others still load
+    const regs: any[] = []
+    const reg = async (kind: "tool" | "session", name: string, fn: (arg: any) => Promise<void>) => {
+      try {
+        regs.push(await ctx[kind].hook(name, fn))
+      } catch (e) {
+        deps.log(`chatlog: ${kind}.hook("${name}") not registered: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
 
-    const regs = [
-      await ctx.tool.hook("execute.before", async (arg: any) => {
-        await start(arg.sessionID)
-        const r = await fire(deps, "v2", "tool.execute.before", arg, c)
-        byCall.add(arg.id, r.hold)
-        done(arg.sessionID, { ...r, hold: "" })
-      }),
-      await ctx.tool.hook("execute.after", async (arg: any) => {
-        await start(arg.sessionID)
-        done(arg.sessionID, await fire(deps, "v2", "tool.execute.after", arg, c, byCall.drain(arg.id)))
-      }),
-      await ctx.session.hook("prompt", async (arg: any) => {
-        await start(arg.sessionID)
-        done(arg.sessionID, await fire(deps, "v2", "session.prompt", arg, c))
-      }),
-      await ctx.session.hook("context", async (arg: any) => {
-        const held = bySession.drain(arg.sessionID)
-        if (held) done(arg.sessionID, await fire(deps, "v2", "session.context", arg, c, held))
-      }),
-      await ctx.session.hook("compaction", async (arg: any) => {
-        done(arg.sessionID, await fire(deps, "v2", "session.compaction", arg, c))
-      }),
-    ]
+    await reg("tool", "execute.before", async (arg) => {
+      await start(sid(arg))
+      const r = await fire(deps, "v2", "tool.execute.before", arg, c)
+      byCall.add(String(arg?.id ?? ""), r.hold)
+      done(sid(arg), { ...r, hold: "" })
+    })
+    await reg("tool", "execute.after", async (arg) => {
+      await start(sid(arg))
+      done(sid(arg), await fire(deps, "v2", "tool.execute.after", arg, c, byCall.drain(String(arg?.id ?? ""))))
+    })
+    await reg("session", "prompt", async (arg) => {
+      await start(sid(arg))
+      done(sid(arg), await fire(deps, "v2", "session.prompt", arg, c))
+    })
+    await reg("session", "context", async (arg) => {
+      const held = bySession.drain(sid(arg))
+      if (held) done(sid(arg), await fire(deps, "v2", "session.context", arg, c, held))
+    })
+    await reg("session", "compaction", async (arg) => {
+      done(sid(arg), await fire(deps, "v2", "session.compaction", arg, c))
+    })
     return () => {
       for (const r of regs) {
         try {

@@ -57,13 +57,13 @@ export function textParts(parts: unknown): string {
 function ev(event: string, session: string, ctx: Ctx, fields: Record<string, unknown>): Translated {
   return {
     event,
-    input: { hook_event_name: event, session_id: session, transcript_path: "", cwd: ctx.directory, ...fields },
+    input: { hook_event_name: event, session_id: String(session ?? ""), transcript_path: "", cwd: ctx.directory, ...fields },
   }
 }
 
 function tool(event: string, session: string, ctx: Ctx, name: string, args: unknown, id: string, more: Record<string, unknown> = {}): Translated {
   const claude = toolName(name)
-  return ev(event, session, ctx, { tool_name: claude, tool_input: toolInput(claude, args), tool_use_id: id, ...more })
+  return ev(event, session, ctx, { tool_name: claude, tool_input: toolInput(claude, args), tool_use_id: String(id ?? ""), ...more })
 }
 
 function v2(hook: string, a: any, ctx: Ctx): Translated {
