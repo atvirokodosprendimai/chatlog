@@ -14,6 +14,7 @@ const BIN = "/nonexistent/chatlog-test"
 function fakeChild() {
   const child: any = new EventEmitter()
   child.stdout = Object.assign(new EventEmitter(), { setEncoding() {}, destroy() {} })
+  child.stderr = Object.assign(new EventEmitter(), { setEncoding() {}, destroy() {} })
   child.stdin = Object.assign(new EventEmitter(), {
     end(s: string) {
       child.wrote = s
@@ -237,4 +238,32 @@ test("realRunner: the bound from CHATLOG_OPENCODE_TIMEOUT_MS, and the default 50
     const r: any = await p
     assert.equal(r.code, -2, `${value} -> a ${want} ms bound`)
   }
+})
+
+test("realRunner: a non-zero exit carries the first line chatlog wrote to stderr (why it exited)", async () => {
+  const { child, run } = rig()
+  const p = run("PreCompact", "{}")
+  child.stderr.emit("data", "\nhooks.compact is clear: compaction blocked\nmore\n")
+  child.emit("exit", 2, null)
+  child.emit("close", 2, null)
+  const r: any = await p
+  assert.equal(r.code, 2)
+  assert.equal(r.why, "exited 2: hooks.compact is clear: compaction blocked")
+})
+
+test("realRunner: the timeout line names the variable that sets the bound", async () => {
+  const { clock, run } = rig()
+  const p = run("PreToolUse", "{}")
+  clock.fire(5000)
+  const r: any = await p
+  assert.match(r.why, /CHATLOG_OPENCODE_TIMEOUT_MS/)
+})
+
+test("timeoutFrom: a junk bound takes 5000 and says so; unset or a good bound says nothing", async () => {
+  const { timeoutFrom } = await import("../src/run.ts")
+  assert.deepEqual(timeoutFrom({}), { ms: 5000, warn: "" })
+  assert.deepEqual(timeoutFrom({ CHATLOG_OPENCODE_TIMEOUT_MS: "2500" }), { ms: 2500, warn: "" })
+  const junk = timeoutFrom({ CHATLOG_OPENCODE_TIMEOUT_MS: "5s" })
+  assert.equal(junk.ms, 5000)
+  assert.match(junk.warn, /CHATLOG_OPENCODE_TIMEOUT_MS="5s"/)
 })
