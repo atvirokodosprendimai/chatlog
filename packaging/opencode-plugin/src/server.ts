@@ -8,6 +8,7 @@
 import type { Ctx } from "./types.ts"
 import { fire, realRunner, type Deps, type Fired } from "./run.ts"
 import { callKey, capped, heldStore } from "./state.ts"
+import { onceLog, stderr } from "./log.ts"
 
 export function makeSetup(deps: Deps) {
   return async function setup(ctx: any) {
@@ -82,6 +83,8 @@ export function makeSetup(deps: Deps) {
   }
 }
 
-export const setup = makeSetup({ run: realRunner(), log: (s) => console.error(s) })
+// Each load gets its own deps, so its log prints a line once per load. opencode 2.x gives a plugin no logger (the
+// setup ctx has none): stderr.
+export const setup = (ctx: any) => makeSetup({ run: realRunner(), log: onceLog(stderr, stderr) })(ctx)
 
 export default { id: "chatlog", setup }

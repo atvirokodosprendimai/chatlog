@@ -10,6 +10,7 @@
 import type { Ctx } from "./types.ts"
 import { fire, realRunner, type Deps, type Fired } from "./run.ts"
 import { callKey, capped, heldStore, inSession } from "./state.ts"
+import { clientSink, onceLog, stderr } from "./log.ts"
 
 export function makePlugin(deps: Deps) {
   return async (input: any) => {
@@ -61,4 +62,7 @@ export function makePlugin(deps: Deps) {
   }
 }
 
-export const ChatlogPlugin = makePlugin({ run: realRunner(), log: (s) => console.error(s) })
+// Each load gets its own deps, so its log prints a line once per load, to opencode's log through the input's client
+// when it has one, else to stderr.
+export const ChatlogPlugin = (input: any) =>
+  makePlugin({ run: realRunner(), log: onceLog(clientSink(input?.client) ?? stderr, stderr) })(input)
