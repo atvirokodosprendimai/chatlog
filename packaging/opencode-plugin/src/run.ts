@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-// run is the one place the plugin touches a process: it runs `chatlog hook EVENT` with the Claude hook JSON on stdin
-// and collects what it prints. Socket discovery, project naming, fallback and the 3 s budget are chatlog's own.
+// run is the shell both entries share. realRunner is the one place the plugin touches a process: it runs
+// `chatlog hook EVENT` with the Claude hook JSON on stdin and collects what it prints (socket discovery, project
+// naming, fallback and the 3 s budget are chatlog's own). fire is one hook call: translate, run, answer, apply.
 
 import { spawn } from "node:child_process"
+import { translate } from "./translate.ts"
+import type { Api, Applied, Ctx, Effect } from "./types.ts"
 
 // Runner runs one chatlog hook event; code -1 means it did not run to an exit (no binary, killed at the bound).
 export type Runner = (event: string, stdin: string) => Promise<{ code: number; stdout: string }>
@@ -46,4 +49,81 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
       child.stdin?.on("error", () => {}) // a child that exits before reading its stdin: EPIPE is not ours to report
       child.stdin?.end(stdin)
     })
+}
+
+// The sibling's pure functions: chatlog's stdout -> an effect, and an effect placed into an opencode hook's argument.
+export type Answer = (event: string, out: string) => Effect
+export type Apply = (api: Api, hook: string, effect: Effect, arg: any) => Applied
+
+// Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply.
+export type Deps = { run: Runner; log: (s: string) => void; answer?: Answer; apply?: Apply }
+
+async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
+  const answer = deps.answer ?? (await import("./answer.ts")).answer
+  const apply = deps.apply ?? (await import("./apply.ts")).apply
+  return { answer, apply }
+}
+
+// writeBack copies what apply returned into the object opencode holds, keeping its objects and arrays in place.
+function writeBack(target: any, src: any): void {
+  if (target === src || !target || !src || typeof target !== "object" || typeof src !== "object") return
+  for (const [k, v] of Object.entries(src)) {
+    const t = target[k]
+    if (Array.isArray(t) && Array.isArray(v)) {
+      if (t !== v) t.splice(0, t.length, ...v)
+    } else if (t && v && typeof t === "object" && typeof v === "object" && !Array.isArray(t) && !Array.isArray(v)) {
+      writeBack(t, v)
+    } else {
+      target[k] = v
+    }
+  }
+}
+
+export type Fired = { throw: string; hold: string }
+const NONE: Fired = { throw: "", hold: "" }
+
+// fire is one opencode hook call through chatlog: translate, run `chatlog hook EVENT`, answer, apply, written back
+// into arg. held is context kept earlier for this point, placed before the answer's own. holdOnly: the hook has no
+// place of its own (a synthesized session start), so the context is only held. Fail-open: a non-zero exit or any
+// exception logs one line and leaves arg unchanged; the caller throws Fired.throw itself.
+export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ctx, held = "", holdOnly = false): Promise<Fired> {
+  try {
+    const { answer, apply } = await placers(deps)
+    const t = translate(api, hook, arg, ctx)
+    let effect: Effect | null = null
+    if (t) {
+      const r = await deps.run(t.event, JSON.stringify(t.input))
+      if (r.code !== 0) deps.log(`chatlog: hook ${t.event} exited ${r.code}; opencode left unchanged`)
+      else effect = answer(t.event, r.stdout)
+    }
+    if (held) {
+      effect = effect ?? { context: "", deny: "", log: [] }
+      effect = { ...effect, context: [held, effect.context].filter(Boolean).join("\n\n") }
+    }
+    if (!effect) return NONE
+    for (const line of effect.log) deps.log(line)
+    if (holdOnly) return { throw: "", hold: effect.context }
+    const applied = apply(api, hook, effect, arg)
+    writeBack(arg, applied.arg)
+    return { throw: applied.throw, hold: applied.hold }
+  } catch (e) {
+    deps.log(`chatlog: ${hook} failed: ${e instanceof Error ? e.message : String(e)}; opencode left unchanged`)
+    return NONE
+  }
+}
+
+// heldStore keeps context by key (a session, a call) until the point that can place it drains it.
+export function heldStore() {
+  const m = new Map<string, string[]>()
+  return {
+    add(key: string, text: string) {
+      if (!key || !text) return
+      m.set(key, [...(m.get(key) ?? []), text])
+    },
+    drain(key: string): string {
+      const v = m.get(key) ?? []
+      m.delete(key)
+      return v.join("\n\n")
+    },
+  }
 }

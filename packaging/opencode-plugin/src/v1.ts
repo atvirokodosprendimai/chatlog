@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+// The opencode 1.x entry: named hooks, each sent through `chatlog hook EVENT` (fire in run.ts). Context a hook cannot
+// place (an event's: SessionStart, Stop) waits for the session's next experimental.chat.system.transform; a
+// PreToolUse context waits for that call's tool.execute.after.
+// Not wired: PostToolUseFailure (opencode's session.next.tool.failed event); its shape was not captured, so a failed
+// tool call reaches chatlog as its tool.execute.after only. Not run live: no 1.x binary on the test host.
+
+import type { Ctx } from "./types.ts"
+import { fire, heldStore, realRunner, type Deps, type Fired } from "./run.ts"
+
+export function makePlugin(deps: Deps) {
+  return async (input: any) => {
+    const c: Ctx = { directory: input?.directory ?? process.cwd(), children: [] }
+    const bySession = heldStore()
+    const byCall = heldStore()
+    const done = (session: string, r: Fired) => {
+      bySession.add(session, r.hold)
+      if (r.throw) throw new Error(r.throw)
+    }
+
+    return {
+      event: async ({ event }: any) => {
+        const props = event?.properties ?? {}
+        if (event?.type === "session.created" && props.info?.parentID) c.children!.push(props.info.id)
+        done(props.info?.id ?? props.sessionID, await fire(deps, "v1", "event", { event }, c))
+      },
+      "chat.message": async (inp: any, output: any) => {
+        done(inp.sessionID, await fire(deps, "v1", "chat.message", { input: inp, output }, c))
+      },
+      "tool.execute.before": async (inp: any, output: any) => {
+        const r = await fire(deps, "v1", "tool.execute.before", { input: inp, output }, c)
+        byCall.add(inp.callID, r.hold)
+        done(inp.sessionID, { ...r, hold: "" })
+      },
+      "tool.execute.after": async (inp: any, output: any) => {
+        done(inp.sessionID, await fire(deps, "v1", "tool.execute.after", { input: inp, output }, c, byCall.drain(inp.callID)))
+      },
+      "experimental.session.compacting": async (inp: any, output: any) => {
+        done(inp.sessionID, await fire(deps, "v1", "experimental.session.compacting", { input: inp, output }, c))
+      },
+      "experimental.chat.system.transform": async (inp: any, output: any) => {
+        const held = bySession.drain(inp?.sessionID ?? "")
+        if (held) done(inp.sessionID, await fire(deps, "v1", "experimental.chat.system.transform", { input: inp, output }, c, held))
+      },
+    }
+  }
+}
+
+export const ChatlogPlugin = makePlugin({ run: realRunner(), log: (s) => console.error(s) })
