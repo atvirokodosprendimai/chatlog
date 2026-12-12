@@ -180,6 +180,10 @@ type KVSearchRequest struct {
 	Mode string `json:"mode,omitempty"`
 	// Uses also searches the projects the project uses (KVReadRequest.Uses); their notes fill what the project's leave.
 	Uses bool `json:"uses,omitempty"`
+	// Queries are other phrasings of the same question: each is searched as Query is and the hits are joined by note at
+	// the best score, then cut to Limit (docs/kv-cas.md section 6). Empty: Query alone, the answer as before. A server
+	// from before Queries ignores it and answers Query alone.
+	Queries []string `json:"queries,omitempty"`
 }
 
 // The modes of a kv search.
@@ -581,26 +585,30 @@ func (readOnlyRoots) PutRootKey(string, string) {}
 
 // kvSearch is one search of notes as POST /kv/search runs it: the request's project (requestProject), the projects it
 // uses when Uses asks, by meaning or by words. It answers the context and the project key the answer is read with; a
-// mode it does not know is a kvModeError, refused.
+// mode it does not know is a kvModeError, refused. With Queries, Query and each of them are searched and the hits joined
+// (search.KVSearchMany); without, Query alone, the answer as before.
 func kvSearch(ctx context.Context, svc *search.Service, fromCwd func(string, project.Cache) project.ID, req KVSearchRequest) (context.Context, string, []search.KVHit, error) {
 	ctx, p := requestProject(ctx, fromCwd, svc.Store, req.Project, req.Cwd)
 	if req.Uses {
 		ctx = store.WithUses(ctx)
 	}
 	switch req.Mode {
-	case "", KVModeSemantic:
-		hits, err := svc.KVSearch(ctx, p, req.Query, req.Prefix, req.Limit, req.WithDeleted)
-		return ctx, p, hits, err
-	case KVModeFTS:
-		found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: p, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
-		hits := make([]search.KVHit, len(found))
-		for i, f := range found {
-			hits[i] = search.KVHit{KV: f.KV, Score: float32(f.Score)}
-		}
-		return ctx, p, hits, err
+	case "", KVModeSemantic, KVModeFTS:
 	default:
 		return ctx, p, nil, kvModeError(req.Mode)
 	}
+	fts := req.Mode == KVModeFTS
+	if len(req.Queries) > 0 {
+		hits, err := svc.KVSearchMany(ctx, search.KVSearchManyIn{Project: p, Queries: append([]string{req.Query}, req.Queries...),
+			Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted, FTS: fts})
+		return ctx, p, hits, err
+	}
+	if fts {
+		found, err := svc.Store.KVFind(ctx, store.KVFindIn{Project: p, Query: req.Query, Prefix: req.Prefix, Limit: req.Limit, WithDeleted: req.WithDeleted})
+		return ctx, p, search.KVFoundHits(found), err
+	}
+	hits, err := svc.KVSearch(ctx, p, req.Query, req.Prefix, req.Limit, req.WithDeleted)
+	return ctx, p, hits, err
 }
 
 // KVSearchFor is the hits POST /kv/search answers req with, for a caller in the server's own process: the server's
