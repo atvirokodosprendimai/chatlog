@@ -120,7 +120,8 @@ export type Apply = (api: Api, hook: string, effect: Effect, arg: any) => Applie
 
 // Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply. ok, when given, is told
 // each time chatlog answered with exit 0 (the log forgets its failure lines then, so the next outage logs again).
-export type Deps = { run: Runner; log: (s: string) => void; ok?: () => void; answer?: Answer; apply?: Apply }
+// fail, when given, takes the line of a failed run (else log does); ok is told each time chatlog answered with exit 0.
+export type Deps = { run: Runner; log: (s: string) => void; fail?: (s: string) => void; ok?: () => void; answer?: Answer; apply?: Apply }
 
 async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
   const answer = deps.answer ?? (await import("./answer.ts")).answer
@@ -159,7 +160,7 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     let effect: Effect | null = null
     if (t) {
       const r = await deps.run(t.event, JSON.stringify(t.input))
-      if (r.code !== 0) deps.log(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`)
+      if (r.code !== 0) (deps.fail ?? deps.log)(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`)
       else {
         deps.ok?.()
         effect = answer(t.event, r.stdout)

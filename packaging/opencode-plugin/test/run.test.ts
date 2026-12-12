@@ -214,13 +214,15 @@ test("log: clientSink sends to client.app.log as service chatlog; no client give
   assert.equal(clientSink({ app: {} }), null)
 })
 
-test("log: forget makes every line new again (an outage after a recovery logs again)", async () => {
+test("log: forget makes a failure line new again; an answer's own line stays once", async () => {
   const { onceLog } = await import("../src/log.ts")
   const out: string[] = []
   const log = onceLog((s: string) => void out.push(s), () => assert.fail("fallback used"))
-  log("timed out")
-  log("timed out")
-  log.forget()
-  log("timed out")
-  assert.deepEqual(out, ["timed out", "timed out"])
+  log.fail("timed out")
+  log.fail("timed out")
+  log("answer is not one JSON object")
+  log.forget() // chatlog answered with exit 0
+  log.fail("timed out")
+  log("answer is not one JSON object")
+  assert.deepEqual(out, ["timed out", "answer is not one JSON object", "timed out"])
 })

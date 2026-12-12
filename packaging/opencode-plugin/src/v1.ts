@@ -66,5 +66,5 @@ export function makePlugin(deps: Deps) {
 // when it has one, else to stderr.
 export const ChatlogPlugin = (input: any) => {
   const log = onceLog(clientSink(input?.client) ?? stderr, stderr)
-  return makePlugin({ run: realRunner(), log, ok: log.forget })(input)
+  return makePlugin({ run: realRunner(), log, fail: log.fail, ok: log.forget })(input)
 }

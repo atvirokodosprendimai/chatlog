@@ -6,22 +6,22 @@
 // the lines it remembers are bounded. The sink is opencode's logger when it gives one (1.x: the plugin input's
 // client.app.log, SDK 1.19.4); 2.x gives a plugin no logger, so its sink is stderr.
 
-import { capped } from "./state.ts"
+import { capped, type Capped } from "./state.ts"
 
 // Sink takes one line; it may return a promise (opencode's client answers {data} or {error}).
 export type Sink = (line: string) => unknown
 
-// OnceLog is a log function with forget(): after it, every line is new again.
-export type OnceLog = ((line: string) => void) & { forget(): void }
+// OnceLog is a log function for lines that stand (an answer's own notes: once per load) with fail() for lines of a
+// failed run (once until forget(), called when chatlog answers again, so the next outage logs again).
+export type OnceLog = ((line: string) => void) & { fail(line: string): void; forget(): void }
 
-// onceLog: a line seen before is dropped; a new one is remembered (at most cap lines, the oldest forgotten first,
-// by the same capped store as every other piece of plugin state) and sent to sink. A sink that throws, rejects or
-// answers {error} sends that line to fallback instead.
+// onceLog: a line seen before is dropped; a new one is remembered (at most cap lines per kind, the oldest forgotten
+// first, by the same capped store as every other piece of plugin state) and sent to sink. A sink that throws, rejects
+// or answers {error} sends that line to fallback instead. forget() drops only the failure lines.
 export function onceLog(sink: Sink, fallback: (line: string) => void, cap = 256): OnceLog {
-  let seen = capped<true>(cap)
-  const log = (line: string) => {
-    if (seen.has(line)) return
-    seen.set(line, true)
+  const seen = capped<true>(cap)
+  let failed = capped<true>(cap)
+  const send = (line: string) => {
     try {
       const r: any = sink(line)
       if (r && typeof r.then === "function") r.then((v: any) => v?.error && fallback(line), () => fallback(line))
@@ -29,9 +29,16 @@ export function onceLog(sink: Sink, fallback: (line: string) => void, cap = 256)
       fallback(line)
     }
   }
-  return Object.assign(log, {
+  const once = (store: () => Capped<true>) => (line: string) => {
+    const s = store()
+    if (s.has(line)) return
+    s.set(line, true)
+    send(line)
+  }
+  return Object.assign(once(() => seen), {
+    fail: once(() => failed),
     forget() {
-      if (seen.size > 0) seen = capped<true>(cap)
+      if (failed.size > 0) failed = capped<true>(cap)
     },
   })
 }

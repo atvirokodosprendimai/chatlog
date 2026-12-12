@@ -87,7 +87,7 @@ export function makeSetup(deps: Deps) {
 // setup ctx has none): stderr.
 export const setup = (ctx: any) => {
   const log = onceLog(stderr, stderr)
-  return makeSetup({ run: realRunner(), log, ok: log.forget })(ctx)
+  return makeSetup({ run: realRunner(), log, fail: log.fail, ok: log.forget })(ctx)
 }
 
 export default { id: "chatlog", setup }
