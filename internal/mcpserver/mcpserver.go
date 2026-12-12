@@ -210,7 +210,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		mcp.WithNumber("limit", mcp.Description("default 10")),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also finds deleted notes; default 0")),
 		mcp.WithString("mode", mcp.Description("semantic (default: by meaning) or fts (by words, fast, no embedder)")),
-		mcp.WithArray("queries", mcp.WithStringItems(), mcp.Description("other phrasings of query; a key's best score wins")),
+		mcp.WithArray("queries", mcp.WithStringItems(), mcp.Description("other phrasings of query (with it at most 8); a key's best score wins")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := r.RequireString("query")
 		if err != nil {

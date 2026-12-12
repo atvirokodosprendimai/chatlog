@@ -39,9 +39,10 @@ KVSearchMany(in):
 kvSearchMany(in, qs):
 1. Resolve the project first; an unknown one is an error before the embedder is asked.
 2. One TEI.Embed call with every phrasing, bounded by queryEmbedWait.
-3. One vector: its kvSearch in this goroutine. More: one goroutine per vector (sync.WaitGroup.Go), each writing only
-   lists[i] and errs[i]; wait for all.
-4. Any error: the errors joined, no hits. Else joinKVHits(lists, limit).
+3. The source (chunks or the chromem index) decided once by kvChunks for the vectors' length: every phrasing reads it.
+4. One vector: its paged search (kvSearchFrom) in this goroutine. More: one goroutine per vector (sync.WaitGroup.Go),
+   each writing only lists[i] and errs[i], under a context the first failing search cancels; wait for all.
+5. Any error: the errors joined, no hits. Else joinKVHits(lists, limit).
 
 kvFindMany(in, qs):
 1. No phrasing: one search of the empty query (the store answers it with no hits, as before).

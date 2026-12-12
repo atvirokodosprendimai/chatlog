@@ -42,14 +42,15 @@ func kvQueries(qs []string) ([]string, error) {
 		out = append(out, q)
 	}
 	if len(out) > maxKVQueries {
-		return nil, fmt.Errorf("%w: %d phrasings of the query, at most %d", store.ErrRefused, len(out), maxKVQueries)
+		return nil, fmt.Errorf("%w: %d phrasings of the question (query and queries, blank and repeated ones not counted), at most %d: send fewer queries", store.ErrRefused, len(out), maxKVQueries)
 	}
 	return out, nil
 }
 
-// joinKVHits joins the answers of several phrasings (kvjoin_words.md): one list is returned as it came; more are joined
-// by (project, key) at the best score, the own and global notes by score (ties by key, then project) cut to limit, then
-// the used projects' notes the same way in what is left. Never nil.
+// joinKVHits joins the answers of several phrasings (kvjoin_words.md): one list is returned as it came (each search
+// already cut it to limit, own then used); more are joined by (project, key) at the best score, the own and global
+// notes by score (ties by key, then project) cut to limit, then the used projects' notes the same way in what is left.
+// Never nil when more than one list.
 func joinKVHits(lists [][]KVHit, limit int) []KVHit {
 	if len(lists) == 1 {
 		return lists[0]
@@ -111,7 +112,8 @@ func (s *Service) KVSearchMany(ctx context.Context, in KVSearchManyIn) ([]KVHit,
 }
 
 // kvSearchMany is the search by meaning of qs (each with text, at least one): the project resolved before the embedder
-// is asked, ONE embed call for every phrasing, one kvSearch per vector (side by side when more than one), joined.
+// is asked, ONE embed call for every phrasing, the source (chunks or the chromem index) decided once for all of them,
+// one paged search per vector (side by side when more than one; the first error cancels the others), joined.
 func (s *Service) kvSearchMany(ctx context.Context, in KVSearchManyIn, qs []string) ([]KVHit, error) {
 	if _, err := s.Store.ResolveProject(ctx, in.Project); err != nil { // before the embedder is asked: a request that names none is no work
 		return nil, err
@@ -122,10 +124,20 @@ func (s *Service) kvSearchMany(ctx context.Context, in KVSearchManyIn, qs []stri
 	if err != nil {
 		return nil, err
 	}
+	chunks, err := s.kvChunks(ctx, len(vecs[0])) // one embedder, one length: every phrasing reads the same source
+	if err != nil {
+		return nil, err
+	}
 	// the notes of a hundred projects share one index: the ranking is read live a page at a time, what is not this
 	// project's is dropped, until the limit is met or every vector was seen (candidates_words.md)
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
 	one := func(q []float32) ([]KVHit, error) {
-		return s.kvSearch(ctx, kvSearchIn{project: in.Project, prefix: in.Prefix, q: q, limit: in.Limit, page: kvFirstPage(in.Limit), withDeleted: in.WithDeleted})
+		hits, err := s.kvSearchFrom(sctx, kvSearchIn{project: in.Project, prefix: in.Prefix, q: q, limit: in.Limit, page: kvFirstPage(in.Limit), withDeleted: in.WithDeleted}, chunks)
+		if err != nil {
+			stop() // the answer is an error now: the other phrasings' searches need not finish
+		}
+		return hits, err
 	}
 	lists := make([][]KVHit, len(vecs))
 	errs := make([]error, len(vecs))

@@ -152,6 +152,12 @@ func (s *Service) kvSearch(ctx context.Context, in kvSearchIn) ([]KVHit, error) 
 	if err != nil {
 		return nil, err
 	}
+	return s.kvSearchFrom(ctx, in, chunks)
+}
+
+// kvSearchFrom is kvSearch from the source chunks names (kvChunks), decided by the caller: the phrasings of one search
+// read one source.
+func (s *Service) kvSearchFrom(ctx context.Context, in kvSearchIn, chunks bool) ([]KVHit, error) {
 	return s.kvPages(ctx, in, func(k int) ([]vector.Hit, bool, error) { return s.kvCandidates(ctx, in.q, k, chunks) })
 }
 
