@@ -118,9 +118,9 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
 export type Answer = (event: string, out: string) => Effect
 export type Apply = (api: Api, hook: string, effect: Effect, arg: any) => Applied
 
-// Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply. ok, when given, is told
-// each time chatlog answered with exit 0 (the log forgets its failure lines then, so the next outage logs again).
-// fail, when given, takes the line of a failed run (else log does); ok is told each time chatlog answered with exit 0.
+// Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply. fail, when given, takes
+// the line of a failed run (else log does); ok is told each time chatlog answered with exit 0, so the log forgets
+// its failure lines and the next outage logs again.
 export type Deps = { run: Runner; log: (s: string) => void; fail?: (s: string) => void; ok?: () => void; answer?: Answer; apply?: Apply }
 
 async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
@@ -162,6 +162,7 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
       to(line)
     } catch {}
   }
+  let placing = false // set once writeBack starts: from then on held text may already sit in opencode's argument
   try {
     const { answer, apply } = await placers(deps)
     const t = translate(api, hook, arg, ctx)
@@ -184,10 +185,13 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     // a refusal is decided before apply may fail on the argument: fail-open never lets a refused call run
     if (hook === "tool.execute.before" && effect.deny !== "") return { throw: effect.deny, hold: "" }
     const applied = apply(api, hook, effect, arg)
+    placing = true
     writeBack(arg, applied.arg)
     return { throw: applied.throw, hold: applied.hold }
   } catch (e) {
     say(`chatlog: ${hook} failed: ${e instanceof Error ? e.message : String(e)}; opencode left unchanged`)
-    return { throw: "", hold: held } // context drained for this point is kept for the next one, not lost
+    // context drained for this point is kept for the next one, unless writeBack had started: it may be placed already,
+    // and a text placed twice is worse than one lost
+    return { throw: "", hold: placing ? "" : held }
   }
 }
