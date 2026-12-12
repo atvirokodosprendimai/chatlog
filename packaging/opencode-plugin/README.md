@@ -25,28 +25,35 @@ Once the plugin is loaded (and `chatlog` is on PATH, or `CHATLOG_BIN` names it):
 1. Every opencode session start, prompt, tool call (before and after) and, on 2.x, failed tool call is recorded in
    chatlog's store, under the project of the session's directory, as the Claude Code events below. On 2.x also
    compaction; on 1.x also idle, compaction and session delete. A 1.x failed tool call reaches chatlog as its
-   `tool.execute.after` (PostToolUse) only.
-2. A session's SessionStart reaches chatlog before any other event of that session: the first hook of a new session id
-   starts it, and every hook of that session waits for that one start to finish, so parallel tool calls of a new
-   session cannot overtake it. Only the prompt and tool hooks start a session; a `context` or `compaction` hook of a
-   session not seen yet does not. A session pushed out of the last 1000 seen (see 6) is new again when it comes back.
-   session not seen yet does not.
+   `tool.execute.after` (PostToolUse) only, and a 1.x subagent's session start is not sent (its idle is, as
+   SubagentStop).
+2. On 2.x a session's SessionStart reaches chatlog before any other event of that session: the first prompt or tool
+   hook of a new session id starts it, and every hook of that session waits for that one start to finish, so parallel
+   tool calls of a new session cannot overtake it. A `context` or `compaction` hook of a session not seen yet starts
+   none. A start chatlog did not take (no binary, a timeout) is not sent again for that session; a session pushed out
+   of the last 1000 seen (see 6) is new again when it comes back. On 1.x SessionStart is opencode's `session.created`
+   event, and opencode does not order it before the session's other hooks.
 3. What chatlog answers reaches the model: a tool call's context is appended to that call's output; a 2.x prompt's and
    session start's context is held and placed in the system prompt at the session's next `context` hook (before the
    next model step), so it reaches the model only if that hook fires; on 1.x as the table says.
 4. A `PreToolUse` refusal chatlog prints stops the opencode tool call: the plugin throws an Error with the refusal's
-   reason, which opencode shows to the model as the call's error. Today chatlog prints a refusal (a gate, a deny note)
-   only when it can read the session's turn from a Claude transcript, which opencode does not have (see limits).
+   reason (a refusal without a reason still refuses, with a stock reason), which opencode shows to the model as the
+   call's error. Today chatlog prints a refusal (a gate, a deny note) only when it can read the session's turn from a
+   Claude transcript, which opencode does not have (see limits).
 5. The plugin never breaks a session: no `chatlog` binary, a non-zero exit, an answer that is not one JSON object, or
-   a call past its bound (`CHATLOG_OPENCODE_TIMEOUT_MS`, default 5000) leaves the opencode call unchanged and logs
-   one line, each distinct line once until chatlog answers again (so an outage logs once, and the next one again): on 1.x through
-   which gives a plugin no logger, to stderr. A call ends at its own exit (stdout drained for at most 100 ms, so a
-   process that inherits the pipe cannot hold it), and at most 1 MiB of its stdout is read.
+   a call past its bound (`CHATLOG_OPENCODE_TIMEOUT_MS`, default 5000; a value that is not a number above 0 and at
+   most 2^31-1 ms takes the default) adds nothing from that call (context held earlier for that point is still
+   placed) and logs one line. A failed run's line is logged once until chatlog answers again, so an outage logs once
+   and the next one again; an answer's own line (not one JSON object, a `systemMessage`) once per plugin load; the
+   lines remembered are capped at 256 per kind. The log is opencode's own on 1.x (`client.app.log`); 2.x gives a
+   plugin no logger, so there it is stderr. A call ends at its own exit (stdout drained for at most 100 ms, so a
+   process that inherits the pipe cannot hold it); an answer over 1 MiB is not read further but dropped whole (the
+   child is killed).
 6. The plugin's memory stays bounded however long opencode runs: the sessions it has seen, the context it holds per
-   session and per tool call, and the 1.x subagent ids are each capped (1000 keys, the oldest evicted; 64 KiB of held
-   text per key, the newest kept), and on 1.x `session.deleted` drops what that session holds at that moment (a hook
-   of it still in flight may hold a little more, until the cap evicts it). A tool call's
-   held context is keyed by session and call id.
+   session and per tool call, and the 1.x subagent ids are each capped (1000 keys, the least recently written evicted;
+   64 KiB of held text per key, the newest kept; at most about 2 x 1000 x 64 KiB of held text), and on 1.x
+   `session.deleted` drops what that session holds at that moment (a hook of it still in flight may hold a little
+   more, until the cap evicts it). A tool call's held context is keyed by session and call id.
 
 ## Event map
 | chatlog event (Claude Code name) | opencode 2.x | opencode 1.x | what the answer may change |
@@ -68,11 +75,12 @@ carries no tool call, and chatlog prints nothing for it.
 ## Tool names
 chatlog's hook notes, gates and sit/ signatures match Claude Code's tool names (`Bash`, `Read`, ...) and the Claude
 input keys (`command`, `file_path`). One table in `src/translate.ts` maps opencode's names; argument keys go from
-camelCase to snake_case (`filePath` -> `file_path`, `oldString` -> `old_string`).
+camelCase to snake_case (`filePath` -> `file_path`, `oldString` -> `old_string`), and a file tool's `path` becomes
+`file_path`.
 
 | opencode | chatlog sees |
 |---|---|
-| bash | Bash |
+| shell (2.x), bash (1.x) | Bash |
 | read | Read |
 | write | Write |
 | edit | Edit |
@@ -123,7 +131,8 @@ A hook that can change nothing (2.x prompt, any 1.x event) holds its context for
 - A 2.x restart, or a second load of the plugin, starts with no sessions seen: the next hook of an old session sends
   SessionStart again (`source: startup`; opencode does not tell a plugin that a session is resumed).
 - The 1.x prompt path is not run live: the text part added to `chat.message` carries the ids a 1.x part has, from the
-  1.19.4 types, but no 1.x binary was run.
+  1.19.4 types, but no 1.x binary was run. When no part id, session id or message id can be read from the hook, the
+  text is held for the session's next system prompt instead of being added as a part.
 
 ## Install (by hand, for now)
 opencode 2.x: in `~/.config/opencode/opencode.jsonc` (or a project's `opencode.json`):
