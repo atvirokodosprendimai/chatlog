@@ -1,0 +1,7 @@
+{
+  "context": "",
+  "deny": "",
+  "log": [
+    "chatlog: PostToolUse answer is not one JSON object, ignored: \"[1,2]\""
+  ]
+}

@@ -11,6 +11,42 @@ One entry per mistake, newest first: what broke and who felt it, the cause, the 
 - Rule: a replace body ends on the same structure the range ends on; read past the range after a multi-line replace and
   act on mrw's balance advisory at once (note only; mrw prints the advisory).
 
+## 2026-12-12 A README replace typed from memory broke two promise lines (task/ochook2)
+- Who felt it: nobody outside; the README briefly carried a repeated half sentence (promise 2) and lost the words
+  that said where the 1.x log goes (promise 5). Found when the whole README was read before the next edit.
+- Cause: two replaces addressed a line by a regex and their bodies were retyped from what the line was thought to
+  say, not built from the line as served; one body spanned two lines and left the old second line in place.
+- Rule: a replace body is built from the lines served in this session (or moved with `from=`), and a multi-line
+  change is a range replace with its anchor, never a one-line regex address. Note only.
+
+## 2026-12-12 A scratch harness was swept into a commit (task/ochook2)
+- Who felt it: nobody outside; an untracked scratch test (`test/disprove.scratch.ts`) landed in a commit and was
+  amended out before anything was handed over.
+- Cause: the scratch file was written inside the plugin folder (it imports the plugin by a relative path), and a
+  later `git add packaging/opencode-plugin` added the whole folder.
+- Rule: scratch files live outside the repo, or are listed in `.git/info/exclude` before any directory is added;
+  commits add files by name. Note only.
+
+## 2026-12-12 A detached server started with a trailing & held the shell 120 s (task/ochook2)
+- Who felt it: the agent; one foreground call waited its whole bound and was moved to the background by the harness.
+- Cause: `setsid ... &` in a foreground call keeps the call's pipes open; the known form is `setsid -f` (or the
+  harness's background mode), which a later start used and which returned at once.
+- Rule: start a server with `setsid -f` and its output to a file; never end a foreground command with `&`. Note only.
+
+## 2026-12-12 The brief's plugin API was the 1.x one, and the host ran opencode 2.x (task/ochook)
+- Who felt it: the agent; about 20 minutes went to a capture plugin that never loaded, until the opencode log said a
+  plugin path must be a directory and then that 2.x wants `export default { id, setup }`.
+- Cause: the research note was written against the laptop's 1.19.5 type package; the fleet binary was 2.1.4 and the
+  type package beside it was still 1.19.4. `opencode --version` was read, but the plugin package version was taken
+  as the API.
+- Rule: before building on a plugin API, load the smallest plugin into the binary that will run it and read its log
+  (note only).
+
+## 2026-12-12 A command ran after the edit before it was refused (task/ochook)
+- Who felt it: nobody; an opencode run chained after a refused mrw plan used the old scratch plugin, wasting one run.
+- Cause: the plan and the run were joined with `;`.
+- Rule: `rc=$?; [ $rc = 0 ] || exit` between an edit and anything that uses it (note only; the same rule as task/vjoin).
+
 ## A test row was inserted one line too far, inside the loop header (task/kpsight)
 - Who felt it: nobody; go vet refused the file (`expected 1 expression`) before any test ran. A one-line insert-after was
   numbered at the `} {` line that closes a table literal instead of the last row above it.

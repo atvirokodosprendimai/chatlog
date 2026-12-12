@@ -1,0 +1,4 @@
+{
+  "event": "Stop",
+  "out": "{\"decision\":\"block\",\"reason\":\"wake not done: run chatlog wake\"}\n"
+}

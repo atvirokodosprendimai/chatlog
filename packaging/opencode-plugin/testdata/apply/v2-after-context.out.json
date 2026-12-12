@@ -1,0 +1,38 @@
+{
+  "arg": {
+    "tool": "shell",
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "agent": "build",
+    "messageID": "msg_26c011402001mlNEGfkiKCceB6",
+    "id": "call_5381d3a5f6bb435696f819f9",
+    "input": {
+      "command": "echo hello-och"
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "exit": 0,
+        "truncated": false,
+        "output": "hello-och\n",
+        "status": "completed"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "hello-och\n"
+        },
+        {
+          "type": "text",
+          "text": "ochook-post-seen"
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "exit": 0
+      }
+    }
+  },
+  "throw": "",
+  "hold": ""
+}

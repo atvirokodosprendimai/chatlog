@@ -1,0 +1,37 @@
+{
+  "api": "v2",
+  "hook": "tool.execute.after",
+  "arg": {
+    "tool": "read",
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "agent": "build",
+    "messageID": "msg_26c012899001tQlbgG0iUVFcOn",
+    "id": "call_02896f8e0b4140d0b3304869",
+    "input": {
+      "path": "/tmp/och/proj/opencode.json"
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "type": "file",
+        "uri": "file:///tmp/och/proj/opencode.json",
+        "name": "opencode.json",
+        "content": "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"plugin\": [\"file:///tmp/och/cap\"]\n}\n",
+        "encoding": "utf8",
+        "mime": "application/json"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Read file /tmp/och/proj/opencode.json, lines 1-4\n1: {\n2:   \"$schema\": \"https://opencode.ai/config.json\",\n3:   \"plugin\": [\"file:///tmp/och/cap\"]\n4: }"
+        }
+      ],
+      "metadata": {
+        "truncated": false
+      }
+    }
+  },
+  "ctx": {
+    "directory": "/tmp/och/proj"
+  }
+}

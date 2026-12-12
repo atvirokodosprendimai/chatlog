@@ -1,0 +1,1 @@
+{"event": "PreToolUse", "input": {"hook_event_name": "PreToolUse", "session_id": "ses_d93fef3ffffevJloioavR5F9cz", "transcript_path": "", "cwd": "/tmp/och/proj", "tool_name": "Bash", "tool_input": {"command": "echo hello-och"}, "tool_use_id": "call_5381d3a5f6bb435696f819f9"}}

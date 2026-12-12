@@ -1,0 +1,4 @@
+{
+  "event": "PreToolUse",
+  "out": "{\"hookSpecificOutput\":{\"additionalContext\":\"ochook-say-seen: echo hello-och\",\"hookEventName\":\"PreToolUse\"}}\n"
+}

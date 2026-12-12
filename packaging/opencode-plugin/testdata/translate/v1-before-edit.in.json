@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "tool.execute.before", "arg": {"input": {"tool": "edit", "sessionID": "ses_v1a", "callID": "call_v1b"}, "output": {"args": {"filePath": "/work/repo/a.go", "oldString": "x", "newString": "y", "replaceAll": false}}}, "ctx": {"directory": "/work/repo"}}

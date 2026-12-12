@@ -1,0 +1,41 @@
+{
+  "api": "v2",
+  "hook": "tool.execute.after",
+  "arg": {
+    "tool": "shell",
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "agent": "build",
+    "messageID": "msg_26c012393001NPeJbFsvwn2oc1",
+    "id": "call_70122ca50aa048c081b31e28",
+    "input": {
+      "command": "false"
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "exit": 1,
+        "truncated": false,
+        "output": "(no output)",
+        "status": "completed"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "(no output)"
+        },
+        {
+          "type": "text",
+          "text": "Exited with code 1"
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "exit": 1
+      }
+    }
+  },
+  "ctx": {
+    "directory": "/tmp/och/proj"
+  }
+}

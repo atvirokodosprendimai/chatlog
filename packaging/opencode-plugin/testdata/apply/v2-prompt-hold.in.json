@@ -1,0 +1,18 @@
+{
+  "api": "v2",
+  "hook": "session.prompt",
+  "effect": {
+    "context": "now ... | first prompt",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "messageID": "msg_26c0111ed001R5mz2yMBM4ts4J",
+    "prompt": {
+      "text": "\"Use the bash tool to run: echo hello-och. Then use the bash tool to run: false. Then use the read tool on opencode.json. Then reply done.\"",
+      "files": []
+    },
+    "delivery": "steer"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "arg": {
+    "event": {
+      "type": "session.idle",
+      "properties": {
+        "sessionID": "ses_v1a"
+      }
+    }
+  },
+  "throw": "",
+  "hold": "stop said"
+}

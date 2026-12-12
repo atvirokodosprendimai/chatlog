@@ -1,0 +1,4 @@
+{
+  "event": "UserPromptSubmit",
+  "out": "{\"systemMessage\":\"for the person\"}\n"
+}

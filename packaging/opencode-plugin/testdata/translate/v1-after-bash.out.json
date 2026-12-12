@@ -1,0 +1,1 @@
+{"event": "PostToolUse", "input": {"hook_event_name": "PostToolUse", "session_id": "ses_v1a", "transcript_path": "", "cwd": "/work/repo", "tool_name": "Bash", "tool_input": {"command": "go test ./..."}, "tool_use_id": "call_v1a", "tool_response": "ok  \tpkg\t0.1s\n"}}

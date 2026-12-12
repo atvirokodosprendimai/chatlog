@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "event", "arg": {"event": {"type": "session.idle", "properties": {"sessionID": "ses_v1child"}}}, "ctx": {"directory": "/work/repo", "children": ["ses_v1child"]}}

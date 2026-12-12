@@ -1,0 +1,4 @@
+{
+  "event": "PostToolUse",
+  "out": "{\"hookSpecificOutput\":{\"additionalContext\":\"ochook-post-seen\",\"hookEventName\":\"PostToolUse\"}}\n{\"hookSpecificOutput\":{\"additionalContext\":\"ochook-post-seen\",\"hookEventName\":\"PostToolUse\"}}\n"
+}

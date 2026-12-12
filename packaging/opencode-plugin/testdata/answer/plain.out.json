@@ -1,0 +1,7 @@
+{
+  "context": "",
+  "deny": "",
+  "log": [
+    "chatlog: UserPromptSubmit answer is not one JSON object, ignored: \"plain context line\""
+  ]
+}

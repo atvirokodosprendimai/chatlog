@@ -1,0 +1,1 @@
+{"event": "PreToolUse", "input": {"hook_event_name": "PreToolUse", "session_id": "ses_v1a", "transcript_path": "", "cwd": "/work/repo", "tool_name": "Edit", "tool_input": {"file_path": "/work/repo/a.go", "old_string": "x", "new_string": "y", "replace_all": false}, "tool_use_id": "call_v1b"}}
