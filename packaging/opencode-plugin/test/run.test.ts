@@ -226,3 +226,15 @@ test("log: forget makes a failure line new again; an answer's own line stays onc
   log("answer is not one JSON object")
   assert.deepEqual(out, ["timed out", "answer is not one JSON object", "timed out"])
 })
+
+test("realRunner: the bound from CHATLOG_OPENCODE_TIMEOUT_MS, and the default 5000 for a value a timer cannot hold", async () => {
+  for (const [value, want] of [["2500", 2500], ["3000000000", 5000], ["abc", 5000], ["0", 5000], ["-1", 5000]] as const) {
+    const child = fakeChild()
+    const clock = fakeClock()
+    const run = realRunner({ bin: BIN, env: { CHATLOG_OPENCODE_TIMEOUT_MS: value }, spawn: () => child, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout } as any)
+    const p = run("PreToolUse", "{}")
+    clock.fire(want)
+    const r: any = await p
+    assert.equal(r.code, -2, `${value} -> a ${want} ms bound`)
+  }
+})

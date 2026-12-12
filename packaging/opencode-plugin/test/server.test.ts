@@ -103,3 +103,45 @@ test("server: one call id in two sessions keeps each session's held PreToolUse c
   await regs["tool.execute.after"]({ ...call("s1"), status: "completed", result: { output: {}, content: [] } })
   assert.deepStrictEqual(placed, ["pre s1"])
 })
+
+test("server: a refused PreToolUse rejects the opencode hook with the reason", async () => {
+  const regs: Record<string, (arg: any) => Promise<void>> = {}
+  const hookOf = (scope: string) => ({
+    hook: async (name: string, fn: (arg: any) => Promise<void>) => {
+      regs[`${scope}.${name}`] = fn
+      return { dispose: () => {} }
+    },
+  })
+  const setup = makeSetup({
+    run: async (event) => {
+      if (event !== "PreToolUse") return { code: 0, stdout: "" }
+      const out = { hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: "never this" } }
+      return { code: 0, stdout: JSON.stringify(out) }
+    },
+    log: () => {},
+  })
+  await setup({ location: { directory: "/tmp/och/proj" }, tool: hookOf("tool"), session: hookOf("session") })
+  await assert.rejects(regs["tool.execute.before"]({ sessionID: "s", id: "c", tool: "shell", input: { command: "rm" } }), /never this/)
+})
+
+test("server: a SessionStart chatlog did not take is not sent again for that session", async () => {
+  const log: string[] = []
+  const regs: Record<string, (arg: any) => Promise<void>> = {}
+  const hookOf = (scope: string) => ({
+    hook: async (name: string, fn: (arg: any) => Promise<void>) => {
+      regs[`${scope}.${name}`] = fn
+      return { dispose: () => {} }
+    },
+  })
+  const setup = makeSetup({
+    run: async (event) => {
+      log.push(event)
+      return event === "SessionStart" ? { code: -1, stdout: "", why: "could not start" } : { code: 0, stdout: "" }
+    },
+    log: () => {},
+  })
+  await setup({ location: { directory: "/tmp/och/proj" }, tool: hookOf("tool"), session: hookOf("session") })
+  await regs["tool.execute.before"]({ sessionID: "s", id: "a", tool: "shell", input: {} })
+  await regs["tool.execute.before"]({ sessionID: "s", id: "b", tool: "shell", input: {} })
+  assert.deepEqual(log, ["SessionStart", "PreToolUse", "PreToolUse"])
+})

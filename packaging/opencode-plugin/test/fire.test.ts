@@ -69,3 +69,45 @@ test("fire: a frozen field opencode left unchanged is not written back", async (
   assert.deepEqual(got, { throw: "", hold: "" })
   assert.equal(result.content.length, 1)
 })
+
+test("fire: a non-zero exit adds nothing, logs one failure line, and does not tell ok", async () => {
+  const failed: string[] = []
+  let oks = 0
+  const deps: Deps = {
+    run: async () => ({ code: 2, stdout: "" }),
+    log: () => assert.fail("a run failure goes to fail"),
+    fail: (s) => void failed.push(s),
+    ok: () => void oks++,
+  }
+  const content: any[] = []
+  const after = { ...before, status: "completed", result: { output: {}, content } }
+  assert.deepEqual(await fire(deps, "v2", "tool.execute.after", after, ctx), { throw: "", hold: "" })
+  assert.equal(content.length, 0)
+  assert.equal(failed.length, 1)
+  assert.match(failed[0], /PostToolUse exited 2/)
+  assert.equal(oks, 0)
+  await fire({ ...deps, run: async () => ({ code: 0, stdout: "" }) }, "v2", "tool.execute.after", after, ctx)
+  assert.equal(oks, 1, "an exit 0 tells ok")
+})
+
+test("fire: a write back that throws after placing does not hand the held text back (no double placement)", async () => {
+  const system: any[] = []
+  const arg = { sessionID: "s", system, meta: Object.freeze({ a: 1 }) }
+  const deps: Deps = {
+    run: async () => ({ code: 0, stdout: "" }),
+    log: () => {},
+    // apply's copy: the held text appended, then a changed leaf on a frozen object opencode holds
+    apply: (_api, _hook, effect) => ({ arg: { sessionID: "s", system: [{ type: "text", text: effect.context }], meta: { a: 2 } }, throw: "", hold: "" }),
+  }
+  const got = await fire(deps, "v2", "session.context", arg, ctx, "held text")
+  assert.deepEqual(system, [{ type: "text", text: "held text" }])
+  assert.deepEqual(got, { throw: "", hold: "" }, "placed once already: not held again")
+})
+
+test("fire: a v1 tool output string gets the context appended (a leaf written back)", async () => {
+  const deps: Deps = { run: async () => ({ code: 0, stdout: "" }), log: () => {}, answer: () => ({ context: "ctx", deny: "", log: [] }) }
+  const output = { title: "t", output: "", metadata: {} }
+  const inp = { tool: "bash", sessionID: "s", callID: "c" }
+  await fire(deps, "v1", "tool.execute.after", { input: inp, output }, ctx)
+  assert.equal(output.output, "\n\nctx")
+})
