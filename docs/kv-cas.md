@@ -74,18 +74,27 @@ question and two rephrasings, limit 20: one query found 27 of 30 (MRR .70); the 
 joined by reciprocal rank fusion, MRR .79 (so the best score, not RRF).
 
 - `queries: [text, ...]` beside `query`: other phrasings of the same question. The server searches each phrasing (by meaning: one
-  embedder call for all of them, then one search per vector side by side; `mode fts`: one word search per phrasing) and joins the
-  hits by note, `(project, key)`, keeping each note once, at its best score among the phrasings.
+  embedder call for all of them, the vector source decided once, then one search per vector side by side; `mode fts`: one word
+  search per phrasing, one after another) and joins the hits by note, `(project, key)`, keeping each note once, at its best score
+  among the phrasings.
 - PROMISE: a caller that sends only `query` (or `queries` empty, or only blank strings in it) gets byte for byte the answer it got
   before. With more phrasings, each note in the answer appears once, with the highest score any phrasing gave it, and the answer
   holds at most `limit` notes, cut after the join: the project's own and global notes by score (larger first; ties by key, then
-  project), then the used projects' notes (`uses`) by the same order in what is left of `limit`, as one search answers them.
-- Blank phrasings are dropped; an exact repeat of a phrasing is searched once. At most 8 phrasings, `query` included: more is a
-  refusal (400), nothing searched. `query` blank and `queries` holding text searches the texts.
-- Scores are compared as one search's are: cosine for meaning, bm25 (larger is better) for words; the modes are never mixed.
-- Cost: one embedder call however many phrasings; the searches run side by side, so the time is about the slowest one's, not the sum.
+  project), then the used projects' notes (`uses`) by the same order in what is left of `limit`.
+- Limits, written down: (1) each phrasing's own search is cut to `limit` before the join, so on an exact score tie at that cut a
+  note that the joined order (ties by key) would keep can be missing; one search breaks ties by its ranking, the join by key.
+  (2) By meaning the scores of all phrasings are cosines in one embedding space, so the best score compares like with like
+  (the measurement above). By words a bm25 score is comparable within one query only: a phrasing with more or rarer words scores
+  higher, so the fts join is unmeasured and approximate; use it to widen a lookup, not to rank across phrasings. (3) A note
+  rewritten between two phrasings' reads shows the value read by the phrasing that scored it highest.
+- Blank phrasings are dropped; an exact repeat of a phrasing is searched once. At most 8 phrasings, `query` included, counted
+  after that: more is a refusal (400) that names the count, nothing searched. `query` blank and `queries` holding text searches
+  the texts.
+- Cost: by meaning one embedder call however many phrasings; the searches run side by side (at most 8, the first error cancels
+  the rest), so the time is about the slowest one's, not the sum. By words the searches run one after another (milliseconds each).
 - Compatibility: additive. A server from before this field ignores it (an unknown JSON field) and answers `query` alone: a client
-  that sends `queries` to an older server gets the one-query answer, not an error. Restart the server with the binary.
+  that sends `queries` to an older server gets the one-query answer, not an error, and nothing in the answer says so; with
+  `query` blank it gets the older server's "empty query" refusal. Restart the server with the binary.
 - DEFERRED: a context sentence ranked by the reranker (measured MRR .82, close to the joined .80, at the reranker's cost); a
   context ranked by embedding cosine (measured worse, MRR .55: never); several phrasings for `chat_search` (the same class, not
   measured); a phrasing weight (every phrasing counts alike).

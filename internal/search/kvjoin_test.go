@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -19,23 +20,24 @@ import (
 )
 
 func kh(key string, score float32, used bool) KVHit {
-	return KVHit{KV: store.KV{Key: key, Project: "p", Value: key, Used: used}, Score: score}
+	return khp("p", key, score, used)
 }
 
+func khp(project, key string, score float32, used bool) KVHit {
+	return KVHit{KV: store.KV{Key: key, Project: project, Value: key, Used: used}, Score: score}
+}
+
+// scoresText is key=score per hit, key@project when the project is not p.
 func scoresText(hits []KVHit) string {
-	var b strings.Builder
+	var parts []string
 	for _, h := range hits {
-		b.WriteString(h.Key)
-		b.WriteString("=")
-		b.WriteString(strings.TrimRight(strings.TrimRight(jsonFloat(h.Score), "0"), "."))
-		b.WriteString(" ")
+		k := h.Key
+		if h.Project != "p" {
+			k += "@" + h.Project
+		}
+		parts = append(parts, fmt.Sprintf("%s=%g", k, h.Score))
 	}
-	return strings.TrimSpace(b.String())
-}
-
-func jsonFloat(f float32) string {
-	b, _ := json.Marshal(float64(int(f*100+0.5)) / 100)
-	return string(b)
+	return strings.Join(parts, " ")
 }
 
 // The join of several phrasings' hits: each note once at its best score, a note found by one phrasing only kept, the
@@ -54,6 +56,9 @@ func TestJoinKVHits(t *testing.T) {
 		{"own before used", [][]KVHit{{kh("u", 0.99, true), kh("a", 0.5, false)}, {kh("b", 0.6, false)}}, 3, "b=0.6 a=0.5 u=0.99"},
 		{"used fill only what own leaves", [][]KVHit{{kh("u", 0.99, true), kh("a", 0.5, false)}, {kh("b", 0.6, false)}}, 2, "b=0.6 a=0.5"},
 		{"ties by key", [][]KVHit{{kh("b", 0.5, false)}, {kh("a", 0.5, false)}}, 10, "a=0.5 b=0.5"},
+		{"one key in two projects is two notes", [][]KVHit{{khp("g", "a", 0.9, false)}, {kh("a", 0.8, false)}}, 10, "a@g=0.9 a=0.8"},
+		{"ties by key, then project", [][]KVHit{{khp("q", "a", 0.5, false)}, {kh("a", 0.5, false)}}, 10, "a=0.5 a@q=0.5"},
+		{"limit 0 joins to nothing", [][]KVHit{{kh("a", 0.9, false)}, {kh("u", 0.8, true)}}, 0, ""},
 		{"one list as it came", [][]KVHit{{kh("b", 0.2, false), kh("u", 0.9, true), kh("a", 0.8, false)}}, 1, "b=0.2 u=0.9 a=0.8"},
 	} {
 		got := joinKVHits(c.lists, c.limit)
@@ -148,8 +153,8 @@ func TestKVSearchManyJoinsThePhrasings(t *testing.T) {
 	if d := math.Abs(float64(got[5].Score) - math.Cos(0.35)); d > 1e-4 {
 		t.Fatalf("k005 at %v, want its best score %v", got[5].Score, math.Cos(0.35))
 	}
-	if n, texts := f.calls.Load(), f.last.Load().([]string); n != 1 || strings.Join(texts, "|") != "one|two" {
-		t.Fatalf("%d embed calls, last %q: want one call with both phrasings", n, texts)
+	if texts, _ := f.last.Load().([]string); f.calls.Load() != 1 || strings.Join(texts, "|") != "one|two" {
+		t.Fatalf("%d embed calls, last %q: want one call with both phrasings", f.calls.Load(), texts)
 	}
 
 	cut, err := s.KVSearchMany(ctx, KVSearchManyIn{Project: "P", Queries: []string{"one", "two"}, Limit: 2})
