@@ -13,7 +13,7 @@ import (
 )
 
 // Every row is one written note: whether it is knowledge to push, of which kind, and for which islands.
-func TestClassifyTakesGlobalRulesLessonsToolsSolvedGapsAndSolutions(t *testing.T) {
+func TestClassifyTakesGlobalRulesLessonsSolvedGapsAndSolutions(t *testing.T) {
 	solved := []store.Edge{{P: "solved_by", O: "tool/fix"}}
 	for _, c := range []struct {
 		name    string
@@ -33,16 +33,19 @@ func TestClassifyTakesGlobalRulesLessonsToolsSolvedGapsAndSolutions(t *testing.T
 		{"a global fact without one", Note{Key: "fact/f", Global: true, Out: []store.Edge{{P: "see_also", O: "y"}}}, false, "", nil},
 		{"a solution: a note a solved_by points at", Note{Key: "lib/fix", Global: true, In: []store.Edge{{S: "known/x", P: "solved_by"}}}, true, KindSolution, nil},
 		{"a note only seen from elsewhere", Note{Key: "lib/fix", Global: true, In: []store.Edge{{S: "known/x", P: "see_also"}}}, false, "", nil},
-		{"a global tool note: how a tool every session uses works", Note{Key: "tool/mrw", Global: true}, true, KindTool, nil},
+		// a tool note reaches a session at the action (the pretool rag hook), never on the channel
+		{"a global tool note is never pushed", Note{Key: "tool/mrw", Global: true}, false, "", nil},
 		{"a project's tool note", Note{Key: "tool/mrw"}, false, "", nil},
-		{"a tool a solved_by points at is a tool", Note{Key: "tool/fix", Global: true, In: []store.Edge{{S: "known/x", P: "solved_by"}}}, true, KindTool, nil},
+		{"a tool a solved_by points at is not pushed", Note{Key: "tool/fix", Global: true, In: []store.Edge{{S: "known/x", P: "solved_by"}}}, false, "", nil},
+		{"a tool note with a solution of its own is not pushed", Note{Key: "tool/x", Global: true, Out: solved}, false, "", nil},
 		{"a tool's name only shares letters", Note{Key: "tools/a", Global: true}, false, "", nil},
 		{"now/ state is never knowledge", Note{Key: "now/x", Global: true}, false, "", nil},
 		{"a rule's name only shares letters", Note{Key: "rules/a", Global: true}, false, "", nil},
 		{"an island's rule", Note{Key: "rule/i", Global: true, Out: []store.Edge{
 			{P: "applies_to", O: "island/island_a"}, {P: "applies_to", O: "global/island/common"}, {P: "applies_to", O: "island/island_a"},
 			{P: "see_also", O: "island/island_b"}, {P: "applies_to", O: "sit/x"}}}, true, KindRule, []string{"common", "island_a"}},
-		{"an island's tool note", Note{Key: "tool/i", Global: true, Out: []store.Edge{{P: "applies_to", O: "island/island_a"}}}, true, KindTool, []string{"island_a"}},
+		{"an island's tool note", Note{Key: "tool/i", Global: true, Out: []store.Edge{{P: "applies_to", O: "island/island_a"}}}, false, "", nil},
+		{"a solution that is not a tool keeps kind solution", Note{Key: "lib/fix", Global: true, In: []store.Edge{{S: "known/x", P: "solved_by"}}, Out: []store.Edge{{P: "see_also", O: "tool/fix"}}}, true, KindSolution, nil},
 	} {
 		got := Classify(c.note)
 		if got.Send != c.send || got.Kind != c.kind || !reflect.DeepEqual(got.Islands, c.islands) {
@@ -71,14 +74,17 @@ func TestClassifySkipsACounterNote(t *testing.T) {
 		}
 	}
 	for _, n := range []Note{
-		{Key: "tool/fleet-guard-head-word", Global: true},
-		{Key: "tool/sightings", Global: true},
+		{Key: "lesson/fleet-guard-head-word", Global: true},
 		{Key: "lesson/sightings-count", Global: true},
 		{Key: "lesson/x-sightings", Global: true},
 	} {
 		if got := Classify(n); !got.Send {
 			t.Errorf("%s: %+v, want sent", n.Key, got)
 		}
+	}
+	// tool/sightings is a note about a tool of that name, not a counter: skipped as a tool note, not as a counter
+	if got := Classify(Note{Key: "tool/sightings", Global: true}); got.Send || !strings.HasPrefix(got.Skip, "a tool note") {
+		t.Errorf("tool/sightings: %+v, want skipped as a tool note", got)
 	}
 }
 

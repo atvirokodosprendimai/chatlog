@@ -20,6 +20,15 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/notool (2026-12-13, not pushed; host-3, base 4a65dc48, hand-over 0c91e558, LANE fix PoC)
+- The channel no longer pushes a global `tool/` note (channel.md "Knowledge lines"): `knowpush.Classify` skips the shelf
+  `tool` after the counter and project checks, so neither a changed value nor a `solved_by` into it sends a line; the
+  problem note a `solved_by` names is still sent. `KindTool` is gone. Supersedes task/chatpush65's `tool` kind.
+- Proven: red table rows (tool/mrw, tool/fix with a solved_by in, tool/x with its own, an island tool note, tool/sightings)
+  green after; one mutant killed; the real binary on a scratch data dir wrote tool/x, rule/y, known/z, linked known/z
+  solved_by tool/x and changed tool/x: queue-events.jsonl held rule/y and known/z only.
+- Next: main measures the PoC, then LANE ready (review panel, gates, land); install = server restart.
+
 ## Branch task/ochook2 (2026-12-12, not pushed; host-1, continues task/ochook a2f3b1c5, hand-over c0057474)
 - An opencode plugin in `packaging/opencode-plugin/`: each opencode hook goes through `chatlog hook EVENT` (the same
   command Claude Code runs); the answer is placed back where opencode lets a plugin change things. No hook logic of its own.
@@ -202,6 +211,7 @@ Each would need a model that passes its own eval set first (see above).
   fail rule's notes on in one project first (rule/fail-counter-gate-2113: anchor first, deny after a week).
 ## Branch task/chatpush65 (2026-12-08, not pushed; on base/main-bff0713)
 - Knowledge lines also carry a GLOBAL `tool/*` note whose value changes (kind `tool`), to every session: a tool's how-to
+- Superseded by task/notool (2026-12-13): `tool/` notes are no longer knowledge lines at all; see that branch above.
   changed on every host (mrw v1.97) and no session heard it. One case in `knowpush.Classify`; channel.md says it.
 - A `tool/` note a `solved_by` points at is kind `tool` now (was `solution`); it is still re-sent at that link.
 - Not done here: install (CI, laptop + fleet binary, server restart) is main's; sessions see it after the server restarts.

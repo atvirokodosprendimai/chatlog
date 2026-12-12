@@ -85,9 +85,18 @@ func TestKVWriteAndLinkPushNewGlobalKnowledgeOnce(t *testing.T) {
 	step("a new value: sent again", write(map[string]string{"global/rule/r1": "R1 changed"}), "rule/r1 rule")
 	step("a project note: not sent", write(map[string]string{"rule/p1": "project rule", "lesson/p2": "x"}))
 	step("a global note that is no knowledge: not sent", write(map[string]string{"global/now/x": "state", "global/lib/fix": "the fix"}))
-	step("a global tool note: sent", write(map[string]string{"global/tool/mrw": "mrw v2: read before write"}), "tool/mrw tool")
-	step("the same tool value rewritten: not sent twice", write(map[string]string{"global/tool/mrw": "mrw v2: read before write"}))
+	// a tool note reaches a session when it calls the tool (pretool rag), never on the channel; the rule in the same
+	// write proves the write still sends what is knowledge
+	step("a global tool note: not sent, a rule in the same write is", write(map[string]string{
+		"global/tool/mrw": "mrw v2: read before write", "global/rule/r2": "R2 head"}), "rule/r2 rule")
+	step("a global tool note changed: not sent", write(map[string]string{"global/tool/mrw": "mrw v3"}))
 	step("a project's tool note: not sent", write(map[string]string{"tool/mrw": "project mrw"}))
+	step("a known solved_by a tool note: only the problem is sent", func() error {
+		if err := write(map[string]string{"global/known/k3": "gap K3"})(); err != nil {
+			return err
+		}
+		return link(store.Link{S: "global/known/k3", P: "solved_by", O: "tool/mrw"})()
+	}, "known/k3 known")
 	step("a global known without a solution: not sent", write(map[string]string{"global/known/k1": "gap K1"}))
 	step("its solved_by: the problem and its solution are sent", link(store.Link{S: "global/known/k1", P: "solved_by", O: "lib/fix"}),
 		"known/k1 known", "lib/fix solution")

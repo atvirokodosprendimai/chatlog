@@ -4,11 +4,12 @@
 // Package knowpush decides which kv writes are new global knowledge every live session should hear of, and makes the
 // line the server appends for each to the events file the channel and the prompt hook read (queue-events.jsonl).
 //
-// Knowledge is a global note that is a rule (rule/), a lesson (lesson/), how a tool every session uses works (tool/), a
-// known gap or a checked fact with a solution (known/ or fact/ with a solved_by edge out), or a solution itself (any note
-// a solved_by edge points at). A note that applies_to an island node (island/<name>, island/common) is that island's:
-// only sessions that follow the node hear it. A counter note (<note key>/sightings, raised by kv_write inc) is never
-// knowledge, whatever shelf it sits under: its value changes on every inc.
+// Knowledge is a global note that is a rule (rule/), a lesson (lesson/), a known gap or a checked fact with a solution
+// (known/ or fact/ with a solved_by edge out), or a solution itself (any note a solved_by edge points at). A tool note
+// (tool/) never is: a session gets it at the action, when it calls that tool. A note that applies_to an island node
+// (island/<name>, island/common) is that island's: only sessions that follow the node hear it. A counter note
+// (<note key>/sightings, raised by kv_write inc) is never knowledge, whatever shelf it sits under: its value changes on
+// every inc.
 //
 // Classify is the pure step; Collect joins it to the store (edges and heads, read once per write) and the clock.
 package knowpush
@@ -38,8 +39,13 @@ const (
 	KindKnown    = "known"
 	KindFact     = "fact"
 	KindSolution = "solution"
-	KindTool     = "tool"
 )
+
+// ToolShelf is the first key segment of a tool note (tool/<name>): how a tool is used. It is never knowledge, neither
+// when its value changes nor when a solved_by points at it: tool notes are written for the tools one session works on,
+// and every other session heard each change as noise; the session that calls the tool gets its note then, from the
+// pretool rag hook. The problem a solved_by names is still sent, as known or fact.
+const ToolShelf = "tool"
 
 // Note is one written note as Classify sees it: its key as stored (no global/), whether it is a global note, its head
 // (the value), and its live edges one hop out and in.
@@ -68,10 +74,14 @@ func Classify(n Note) ClassifyOut {
 	if !n.Global {
 		return ClassifyOut{Skip: "a project's note"}
 	}
+	first, _, _ := strings.Cut(n.Key, "/")
+	if first == ToolShelf {
+		return ClassifyOut{Skip: "a tool note: it reaches a session when it calls the tool, never on the channel"}
+	}
 	solvedOut := slices.ContainsFunc(n.Out, solved)
 	kind := ""
-	switch first, _, _ := strings.Cut(n.Key, "/"); first {
-	case KindRule, KindLesson, KindTool:
+	switch first {
+	case KindRule, KindLesson:
 		kind = first
 	case KindKnown, KindFact:
 		if solvedOut {
@@ -82,7 +92,7 @@ func Classify(n Note) ClassifyOut {
 		kind = KindSolution
 	}
 	if kind == "" {
-		return ClassifyOut{Skip: "not a rule, lesson, tool, solved known or fact, or a solution"}
+		return ClassifyOut{Skip: "not a rule, lesson, solved known or fact, or a solution"}
 	}
 	return ClassifyOut{Send: true, Kind: kind, Islands: Islands(n.Out)}
 }
@@ -184,7 +194,7 @@ type NewLink struct {
 }
 
 // LinkCandidates are the notes a link call may have made knowledge: for each new global solved_by (or fixed_by), its
-// subject when that is a known/ or fact/ (a rule, lesson or tool was knowledge already, when written) and its object
+// subject when that is a known/ or fact/ (a rule or lesson was knowledge already, when written) and its object
 // (the solution; Collect skips it when it names no global note). An object in another project (OProject) is no global
 // note of that name: it is not a candidate.
 func LinkCandidates(links []NewLink) []string {
