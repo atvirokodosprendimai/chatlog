@@ -6,12 +6,13 @@
 // drains it at the next session.context (before every model step) or, for a tool call, at that call's after hook.
 
 import type { Ctx } from "./types.ts"
-import { fire, heldStore, realRunner, type Deps, type Fired } from "./run.ts"
+import { fire, realRunner, type Deps, type Fired } from "./run.ts"
+import { callKey, capped, heldStore } from "./state.ts"
 
 export function makeSetup(deps: Deps) {
   return async function setup(ctx: any) {
     const c: Ctx = { directory: ctx.location?.directory ?? process.cwd() }
-    const seen = new Set<string>()
+    const starts = capped<Promise<void>>(1000) // one start promise per session id
     const bySession = heldStore()
     const byCall = heldStore()
 
@@ -19,13 +20,23 @@ export function makeSetup(deps: Deps) {
       bySession.add(session, r.hold)
       if (r.throw) throw new Error(r.throw)
     }
-    // start runs SessionStart the first time a session is seen; its context waits for the next session.context.
-    const start = async (session: string) => {
-      if (!session || seen.has(session)) return
-      seen.add(session)
-      done(session, await fire(deps, "v2", "session.start", { sessionID: session }, c, "", true))
+    // start is the session's one start: the first prompt or tool hook of a session id creates it (SessionStart, its
+    // context held for the next session.context); every later hook of that session awaits the same promise, so no
+    // event of the session reaches chatlog before SessionStart. It never rejects.
+    const start = (session: string): Promise<void> => {
+      if (!session) return Promise.resolve()
+      const p =
+        starts.get(session) ??
+        fire(deps, "v2", "session.start", { sessionID: session }, c, "", true)
+          .then((r) => bySession.add(session, r.hold))
+          .catch((e) => deps.log(`chatlog: session start failed: ${e instanceof Error ? e.message : String(e)}`))
+      starts.set(session, p) // new, or refreshed: a session in use is the last one evicted
+      return p
     }
+    // started awaits a start in flight but never creates one: context and compaction do not start a session
+    const started = (session: string): Promise<void> => starts.get(session) ?? Promise.resolve()
     const sid = (arg: any): string => String(arg?.sessionID ?? "")
+    const call = (arg: any): string => callKey(sid(arg), String(arg?.id ?? ""))
     // reg registers one hook; a hook this opencode does not offer is logged and the others still load
     const regs: any[] = []
     const reg = async (kind: "tool" | "session", name: string, fn: (arg: any) => Promise<void>) => {
@@ -39,22 +50,24 @@ export function makeSetup(deps: Deps) {
     await reg("tool", "execute.before", async (arg) => {
       await start(sid(arg))
       const r = await fire(deps, "v2", "tool.execute.before", arg, c)
-      byCall.add(String(arg?.id ?? ""), r.hold)
+      byCall.add(call(arg), r.hold)
       done(sid(arg), { ...r, hold: "" })
     })
     await reg("tool", "execute.after", async (arg) => {
       await start(sid(arg))
-      done(sid(arg), await fire(deps, "v2", "tool.execute.after", arg, c, byCall.drain(String(arg?.id ?? ""))))
+      done(sid(arg), await fire(deps, "v2", "tool.execute.after", arg, c, byCall.drain(call(arg))))
     })
     await reg("session", "prompt", async (arg) => {
       await start(sid(arg))
       done(sid(arg), await fire(deps, "v2", "session.prompt", arg, c))
     })
     await reg("session", "context", async (arg) => {
+      await started(sid(arg))
       const held = bySession.drain(sid(arg))
       if (held) done(sid(arg), await fire(deps, "v2", "session.context", arg, c, held))
     })
     await reg("session", "compaction", async (arg) => {
+      await started(sid(arg))
       done(sid(arg), await fire(deps, "v2", "session.compaction", arg, c))
     })
     return () => {

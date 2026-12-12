@@ -116,19 +116,3 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     return { throw: "", hold: held } // context drained for this point is kept for the next one, not lost
   }
 }
-
-// heldStore keeps context by key (a session, a call) until the point that can place it drains it.
-export function heldStore() {
-  const m = new Map<string, string[]>()
-  return {
-    add(key: string, text: string) {
-      if (!key || !text) return
-      m.set(key, [...(m.get(key) ?? []), text])
-    },
-    drain(key: string): string {
-      const v = m.get(key) ?? []
-      m.delete(key)
-      return v.join("\n\n")
-    },
-  }
-}

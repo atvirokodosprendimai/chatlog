@@ -8,34 +8,45 @@
 // tool call reaches chatlog as its tool.execute.after only. Not run live: no 1.x binary on the test host.
 
 import type { Ctx } from "./types.ts"
-import { fire, heldStore, realRunner, type Deps, type Fired } from "./run.ts"
+import { fire, realRunner, type Deps, type Fired } from "./run.ts"
+import { callKey, capped, heldStore, inSession } from "./state.ts"
 
 export function makePlugin(deps: Deps) {
   return async (input: any) => {
-    const c: Ctx = { directory: input?.directory ?? process.cwd(), children: [] }
+    const c: Ctx = { directory: input?.directory ?? process.cwd() }
+    const children = capped<true>(1000) // subagent session ids: session.created with a parentID
     const bySession = heldStore()
     const byCall = heldStore()
     const done = (session: string, r: Fired) => {
       bySession.add(session, r.hold)
       if (r.throw) throw new Error(r.throw)
     }
+    const call = (inp: any): string => callKey(String(inp?.sessionID ?? ""), String(inp?.callID ?? ""))
 
     return {
       event: async ({ event }: any) => {
         const props = event?.properties ?? {}
-        if (event?.type === "session.created" && props.info?.parentID) c.children!.push(props.info.id)
-        done(props.info?.id ?? props.sessionID, await fire(deps, "v1", "event", { event }, c))
+        const id = String(props.info?.id ?? props.sessionID ?? "")
+        if (event?.type === "session.created" && props.info?.parentID) children.set(id, true)
+        // translate stays pure over Ctx.children: it is told of this event's session alone, when that is a subagent
+        const r = await fire(deps, "v1", "event", { event }, { ...c, children: children.has(id) ? [id] : [] })
+        if (event?.type !== "session.deleted") return done(id, r)
+        // a deleted session places nothing more: drop its held context, its calls' and its subagent id
+        bySession.drain(id)
+        byCall.dropWhere(inSession(id))
+        children.delete(id)
+        if (r.throw) throw new Error(r.throw)
       },
       "chat.message": async (inp: any, output: any) => {
         done(inp.sessionID, await fire(deps, "v1", "chat.message", { input: inp, output }, c))
       },
       "tool.execute.before": async (inp: any, output: any) => {
         const r = await fire(deps, "v1", "tool.execute.before", { input: inp, output }, c)
-        byCall.add(inp.callID, r.hold)
+        byCall.add(call(inp), r.hold)
         done(inp.sessionID, { ...r, hold: "" })
       },
       "tool.execute.after": async (inp: any, output: any) => {
-        done(inp.sessionID, await fire(deps, "v1", "tool.execute.after", { input: inp, output }, c, byCall.drain(inp.callID)))
+        done(inp.sessionID, await fire(deps, "v1", "tool.execute.after", { input: inp, output }, c, byCall.drain(call(inp))))
       },
       "experimental.session.compacting": async (inp: any, output: any) => {
         done(inp.sessionID, await fire(deps, "v1", "experimental.session.compacting", { input: inp, output }, c))
