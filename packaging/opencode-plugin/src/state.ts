@@ -42,8 +42,10 @@ export function callKey(session: string, id: string): string {
   return id ? `${session}${SEP}${id}` : ""
 }
 
-// inSession is true for every callKey of that session.
+// inSession is true for every callKey of that session; an empty session matches nothing (callKey of an empty session
+// still keys a call, and a delete without an id must not drop every such call).
 export function inSession(session: string): (key: string) => boolean {
+  if (!session) return () => false
   const prefix = `${session}${SEP}`
   return (key) => key.startsWith(prefix)
 }
@@ -66,6 +68,7 @@ type Held = { pieces: string[]; bytes: number }
 // and a single piece longer than the cap keeps its last maxBytes bytes.
 export function heldStore({ maxKeys = 1000, maxBytes = 65536 }: { maxKeys?: number; maxBytes?: number } = {}) {
   const m = capped<Held>(maxKeys)
+  const cap = Math.max(1, Math.floor(maxBytes) || 1) // at least one byte: a NaN or 0 cap would bound nothing or keep ""
   return {
     add(key: string, text: string) {
       if (!key || !text) return
@@ -73,12 +76,13 @@ export function heldStore({ maxKeys = 1000, maxBytes = 65536 }: { maxKeys?: numb
       m.set(key, h) // new or refreshed to newest
       h.bytes += (h.pieces.length ? SEP_BYTES : 0) + Buffer.byteLength(text, "utf8")
       h.pieces.push(text)
-      while (h.bytes > maxBytes && h.pieces.length > 1) {
+      while (h.bytes > cap && h.pieces.length > 1) {
         h.bytes -= Buffer.byteLength(h.pieces.shift() as string, "utf8") + SEP_BYTES
       }
-      if (h.bytes > maxBytes) {
-        h.pieces[0] = tail(h.pieces[0], maxBytes)
+      if (h.bytes > cap) {
+        h.pieces[0] = tail(h.pieces[0], cap)
         h.bytes = Buffer.byteLength(h.pieces[0], "utf8")
+        if (h.bytes === 0) m.delete(key) // the cut left no whole character: hold nothing rather than an empty slot
       }
     },
     drain(key: string): string {

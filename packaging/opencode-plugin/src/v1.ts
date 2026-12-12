@@ -28,8 +28,10 @@ export function makePlugin(deps: Deps) {
         const props = event?.properties ?? {}
         const id = String(props.info?.id ?? props.sessionID ?? "")
         if (event?.type === "session.created" && props.info?.parentID) children.set(id, true)
+        const child = children.has(id)
+        if (child) children.set(id, true) // refreshed: a subagent still sending events is the last one evicted
         // translate stays pure over Ctx.children: it is told of this event's session alone, when that is a subagent
-        const r = await fire(deps, "v1", "event", { event }, { ...c, children: children.has(id) ? [id] : [] })
+        const r = await fire(deps, "v1", "event", { event }, { ...c, children: child ? [id] : [] })
         if (event?.type !== "session.deleted") return done(id, r)
         // a deleted session places nothing more: drop its held context, its calls' and its subagent id
         bySession.drain(id)

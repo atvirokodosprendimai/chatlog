@@ -66,3 +66,40 @@ test("server: a context hook waits for a session start in flight and places its 
   )
   assert.equal(log.filter((l) => l === "SessionStart:start").length, 1)
 })
+
+test("server: context and compaction hooks of a session not seen yet start no session", async () => {
+  const { log, regs } = await harness()
+  await regs["session.context"]({ sessionID: "s", system: [] })
+  await regs["session.compaction"]({ sessionID: "s" })
+  assert.deepStrictEqual(log, ["PreCompact:start"])
+})
+
+test("server: one call id in two sessions keeps each session's held PreToolUse context apart", async () => {
+  const placed: string[] = []
+  const regs: Record<string, (arg: any) => Promise<void>> = {}
+  const hookOf = (scope: string) => ({
+    hook: async (name: string, fn: (arg: any) => Promise<void>) => {
+      regs[`${scope}.${name}`] = fn
+      return { dispose: () => {} }
+    },
+  })
+  const setup = makeSetup({
+    run: async (event, stdin) => {
+      if (event !== "PreToolUse") return { code: 0, stdout: "" }
+      const ctx = `pre ${JSON.parse(stdin).session_id}`
+      return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: ctx } }) }
+    },
+    log: () => {},
+    apply: (_api, hook, effect, arg) => {
+      if (hook === "tool.execute.after") placed.push(effect.context)
+      if (hook === "tool.execute.before") return { arg, throw: "", hold: effect.context } // held, as the real apply does
+      return { arg, throw: "", hold: "" }
+    },
+  })
+  await setup({ location: { directory: "/tmp/och/proj" }, tool: hookOf("tool"), session: hookOf("session") })
+  const call = (sessionID: string) => ({ sessionID, id: "call_1", tool: "shell", input: { command: "ls" } })
+  await regs["tool.execute.before"](call("s1"))
+  await regs["tool.execute.before"](call("s2"))
+  await regs["tool.execute.after"]({ ...call("s1"), status: "completed", result: { output: {}, content: [] } })
+  assert.deepStrictEqual(placed, ["pre s1"])
+})

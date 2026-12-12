@@ -29,6 +29,7 @@ Once the plugin is loaded (and `chatlog` is on PATH, or `CHATLOG_BIN` names it):
 2. A session's SessionStart reaches chatlog before any other event of that session: the first hook of a new session id
    starts it, and every hook of that session waits for that one start to finish, so parallel tool calls of a new
    session cannot overtake it. Only the prompt and tool hooks start a session; a `context` or `compaction` hook of a
+   session not seen yet does not. A session pushed out of the last 1000 seen (see 6) is new again when it comes back.
    session not seen yet does not.
 3. What chatlog answers reaches the model: a tool call's context is appended to that call's output; a 2.x prompt's and
    session start's context is held and placed in the system prompt at the session's next `context` hook (before the
@@ -41,7 +42,8 @@ Once the plugin is loaded (and `chatlog` is on PATH, or `CHATLOG_BIN` names it):
    one line, each distinct line once per plugin load.
 6. The plugin's memory stays bounded however long opencode runs: the sessions it has seen, the context it holds per
    session and per tool call, and the 1.x subagent ids are each capped (1000 keys, the oldest evicted; 64 KiB of held
-   text per key, the newest kept), and on 1.x `session.deleted` drops that session's entries at once. A tool call's
+   text per key, the newest kept), and on 1.x `session.deleted` drops what that session holds at that moment (a hook
+   of it still in flight may hold a little more, until the cap evicts it). A tool call's
    held context is keyed by session and call id.
 
 ## Event map
