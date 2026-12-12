@@ -72,7 +72,7 @@ chunks cover its vectors.
 ## DEFERRED
 - (Done in the joined branch: doctor --fix copies the chromem vectors into chunks, and the embed path writes them.)
 - Vectors only for live kv rows (old revisions keep theirs).
-- kv_search with several queries.
+- (Done in task/kvmq: kv_search with several queries, kv-cas.md section 6.)
 - A trained vec1 index (IVF/PQ): the exact scan is measured first; an index only when the scan is the cost.
 - kv near and kv rank still read every candidate id live (their prefix and scope filters do not fit a paged read).
 - The chromem fallback is about a fifth slower on this driver (measured above) until chunks covers a store.
