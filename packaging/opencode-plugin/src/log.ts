@@ -5,17 +5,19 @@
 // not log one line per hook; the lines it remembers are bounded. The sink is opencode's logger when it gives one
 // (1.x: the plugin input's client.app.log, SDK 1.19.4); 2.x gives a plugin no logger, so its sink is stderr.
 
+import { capped } from "./state.ts"
+
 // Sink takes one line; it may return a promise (opencode's client answers {data} or {error}).
 export type Sink = (line: string) => unknown
 
-// onceLog: a line seen before is dropped; a new one is remembered (at most cap lines, the oldest forgotten first)
-// and sent to sink. A sink that throws, rejects or answers {error} sends that line to fallback instead.
+// onceLog: a line seen before is dropped; a new one is remembered (at most cap lines, the oldest forgotten first,
+// by the same capped store as every other piece of plugin state) and sent to sink. A sink that throws, rejects or
+// answers {error} sends that line to fallback instead.
 export function onceLog(sink: Sink, fallback: (line: string) => void, cap = 256): (line: string) => void {
-  const seen = new Set<string>()
+  const seen = capped<true>(cap)
   return (line) => {
     if (seen.has(line)) return
-    seen.add(line)
-    if (seen.size > cap) seen.delete(seen.values().next().value as string)
+    seen.set(line, true)
     try {
       const r: any = sink(line)
       if (r && typeof r.then === "function") r.then((v: any) => v?.error && fallback(line), () => fallback(line))
