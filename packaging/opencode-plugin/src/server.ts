@@ -7,13 +7,13 @@
 
 import type { Ctx } from "./types.ts"
 import { fire, realRunner, type Deps, type Fired } from "./run.ts"
-import { callKey, capped, heldStore } from "./state.ts"
+import { MAX_KEYS, callKey, capped, heldStore } from "./state.ts"
 import { onceLog, stderr } from "./log.ts"
 
 export function makeSetup(deps: Deps) {
   return async function setup(ctx: any) {
     const c: Ctx = { directory: ctx.location?.directory ?? process.cwd() }
-    const starts = capped<Promise<void>>(1000) // one start promise per session id
+    const starts = capped<Promise<void>>(MAX_KEYS) // one start promise per session id
     const bySession = heldStore()
     const byCall = heldStore()
 

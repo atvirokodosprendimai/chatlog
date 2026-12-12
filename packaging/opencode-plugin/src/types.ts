@@ -10,7 +10,6 @@ export type Api = "v1" | "v2"
 export type Ctx = {
   directory: string // the session's directory: the cwd chatlog names the project by
   children?: string[] // sessions known to be subagents (v1: session.created with parentID)
-  call?: { tool: string; args: unknown } // v1 failure events: the call remembered from its before hook
 }
 
 // Translated is one chatlog event: its name and the Claude-shaped hook JSON `chatlog hook EVENT` reads on stdin.

@@ -9,20 +9,21 @@
 
 import type { Ctx } from "./types.ts"
 import { fire, realRunner, type Deps, type Fired } from "./run.ts"
-import { callKey, capped, heldStore, inSession } from "./state.ts"
+import { MAX_KEYS, callKey, capped, heldStore, inSession } from "./state.ts"
 import { clientSink, onceLog, stderr } from "./log.ts"
 
 export function makePlugin(deps: Deps) {
   return async (input: any) => {
     const c: Ctx = { directory: input?.directory ?? process.cwd() }
-    const children = capped<true>(1000) // subagent session ids: session.created with a parentID
+    const children = capped<true>(MAX_KEYS) // subagent session ids: session.created with a parentID
     const bySession = heldStore()
     const byCall = heldStore()
     const done = (session: string, r: Fired) => {
       bySession.add(session, r.hold)
       if (r.throw) throw new Error(r.throw)
     }
-    const call = (inp: any): string => callKey(String(inp?.sessionID ?? ""), String(inp?.callID ?? ""))
+    const sid = (inp: any): string => String(inp?.sessionID ?? "")
+    const call = (inp: any): string => callKey(sid(inp), String(inp?.callID ?? ""))
 
     return {
       event: async ({ event }: any) => {
@@ -41,22 +42,22 @@ export function makePlugin(deps: Deps) {
         if (r.throw) throw new Error(r.throw)
       },
       "chat.message": async (inp: any, output: any) => {
-        done(inp.sessionID, await fire(deps, "v1", "chat.message", { input: inp, output }, c))
+        done(sid(inp), await fire(deps, "v1", "chat.message", { input: inp, output }, c))
       },
       "tool.execute.before": async (inp: any, output: any) => {
         const r = await fire(deps, "v1", "tool.execute.before", { input: inp, output }, c)
         byCall.add(call(inp), r.hold)
-        done(inp.sessionID, { ...r, hold: "" })
+        done(sid(inp), { ...r, hold: "" })
       },
       "tool.execute.after": async (inp: any, output: any) => {
-        done(inp.sessionID, await fire(deps, "v1", "tool.execute.after", { input: inp, output }, c, byCall.drain(call(inp))))
+        done(sid(inp), await fire(deps, "v1", "tool.execute.after", { input: inp, output }, c, byCall.drain(call(inp))))
       },
       "experimental.session.compacting": async (inp: any, output: any) => {
-        done(inp.sessionID, await fire(deps, "v1", "experimental.session.compacting", { input: inp, output }, c))
+        done(sid(inp), await fire(deps, "v1", "experimental.session.compacting", { input: inp, output }, c))
       },
       "experimental.chat.system.transform": async (inp: any, output: any) => {
-        const held = bySession.drain(inp?.sessionID ?? "")
-        if (held) done(inp.sessionID, await fire(deps, "v1", "experimental.chat.system.transform", { input: inp, output }, c, held))
+        const held = bySession.drain(sid(inp))
+        if (held) done(sid(inp), await fire(deps, "v1", "experimental.chat.system.transform", { input: inp, output }, c, held))
       },
     }
   }

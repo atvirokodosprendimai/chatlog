@@ -66,7 +66,11 @@ type Held = { pieces: string[]; bytes: number }
 // heldStore keeps context by key (a session, a call) until the point that can place it drains it. A key's held text
 // (pieces joined by "\n\n") stays within maxBytes UTF-8 bytes, keeping the newest: the oldest pieces are dropped first,
 // and a single piece longer than the cap keeps its last maxBytes bytes.
-export function heldStore({ maxKeys = 1000, maxBytes = 65536 }: { maxKeys?: number; maxBytes?: number } = {}) {
+// MAX_KEYS and MAX_HELD_BYTES are the plugin's bounds (README promise 6): keys per store, held bytes per key.
+export const MAX_KEYS = 1000
+export const MAX_HELD_BYTES = 65536
+
+export function heldStore({ maxKeys = MAX_KEYS, maxBytes = MAX_HELD_BYTES }: { maxKeys?: number; maxBytes?: number } = {}) {
   const m = capped<Held>(maxKeys)
   const cap = Math.max(1, Math.floor(maxBytes) || 1) // at least one byte: a NaN or 0 cap would bound nothing or keep ""
   return {

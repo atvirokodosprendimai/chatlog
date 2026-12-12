@@ -131,17 +131,19 @@ async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
 
 // writeBack copies what apply returned into the object opencode holds, keeping its objects, arrays and array elements
 // in place: opencode may hold on to a part or a system entry itself, so an existing element is never swapped for a copy.
-function writeBack(target: any, src: any): void {
+function writeBack(target: any, src: any, seen: WeakSet<object> = new WeakSet()): void {
   if (target === src || !target || !src || typeof target !== "object" || typeof src !== "object") return
+  if (seen.has(src)) return // a cycle in the argument (structuredClone keeps cycles): each object is walked once
+  seen.add(src)
   for (const [k, v] of Object.entries(src)) {
     const t = target[k]
     if (Array.isArray(t) && Array.isArray(v)) {
       // apply only appends: push the new tail. A shorter v (apply never makes one) leaves t as it is, never truncated.
       if (t !== v && v.length > t.length) t.push(...v.slice(t.length))
     } else if (t && v && typeof t === "object" && typeof v === "object" && !Array.isArray(t) && !Array.isArray(v)) {
-      writeBack(t, v)
-    } else {
-      target[k] = v
+      writeBack(t, v, seen)
+    } else if (t !== v) {
+      target[k] = v // only a changed leaf is written: a frozen or getter-only field opencode left alone is never touched
     }
   }
 }
@@ -154,13 +156,19 @@ const NONE: Fired = { throw: "", hold: "" }
 // place of its own (a synthesized session start), so the context is only held. Fail-open: a non-zero exit or any
 // exception logs one line and leaves arg unchanged; the caller throws Fired.throw itself.
 export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ctx, held = "", holdOnly = false): Promise<Fired> {
+  // say logs and never throws: a log that fails must not turn a refusal into a pass, nor fail-open into a throw
+  const say = (line: string, to: (s: string) => void = deps.log) => {
+    try {
+      to(line)
+    } catch {}
+  }
   try {
     const { answer, apply } = await placers(deps)
     const t = translate(api, hook, arg, ctx)
     let effect: Effect | null = null
     if (t) {
       const r = await deps.run(t.event, JSON.stringify(t.input))
-      if (r.code !== 0) (deps.fail ?? deps.log)(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`)
+      if (r.code !== 0) say(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`, deps.fail ?? deps.log)
       else {
         deps.ok?.()
         effect = answer(t.event, r.stdout)
@@ -171,7 +179,7 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
       effect = { ...effect, context: [held, effect.context].filter(Boolean).join("\n\n") }
     }
     if (!effect) return NONE
-    for (const line of effect.log) deps.log(line)
+    for (const line of effect.log) say(line)
     if (holdOnly) return { throw: "", hold: effect.context }
     // a refusal is decided before apply may fail on the argument: fail-open never lets a refused call run
     if (hook === "tool.execute.before" && effect.deny !== "") return { throw: effect.deny, hold: "" }
@@ -179,7 +187,7 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     writeBack(arg, applied.arg)
     return { throw: applied.throw, hold: applied.hold }
   } catch (e) {
-    deps.log(`chatlog: ${hook} failed: ${e instanceof Error ? e.message : String(e)}; opencode left unchanged`)
+    say(`chatlog: ${hook} failed: ${e instanceof Error ? e.message : String(e)}; opencode left unchanged`)
     return { throw: "", hold: held } // context drained for this point is kept for the next one, not lost
   }
 }
