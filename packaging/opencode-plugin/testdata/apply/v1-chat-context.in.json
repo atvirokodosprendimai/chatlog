@@ -20,13 +20,18 @@
       },
       "parts": [
         {
-          "id": "prt_1",
+          "id": "prt_01a2b3c4d5e6RunTestsAbcdef",
+          "sessionID": "ses_v1a",
+          "messageID": "msg_v1a",
           "type": "text",
           "text": "run the tests"
         },
         {
-          "id": "prt_2",
+          "id": "prt_01a2b3c4d5e7FileXyzAbcdef",
+          "sessionID": "ses_v1a",
+          "messageID": "msg_v1a",
           "type": "file",
+          "mime": "text/plain",
           "url": "file:///x"
         }
       ]

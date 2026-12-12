@@ -37,7 +37,7 @@ export function apply(api: Api, hook: string, effect: Effect, arg: any): Applied
         out.output.output = (typeof out.output.output === "string" ? out.output.output : "") + "\n\n" + text
         return done
       case "chat.message":
-        out.output.parts.push({ type: "text", text, synthetic: true })
+        out.output.parts.push(textPart(out, text))
         return done
       case "experimental.session.compacting":
         out.output.context.push(text)
@@ -50,4 +50,21 @@ export function apply(api: Api, hook: string, effect: Effect, arg: any): Applied
   // tool.execute.before (appended at the call's after hook), session.prompt, event, and any hook not placed above.
   done.hold = text
   return done
+}
+// textPart is the part chat.message adds, with the fields a 1.x TextPart requires (id, sessionID, messageID, type,
+// text: @opencode-ai/sdk 1.19.4 types.gen.d.ts:142), each taken from the hook's own data so apply stays pure.
+// sessionID and messageID: the message's own, else the hook input's. id: the last existing part's id plus
+// "_chatlog": opencode's part ids start with "prt" and sort by creation, and an id that extends the last one sorts
+// right after it and before any part made later, so the added part stays last; the same input gives the same id
+// (no clock, no random). A field with no source (no part id, no session or message id) is left out, not invented.
+function textPart(out: any, text: string): Record<string, unknown> {
+  const part: Record<string, unknown> = {}
+  const parts: any[] = out.output.parts
+  const last = parts.findLast((p) => typeof p?.id === "string" && p.id !== "")
+  if (last) part.id = `${last.id}_chatlog`
+  const sessionID = out.output.message?.sessionID ?? out.input?.sessionID
+  if (typeof sessionID === "string") part.sessionID = sessionID
+  const messageID = out.output.message?.id ?? out.input?.messageID
+  if (typeof messageID === "string") part.messageID = messageID
+  return { ...part, type: "text", text, synthetic: true }
 }
