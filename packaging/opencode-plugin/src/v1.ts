@@ -64,5 +64,7 @@ export function makePlugin(deps: Deps) {
 
 // Each load gets its own deps, so its log prints a line once per load, to opencode's log through the input's client
 // when it has one, else to stderr.
-export const ChatlogPlugin = (input: any) =>
-  makePlugin({ run: realRunner(), log: onceLog(clientSink(input?.client) ?? stderr, stderr) })(input)
+export const ChatlogPlugin = (input: any) => {
+  const log = onceLog(clientSink(input?.client) ?? stderr, stderr)
+  return makePlugin({ run: realRunner(), log, ok: log.forget })(input)
+}

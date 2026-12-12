@@ -59,9 +59,13 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
         if (drain !== undefined) clearT(drain)
         resolve(why ? { code, stdout, why } : { code, stdout })
       }
+      // kill ends the child and lets go of its stdout, so a grandchild holding the pipe keeps no listener of ours alive
       const kill = () => {
         try {
           child?.kill("SIGKILL")
+        } catch {}
+        try {
+          child?.stdout?.destroy()
         } catch {}
       }
       // exited: an exit code of its own is the result; no code means a signal the plugin did not send
@@ -73,34 +77,40 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
         finish(NOT_STARTED, notStarted(e))
         return
       }
-      timer = setT(() => {
-        kill()
-        finish(TIMED_OUT, `timed out after ${timeoutMs} ms (killed)`)
-      }, timeoutMs)
-      child.on("error", (e) => finish(NOT_STARTED, notStarted(e)))
-      // exit starts a short drain of stdout, then finishes with what came; close (stdio done) finishes at once
-      child.on("exit", (code, signal) => {
-        if (done || drain !== undefined) return
-        drain = setT(() => {
-          child?.stdout?.destroy()
-          exited(code, signal)
-        }, DRAIN_MS)
-      })
-      child.on("close", (code, signal) => exited(code, signal))
-      child.stdout?.setEncoding("utf8")
-      child.stdout?.on("data", (s: string) => {
-        if (done) return
-        bytes += Buffer.byteLength(s)
-        if (bytes > STDOUT_CAP) {
+      try {
+        timer = setT(() => {
           kill()
-          stdout = ""
-          finish(OVER_CAP, `printed over ${STDOUT_CAP} bytes (killed)`)
-          return
-        }
-        stdout += s
-      })
-      child.stdin?.on("error", () => {}) // a child that exits before reading its stdin: EPIPE is not ours to report
-      child.stdin?.end(stdin)
+          finish(TIMED_OUT, `timed out after ${timeoutMs} ms (killed)`)
+        }, timeoutMs)
+        child.on("error", (e) => finish(NOT_STARTED, notStarted(e)))
+        // exit starts a short drain of stdout, then finishes with what came; close (stdio done) finishes at once
+        child.on("exit", (code, signal) => {
+          if (done || drain !== undefined) return
+          drain = setT(() => {
+            child?.stdout?.destroy()
+            exited(code, signal)
+          }, DRAIN_MS)
+        })
+        child.on("close", (code, signal) => exited(code, signal))
+        child.stdout?.setEncoding("utf8")
+        child.stdout?.on("data", (s: string) => {
+          if (done) return
+          bytes += Buffer.byteLength(s)
+          if (bytes > STDOUT_CAP) {
+            kill()
+            stdout = ""
+            finish(OVER_CAP, `printed over ${STDOUT_CAP} bytes (killed)`)
+            return
+          }
+          stdout += s
+        })
+        child.stdin?.on("error", () => {}) // a child that exits before reading its stdin: EPIPE is not ours to report
+        child.stdin?.end(stdin)
+      } catch (e) {
+        // wiring a started child failed: end it, and still resolve (never reject)
+        kill()
+        finish(NOT_STARTED, notStarted(e))
+      }
     })
 }
 
@@ -108,8 +118,9 @@ export function realRunner(opts: { bin?: string; timeoutMs?: number; env?: NodeJ
 export type Answer = (event: string, out: string) => Effect
 export type Apply = (api: Api, hook: string, effect: Effect, arg: any) => Applied
 
-// Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply.
-export type Deps = { run: Runner; log: (s: string) => void; answer?: Answer; apply?: Apply }
+// Deps is what an entry's factory takes: a test passes a fake runner and fake answer/apply. ok, when given, is told
+// each time chatlog answered with exit 0 (the log forgets its failure lines then, so the next outage logs again).
+export type Deps = { run: Runner; log: (s: string) => void; ok?: () => void; answer?: Answer; apply?: Apply }
 
 async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
   const answer = deps.answer ?? (await import("./answer.ts")).answer
@@ -149,7 +160,10 @@ export async function fire(deps: Deps, api: Api, hook: string, arg: any, ctx: Ct
     if (t) {
       const r = await deps.run(t.event, JSON.stringify(t.input))
       if (r.code !== 0) deps.log(`chatlog: hook ${t.event} ${r.why || `exited ${r.code}`}; opencode left unchanged`)
-      else effect = answer(t.event, r.stdout)
+      else {
+        deps.ok?.()
+        effect = answer(t.event, r.stdout)
+      }
     }
     if (held) {
       effect = effect ?? { context: "", deny: "", log: [] }

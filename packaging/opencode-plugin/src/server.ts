@@ -85,6 +85,9 @@ export function makeSetup(deps: Deps) {
 
 // Each load gets its own deps, so its log prints a line once per load. opencode 2.x gives a plugin no logger (the
 // setup ctx has none): stderr.
-export const setup = (ctx: any) => makeSetup({ run: realRunner(), log: onceLog(stderr, stderr) })(ctx)
+export const setup = (ctx: any) => {
+  const log = onceLog(stderr, stderr)
+  return makeSetup({ run: realRunner(), log, ok: log.forget })(ctx)
+}
 
 export default { id: "chatlog", setup }

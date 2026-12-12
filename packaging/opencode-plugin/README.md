@@ -39,7 +39,7 @@ Once the plugin is loaded (and `chatlog` is on PATH, or `CHATLOG_BIN` names it):
    only when it can read the session's turn from a Claude transcript, which opencode does not have (see limits).
 5. The plugin never breaks a session: no `chatlog` binary, a non-zero exit, an answer that is not one JSON object, or
    a call past its bound (`CHATLOG_OPENCODE_TIMEOUT_MS`, default 5000) leaves the opencode call unchanged and logs
-   one line, each distinct line once per plugin load: on 1.x through opencode's own log (`client.app.log`), on 2.x,
+   one line, each distinct line once until chatlog answers again (so an outage logs once, and the next one again): on 1.x through
    which gives a plugin no logger, to stderr. A call ends at its own exit (stdout drained for at most 100 ms, so a
    process that inherits the pipe cannot hold it), and at most 1 MiB of its stdout is read.
 6. The plugin's memory stays bounded however long opencode runs: the sessions it has seen, the context it holds per
