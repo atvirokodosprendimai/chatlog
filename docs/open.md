@@ -20,11 +20,11 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
-## Branch task/ochook (2026-12-12, not pushed; host-1, base main 4a65dc48, hand-over 28e17ffd)
+## Branch task/ochook2 (2026-12-12, not pushed; host-1, continues task/ochook a2f3b1c5, hand-over c0057474)
 - An opencode plugin in `packaging/opencode-plugin/`: each opencode hook goes through `chatlog hook EVENT` (the same
   command Claude Code runs); the answer is placed back where opencode lets a plugin change things. No hook logic of its own.
 - Two entries: opencode 2.x (`index.ts` -> `src/server.ts`, default `{id, setup}`, proven live on 2.1.4) and 1.x
-  (`src/v1.ts`, tested only against the 1.19.4 type shapes). Tests: bun 49 pass (`BUN_BE_BUN=1 opencode test test/`).
+  (`src/v1.ts`, tested only against the 1.19.4 type shapes). Tests: bun 89 pass (`BUN_BE_BUN=1 opencode test test/`).
 - Live proof on host-1 (scratch store): SessionStart, UserPromptSubmit, PreToolUse rows (closed with output and
   duration) and HookOn say rows recorded; say notes and the wake digest reached the model. One spawn costs about 30 ms.
 - Not working yet: a deny note or gate never fires in opencode, because chatlog judges a call only from a Claude
@@ -34,8 +34,13 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
   `~/.config/opencode/opencode.jsonc` (2.x; a `src/v1.ts` path for 1.x), copying the plugin to a share dir the binary
   knows, and `--uninstall` takes the line out. Left after it: opencode's own store (`~/.local/share/opencode/opencode.db`)
   read into the history, as internal/hermes reads Hermes's state.db.
-- Review findings named, not fixed: SessionStart can race a parallel tool call of the same session; held-context and
-  seen-session maps have no cap; non-JSON stdout is taken as context; logs go to stderr; v1 `chat.message` part has no ids.
+- The PoC review's open findings are fixed on task/ochook2 (README Promise 1-6 says what holds now): one SessionStart
+  promise per 2.x session; all per-session state in one bounded helper (`src/state.ts`: 1000 keys, 64 KiB held text per
+  key); only one JSON object accepted from chatlog; logs through opencode 1.x's `client.app.log` or stderr on 2.x, a
+  failure line once until chatlog answers again; runner exit + 100 ms drain, 1 MiB stdout cap, stderr reason on a
+  non-zero exit; v1 `chat.message` parts carry ids (else the text is held); write back appends only. Left, named in the
+  README Limits: a 2.x restart resends SessionStart; held context leaves 2.x only by the cap; the 1.x prompt path is not
+  run live.
 
 ## Branch task/kvmq (not pushed; host-3; base main 147a8672, hand-over 5a365228)
 - kv_search takes `queries`, other phrasings of the same question beside `query`: by meaning one embed call for all, one
