@@ -4,6 +4,20 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-12 The brief's plugin API was the 1.x one, and the host ran opencode 2.x (task/ochook)
+- Who felt it: the agent; about 20 minutes went to a capture plugin that never loaded, until the opencode log said a
+  plugin path must be a directory and then that 2.x wants `export default { id, setup }`.
+- Cause: the research note was written against the laptop's 1.19.5 type package; the fleet binary was 2.1.4 and the
+  type package beside it was still 1.19.4. `opencode --version` was read, but the plugin package version was taken
+  as the API.
+- Rule: before building on a plugin API, load the smallest plugin into the binary that will run it and read its log
+  (note only).
+
+## 2026-12-12 A command ran after the edit before it was refused (task/ochook)
+- Who felt it: nobody; an opencode run chained after a refused mrw plan used the old scratch plugin, wasting one run.
+- Cause: the plan and the run were joined with `;`.
+- Rule: `rc=$?; [ $rc = 0 ] || exit` between an edit and anything that uses it (note only; the same rule as task/vjoin).
+
 ## A test row was inserted one line too far, inside the loop header (task/kpsight)
 - Who felt it: nobody; go vet refused the file (`expected 1 expression`) before any test ran. A one-line insert-after was
   numbered at the `} {` line that closes a table literal instead of the last row above it.

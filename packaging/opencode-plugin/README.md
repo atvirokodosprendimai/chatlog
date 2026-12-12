@@ -108,8 +108,9 @@ opencode 2.x: in `~/.config/opencode/opencode.jsonc` (or a project's `opencode.j
 `"plugin": ["file:///abs/path/to/packaging/opencode-plugin/src/v1.ts"]`. `opencode --pure` runs without plugins.
 
 ## Tests
-`cd packaging/opencode-plugin && node --test test/` (Node 22.18+ runs the TypeScript directly; no install, no
-network, no opencode, no chatlog): every `testdata/<folder>/<case>.in.json` goes through its pure function and must
+`cd packaging/opencode-plugin && node --test test/` on a Node with TypeScript support (official 22.18+ builds; a distro
+build without it refuses .ts), or with the Bun inside opencode: `BUN_BE_BUN=1 opencode test test/`. No install, no
+network, no opencode session, no chatlog: every `testdata/<folder>/<case>.in.json` goes through its pure function and must
 equal `<case>.out.json` (testdata/README.md).
 
 ## Deferred

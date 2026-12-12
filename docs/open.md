@@ -20,6 +20,23 @@ State read 2026-11-25 (GitHub atvirokodosprendimai/chatlog and the maintainer's 
 - Issue #3: ship a Hermes memory provider beside the MCP server (PR #4 answers it).
 - Remote branch `fix/embed-batch`: not read yet.
 
+## Branch task/ochook (2026-12-12, not pushed; host-1, base main 4a65dc48, hand-over 28e17ffd)
+- An opencode plugin in `packaging/opencode-plugin/`: each opencode hook goes through `chatlog hook EVENT` (the same
+  command Claude Code runs); the answer is placed back where opencode lets a plugin change things. No hook logic of its own.
+- Two entries: opencode 2.x (`index.ts` -> `src/server.ts`, default `{id, setup}`, proven live on 2.1.4) and 1.x
+  (`src/v1.ts`, tested only against the 1.19.4 type shapes). Tests: bun 49 pass (`BUN_BE_BUN=1 opencode test test/`).
+- Live proof on host-1 (scratch store): SessionStart, UserPromptSubmit, PreToolUse rows (closed with output and
+  duration) and HookOn say rows recorded; say notes and the wake digest reached the model. One spawn costs about 30 ms.
+- Not working yet: a deny note or gate never fires in opencode, because chatlog judges a call only from a Claude
+  transcript (hook/gate.go turnOf). Needs a decision: read the turn from the store's event rows, or have the plugin
+  write a Claude-shaped turn file under the server's sources.
+- `chatlog install --opencode` (not built): add `"plugin": ["file://<share>/opencode-plugin"]` to
+  `~/.config/opencode/opencode.jsonc` (2.x; a `src/v1.ts` path for 1.x), copying the plugin to a share dir the binary
+  knows, and `--uninstall` takes the line out. Left after it: opencode's own store (`~/.local/share/opencode/opencode.db`)
+  read into the history, as internal/hermes reads Hermes's state.db.
+- Review findings named, not fixed: SessionStart can race a parallel tool call of the same session; held-context and
+  seen-session maps have no cap; non-JSON stdout is taken as context; logs go to stderr; v1 `chat.message` part has no ids.
+
 ## Branch task/kvmq (not pushed; host-3; base main 147a8672, hand-over 5a365228)
 - kv_search takes `queries`, other phrasings of the same question beside `query`: by meaning one embed call for all, one
   paged search per vector side by side (one vector source per request), joined by note at the best score, cut to limit
