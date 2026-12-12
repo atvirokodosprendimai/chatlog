@@ -4,6 +4,31 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-13 A link plan named the global note without global/, and a sibling test kept the old subject (task/islwake)
+- Who felt it: nobody; found before any plan was applied. `chatlog kv islands` wrote each edge's subject as the key read
+  (`lesson/x`); applied from a project session, kv_link files such an edge under that project, where the wake filter
+  and the channel (which read the global note's edges) never see it. The shared note on edge scope held this already.
+- Then the fix's final run went red on `TestIslandLinksWords`: its wants were struct literals `S: c.note.Key`, which a
+  grep for the JSON text of the old subject could not match.
+- Cause: the plan's output was checked against its own fixture, not against how the store files the edge; the sibling
+  search looked for one spelling of the changed value.
+- Rule: a tool that proposes kv edges writes the subject as the store files it (global/<key> for a global note), and a
+  changed value is searched for in every form the tests can hold it (JSON text, struct field, helper call) (note only).
+
+## 2026-12-13 An insert landed after a table's closing brace, and a test run was chained on it (task/islwake)
+- Who felt it: one wasted package run; the build refused it (`non-declaration statement`). An insert-after was numbered
+  at the `}` of a slice literal instead of its last row, and the test ran in the same command as the write.
+- Cause: the class of the shared mrw insert entries: the read showed the closer and the hunk named it.
+- Rule: insert-after names the last row read; gofmt -l runs and gates before any test in the same command (note only).
+
+## 2026-12-13 A scratch server began reading the real transcripts into a scratch store (task/islwake)
+- Who felt it: nobody outside the host; the scratch store was deleted. A lab script ran `chatlog server --once` with a
+  scratch `CHATLOG_DIR` but no `--source`, so the server took its default source, the user's own transcript folder, and
+  began to ingest it; the lab's 60 s bound stopped it.
+- Cause: the server's source and the data dir are separate settings; a scratch data dir does not make a scratch source.
+- Rule: a lab server on a scratch store names an empty `--source DIR` and `--idle 0`, and stops with `server --stop`
+  (note only; the lab script carries it).
+
 ## A replace that ended on a loop's closing brace added the function's brace again (task/notool)
 - Who felt it: nobody; mrw's balance advisory (`{ +0 -> -1`) showed it and a read-back found the second `}` before any
   test ran. The replace covered a test loop up to its own `}` and the body ended with the function's `}` too.

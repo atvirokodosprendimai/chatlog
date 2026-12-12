@@ -223,3 +223,44 @@ func TestKVSweepCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestKVIslandsCommand(t *testing.T) {
+	run := func(in string, args ...string) (string, string, error) {
+		var out, sum bytes.Buffer
+		root := &cli.Command{Name: "chatlog", Reader: strings.NewReader(in), Writer: &out, ErrWriter: &sum, Commands: []*cli.Command{kvCmd()}}
+		err := root.Run(context.Background(), append([]string{"chatlog", "kv", "islands"}, args...))
+		return out.String(), sum.String(), err
+	}
+	in := `[{"key":"island/alpha","value":"island node: alpha","project":"global"},
+		{"key":"lesson/a","value":"seen alpha -> repo alpha/docs/mistakes.md","project":"global"},
+		{"key":"lesson/b","value":"the A-L page changed","project":"global"}]`
+	out, sum, err := run(in)
+	if err != nil || out != `{"s":"global/lesson/a","p":"applies_to","o":"island/alpha","by":"me"}`+"\n" ||
+		!strings.HasPrefix(sum, "notes 3, islands 1, skipped 0, candidates 2\nalready linked 0, edges 1, ambiguous 0, none 1\n") {
+		t.Fatalf("plan on stdout, summary on stderr: %v\n%q\n%q", err, out, sum)
+	}
+	dir := t.TempDir()
+	words := filepath.Join(dir, "words.tsv")
+	if err := os.WriteFile(words, []byte("alpha\ta-l\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := run(in, "--words", words); err != nil || strings.Count(out, "\n") != 2 || !strings.Contains(out, `"s":"global/lesson/b"`) {
+		t.Fatalf("--words adds the file's words: %v\n%q", err, out)
+	}
+	bad := filepath.Join(dir, "bad.tsv")
+	if err := os.WriteFile(bad, []byte("alpha a-l\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := run(in, "--words", bad); err == nil || !strings.Contains(err.Error(), "line 1") || out != "" {
+		t.Fatalf("a malformed words file is refused with its line, nothing printed: %v %q", err, out)
+	}
+	if _, _, err := run(in, "lesson/"); err == nil {
+		t.Fatal("an argument is refused: the notes come on stdin")
+	}
+	if _, _, err := run("not json"); err == nil {
+		t.Fatal("stdin that is no kv_read answer is refused")
+	}
+	if help, _, err := run("", "--help"); err != nil || !strings.Contains(help, "never writes the store") || !strings.Contains(help, "Example: chatlog kv islands --words") {
+		t.Fatalf("help says what it is for, the shape, an example and that it writes nothing: %v\n%s", err, help)
+	}
+}

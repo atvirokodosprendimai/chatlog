@@ -24,8 +24,8 @@ func kvCmd() *cli.Command { return kvCmdWith(time.Now) }
 func kvCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name:     "kv",
-		Usage:    "keep the notes in order: link writes one edge (with who stated it), autolink turns references inside values into links, sweep soft-deletes stale notes; inc, dec and get count; lock and unlock make a prefix append-only and back",
-		Commands: []*cli.Command{kvLinkCmd(), kvAutolinkCmd(now), kvSweepCmd(now), kvIncCmd("inc"), kvIncCmd("dec"), kvGetCmd(), kvLockCmd("lock"), kvLockCmd("unlock")},
+		Usage:    "keep the notes in order: link writes one edge (with who stated it), autolink turns references inside values into links, islands proposes applies_to island edges from head words (writes nothing), sweep soft-deletes stale notes; inc, dec and get count; lock and unlock make a prefix append-only and back",
+		Commands: []*cli.Command{kvLinkCmd(), kvAutolinkCmd(now), kvIslandsCmd(), kvSweepCmd(now), kvIncCmd("inc"), kvIncCmd("dec"), kvGetCmd(), kvLockCmd("lock"), kvLockCmd("unlock")},
 	}
 }
 
@@ -220,6 +220,55 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				return fmt.Errorf("%d batch(es) refused: nothing of those was written", failed)
 			}
 			return nil
+		},
+	}
+}
+
+// kvIslandsCmd reads a kv_read answer on stdin and prints the applies_to island edges kvtool.IslandLinks proposes.
+func kvIslandsCmd() *cli.Command {
+	return &cli.Command{
+		Name:  "islands",
+		Usage: "propose (note applies_to island/<name>) for each global lesson/ or known/ note whose head names one island: reads a kv_read answer on stdin, prints a kv_link plan; never writes the store",
+		Description: "For: the global notes about one island that carry no applies_to island/<name> edge, so the wake and the\n" +
+			"channel cannot tell them from everyone's. Reads stdin: a kv_read answer, a JSON array of notes\n" +
+			"[{\"key\",\"value\",\"project\", optional \"out\":[{\"p\",\"o\"}]}] holding the island nodes (island/<name>) and the notes.\n" +
+			"Prints on stdout one JSON line per proposed edge, sorted by key, the shape kv_link add takes:\n" +
+			"{\"s\":\"global/lesson/x\",\"p\":\"applies_to\",\"o\":\"island/alpha\",\"by\":\"me\"}; on stderr a summary: edges per island,\n" +
+			"ambiguous (a head naming two or more islands: no edge), none, already linked.\n" +
+			"Rules (internal/kvtool/islands_words.md): islands are only the live global island/<name> keys of the input\n" +
+			"(island/common never by words); a candidate is a global lesson/ or known/ note, not a <note>/sightings counter, with\n" +
+			"no applies_to island/* edge; a head names an island by the node's name as a word, case-insensitive, on word\n" +
+			"boundaries, and by the words --words FILE gives it: one line per island, island<TAB>word word ... (# a comment);\n" +
+			"=Word keeps its case, word* is a stem, - turns the island's own name off. It never writes the store: read the plan,\n" +
+			"keep the right lines, link them with kv_link.\n\n" +
+			"Example: chatlog kv islands --words islands.tsv < notes.json > plan.jsonl 2> summary.txt",
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "words", Usage: "a words file: island<TAB>word word ... per line (=Word keeps case, word* a stem, - the name off)"},
+		},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			if cmd.NArg() > 0 {
+				return fmt.Errorf("islands reads stdin and takes no arguments, got %v", cmd.Args().Slice())
+			}
+			var words kvtool.IslandWords
+			if p := cmd.String("words"); p != "" {
+				f, err := os.Open(p)
+				if err != nil {
+					return fmt.Errorf("--words: %w", err)
+				}
+				words, err = kvtool.ParseIslandWords(f)
+				if cerr := f.Close(); err == nil && cerr != nil {
+					err = cerr
+				}
+				if err != nil {
+					return fmt.Errorf("--words %s: %w", p, err)
+				}
+			}
+			summary := cmd.Root().ErrWriter
+			if summary == nil {
+				summary = os.Stderr
+			}
+			_, err := kvtool.IslandPlan(kvtool.IslandPlanIn{Notes: cmd.Root().Reader, Words: words, Out: cmd.Root().Writer, Summary: summary})
+			return err
 		},
 	}
 }
