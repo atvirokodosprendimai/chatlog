@@ -40,6 +40,8 @@ function fakeClock() {
     clearTimeout: (t: any) => {
       if (t) t.cleared = true
     },
+    // live is the number of timers set and neither fired nor cleared: 0 once a run has settled
+    live: () => timers.filter((t) => !t.cleared).length,
     fire(ms: number) {
       const t = timers.find((x) => x.ms === ms && !x.cleared)
       assert.ok(t, `no live timer of ${ms} ms (timers: ${JSON.stringify(timers.map((x) => [x.ms, x.cleared]))})`)
@@ -87,15 +89,17 @@ test("realRunner: exit 0 without close returns the stdout after a 100 ms drain",
   assert.deepEqual(await p, { code: 0, stdout: '{"a":1}\n' })
   assert.deepEqual(calls, [[BIN, ["hook", "PreToolUse"]]])
   assert.equal(child.wrote, '{"x":1}')
+  assert.equal(clock.live(), 0, "every timer cleared once settled")
 })
 
 test("realRunner: close after exit finishes without waiting for the drain", async () => {
-  const { child, run } = rig()
+  const { child, clock, run } = rig()
   const p = run("PostToolUse", "{}")
   child.stdout.emit("data", "{}")
   child.emit("exit", 0, null)
   child.emit("close", 0, null)
   assert.deepEqual(await p, { code: 0, stdout: "{}" })
+  assert.equal(clock.live(), 0, "the timeout and the drain timer cleared")
 })
 
 test("realRunner: a missing binary and a timeout give different codes and reasons", async () => {
@@ -114,10 +118,12 @@ test("realRunner: a missing binary and a timeout give different codes and reason
   assert.equal(rb.code, -2)
   assert.match(rb.why, /5000 ms/)
   assert.deepEqual(b.child.killed, ["SIGKILL"])
+  assert.equal(a.clock.live(), 0, "the timeout cleared after an error")
+  assert.equal(b.clock.live(), 0)
 })
 
 test("realRunner: stdout over 1 MiB kills the child and gives -3", async () => {
-  const { child, run } = rig()
+  const { child, clock, run } = rig()
   const p = run("SessionStart", "{}")
   child.stdout.emit("data", "x".repeat(1 << 20))
   assert.equal(await settled(p), false, "exactly the cap is not over it")
@@ -126,6 +132,7 @@ test("realRunner: stdout over 1 MiB kills the child and gives -3", async () => {
   assert.equal(r.code, -3)
   assert.equal(r.stdout, "")
   assert.deepEqual(child.killed, ["SIGKILL"])
+  assert.equal(clock.live(), 0, "the timeout cleared after the cap")
 })
 
 test("realRunner: a spawn that throws gives -1, never a rejection", async () => {
@@ -145,6 +152,19 @@ test("realRunner: a child killed by a signal it was not sent gives -4", async ()
   const r: any = await p
   assert.equal(r.code, -4)
   assert.match(r.why, /SIGTERM/)
+  assert.equal(clock.live(), 0)
+})
+
+test("realRunner: wiring a started child that throws resolves -1 and kills it, never rejects", async () => {
+  const child = fakeChild()
+  child.on = () => {
+    throw new Error("wiring broke")
+  }
+  const { run } = rig(() => child)
+  const r: any = await run("PreToolUse", "{}")
+  assert.equal(r.code, -1)
+  assert.match(r.why, /wiring broke/)
+  assert.deepEqual(child.killed, ["SIGKILL"])
 })
 
 test("log: each distinct line once; the set holds 256 lines, the oldest dropped", async () => {
@@ -192,4 +212,15 @@ test("log: clientSink sends to client.app.log as service chatlog; no client give
   assert.deepEqual(got, { body: { service: "chatlog", level: "warn", message: "hello" } })
   assert.equal(clientSink(undefined), null)
   assert.equal(clientSink({ app: {} }), null)
+})
+
+test("log: forget makes every line new again (an outage after a recovery logs again)", async () => {
+  const { onceLog } = await import("../src/log.ts")
+  const out: string[] = []
+  const log = onceLog((s: string) => void out.push(s), () => assert.fail("fallback used"))
+  log("timed out")
+  log("timed out")
+  log.forget()
+  log("timed out")
+  assert.deepEqual(out, ["timed out", "timed out"])
 })

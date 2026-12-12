@@ -1,0 +1,7 @@
+{
+  "context": "",
+  "deny": "",
+  "log": [
+    "chatlog: PostToolUse answer is not one JSON object, ignored: \"{\\\"hookSpecificOutput\\\":{\\\"additionalContext\\\":\\\"ochook-post-seen\\\",\\\"hookEventName\\\":\\\"P...\""
+  ]
+}
