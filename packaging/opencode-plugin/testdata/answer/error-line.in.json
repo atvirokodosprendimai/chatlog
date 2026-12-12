@@ -1,0 +1,4 @@
+{
+  "event": "UserPromptSubmit",
+  "out": "2026-12-12T21:46:46Z hook UserPromptSubmit (forwarded): prompt recall skipped after 0 ms: embedder not configured\n"
+}

@@ -1,0 +1,7 @@
+{
+  "context": "",
+  "deny": "",
+  "log": [
+    "chatlog: UserPromptSubmit answer is not one JSON object, ignored: \"2026-12-12T21:46:46Z hook UserPromptSubmit (forwarded): prompt recall skipped af...\""
+  ]
+}
