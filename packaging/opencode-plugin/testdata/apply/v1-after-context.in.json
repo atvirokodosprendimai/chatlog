@@ -1,0 +1,26 @@
+{
+  "api": "v1",
+  "hook": "tool.execute.after",
+  "effect": {
+    "context": "ochook-post-seen",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "input": {
+      "tool": "bash",
+      "sessionID": "ses_v1a",
+      "callID": "call_v1a",
+      "args": {
+        "command": "go test ./..."
+      }
+    },
+    "output": {
+      "title": "go test ./...",
+      "output": "ok  \tpkg\t0.1s\n",
+      "metadata": {
+        "exit": 0
+      }
+    }
+  }
+}

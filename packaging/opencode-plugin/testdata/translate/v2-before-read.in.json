@@ -1,0 +1,17 @@
+{
+  "api": "v2",
+  "hook": "tool.execute.before",
+  "arg": {
+    "tool": "read",
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "agent": "build",
+    "messageID": "msg_26c012899001tQlbgG0iUVFcOn",
+    "id": "call_02896f8e0b4140d0b3304869",
+    "input": {
+      "path": "/tmp/och/proj/opencode.json"
+    }
+  },
+  "ctx": {
+    "directory": "/tmp/och/proj"
+  }
+}

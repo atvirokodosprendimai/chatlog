@@ -1,0 +1,1 @@
+{"event": "PreToolUse", "input": {"hook_event_name": "PreToolUse", "session_id": "ses_d93fef3ffffevJloioavR5F9cz", "transcript_path": "", "cwd": "/tmp/och/proj", "tool_name": "Read", "tool_input": {"file_path": "/tmp/och/proj/opencode.json"}, "tool_use_id": "call_02896f8e0b4140d0b3304869"}}

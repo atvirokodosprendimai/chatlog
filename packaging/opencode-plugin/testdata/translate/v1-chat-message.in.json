@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "chat.message", "arg": {"input": {"sessionID": "ses_v1a", "agent": "build", "messageID": "msg_v1a"}, "output": {"message": {"id": "msg_v1a", "sessionID": "ses_v1a", "role": "user"}, "parts": [{"id": "prt_1", "type": "text", "text": "run the tests"}, {"id": "prt_2", "type": "file", "url": "file:///x"}]}}, "ctx": {"directory": "/work/repo"}}

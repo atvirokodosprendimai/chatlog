@@ -1,0 +1,21 @@
+{
+  "arg": {
+    "input": {
+      "tool": "bash",
+      "sessionID": "ses_v1a",
+      "callID": "call_v1a",
+      "args": {
+        "command": "go test ./..."
+      }
+    },
+    "output": {
+      "title": "go test ./...",
+      "output": "ok  \tpkg\t0.1s\n\n\nochook-post-seen",
+      "metadata": {
+        "exit": 0
+      }
+    }
+  },
+  "throw": "",
+  "hold": ""
+}

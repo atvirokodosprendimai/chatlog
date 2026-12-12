@@ -1,0 +1,1 @@
+{"event": "UserPromptSubmit", "input": {"hook_event_name": "UserPromptSubmit", "session_id": "ses_d93fef3ffffevJloioavR5F9cz", "transcript_path": "", "cwd": "/tmp/och/proj", "prompt": "\"Use the bash tool to run: echo hello-och. Then use the bash tool to run: false. Then use the read tool on opencode.json. Then reply done.\""}}

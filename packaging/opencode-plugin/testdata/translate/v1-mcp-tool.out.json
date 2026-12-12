@@ -1,0 +1,1 @@
+{"event": "PreToolUse", "input": {"hook_event_name": "PreToolUse", "session_id": "ses_v1a", "transcript_path": "", "cwd": "/work/repo", "tool_name": "chatlog_kv_read", "tool_input": {"keys": ["now/x"]}, "tool_use_id": "call_v1c"}}

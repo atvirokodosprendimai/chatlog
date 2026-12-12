@@ -1,0 +1,1 @@
+{"event": "PostToolUseFailure", "input": {"hook_event_name": "PostToolUseFailure", "session_id": "ses_d93fef3ffffevJloioavR5F9cz", "transcript_path": "", "cwd": "/tmp/och/proj", "tool_name": "Bash", "tool_input": {"command": "false"}, "tool_use_id": "call_70122ca50aa048c081b31e28", "error": "(no output)\nExited with code 1", "is_interrupt": false}}

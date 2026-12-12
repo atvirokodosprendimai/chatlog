@@ -1,0 +1,7 @@
+{
+  "context": "",
+  "deny": "",
+  "log": [
+    "chatlog systemMessage: for the person"
+  ]
+}

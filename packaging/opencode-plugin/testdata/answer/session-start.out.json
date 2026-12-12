@@ -1,0 +1,5 @@
+{
+  "context": "CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.\nSEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.\n  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or \"nothing\".\n  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.\n  - A hit is what was said then, not the state now: check it against the code before relying on it.\n\nCHATLOG WAKE (start), project \"path:/tmp/och/proj\", 2026-12-12T20:51:56Z. A NEW OR RESUMED SESSION: the latest state of this project is below.\n\n## Notes: kv_read prefixes [\"now/\" \"waits/\" \"task/open/\" \"rule/\" \"tool/\"] (0)\n\n## Latest 0 exchanges of \"path:/tmp/och/proj\", oldest first: chat_get id=N fetches one whole, tool output included\n\n## More\nchat_search query=\"<the user's words>\" finds what was said; kv_search query=\"<subject>\" finds notes; chat_tail project=\"path:/tmp/och/proj\" reads the latest exchanges.\n",
+  "deny": "",
+  "log": []
+}

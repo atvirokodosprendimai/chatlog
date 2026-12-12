@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "event", "arg": {"event": {"type": "file.edited", "properties": {"file": "/work/repo/a.go"}}}, "ctx": {"directory": "/work/repo"}}

@@ -1,0 +1,7 @@
+{
+  "context": "too late",
+  "deny": "",
+  "log": [
+    "chatlog asked to deny at PostToolUse (only PreToolUse can): too late"
+  ]
+}
