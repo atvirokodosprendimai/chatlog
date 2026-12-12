@@ -21,9 +21,9 @@ test("write back keeps opencode's array elements (===) and appends only the new 
   assert.equal(arg.output.parts, parts, "the array opencode holds is the same array")
   assert.equal(arg.output.parts.length, 2)
   assert.equal(arg.output.parts[0], first, "the existing element is the same object")
-  assert.equal((arg.output.parts[1] as any).text, "ctx")
+  const added = arg.output.parts[1] as any
   assert.deepStrictEqual(
-    { id: (arg.output.parts[1] as any).id, sessionID: (arg.output.parts[1] as any).sessionID, messageID: (arg.output.parts[1] as any).messageID },
-    { id: "prt_1_chatlog", sessionID: "ses_w", messageID: "msg_w" },
+    { text: added.text, id: added.id, sessionID: added.sessionID, messageID: added.messageID },
+    { text: "ctx", id: "prt_1_chatlog", sessionID: "ses_w", messageID: "msg_w" },
   )
 })

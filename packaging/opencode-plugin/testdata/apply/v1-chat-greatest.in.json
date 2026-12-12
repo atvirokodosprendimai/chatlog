@@ -1,0 +1,15 @@
+{
+  "api": "v1",
+  "hook": "chat.message",
+  "effect": { "context": "clock line", "deny": "", "log": [] },
+  "arg": {
+    "input": { "sessionID": "ses_v1a", "agent": "build" },
+    "output": {
+      "message": { "id": "msg_v1a", "role": "user" },
+      "parts": [
+        { "id": "prt_01a2b3c4d5e7FileXyzAbcdef", "sessionID": "ses_v1a", "messageID": "msg_v1a", "type": "file", "mime": "text/plain", "url": "file:///x" },
+        { "id": "prt_01a2b3c4d5e6RunTestsAbcdef", "sessionID": "ses_v1a", "messageID": "msg_v1a", "type": "text", "text": "run the tests" }
+      ]
+    }
+  }
+}
