@@ -83,7 +83,7 @@ func TestClassifySkipsACounterNote(t *testing.T) {
 		}
 	}
 	// tool/sightings is a note about a tool of that name, not a counter: skipped as a tool note, not as a counter
-	if got := Classify(Note{Key: "tool/sightings", Global: true}); got.Send || got.Skip == "a counter" {
+	if got := Classify(Note{Key: "tool/sightings", Global: true}); got.Send || !strings.HasPrefix(got.Skip, "a tool note") {
 		t.Errorf("tool/sightings: %+v, want skipped as a tool note", got)
 	}
 }
