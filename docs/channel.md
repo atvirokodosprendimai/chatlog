@@ -40,18 +40,25 @@ A new piece of global knowledge reaches every live session, not only the next wa
   (`KVWriteOut`: no live row, or another value) and which added links are new (`KVLinkOut`) -> `knowpush.Collect` reads
   their edges and heads once -> `Classify` (pure) -> one line per note on the same `queue-events.jsonl` ->
   `channel.Translate` in each `chatlog mcp` (and the prompt hook, docs/hooks.md) -> one channel event.
-- Knowledge = a GLOBAL note that is `rule/*`, `lesson/*` or `tool/*` (kind `tool`: how a tool every session uses works,
-  task/chatpush65 2026-12-08); `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge out; or any other note a
-  `solved_by` edge points at (kind `solution`; a `tool/` note keeps kind `tool`). A project's note never; a note rewritten
+- Knowledge = a GLOBAL note that is `rule/*` or `lesson/*`; `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge
+  out; or any other note a `solved_by` edge points at (kind `solution`). A project's note never; a note rewritten
   with the value it holds never (no second event); a link added again never. A counter note never: a key
   `<note key>/sightings` (raised by `kv_write inc` each time a note is seen again, e.g. `lesson/x/sightings`) is skipped
   first whatever its shelf, as is a `solved_by` to or from one (`knowpush.Counter`, task/kpsight).
+- A `tool/*` note is never knowledge (task/notool, 2026-12-13; it was kind `tool` from task/chatpush65): neither when its
+  value changes nor when a `solved_by` points at it. Why: tool notes are written for the tools one session works on, and
+  pushing each change to every session made them noise in all the others; a session that calls a tool already gets its
+  note at that moment, from the pretool rag hook note. The problem a `solved_by` names (a `known/` or `fact/`) is still
+  sent, so the solution reaches every session through that line, and `kv_read keys [<tool key>]` reads the tool note.
+  PROMISE: no knowledge line has a key under `tool/` (`knowpush.Classify` skips it first, after the counter check: one
+  place decides). DEFERRED: a session that does not call the tool hears of its change only at the next wake; the kind
+  `tool` is gone from the line, an older reader never needed it.
 - When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem and, when it
-  is a global note, its solution. A `known/` written first and linked after is sent at the link.
+  is a global note and not a `tool/` one, its solution. A `known/` written first and linked after is sent at the link.
 - The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",
   "islands":["webshop"],"at":...}`; the head's first line, at most 300 bytes. An older `chatlog mcp` skips it (its
   prefix list does not hold `knowledge`).
-- The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (rule, lesson, tool, known, fact or solution).
+- The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (rule, lesson, known, fact or solution).
   Read the note with `kv_read keys [<key>]`.
 - Debounce (internal/channel/debounce.go, task/tunnel-G 2026-12-10; a batch writer once made ~150 wakes in 4 minutes):
   the first knowledge piece of a quiet session goes at once in the form above and opens a window (default 30s); the
