@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "event", "arg": {"event": {"type": "session.deleted", "properties": {"info": {"id": "ses_v1a", "projectID": "p", "directory": "/work/repo", "title": "t", "version": "1.19.5", "time": {"created": 1, "updated": 2}}}}}, "ctx": {"directory": "/work/repo"}}

@@ -1,0 +1,4 @@
+{
+  "event": "PostToolUse",
+  "out": "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"too late\"}}\n"
+}

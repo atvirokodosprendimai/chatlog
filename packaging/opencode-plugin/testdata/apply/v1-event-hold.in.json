@@ -1,0 +1,17 @@
+{
+  "api": "v1",
+  "hook": "event",
+  "effect": {
+    "context": "stop said",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "event": {
+      "type": "session.idle",
+      "properties": {
+        "sessionID": "ses_v1a"
+      }
+    }
+  }
+}

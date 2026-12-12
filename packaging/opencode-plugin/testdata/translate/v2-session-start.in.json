@@ -1,0 +1,10 @@
+{
+  "api": "v2",
+  "hook": "session.start",
+  "arg": {
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz"
+  },
+  "ctx": {
+    "directory": "/tmp/och/proj"
+  }
+}

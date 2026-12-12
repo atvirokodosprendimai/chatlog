@@ -1,0 +1,1 @@
+{"event": "UserPromptSubmit", "input": {"hook_event_name": "UserPromptSubmit", "session_id": "ses_v1a", "transcript_path": "", "cwd": "/work/repo", "prompt": "run the tests"}}

@@ -1,0 +1,4 @@
+{
+  "event": "PreToolUse",
+  "out": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\"}}\n"
+}

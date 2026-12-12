@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "tool.execute.before", "arg": {"input": {"tool": "chatlog_kv_read", "sessionID": "ses_v1a", "callID": "call_v1c"}, "output": {"args": {"keys": ["now/x"]}}}, "ctx": {"directory": "/work/repo"}}

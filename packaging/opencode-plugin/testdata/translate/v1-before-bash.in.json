@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "tool.execute.before", "arg": {"input": {"tool": "bash", "sessionID": "ses_v1a", "callID": "call_v1a"}, "output": {"args": {"command": "go test ./...", "description": "Run tests"}}}, "ctx": {"directory": "/work/repo"}}

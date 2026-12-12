@@ -1,0 +1,5 @@
+{
+  "context": "",
+  "deny": "chatlog hook/on/pretool/ochdeny: ochook-deny: never run och-forbidden",
+  "log": []
+}

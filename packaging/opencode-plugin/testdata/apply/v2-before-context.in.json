@@ -1,0 +1,19 @@
+{
+  "api": "v2",
+  "hook": "tool.execute.before",
+  "effect": {
+    "context": "ochook-say-seen: echo hello-och",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "tool": "shell",
+    "sessionID": "ses_d93fef3ffffevJloioavR5F9cz",
+    "agent": "build",
+    "messageID": "msg_26c011402001mlNEGfkiKCceB6",
+    "id": "call_5381d3a5f6bb435696f819f9",
+    "input": {
+      "command": "echo hello-och"
+    }
+  }
+}

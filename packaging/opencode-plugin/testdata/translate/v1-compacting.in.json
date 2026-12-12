@@ -1,0 +1,1 @@
+{"api": "v1", "hook": "experimental.session.compacting", "arg": {"input": {"sessionID": "ses_v1a"}, "output": {"context": []}}, "ctx": {"directory": "/work/repo"}}

@@ -1,0 +1,4 @@
+{
+  "event": "UserPromptSubmit",
+  "out": "{\"hookSpecificOutput\":{\"additionalContext\":\"now 2026-12-12T20:51:56Z UTC | 2026-12-12T20:51:56+00:00 UTC | first prompt of this session | CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.\",\"hookEventName\":\"UserPromptSubmit\"}}\n"
+}

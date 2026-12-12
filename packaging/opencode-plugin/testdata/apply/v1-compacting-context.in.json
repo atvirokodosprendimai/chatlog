@@ -1,0 +1,17 @@
+{
+  "api": "v1",
+  "hook": "experimental.session.compacting",
+  "effect": {
+    "context": "keep this",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "input": {
+      "sessionID": "ses_v1a"
+    },
+    "output": {
+      "context": []
+    }
+  }
+}

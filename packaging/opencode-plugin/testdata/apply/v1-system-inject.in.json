@@ -1,0 +1,20 @@
+{
+  "api": "v1",
+  "hook": "experimental.chat.system.transform",
+  "effect": {
+    "context": "held",
+    "deny": "",
+    "log": []
+  },
+  "arg": {
+    "input": {
+      "sessionID": "ses_v1a",
+      "model": {}
+    },
+    "output": {
+      "system": [
+        "base"
+      ]
+    }
+  }
+}

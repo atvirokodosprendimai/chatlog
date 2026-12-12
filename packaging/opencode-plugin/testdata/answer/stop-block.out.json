@@ -1,0 +1,7 @@
+{
+  "context": "wake not done: run chatlog wake",
+  "deny": "",
+  "log": [
+    "chatlog asked to block Stop (opencode cannot): wake not done: run chatlog wake"
+  ]
+}

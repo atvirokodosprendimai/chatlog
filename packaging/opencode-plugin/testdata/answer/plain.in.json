@@ -1,0 +1,4 @@
+{
+  "event": "UserPromptSubmit",
+  "out": "plain context line\n"
+}
