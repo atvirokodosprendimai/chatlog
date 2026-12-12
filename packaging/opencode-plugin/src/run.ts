@@ -65,13 +65,15 @@ async function placers(deps: Deps): Promise<{ answer: Answer; apply: Apply }> {
   return { answer, apply }
 }
 
-// writeBack copies what apply returned into the object opencode holds, keeping its objects and arrays in place.
+// writeBack copies what apply returned into the object opencode holds, keeping its objects, arrays and array elements
+// in place: opencode may hold on to a part or a system entry itself, so an existing element is never swapped for a copy.
 function writeBack(target: any, src: any): void {
   if (target === src || !target || !src || typeof target !== "object" || typeof src !== "object") return
   for (const [k, v] of Object.entries(src)) {
     const t = target[k]
     if (Array.isArray(t) && Array.isArray(v)) {
-      if (t !== v) t.splice(0, t.length, ...v)
+      // apply only appends: push the new tail. A shorter v (apply never makes one) leaves t as it is, never truncated.
+      if (t !== v && v.length > t.length) t.push(...v.slice(t.length))
     } else if (t && v && typeof t === "object" && typeof v === "object" && !Array.isArray(t) && !Array.isArray(v)) {
       writeBack(t, v)
     } else {
