@@ -137,11 +137,11 @@ A hook that can change nothing (2.x prompt, any 1.x event) holds its context for
 ## Install (by hand, for now)
 opencode 2.x: in `~/.config/opencode/opencode.jsonc` (or a project's `opencode.json`):
 `"plugin": ["file:///abs/path/to/packaging/opencode-plugin"]` (the directory, not a file). opencode 1.x:
-`"plugin": ["file:///abs/path/to/packaging/opencode-plugin/src/v1.ts"]`. `opencode --pure` runs without plugins.
+`"plugin": ["file:///abs/path/to/packaging/opencode-plugin/src/v1.ts"]`. To run without it, take the line out.
 
 ## Tests
-`cd packaging/opencode-plugin && node --test test/` on a Node with TypeScript support (official 22.18+ builds; a distro
-build without it refuses .ts), or with the Bun inside opencode: `BUN_BE_BUN=1 opencode test test/`. No install, no
+`cd packaging/opencode-plugin && node --test test/*.test.ts` on a Node with TypeScript support (official 22.18+
+builds; a distro build without it refuses .ts), or with the Bun inside opencode: `BUN_BE_BUN=1 opencode test test/`. No install, no
 network, no opencode session, no chatlog: every `testdata/<folder>/<case>.in.json` goes through its pure function and must
 equal `<case>.out.json` (testdata/README.md); the shell parts (state, start order, the runner, the log) are tested with
 fakes in place of the process, the timers and opencode's hooks.

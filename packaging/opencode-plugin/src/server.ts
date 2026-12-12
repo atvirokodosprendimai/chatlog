@@ -6,7 +6,7 @@
 // drains it at the next session.context (before every model step) or, for a tool call, at that call's after hook.
 
 import type { Ctx } from "./types.ts"
-import { fire, realRunner, type Deps, type Fired } from "./run.ts"
+import { fire, realRunner, timeoutFrom, type Deps, type Fired } from "./run.ts"
 import { MAX_KEYS, callKey, capped, heldStore } from "./state.ts"
 import { onceLog, stderr } from "./log.ts"
 
@@ -87,6 +87,8 @@ export function makeSetup(deps: Deps) {
 // setup ctx has none): stderr.
 export const setup = (ctx: any) => {
   const log = onceLog(stderr, stderr)
+  const bound = timeoutFrom(process.env)
+  if (bound.warn) log(bound.warn) // a junk bound is said once at load, not found at the first slow hook
   return makeSetup({ run: realRunner(), log, fail: log.fail, ok: log.forget })(ctx)
 }
 

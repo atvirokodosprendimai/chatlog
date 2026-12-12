@@ -8,7 +8,7 @@
 // tool call reaches chatlog as its tool.execute.after only. Not run live: no 1.x binary on the test host.
 
 import type { Ctx } from "./types.ts"
-import { fire, realRunner, type Deps, type Fired } from "./run.ts"
+import { fire, realRunner, timeoutFrom, type Deps, type Fired } from "./run.ts"
 import { MAX_KEYS, callKey, capped, heldStore, inSession } from "./state.ts"
 import { clientSink, onceLog, stderr } from "./log.ts"
 
@@ -67,5 +67,7 @@ export function makePlugin(deps: Deps) {
 // when it has one, else to stderr.
 export const ChatlogPlugin = (input: any) => {
   const log = onceLog(clientSink(input?.client) ?? stderr, stderr)
+  const bound = timeoutFrom(process.env)
+  if (bound.warn) log(bound.warn) // a junk bound is said once at load, not found at the first slow hook
   return makePlugin({ run: realRunner(), log, fail: log.fail, ok: log.forget })(input)
 }
