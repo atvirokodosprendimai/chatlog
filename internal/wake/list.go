@@ -277,19 +277,22 @@ func (f File) skipped() bool {
 // Prefix is one listed prefix as read: its notes, full. A filtered one (a list entry with fresh= or linked=) holds the
 // notes the filter kept, of Total under the prefix. A heads one (a list entry with heads) holds each note's head without
 // its body (HasBody still says it has one). A refused one is an entry whose filter does not parse (Refused why): nothing
-// of it is read, and the LOADED line names it among the skipped.
+// of it is read, and the LOADED line names it among the skipped. IslandSkipped counts the global island notes the island
+// filter left out (island.go), Islands the islands they applied to, sorted.
 type Prefix struct {
-	Prefix   string
-	Notes    []store.KV
-	Total    int
-	Filtered bool
-	Heads    bool
-	Refused  string
+	Prefix        string
+	Notes         []store.KV
+	Total         int
+	Filtered      bool
+	Heads         bool
+	Refused       string
+	IslandSkipped int
+	Islands       []string
 }
 
 // older is what a dump and an outline say of the keys a filter left, "" when it left none.
 func (p Prefix) older() string {
-	if n := p.Total - len(p.Notes); p.Filtered && n > 0 {
+	if n := p.Total - len(p.Notes) - p.IslandSkipped; p.Filtered && n > 0 {
 		return fmt.Sprintf("; %d older keys not loaded (kv_search or a scout for them)", n)
 	}
 	return ""
@@ -331,14 +334,16 @@ type BuildIn struct {
 
 // layerBuilder reads the layers of one wake: the files seen (each with the number of the layer that listed it first)
 // and the bytes used are counted across the layers, so a file both layers list is read once (in the global layer, the
-// project's naming it as shared) and TotalMax bounds the two together. n is the layer being read, from 1.
+// project's naming it as shared) and TotalMax bounds the two together. n is the layer being read, from 1. follows are
+// the follow lines' prefixes of the whole list, the island filter's (island.go).
 type layerBuilder struct {
-	st    *store.Store
-	in    BuildIn
-	roots []string
-	seen  map[string]int
-	used  int
-	n     int
+	st      *store.Store
+	in      BuildIn
+	roots   []string
+	seen    map[string]int
+	used    int
+	n       int
+	follows []string
 }
 
 // Build reads the list: each file whole (a file at most FileMax, all of them at most TotalMax; a file listed twice, by
@@ -349,8 +354,10 @@ type layerBuilder struct {
 func Build(ctx context.Context, st *store.Store, in BuildIn) (Report, error) {
 	b := &layerBuilder{st: st, in: in, roots: realRoots(in.Home, in.Pwd), seen: map[string]int{}, n: 1}
 	if in.Layered == nil {
+		b.follows = Layered{Global: in.List}.FollowPrefixes()
 		return b.layer(ctx, in.List)
 	}
+	b.follows = in.Layered.FollowPrefixes()
 	r, err := b.layer(ctx, in.Layered.Global)
 	if err != nil {
 		return r, err
@@ -408,6 +415,9 @@ func (b *layerBuilder) layer(ctx context.Context, l List) (Report, error) {
 				}
 			}
 			got.Notes = keepFresh(kvs, out, into, f, in.Now)
+		}
+		if err := b.leaveOutIslands(ctx, &got); err != nil {
+			return r, fmt.Errorf("prefix %q islands: %w", p, err)
 		}
 		r.Prefixes = append(r.Prefixes, got)
 	}
@@ -515,7 +525,8 @@ func readBody(f *File, r io.Reader, limit int) {
 func kvName(p string) string { return strings.TrimSuffix(p, "/") }
 
 // Loaded is the line a session answers with, the counts of what the list holds: files read of listed, their lines, the
-// notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded), follow=N the keys the
+// notes under each prefix (`heads` after the count of a heads prefix: its bodies were not loaded; ` island-skipped=N` after
+// that when the island filter left N global notes out), follow=N the keys the
 // follow lines printed (only when one is on), the files cut, and the files and entries skipped by name. A two-layer report
 // counts each layer: `LOADED global: <counts> | project <name>: <counts>; skipped: ...`, the project's counts `none`
 // when it lists nothing of its own, and ` off=N` after them when it turns N global entries off.
@@ -589,6 +600,9 @@ func (r Report) counts() (string, []string) {
 		}
 		if p.Heads {
 			n += " heads"
+		}
+		if p.IslandSkipped > 0 {
+			n += fmt.Sprintf(" island-skipped=%d", p.IslandSkipped)
 		}
 		kvs = append(kvs, n)
 	}
@@ -690,7 +704,7 @@ func (r Report) outlineBody(b *strings.Builder) {
 			fmt.Fprintf(b, "  REFUSED %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
 			continue
 		}
-		fmt.Fprintf(b, "  %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
+		fmt.Fprintf(b, "  %s (%d notes%s%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older(), p.islandsLeft())
 	}
 	for _, f := range r.Follows {
 		if f.Refused != "" {
@@ -786,7 +800,7 @@ func (r Report) contentBody() string {
 			fmt.Fprintf(&b, "=== REFUSED KV %s (%s): fix the entry with chatlog wake load\n", p.Prefix, p.Refused)
 			continue
 		}
-		fmt.Fprintf(&b, "=== KV %s (%d notes%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older())
+		fmt.Fprintf(&b, "=== KV %s (%d notes%s%s%s)\n", p.Prefix, len(p.Notes), p.headsOnly(), p.older(), p.islandsLeft())
 		for _, n := range p.Notes {
 			if p.Heads && n.HasBody {
 				fmt.Fprintf(&b, "%s: %s [body %d B]\n", n.Key, n.Value, n.BodyLen)

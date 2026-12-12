@@ -1,0 +1,9 @@
+notes 22, islands 6, skipped 3, candidates 13
+already linked 1, edges 7, ambiguous 1, none 4
+island/alpha 2
+island/beta 2
+island/common 0
+island/epsilon 1
+island/gamma 2
+island/zeta 0
+ambiguous lesson/two-islands-h: alpha beta

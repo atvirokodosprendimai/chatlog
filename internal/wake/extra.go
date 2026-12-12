@@ -317,7 +317,8 @@ func WantParts(w config.Wake) []string {
 }
 
 // Loaded is the LOADED line of a dump: the list's counts, then the parts beside it when there are any: recent=N the keys
-// the recent part shows, runs=ok/all, chat=N the exchanges shown.
+// the recent part shows (then island-skipped=M when the island filter left M global notes out), runs=ok/all, chat=N the
+// exchanges shown.
 func (in DumpIn) Loaded() string {
 	s := in.Report.Loaded()
 	var extra []string
@@ -326,7 +327,11 @@ func (in DumpIn) Loaded() string {
 		c = Compose(in)
 	}
 	if in.Recent.On {
-		extra = append(extra, fmt.Sprintf("recent=%d", c.RecentShown))
+		rc := fmt.Sprintf("recent=%d", c.RecentShown)
+		if in.Recent.IslandSkipped > 0 {
+			rc += fmt.Sprintf(" island-skipped=%d", in.Recent.IslandSkipped)
+		}
+		extra = append(extra, rc)
 	}
 	if len(in.Extras.Runs) > 0 {
 		ok := 0
