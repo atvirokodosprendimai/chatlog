@@ -39,7 +39,9 @@ Once the plugin is loaded (and `chatlog` is on PATH, or `CHATLOG_BIN` names it):
    only when it can read the session's turn from a Claude transcript, which opencode does not have (see limits).
 5. The plugin never breaks a session: no `chatlog` binary, a non-zero exit, an answer that is not one JSON object, or
    a call past its bound (`CHATLOG_OPENCODE_TIMEOUT_MS`, default 5000) leaves the opencode call unchanged and logs
-   one line, each distinct line once per plugin load.
+   one line, each distinct line once per plugin load: on 1.x through opencode's own log (`client.app.log`), on 2.x,
+   which gives a plugin no logger, to stderr. A call ends at its own exit (stdout drained for at most 100 ms, so a
+   process that inherits the pipe cannot hold it), and at most 1 MiB of its stdout is read.
 6. The plugin's memory stays bounded however long opencode runs: the sessions it has seen, the context it holds per
    session and per tool call, and the 1.x subagent ids are each capped (1000 keys, the oldest evicted; 64 KiB of held
    text per key, the newest kept), and on 1.x `session.deleted` drops what that session holds at that moment (a hook
@@ -132,7 +134,8 @@ opencode 2.x: in `~/.config/opencode/opencode.jsonc` (or a project's `opencode.j
 `cd packaging/opencode-plugin && node --test test/` on a Node with TypeScript support (official 22.18+ builds; a distro
 build without it refuses .ts), or with the Bun inside opencode: `BUN_BE_BUN=1 opencode test test/`. No install, no
 network, no opencode session, no chatlog: every `testdata/<folder>/<case>.in.json` goes through its pure function and must
-equal `<case>.out.json` (testdata/README.md).
+equal `<case>.out.json` (testdata/README.md); the shell parts (state, start order, the runner, the log) are tested with
+fakes in place of the process, the timers and opencode's hooks.
 
 ## Deferred
 - Reading opencode's own store (`~/.local/share/opencode/opencode.db`) into the history, as Hermes's state.db is read.
