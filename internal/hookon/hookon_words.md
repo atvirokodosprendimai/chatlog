@@ -378,5 +378,8 @@ Known limits (found in review, accepted):
 - The hook: the gates first; a gate's block makes the stop one already blocked for the notes (StopHookActive), so one
   reason goes out; else the note's Block goes out in the gate's `decision: block` shape. The answer is Claude Code's
   `last_assistant_message` when it sends one, else know.TurnOf's TurnOut.Answer (the text blocks after the turn's last
-  tool call).
+  tool call). The turn's tool names (MatchIn.Tools) are store.TurnTools: this session's tool rows since its last
+  UserPromptSubmit row, which this hook wrote before Stop; the transcript's turn only when the store has no prompt row
+  for the session, the tools piece is off, or the read fails. Not the union: a lagging transcript would add an older
+  turn's call. The rows carry no agent: a subagent's calls count there.
 - DEFERRED: block at substop; a check that all of several lines exist in one note (one note per line instead).

@@ -540,14 +540,20 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   bad notes are). When the note acts, the turn's end is refused once: Stop answers
   `{"decision":"block","reason":"chatlog hook/on/stop/<name>: TEXT"}`, the same shape and the same path the recall
   gate's block uses (docs/gates.md). TEXT may hold `{count}` and `{key}` as a say's does.
-- Never twice in a row: when Claude Code sends `stop_hook_active` (a Stop hook already blocked this turn) no block note
-  acts; when a Stop gate (the recall gate) already blocks this event, the gate's reason is the one given and no note
+- A block happens once, never twice in a row, so Claude Code cannot loop on it: the stop that follows a block comes
+  with `stop_hook_active` (a Stop hook already blocked this turn), and then no block note acts, whatever the answer
+  says; when a Stop gate (the recall gate) already blocks this event, the gate's reason is the one given and no note
   blocks (the gate wins).
 - The parameters at `stop` (stop only; at `substop` each of them is bad):
   - `tool`: a pattern over the whole tool name (the gates' tool form): the note acts only when the turn called a tool
-    whose name matches. The turn is every main-thread tool call since the person's last typed prompt, the same turn the
-    gates read. A subagent's calls live in its own transcript and are not in it: an Agent call counts as the tool
-    `Agent`, not as the calls inside it.
+    whose name matches. Where the turn is read from: this session's own hook rows (the `tools` rows, docs above),
+    every call recorded since the session's last UserPromptSubmit row. This hook wrote them before Stop runs, so a
+    transcript that is missing, empty or behind the hook can neither hide this turn's call nor lend an older turn's
+    (the turn's boundary is the store's prompt row, not the transcript's). The rows carry no agent, so a subagent's
+    calls under the same session count too. The transcript's turn (main-thread calls since the person's last typed
+    prompt, where an Agent call is the tool `Agent`) is used only when the store holds no prompt row for the session
+    (hooks installed mid-session), when the `tools` piece is off, or when the read fails (logged). Not both at once: a
+    lagging transcript would bring an older turn's call back.
   - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
     the note acts only when a line matches.
   - `notanswer`: the same form: the note acts only when NO line of the answer matches. An empty answer (a turn that
@@ -564,28 +570,32 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - PROMISE: a block note refuses a turn's end only when every condition it names holds (a matching tool in the turn, an
   answer line that `answer` matches, no answer line that `notanswer` matches, the prompt's `in` and `notin`), at most
   once in a row, and never over a Stop gate's own block; with no `stop` note on, Stop answers as before.
-- DEFERRED, on purpose: `block`, `answer` and `notanswer` at `substop`; a check that ALL of several lines exist:
-  `notanswer` is per line, so `notanswer = ^\s*(need|spec|how):` passes when any ONE of the three is present; for a
-  strict check write one note per word (below). The block-kind gate (answer blocks of kind `problem:` and `solution:`
-  whose keys are checked in kv) is a later user of this action.
+- DEFERRED, on purpose: `block`, `answer` and `notanswer` at `substop`; `in`/`notin` and the fallback answer still read
+  the transcript, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in` off such notes); a
+  check that ALL of several lines exist in one note. The block-kind gate (answer blocks of kind `problem:` and
+  `solution:` whose keys are checked in kv) is a later user of this action.
+- `notanswer` is per line: a note acts when NO line matches, so one note over `(need|spec|how)` passes as soon as ANY
+  ONE of the three lines is there. A strict need + spec + how check is three notes, one per word. The patterns below
+  also take the markdown an answer often wears: `need:`, `- need:`, `* need:`, `**need:**`, `**need**:`.
 - The notes, an example (work that arrives from a tracker's MCP tools is intent; the answer must split it into need,
-  spec and how):
+  spec and how). The loose form, one note (any one of the three lines passes):
   ```
-  hook/on/stop/intentfilter = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*(need|spec|how):
+  hook/on/stop/intentfilter = on   /tool = mcp__.*(jira|pmv1).*
+                                   /notanswer = ^\s*([-*]\s+)?(\*\*)?(need|spec|how)(\*\*)?:
                                    /action = block intent_filter missing: write need:, spec: and how: lines (their how is a claim)
   ```
-  The strict form, one note per line the answer must hold:
+  The strict form, three notes, one per line the answer must hold:
   ```
-  hook/on/stop/intentneed = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*need:
+  hook/on/stop/intentneed = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*([-*]\s+)?(\*\*)?need(\*\*)?:
                                  /action = block intent_filter missing: write a need: line
-  hook/on/stop/intentspec = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*spec:
+  hook/on/stop/intentspec = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*([-*]\s+)?(\*\*)?spec(\*\*)?:
                                  /action = block intent_filter missing: write a spec: line
-  hook/on/stop/intenthow = on    /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*how:
+  hook/on/stop/intenthow = on    /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*([-*]\s+)?(\*\*)?how(\*\*)?:
                                  /action = block intent_filter missing: write a how: line (their how is a claim)
   ```
-  A turn's end is refused at most once in a row, by one note (the first by name when several act): with two words missing, one note's TEXT is given, and the
-  stop after it comes with `stop_hook_active`, so no note blocks again; the other word is named only at a later turn's
-  end.
+  A turn's end is refused at most once in a row, by one note (the first by name when several act): with two words
+  missing, one note's TEXT is given, and the stop after it comes with `stop_hook_active`, so no note blocks again; the
+  other word is named only at a later turn's end.
 - Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
   and names it at the next prompt.
 

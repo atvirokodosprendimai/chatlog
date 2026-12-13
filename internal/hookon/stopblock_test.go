@@ -158,3 +158,30 @@ func TestNotanswerAloneActsOnAnEmptyAnswer(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// The documented intent_filter patterns (docs/hooks.md, "block at stop") take the markdown an answer wears; the strict
+// form needs all three lines, the loose one any one.
+func TestTheDocumentedIntentPatternsTakeMarkdown(t *testing.T) {
+	word := func(w string) []string {
+		return []string{"hook/on/stop/intent" + w, "on", "hook/on/stop/intent" + w + "/notanswer", `^\s*([-*]\s+)?(\*\*)?` + w + `(\*\*)?:`,
+			"hook/on/stop/intent" + w + "/action", "block missing " + w}
+	}
+	strict := slices.Concat(word("need"), word("spec"), word("how"))
+	loose := []string{"hook/on/stop/intent", "on", "hook/on/stop/intent/notanswer", `^\s*([-*]\s+)?(\*\*)?(need|spec|how)(\*\*)?:`, "hook/on/stop/intent/action", "block missing"}
+	for _, c := range []struct {
+		answer, strict, loose string
+	}{
+		{"**need:** a fix\n- spec: in/out\n**How**: theirs is a claim", "", ""},
+		{"need: a\n* spec: b\n  how: c", "", ""},
+		{"**need:** a fix\n- spec: in/out", "chatlog hook/on/stop/intenthow: missing how", ""},
+		{"I fixed it.", "chatlog hook/on/stop/intenthow: missing how", "chatlog hook/on/stop/intent: missing"},
+		{"the need: is clear", "chatlog hook/on/stop/intenthow: missing how", "chatlog hook/on/stop/intent: missing"},
+	} {
+		if got := stop(t, strict, stopIn{prompt: "p", answer: c.answer}).Block; got != c.strict {
+			t.Errorf("strict %q: %q, want %q", c.answer, got, c.strict)
+		}
+		if got := stop(t, loose, stopIn{prompt: "p", answer: c.answer}).Block; got != c.loose {
+			t.Errorf("loose %q: %q, want %q", c.answer, got, c.loose)
+		}
+	}
+}
