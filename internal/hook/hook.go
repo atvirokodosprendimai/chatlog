@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/attention"
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
@@ -333,7 +334,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			}
 			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {
 				// a refused call never runs, so no PostToolUse closes its row: close it here, saying why
-				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field("[refused by "+strings.SplitN(o.Deny, ":", 2)[0]+"]", h.Max()))
+				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field(attention.RefusedMark+strings.SplitN(o.Deny, ":", 2)[0]+"]", h.Max()))
 				errs = append(errs, err)
 			}
 		}
@@ -345,6 +346,13 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			resp, _ = json.Marshal(in.Error)
 		}
 		out := outputField(resp, in.ToolInput, h.Max())
+		if in.Event == "PostToolUseFailure" && !in.IsInterrupt { // marked, so a reader of the rows knows the call failed
+			// the mark goes on before the cap: one cut, and its "+N bytes" count stays true
+			out = attention.FailedMark + redact.DotenvOutput
+			if !touchesEnv(in.ToolInput) {
+				out = Field(attention.FailedMark+in.Error, h.Max())
+			}
+		}
 		var start time.Time
 		ok := false
 		if h.On(config.PieceTools) {
@@ -376,9 +384,9 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if touchesEnv(in.ToolInput) {
 			reason = redact.DotenvOutput
 		}
-		out := "[denied]"
+		out := attention.DeniedMark + "]"
 		if reason != "" {
-			out = "[denied: " + reason + "]"
+			out = attention.DeniedMark + ": " + reason + "]"
 		}
 		out = Field(out, h.Max())
 		if h.On(config.PieceTools) {
@@ -408,6 +416,14 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	case "SessionEnd":
 		ev.Input = in.Reason
 	case "Stop":
+		// the turn's answer: the attention T reads the points it names; the transcript's when Claude Code sends none
+		answer := in.LastAssistantMessage
+		if answer == "" {
+			if t, err := d.turnOf(in); err == nil { // a transcript that does not read leaves it empty; the notes log why
+				answer = t.Answer
+			}
+		}
+		ev.Input = Field(answer, h.Max())
 		if h.On(config.PieceCheck) {
 			errs = append(errs, d.check(ctx, in))
 		}

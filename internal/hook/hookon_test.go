@@ -59,8 +59,23 @@ func TestPostToolUseFailureClosesTheCallsRowWithTheError(t *testing.T) {
 	r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"false"}}`)
 	r.raw("PostToolUseFailure", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"false"},"error":"Exit code 1","is_interrupt":false,"duration_ms":3}`)
 	evs := r.events()
-	if len(evs) != 1 || evs[0].Event != "PreToolUse" || evs[0].DurationMs == nil || evs[0].Output != "Exit code 1" {
+	if len(evs) != 1 || evs[0].Event != "PreToolUse" || evs[0].DurationMs == nil || evs[0].Output != "[failed] Exit code 1" {
 		t.Fatalf("the call's row is closed with the error: %+v", evs)
+	}
+}
+
+// A Stop row keeps the turn's last answer as its input: the attention T reads it as the points the answer named.
+func TestAStopRowKeepsTheTurnsAnswer(t *testing.T) {
+	r := newRig(t)
+	r.raw("Stop", `{"session_id":"s1","last_assistant_message":"done; cut-output kept"}`)
+	var stops []string
+	for _, e := range r.events() {
+		if e.Event == "Stop" {
+			stops = append(stops, e.Input)
+		}
+	}
+	if len(stops) != 1 || stops[0] != "done; cut-output kept" {
+		t.Fatalf("the stop row's input is the answer: %q", stops)
 	}
 }
 

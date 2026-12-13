@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/attention"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/shellwords"
@@ -69,6 +70,9 @@ type Note struct {
 	// Answer and NotAnswer are stop's: a line of the turn's last answer must match Answer, and none may match NotAnswer
 	// (in's form); nil: any. At stop Tool matches the names of the turn's calls, not one call's (hookon_words.md, "block").
 	Answer, NotAnswer *regexp.Regexp
+	// Mode is an attention note's at stop: log (the default) records the verdict and lets the stop pass, block refuses a
+	// stop whose answer lacks the lines (hookon_words.md, "attention").
+	Mode string
 }
 
 // ParseIn is the notes a hook read (any keys; only those under PrefixOf(Roles) are looked at) and the roles.
@@ -166,6 +170,8 @@ func takes(event, param string) bool {
 		return toolEvent(event)
 	case "answer", "notanswer":
 		return event == "stop" // only a turn that ends has its last answer
+	case "mode":
+		return event == "stop" // only a turn that ends has an answer to check
 	case "lift":
 		return event == "pretool"
 	case "out":
@@ -257,6 +263,11 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 		bad = append(bad, key("action")) // a note with nothing to do is named, not kept doing nothing
 	case word == "say" && rest != "", word == "deny" && rest != "" && event == "pretool", word == "block" && rest != "" && event == "stop":
 		n.Action, n.Text = word, rest
+	case word == "attention" && rest == "" && (event == "prompt" || event == "stop"):
+		n.Action = word
+		if event == "stop" {
+			n.Mode = "log"
+		}
 	case moving(word) && len(strings.Fields(rest)) <= 1 && (rest == "" || store.CheckKey(rest) == nil):
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
@@ -318,6 +329,16 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 		} else {
 			n.LiftNever = v == "never"
 		}
+	}
+	if v, ok := p["mode"]; ok {
+		if v != "log" && v != "block" || word != "attention" {
+			bad = append(bad, key("mode")) // only attention has a verdict to log or to block on
+		} else {
+			n.Mode = v
+		}
+	}
+	if word == "attention" && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
+		bad = append(bad, key("action")) // attention reads the session's rows, no counter: a threshold or a gate on one would say nothing
 	}
 	return n, bad
 }
@@ -426,6 +447,8 @@ func Match(in MatchIn) MatchOut {
 		switch {
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
+		case n.Action == "attention":
+			// it reads the session's rows, no counter of its own
 		case session:
 			h.Key = "counter/hook/" + n.Counter + "/" + in.Session + "/" + h.Hash
 		case n.Count > 0 || moving(n.Action) || n.Action == "push":
@@ -552,6 +575,11 @@ type ActIn struct {
 	// most once, at its first line, so a call whose notes say nothing (a deny that passes, a block after a block) reads no
 	// file. A nil port adds no count at all (the hook always gives one).
 	Transcript func() []byte
+	// Attention is the lines the hook made of the session's rows and the attention notes (attention.Lines); nil: they
+	// were not read (the hook logged why), and an attention note says nothing. Answer is stop's: the turn's last answer,
+	// which an attention note at stop checks against them.
+	Attention *attention.LinesOut
+	Answer    string
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -674,6 +702,29 @@ func Act(in ActIn) ActOut {
 				out.Found = map[string]int{}
 			}
 			out.Found[h.Note.Name] = len(keys)
+		case "attention":
+			if in.Attention == nil {
+				continue // the rows or the notes were not read: nothing is said of attention never scored
+			}
+			if h.Note.Event != "stop" {
+				says = append(says, in.Attention.Attention+"\n"+in.Attention.Neglected)
+				count = int64(len(in.Attention.Top))
+				break
+			}
+			if in.StopHookActive {
+				continue // a Stop hook already blocked this turn: the answer is not checked twice
+			}
+			miss := attention.Check(attention.CheckIn{Answer: in.Answer, Lines: *in.Attention}).Missing
+			count = int64(len(miss))
+			switch {
+			case len(miss) == 0:
+			case h.Note.Mode == "block" && out.Block == "":
+				out.Block = seen(head+" attention lines missing or wrong: "+strings.Join(miss, ", ")+". Expected:\n"+
+					in.Attention.Attention+"\n"+in.Attention.Neglected, head)
+				action = "block"
+			default:
+				action = "attention-miss" // log: the row is the verdict, the stop passes
+			}
 		case "push":
 			out.Pushes = append(out.Pushes, h)
 		}
