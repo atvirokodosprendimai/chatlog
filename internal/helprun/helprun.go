@@ -81,17 +81,21 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 // lookPath finds a bare program name in the absolute directories of path, in order: the first regular file with an
-// execute bit. A name holding a slash is returned as written. "" when not found.
+// execute bit this user may run (access X_OK). An absolute name is returned as written; a relative name holding a
+// slash is never run (it would resolve against the working directory). "" when not found.
 func lookPath(name, path string) string {
-	if strings.ContainsRune(name, filepath.Separator) {
+	if filepath.IsAbs(name) {
 		return name
+	}
+	if strings.ContainsRune(name, filepath.Separator) {
+		return ""
 	}
 	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {
 			continue // an empty or relative entry: a help never runs from the current directory
 		}
 		p := filepath.Join(dir, name)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && syscall.Access(p, 1) == nil { // 1 = X_OK
 			return p
 		}
 	}
@@ -140,7 +144,7 @@ func run(ctx context.Context, env Env, prog string, in ExecIn) ExecOut {
 	res := ExecOut{Output: out.buf.String()}
 	var exit *exec.ExitError
 	switch {
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil: // cut by the deadline; a program that ended on its own just before stands
 		res.Timeout = true
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist):
 		res.NotFound = true
@@ -239,8 +243,10 @@ func Merge(in MergeIn) (MergeOut, error) {
 		return MergeOut{Out: b}, nil
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(in.Out, &top); err != nil || top == nil {
-		return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's output is not one JSON object, the help is not added: %v", err)
+	if err := json.Unmarshal(in.Out, &top); err != nil {
+		return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's output is not JSON, the help is not added: %w", err)
+	} else if top == nil {
+		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output is not one JSON object, the help is not added")
 	}
 	if _, ok := top["decision"]; ok {
 		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output is a block (decision), which has no context field: the help is not added")

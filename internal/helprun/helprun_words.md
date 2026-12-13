@@ -16,14 +16,16 @@ is the real one, a test passes a Fake.
 - The environment is exactly `PATH=<Env.Path>` and `HOME=<Env.Home>`: the two values the hook process holds, passed in
   by its caller. Real never reads the process environment itself, so a test proves the PATH used is the one given.
 - A bare program name (no `/`) is looked up in `Env.Path` only: each absolute directory of it in order, the first
-  regular file with an execute bit. An empty or relative entry is skipped (a help never runs from the current
-  directory). Not found there: `NotFound`, nothing started. A name with a `/` is run as written.
+  regular file this user may execute (access X_OK). An empty or relative entry is skipped (a help never runs from the
+  current directory). Not found there: `NotFound`, nothing started. An absolute name is run as written; a relative
+  name with a `/` (`./x`, `bin/x`) is `NotFound`, never resolved against the working directory.
 - `Dir` is the event's cwd; it is used only when it is an existing directory, else the hook's own directory.
 - Its own process group, killed a little (0.5 s) before `Deadline` (or when ctx ends) so the wait for its output ends
   inside the deadline, and killed again after the run whatever came of it (a child left behind holding the output).
   A zero `Deadline` is no deadline of its own (ctx alone bounds it).
-- Out: `Timeout` when the deadline or ctx cut it; `NotFound` when the program is not there; else the exit code (an exit
-  whose child kept the output open past the wait keeps its own code; a run that could not start is -1).
+- Out: `Timeout` when the run failed and the deadline or ctx had ended (a program that ended on its own just before
+  keeps its result); `NotFound` when the program is not there; else the exit code (an exit whose child kept the output
+  open past the wait keeps its own code; a run that could not start, or was killed by a signal, is -1).
 
 ## Step (pure but for the port): the planned runs, run
 

@@ -212,12 +212,16 @@ func TestMerge(t *testing.T) {
 // probeName is a program name no PATH of the host holds: the Real test writes it into a directory of its own.
 const probeName = `helprun-probe-7f3a`
 
-// probeScript prints the two variables it was given and its first argument.
-const probeScript = `#!` + sep + `bin` + sep + `sh` + nl + `echo home=${HOME} p=${PATH} arg=${1}` + nl
+// probeScript prints the two variables it was given, its first argument and the directory it runs in.
+const probeScript = `#!` + sep + `bin` + sep + `sh` + nl + `echo home=${HOME} p=${PATH} arg=${1} cwd=$(pwd)` + nl
 
 func TestReal(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, probeName), []byte(probeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	own, err := os.Getwd()
+	if err != nil {
 		t.Fatal(err)
 	}
 	empty := t.TempDir()
@@ -227,17 +231,20 @@ func TestReal(t *testing.T) {
 		in   ExecIn
 		want ExecOut
 	}{
-		{name: `found only through the PATH given, run with that PATH and HOME`, env: Env{Path: dir, Home: `the-home`},
-			in:   ExecIn{Argv: []string{probeName, `--help`}, Dir: dir},
-			want: ExecOut{Output: `home=the-home p=` + dir + ` arg=--help` + nl}},
+		{name: `found only through the PATH given, run with that PATH and HOME, in Dir`, env: Env{Path: dir, Home: `the-home`},
+			in:   ExecIn{Argv: []string{probeName, `--help`}, Dir: empty},
+			want: ExecOut{Output: `home=the-home p=` + dir + ` arg=--help cwd=` + empty + nl}},
 		{name: `a Dir that is no directory: run in the own one`, env: Env{Path: dir, Home: `h`},
 			in:   ExecIn{Argv: []string{probeName, `help`}, Dir: filepath.Join(dir, `missing`)},
-			want: ExecOut{Output: `home=h p=` + dir + ` arg=help` + nl}},
+			want: ExecOut{Output: `home=h p=` + dir + ` arg=help cwd=` + own + nl}},
 		{name: `a PATH without it: not found`, env: Env{Path: empty, Home: `h`},
 			in:   ExecIn{Argv: []string{probeName, `--help`}},
 			want: ExecOut{NotFound: true}},
-		{name: `a program the PATH of this process finds is not found through another PATH`, env: Env{Path: empty, Home: `h`},
-			in:   ExecIn{Argv: []string{`sh`, `-c`, `true`}},
+		{name: `an absolute name runs as written, whatever the PATH`, env: Env{Path: empty, Home: `h`},
+			in:   ExecIn{Argv: []string{filepath.Join(dir, probeName), `-h`}, Dir: empty},
+			want: ExecOut{Output: `home=h p=` + empty + ` arg=-h cwd=` + empty + nl}},
+		{name: `a relative name with a slash is never run from the directory`, env: Env{Path: dir, Home: `h`},
+			in:   ExecIn{Argv: []string{`.` + sep + probeName, `--help`}, Dir: dir},
 			want: ExecOut{NotFound: true}},
 		{name: `no argv: not found`, env: Env{Path: dir}, want: ExecOut{NotFound: true}},
 	}
