@@ -5,7 +5,8 @@ internal/shellwords
 internal/chunk/domain
 internal/redact/domain
 internal/helprun/domain
+internal/install/domain
 internal/playbook/domain
+internal/system/domain
 internal/rel/domain
 internal/score/domain
-internal/install/domain

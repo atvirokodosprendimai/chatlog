@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-package system
+package domain
 
 // coreRoles is the role table of docs/system.md section 5. A part that needs a new role adds it in its own file
 // (roles_<part>.go) to partRoles, and a row to docs/system.md.
