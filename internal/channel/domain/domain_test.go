@@ -98,7 +98,7 @@ func TestTranslate(t *testing.T) {
 		{"no prefix in the line", tin(`{"project":"0a1b2c3d","seq":1,"key":"k"}`, f), skip("the line names no prefix")},
 		{"a content past ContentMax is cut on a character and marked",
 			tin(`{"project":"global","prefix":"team/x","seq":1,"key":"team/x/000001","item":"`+long+`"}`, Filter{Prefixes: []string{"team/"}}),
-			sent(strings.Repeat("é", ContentMax/2)+"…", map[string]string{"prefix": "team/x", "seq": "1", "key": "team/x/000001", "project": "global"})},
+			sent("team/x 1 "+strings.Repeat("é", 507)+"…", map[string]string{"prefix": "team/x", "seq": "1", "key": "team/x/000001", "project": "global"})},
 		{"a meta value past its bound is cut", tin(`{"project":"`+strings.Repeat("p", 500)+`","prefix":"global/desk/x","seq":1,"key":"k"}`, Filter{Prefixes: []string{"global/desk/"}}),
 			sent("global/desk/x 1 k", map[string]string{"prefix": "global/desk/x", "seq": "1", "key": "k", "project": strings.Repeat("p", attrMax)})},
 		{"global knowledge: to every session", tin(know("global", "", "knowledge: memo/x - head"), on), head},
