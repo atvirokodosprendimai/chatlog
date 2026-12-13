@@ -218,7 +218,7 @@ for experiments; the first use is the fail rule below. A note does what a script
   writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
   call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
-  reads `chatlog hook/on/pretool/<name>: TEXT` and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
+  reads `chatlog hook/on/pretool/<name>: TEXT` (the hooks prefix, `hook/` by default) and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
   gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
 - Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
@@ -599,6 +599,45 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
   and names it at the next prompt.
 
+### The seen count: (×N this session)
+
+Why: the model sees how often this exact message already fired in this session, next to the message, without
+counting itself.
+
+- Every line the hook notes give the model (deny, block, say, a rag's lines with its `SOLVED:` lines and its miss text,
+  a rag's deny) and every gate text (gate-act, gate-look-deny, gate-look-note, gate-recall, gate-wake, docs/gates.md)
+  ends with ` (×N this session)` (the sign is U+00D7). The text before it is unchanged.
+- N = 1 + the number of entries of this session's transcript that hold the message's marker. The transcript is the
+  hook input's `transcript_path`, Claude Code's own JSONL journal: no kv counter, no extra file. One JSONL line is one
+  entry, counted once even when the marker occurs twice in it.
+- Only entries the harness delivered count: type `user` and `system` (a deny lands as a tool result, a block as a user
+  text) and a hook's attachments (`hook_additional_context` and the other `hook_` types). The model's own words
+  (`assistant` entries), `api-request` and `api-request-blob` copies and `hook_success` (it echoes the hook's stdout) do
+  not, else one message would count two or three times. A tool result that quotes the message (a grep of the code that
+  writes it) is a `user` entry and counts too.
+- A marker is found as typed, as JSON writes it, and with `<`, `>` and `&` escaped as a Go writer's json.Marshal does.
+- The marker of each message:
+  - deny, block and a rag's deny: `chatlog <hooks-prefix>on/<event>/<name>:`, the head before the note's text;
+  - say and miss: the first fixed part of the note's text (between its `{vars}`) whose head, cut after its first `: `,
+    has 8 bytes or more; none: the filled line's own head, whose count then grows only while the vars' values stay the
+    same (a note like `{count} fails` is such one);
+  - a rag's keys line: `: ` and the keys (a key list that opens a longer one is counted in it too); a solution line:
+    `SOLVED: <problem> -> <solution>`;
+  - a gate: its text up to its first `: ` (e.g. `chatlog gate act:`); the look gate's note and refusal share the head
+    `chatlog gate look:` (or `lookmcp`), so they count together.
+- The transcript is read whole, once per hook event, and only when a note or a gate speaks: one reader serves the gates
+  and the notes of the event.
+- A missing or empty transcript gives N 1, and so does one the hook cannot read (logged): the message is never dropped.
+  The transcript can lag the hook (the harness writes it after), so N is at worst one short; the store's hook rows are
+  not read for this.
+- A subagent's entries in the main transcript (`isSidechain`) count too: the count is the session's, not one agent's.
+- `chatlog hook seen --transcript PATH --marker TEXT` prints N (the count + 1, one number) and exits 0; a transcript
+  that is not there prints 1; one that cannot be read exits 1; a missing flag or an extra argument exits 2. It uses the
+  same function, so a shell guard calls it instead of grepping the transcript.
+- Not done: the four shell guards of llmtools (fleet-guard and the like) do not call it yet; a stop block's own entry
+  kinds were not seen in a real transcript yet (no sample on the build host), so a block might count twice if the
+  harness keeps it in two delivered entries.
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
@@ -611,6 +650,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - An older chatlog says a rag's keys without their solutions (`memory x{count}: ...`), the same notes and links.
 - Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
   lookup slower; "temp" is the window of the read, not a delete.
+- An older chatlog adds no ` (×N this session)` and has no `chatlog hook seen`: a shell guard that calls it gets an
+  error, not a number, and should print its message without the count.
 
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a key from a pattern's group,
 a compaction of old counter rows.

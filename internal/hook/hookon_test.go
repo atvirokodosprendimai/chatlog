@@ -135,24 +135,24 @@ func TestHookNotesAnswerEachEventAndAction(t *testing.T) {
 	}{
 		{name: "prompt say, after the other context", notes: []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say hello {count}"},
 			event: "UserPromptSubmit", js: `{"session_id":"s1","prompt":"go on","transcript_path":%q}`,
-			want: []string{`first prompt of this session`, `\nhello 0"`}, rows: []string{"prompt/hi | say key=" + sha16("go on") + " count=0"}},
+			want: []string{`first prompt of this session`, `\nhello 0` + x1() + `"`}, rows: []string{"prompt/hi | say key=" + sha16("go on") + " count=0"}},
 		{name: "pretool say", notes: []string{"hook/on/pretool/tell", "on", "hook/on/pretool/tell/tool", "Bash", "hook/on/pretool/tell/action", "say careful with {key}"},
-			event: "PreToolUse", js: pre, want: []string{`"additionalContext":"careful with go test ./x"`}, not: []string{"deny"}},
+			event: "PreToolUse", js: pre, want: []string{`"additionalContext":"careful with go test ./x` + x1() + `"`}, not: []string{"deny"}},
 		{name: "posttool say on success, err no", notes: []string{"hook/on/posttool/ok", "on", "hook/on/posttool/ok/err", "no", "hook/on/posttool/ok/out", "PASS", "hook/on/posttool/ok/action", "say passed"},
-			event: "PostToolUse", js: post, want: []string{`\npassed"`}},
+			event: "PostToolUse", js: post, want: []string{`\npassed` + x1() + `"`}},
 		{name: "posttool err no: a failure says nothing", notes: []string{"hook/on/posttool/ok", "on", "hook/on/posttool/ok/err", "no", "hook/on/posttool/ok/action", "say passed"},
 			event: "PostToolUseFailure", js: fail, not: []string{"passed"}},
 		{name: "posttool err yes on a failure, out over the error", notes: []string{"hook/on/posttool/bad", "on", "hook/on/posttool/bad/err", "yes", "hook/on/posttool/bad/out", "exit code 2", "hook/on/posttool/bad/action", "say failed"},
-			event: "PostToolUseFailure", js: fail, want: []string{`"hookEventName":"PostToolUseFailure"`, `\nfailed"`}},
+			event: "PostToolUseFailure", js: fail, want: []string{`"hookEventName":"PostToolUseFailure"`, `\nfailed` + x1() + `"`}},
 		{name: "posttool err yes: a success says nothing", notes: []string{"hook/on/posttool/bad", "on", "hook/on/posttool/bad/err", "yes", "hook/on/posttool/bad/action", "say failed"},
 			event: "PostToolUse", js: post, not: []string{"failed"}},
 		{name: "stop say over the turn's prompt", notes: []string{"hook/on/stop/s", "on", "hook/on/stop/s/in", "build", "hook/on/stop/s/action", "say stop-said"},
-			lines: []string{userLine}, event: "Stop", js: `{"session_id":"s1","transcript_path":%q}`, want: []string{`"additionalContext":"stop-said","hookEventName":"Stop"`}},
+			lines: []string{userLine}, event: "Stop", js: `{"session_id":"s1","transcript_path":%q}`, want: []string{`"additionalContext":"stop-said` + x1() + `","hookEventName":"Stop"`}},
 		{name: "substop say", notes: []string{"hook/on/substop/s", "on", "hook/on/substop/s/action", "say sub-said"},
-			lines: []string{userLine}, event: "SubagentStop", js: `{"session_id":"s1","transcript_path":%q}`, want: []string{`"additionalContext":"sub-said"`}},
+			lines: []string{userLine}, event: "SubagentStop", js: `{"session_id":"s1","transcript_path":%q}`, want: []string{`"additionalContext":"sub-said` + x1() + `"`}},
 		{name: "deny, in the shape a gate's has", notes: []string{"hook/on/pretool/no", "on", "hook/on/pretool/no/tool", "Bash", "hook/on/pretool/no/action", "deny not {key}"},
 			lines: []string{userLine}, event: "PreToolUse", js: pre,
-			want: []string{`"permissionDecision":"deny"`, `"permissionDecisionReason":"chatlog hook/on/pretool/no: not go test ./x"`},
+			want: []string{`"permissionDecision":"deny"`, `"permissionDecisionReason":"chatlog hook/on/pretool/no: not go test ./x` + x1() + `"`},
 			rows: []string{"pretool/no | deny key=" + sha16("go test ./x") + " count=0"}},
 		{name: "deny passes after a recall", notes: []string{"hook/on/pretool/no", "on", "hook/on/pretool/no/action", "deny not now"},
 			lines: []string{userLine, recallLine}, event: "PreToolUse", js: pre, not: []string{"deny"}},
@@ -314,7 +314,7 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 		t.Fatalf("the counter moved: %d", n)
 	}
 	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
-	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: denied x1: ask the owner about rm -rf /tmp/x"`) {
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: denied x1: ask the owner about rm -rf /tmp/x`+x1()+`"`) {
 		t.Fatalf("the owed say at the next PreToolUse: %s", got)
 	}
 	if got := r.raw("PreToolUse", strings.Replace(pre, "u2", "u3", 1)); got != "" {
@@ -409,7 +409,7 @@ func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
 	pre := `{"session_id":"s1","tool_name":"Read","tool_use_id":"u2","tool_input":{"file_path":"a"}}`
 	r.raw("PermissionDenied", denied)
 	r.now = r.now.Add(time.Minute)
-	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: ask first"`) {
+	if got := r.raw("PreToolUse", pre); !strings.Contains(got, `"additionalContext":"denied at 2026-11-08T09:00:00Z: ask first`+x1()+`"`) {
 		t.Fatalf("the owed text with its time: %s", got)
 	}
 	r.raw("PermissionDenied", denied)

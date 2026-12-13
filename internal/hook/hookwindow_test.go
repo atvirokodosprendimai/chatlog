@@ -29,11 +29,11 @@ func TestAWindowedNoteCountsTheEventsOfItsWindowOnly(t *testing.T) {
 	}
 	key := "counter/hook/fail/s1/" + sha16("go test ./x")
 	fail("t1")
-	if got := fail("t2"); !strings.Contains(got, `all x2\nhour x2`) {
+	if got := fail("t2"); !strings.Contains(got, `all x2`+x1()+`\nhour x2`+x1()) {
 		t.Fatalf("every row inside the hour: both read 2: %s", got)
 	}
 	r.now = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
-	if got := fail("t3"); !strings.Contains(got, `all x3\nhour x0`) {
+	if got := fail("t3"); !strings.Contains(got, `all x3`+x1()+`\nhour x0`+x1()) {
 		t.Fatalf("every row older than the hour: the window reads 0, the plain note 3: %s", got)
 	}
 	if n := r.counter(key); n != 3 {

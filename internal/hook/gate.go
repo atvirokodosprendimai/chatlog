@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -88,9 +89,10 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		return gate.Decision{}, nil
 	}
 	sub := in.AgentID != ""
-	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, ToolUseID: in.ToolUseID, UsedPct: -1, Subagent: sub}
-	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	var errs []error
+	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, ToolUseID: in.ToolUseID, UsedPct: -1, Subagent: sub,
+		Seen: d.seenPort(in, &errs)}
+	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	if needOwed {
 		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs)
 		errs = append(errs, err)
@@ -221,5 +223,66 @@ func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
 		return "", nil
 	}
 	t, err := d.turnOf(in)
-	return g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive}), err
+	errs := []error{err}
+	block := g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive, Seen: d.seenPort(in, &errs)})
+	return block, errors.Join(errs...)
+}
+
+// seenTranscript is the session's transcript for the seen counts (tscript.Seen), from the event's one reader (seenReader)
+// when handle made one, else read here: nil when the event names none or it is not there; an error for the log when it
+// cannot be read, and the counts then start at 1: a message is never dropped.
+func (d Deps) seenTranscript(in Input) ([]byte, error) {
+	if d.seen != nil {
+		return d.seen.bytes()
+	}
+	return readTranscript(in.TranscriptPath)
+}
+
+// seenReader is the one reader of an event's transcript for the seen counts (the Q in of tscript.Seen): it reads the
+// file at the first ask and gives every later ask the same bytes, so the gates and the notes of one event read it once,
+// and an event where nothing speaks reads it never. One event runs on one goroutine: no lock.
+type seenReader struct {
+	path string
+	read bool
+	b    []byte
+}
+
+func (r *seenReader) bytes() ([]byte, error) {
+	if r.read {
+		return r.b, nil // its error, if any, went to the log with the first ask
+	}
+	r.read = true
+	b, err := readTranscript(r.path)
+	r.b = b
+	return b, err
+}
+
+// readTranscript reads a transcript whole: nil for no path or no file, an error when it cannot be read.
+func readTranscript(path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("seen count: the transcript not read, the count starts at 1: %w", err)
+	}
+	return b, nil
+}
+
+// seenPort is the gates' Seen port: at the first text it reads the session's transcript (once; its error goes to errs),
+// then appends each text's seen count, its marker the text up to its first ": " (tscript.SeenHead).
+func (d Deps) seenPort(in Input, errs *[]error) func(string) string {
+	var tr []byte
+	read := false
+	return func(s string) string {
+		if !read {
+			var err error
+			tr, err = d.seenTranscript(in)
+			*errs, read = append(*errs, err), true
+		}
+		return tscript.Seen(tscript.SeenLineIn{Line: s, Marker: tscript.SeenHead(s), Transcript: tr})
+	}
 }

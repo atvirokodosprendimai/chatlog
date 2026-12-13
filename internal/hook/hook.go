@@ -89,7 +89,8 @@ type Deps struct {
 	// of the system notes. The piece reads nothing when both are off. It only plans: its runs go back in Out.Runs for the
 	// caller to make on its own host (internal/helprun); the hook never starts a program.
 	FirstTools string
-	firstStore firstStore // the first-use help's store; nil: Store (a test gives one that counts or fails)
+	firstStore firstStore  // the first-use help's store; nil: Store (a test gives one that counts or fails)
+	seen       *seenReader // the event's one transcript reader for the seen counts (handle makes it); nil: each ask reads
 }
 
 // project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too;
@@ -247,6 +248,7 @@ func Handle(ctx context.Context, in Input, d Deps) (string, error) {
 func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	// the key every read and write of this event acts for is the hook's own default: the one project it may meet new
 	ctx = store.WithOwn(ctx, d.project(in))
+	d.seen = &seenReader{path: in.TranscriptPath} // gates and notes of this event read the transcript once, if at all
 
 	now := d.Now()
 	h := d.Config.Hooks

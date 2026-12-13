@@ -27,7 +27,7 @@ func TestABlockNoteRefusesTheStopOnceThroughTheHook(t *testing.T) {
 	// r.transcript writes one file: each case writes its own lines right before its stop, never ahead of it
 	plain := []string{ask, call, result, said("I fixed it.")}
 	got := stop(r.transcript(plain...), "")
-	if !strings.Contains(got, `"decision":"block"`) || !strings.Contains(got, `"reason":"chatlog hook/on/stop/intentfilter: intent missing: write need:, spec:, how:"`) {
+	if !strings.Contains(got, `"decision":"block"`) || !strings.Contains(got, `"reason":"chatlog hook/on/stop/intentfilter: intent missing: write need:, spec:, how:`+x1()+`"`) {
 		t.Fatalf("not the block Claude Code reads: %s", got)
 	}
 	for _, c := range []struct {
@@ -62,7 +62,7 @@ func TestTheRecallGateWinsOverABlockNote(t *testing.T) {
 		t.Fatalf("the gate's reason alone: %s", got)
 	}
 	r.kv("hook/gate/recall", "off")
-	if got := r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp)); !strings.Contains(got, `"reason":"chatlog hook/on/stop/any: a note's reason"`) {
+	if got := r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp)); !strings.Contains(got, `"reason":"chatlog hook/on/stop/any: a note's reason`+x1()+`"`) {
 		t.Fatalf("no gate: the note blocks: %s", got)
 	}
 }
@@ -76,7 +76,7 @@ func TestStopReadsTheTurnsCallsFromTheStoreNotOnlyTheTranscript(t *testing.T) {
 	ask := `{"type":"user","message":{"role":"user","content":"take issue 7"}}`
 	call := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__tracker__issue_get","input":{"id":7}}]}}`
 	answer := `{"type":"assistant","message":{"content":[{"type":"text","text":"I fixed it."}]}}`
-	blocked := `"reason":"chatlog hook/on/stop/intentfilter: intent missing"`
+	blocked := `"reason":"chatlog hook/on/stop/intentfilter: intent missing` + x1() + `"`
 	for _, c := range []struct {
 		name  string
 		lines []string // the transcript as the Stop hook finds it; nil: no file at all

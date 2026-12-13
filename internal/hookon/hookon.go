@@ -25,6 +25,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
+	"github.com/atvirokodosprendimai/chatlog/internal/transcript"
 )
 
 // PrefixOf is where the hook notes live under the roles r: <hooks>on/<event>/<name> turns one on,
@@ -546,6 +547,11 @@ type ActIn struct {
 	// StopHookActive is stop's: a Stop hook already blocked this turn (Claude Code's stop_hook_active, or a gate that
 	// blocks this event), so no block note acts: a turn is never refused twice in a row.
 	StopHookActive bool
+	// Transcript reads the session's transcript (nil bytes: none, or it could not be read, and the count starts at 1): each
+	// line Act emits ends with its seen count from it (transcript.Seen; docs/hooks.md, "The seen count"). Act calls it at
+	// most once, at its first line, so a call whose notes say nothing (a deny that passes, a block after a block) reads no
+	// file. A nil port adds no count at all (the hook always gives one).
+	Transcript func() []byte
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -591,6 +597,17 @@ func (h Hit) Acts(counts map[string]int64, windowed map[Read]int64, before map[s
 func Act(in ActIn) ActOut {
 	var out ActOut
 	var says []string
+	var tr []byte
+	read := false
+	seen := func(line, marker string) string {
+		if in.Transcript == nil {
+			return line
+		}
+		if !read && line != "" {
+			tr, read = in.Transcript(), true
+		}
+		return transcript.Seen(transcript.SeenLineIn{Line: line, Marker: marker, Transcript: tr})
+	}
 	for _, h := range in.Hits {
 		count := h.CountIn(in.Counts, in.Windowed, in.Before)
 		if !h.Acts(in.Counts, in.Windowed, in.Before) {
@@ -598,19 +615,20 @@ func Act(in ActIn) ActOut {
 		}
 		text := system.Fill(system.FillIn{Text: h.Note.Text, Vars: map[string]string{"count": strconv.FormatInt(count, 10), "key": tei.Clip(h.KeyText, 200)}}).Text
 		action := h.Note.Action
+		head := "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ":" // a deny's and a block's marker
 		switch action {
 		case "say":
-			says = append(says, text)
+			says = append(says, seen(text, sayMarker(h.Note.Text, text)))
 		case "deny":
 			if out.Deny != "" || !h.Note.LiftNever && passes(in, h) {
 				continue
 			}
-			out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text
+			out.Deny = seen(head+" "+text, head)
 		case "block":
 			if out.Block != "" || in.StopHookActive {
 				continue // once: another block won, or a Stop hook already blocked this turn
 			}
-			out.Block = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text
+			out.Block = seen(head+" "+text, head)
 		case "rag":
 			found, searched := in.Found[h.Note.Name]
 			if !searched {
@@ -622,17 +640,17 @@ func Act(in ActIn) ActOut {
 			}
 			switch {
 			case h.Note.DenyRag && len(keys) > 0:
-				out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": a tool for this exists: " + toolList(found, keys) +
-					": use it, or read a key named (kv_read) and run the call again"
+				out.Deny = seen(head+" a tool for this exists: "+toolList(found, keys)+
+					": use it, or read a key named (kv_read) and run the call again", head)
 				action = "deny"
 			case len(keys) > 0:
-				head := "memory"
+				mem := "memory"
 				if count != 0 { // a rag with no counter says no count
-					head += " x" + strconv.FormatInt(count, 10)
+					mem += " x" + strconv.FormatInt(count, 10)
 				}
 				solved, read := in.Solved[h.Note.Name]
 				if !read {
-					says = append(says, head+": "+strings.Join(keys, " "))
+					says = append(says, seen(mem+": "+strings.Join(keys, " "), ": "+strings.Join(keys, " ")))
 					break
 				}
 				// the solved problems first, each solution its own line; the keys with none after, marked open
@@ -643,14 +661,14 @@ func Act(in ActIn) ActOut {
 						continue
 					}
 					for _, s := range solved[k][:min(len(solved[k]), MaxSolved)] {
-						says = append(says, SolvedLine(k, s))
+						says = append(says, seen(SolvedLine(k, s), "SOLVED: "+k+" -> "+s.Key))
 					}
 				}
 				if len(open) > 0 {
-					says = append(says, head+" open: "+strings.Join(open, " "))
+					says = append(says, seen(mem+" open: "+strings.Join(open, " "), ": "+strings.Join(open, " ")))
 				}
 			case h.Note.Text != "":
-				says, action = append(says, text), "miss"
+				says, action = append(says, seen(text, sayMarker(h.Note.Text, text))), "miss"
 			}
 			if out.Found == nil {
 				out.Found = map[string]int{}
@@ -663,6 +681,27 @@ func Act(in ActIn) ActOut {
 	}
 	out.Context = strings.Join(says, "\n")
 	return out
+}
+
+// seenMinMarker is the fewest bytes (spaces trimmed) of fixed text a say marker is taken from: a shorter one ("a ", "no ")
+// would match entries that are not this note's.
+const seenMinMarker = 8
+
+// sayMarker is a say or miss line's seen marker (transcript.Seen): the first fixed part of the note's text (between its
+// {vars}) whose transcript.SeenHead (up to its first ": ") has seenMinMarker bytes or more; when none has, the filled
+// line's own head, which holds the vars' values: such a note's count then grows only while they stay the same.
+func sayMarker(note, line string) string {
+	for s := note; s != ""; {
+		part, after, found := strings.Cut(s, "{")
+		if m := transcript.SeenHead(part); len(strings.TrimSpace(m)) >= seenMinMarker {
+			return m
+		}
+		if !found {
+			break
+		}
+		_, s, _ = strings.Cut(after, "}")
+	}
+	return transcript.SeenHead(line)
 }
 
 // passes says whether a deny lets the call through: no turn was read (no judgement without it), or a recall tool or a

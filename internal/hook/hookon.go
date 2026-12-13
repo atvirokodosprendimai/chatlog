@@ -228,6 +228,11 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	}
 	found, solved, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
 	act.Found, act.Solved, errs = found, solved, append(errs, ferrs...)
+	act.Transcript = func() []byte { // each line Act says ends with its seen count (docs/hooks.md, "The seen count")
+		tr, err := d.seenTranscript(in)
+		errs = append(errs, err)
+		return tr
+	}
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
 		input := fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)

@@ -68,8 +68,8 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 					rag++
 				}
 			}
-			if lines[len(lines)-1] != c.want || rag != 1 {
-				t.Fatalf("context %q, want its last line exactly %q, one rag line", got, c.want)
+			if lines[len(lines)-1] != c.want+x1() || rag != 1 {
+				t.Fatalf("context %q, want its last line exactly %q, one rag line", got, c.want+x1())
 			}
 			if c.logged == "" && err != nil || c.logged != "" && (err == nil || !strings.Contains(err.Error(), c.logged)) {
 				t.Fatalf("logged %v, want %q", err, c.logged)
