@@ -207,7 +207,7 @@ func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
 	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	tp := r.transcript(userLine)
 	pre := fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{},"transcript_path":%q}`, tp)
-	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"chatlog gate act: recall first in this turn (search the history and the notes for the subject), then this action (hook/gate/act = off turns this gate off)."}}` + "\n"
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"chatlog gate act: recall first in this turn (search the history and the notes for the subject), then this action (hook/gate/act = off turns this gate off).` + x1() + `"}}` + "\n"
 	if got := r.raw("PreToolUse", pre); got != want {
 		t.Fatalf("off: the refusal of before:\n got %s\nwant %s", got, want)
 	}

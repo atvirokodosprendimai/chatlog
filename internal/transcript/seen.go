@@ -52,7 +52,7 @@ func CountSeen(in SeenIn) SeenOut {
 	if in.Marker == "" {
 		return SeenOut{}
 	}
-	raw, esc := []byte(in.Marker), jsonEscaped(in.Marker)
+	raw, esc, html := []byte(in.Marker), jsonEscaped(in.Marker, false), jsonEscaped(in.Marker, true)
 	n := 0
 	for data := in.Transcript; len(data) > 0; {
 		line := data
@@ -61,7 +61,7 @@ func CountSeen(in SeenIn) SeenOut {
 		} else {
 			data = nil
 		}
-		if !bytes.Contains(line, raw) && !bytes.Contains(line, esc) {
+		if !bytes.Contains(line, raw) && !bytes.Contains(line, esc) && !bytes.Contains(line, html) {
 			continue
 		}
 		var e seenEntry
@@ -84,11 +84,12 @@ func delivered(e seenEntry) bool {
 	return false
 }
 
-// jsonEscaped is s as it stands inside a JSON string (no quotes, HTML left as it is, as Claude Code writes it).
-func jsonEscaped(s string) []byte {
+// jsonEscaped is s as it stands inside a JSON string, no quotes: HTML left as it is (as Claude Code writes it), or with
+// <, > and & escaped (as a Go writer's json.Marshal does).
+func jsonEscaped(s string, html bool) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
+	enc.SetEscapeHTML(html)
 	_ = enc.Encode(s) // a Go string always encodes
 	out := bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 	return bytes.TrimSuffix(bytes.TrimPrefix(out, []byte(`"`)), []byte(`"`))

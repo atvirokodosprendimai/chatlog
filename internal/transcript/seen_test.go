@@ -25,6 +25,12 @@ const (
 	otherDeny   = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"chatlog hook/on/pretool/g-other: no"}]}}`
 )
 
+// solvedGo is a context entry as Go's json.Marshal writes it: '>' as a backslash-u003e escape, built here from a rune
+// (an escape typed in a tool call is decoded before it reaches the file).
+func solvedGo() string {
+	return `{"type":"attachment","attachment":{"type":"hook_additional_context","content":["SOLVED: known/b -` + string(rune(92)) + `u003e rule/1: x"]}}`
+}
+
 func TestCountSeen(t *testing.T) {
 	const deny = "chatlog hook/on/pretool/g-demo:"
 	cases := []struct {
@@ -41,6 +47,7 @@ func TestCountSeen(t *testing.T) {
 		{"the model's own words do not count", seenFixture(saidByModel, denyUser), deny, 1},
 		{"a context counts once, not its stdout echo", seenFixture(ctxEcho, ctxAdded, ctxEcho, ctxAdded), ": k/one k/two", 2},
 		{"a marker JSON escapes", seenFixture(quoted, quoted), `chatlog gate "look":`, 2},
+		{"a marker as a Go writer escapes it (HTML)", seenFixture(solvedGo()), "SOLVED: known/b -> rule/1", 1},
 		{"empty marker counts nothing", seenFixture(denyUser), "", 0},
 		{"empty transcript", nil, deny, 0},
 		{"a cut last line without newline still counts", []byte(denyUser), deny, 1},

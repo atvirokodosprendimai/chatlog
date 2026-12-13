@@ -41,11 +41,11 @@ func TestRagSaysTheSolvedProblemsFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "SOLVED: known/rv-unbound -> rule/set-u-default: give every variable a default: ${rv:-}\n" +
-		"SOLVED: known/rv-unbound -> global/rule/g: the global rule/g\n" +
-		"SOLVED: known/rv-unbound -> rule/z: the third solution\n" +
-		"SOLVED: lesson/rv-fixed -> chat:42\n" +
-		"memory open: known/rv-open"
+	want := "SOLVED: known/rv-unbound -> rule/set-u-default: give every variable a default: ${rv:-}" + x1() + "\n" +
+		"SOLVED: known/rv-unbound -> global/rule/g: the global rule/g" + x1() + "\n" +
+		"SOLVED: known/rv-unbound -> rule/z: the third solution" + x1() + "\n" +
+		"SOLVED: lesson/rv-fixed -> chat:42" + x1() + "\n" +
+		"memory open: known/rv-open" + x1()
 	if _, block, _ := strings.Cut(got, "\n"); !strings.HasPrefix(got, "now ") || block != want {
 		t.Fatalf("context:\n%s\nwant the time line, then exactly:\n%s", got, want)
 	}

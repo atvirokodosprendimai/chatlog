@@ -547,9 +547,10 @@ type ActIn struct {
 	// StopHookActive is stop's: a Stop hook already blocked this turn (Claude Code's stop_hook_active, or a gate that
 	// blocks this event), so no block note acts: a turn is never refused twice in a row.
 	StopHookActive bool
-	// Transcript reads the session's transcript (nil, or nil bytes: none, or it could not be read): each line Act emits
-	// ends with its seen count from it (transcript.Seen; docs/hooks.md, "The seen count"). Act calls it at most once, at
-	// its first line, so a call whose notes say nothing (a deny that passes, a block after a block) reads no file.
+	// Transcript reads the session's transcript (nil bytes: none, or it could not be read, and the count starts at 1): each
+	// line Act emits ends with its seen count from it (transcript.Seen; docs/hooks.md, "The seen count"). Act calls it at
+	// most once, at its first line, so a call whose notes say nothing (a deny that passes, a block after a block) reads no
+	// file. A nil port adds no count at all (the hook always gives one).
 	Transcript func() []byte
 }
 
@@ -599,7 +600,10 @@ func Act(in ActIn) ActOut {
 	var tr []byte
 	read := false
 	seen := func(line, marker string) string {
-		if !read && line != "" && in.Transcript != nil {
+		if in.Transcript == nil {
+			return line
+		}
+		if !read && line != "" {
 			tr, read = in.Transcript(), true
 		}
 		return transcript.Seen(transcript.SeenLineIn{Line: line, Marker: marker, Transcript: tr})
