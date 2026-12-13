@@ -4,9 +4,8 @@
 package session
 
 import (
-	"strings"
-
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/session/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -24,18 +23,12 @@ func onPreCompact(in HookIn, pane string) (HookOut, error) {
 	if err != nil {
 		return HookOut{}, err
 	}
-	if !ValidName(name) {
-		name = ""
-	}
-	cmds := clearCommands(in.Roles, name)
-	lines := []Line{{After: in.Settings.Clear(), Text: cmds[0]}}
-	if len(cmds) > 1 {
-		lines = append(lines, Line{After: in.Settings.ClearWake(), Text: cmds[1]})
-	}
-	if err := in.Tmux.TypeLater(TypeIn{Target: pane, Lines: lines}); err != nil {
+	p := domain.PreCompact(domain.PreCompactIn{Cmds: clearCommands(in.Roles, domain.UsableName(name)),
+		ClearDelay: in.Settings.Clear(), ClearWakeDelay: in.Settings.ClearWake()})
+	if err := in.Tmux.TypeLater(TypeIn{Target: pane, Lines: p.Lines}); err != nil {
 		return HookOut{}, err
 	}
-	return HookOut{Block: true, Reason: in.Roles.Text("compact-blocked", map[string]string{"typed": strings.Join(cmds, " and ")})}, nil
+	return HookOut{Block: true, Reason: in.Roles.Text("compact-blocked", map[string]string{"typed": p.Typed})}, nil
 }
 
 // clearCommands are what hooks.compact clear types into a session: the clear command, then the resume command for name

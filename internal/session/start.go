@@ -4,17 +4,16 @@
 package session
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/session/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // ErrBadName is a NAME that breaks NameRule; Plan's error wraps it with the name and the rule.
-var ErrBadName = errors.New("bad session name")
+var ErrBadName = domain.ErrBadName
 
 // PlanIn is what `chatlog session start|restore` was asked, and what it reads to answer.
 type PlanIn struct {
@@ -31,59 +30,30 @@ type PlanIn struct {
 }
 
 // PlanOut is what to do on the Tmux port, in Start's order, and what to tell the user.
-type PlanOut struct {
-	Name   string
-	New    NewIn
-	Wake   TypeIn // no Lines without --wake
-	Attach AttachIn
-	Notes  []string
-}
+type PlanOut = domain.PlanOut
 
 // Plan decides a start or restore without running anything: the NAME (refused, wrapping ErrBadName, when it breaks
 // NameRule), the program's arguments (settings.Program() + settings.Args, then --resume ID when restoring a recorded
 // id, then -n NAME, then the extra arguments), its environment (settings.Env), for --wake the resume command for NAME
 // (the text resume-command) after settings.Wake(), or a note that nothing is typed when it is none, and attach or switch.
+// It reads the settings and the record, and hands them to the domain.
 func Plan(in PlanIn) (PlanOut, error) {
-	name := in.Name
-	if name == "" {
-		name = DefaultName(in.Cwd)
-	}
-	if !ValidName(name) {
-		return PlanOut{}, fmt.Errorf("%w %q: %s", ErrBadName, name, NameRule)
-	}
-	var notes []string
-	argv := append([]string{in.Settings.Program()}, in.Settings.Args...)
-	if in.Restore {
-		if id, ok := recordedID(in.ReadFile, IDFile(in.Dir, name)); ok {
-			argv = append(argv, "--resume", id)
-		} else {
-			notes = append(notes, fmt.Sprintf("no recorded session for %s, starting a new one", name))
-		}
-	}
-	argv = append(append(argv, "-n", name), in.Extra...)
-	notes = append(notes, fmt.Sprintf("%s runs: %s", name, strings.Join(argv, " ")))
-	out := PlanOut{Name: name, New: NewIn{Name: name, Dir: in.Cwd, Argv: argv, Env: in.Settings.Env},
-		Attach: AttachIn{Name: name, Inside: in.Inside}}
-	if in.Wake {
-		if resume := in.Roles.Text("resume-command", map[string]string{"name": name}); resume != "" {
-			out.Wake = TypeIn{Target: "=" + name + ":", Lines: []Line{{After: in.Settings.Wake(), Text: resume}}}
-			notes = append(notes, fmt.Sprintf("%s will be typed in %s", resume, in.Settings.Wake()))
-		} else {
-			notes = append(notes, "--wake types nothing: no resume command is set ("+system.TextRoot+"resume-command)")
-		}
-	}
-	out.Notes = notes
-	return out, nil
-}
-
-// recordedID is the id recorded in the file p: its first line (a missing newline is fine), when read and ValidID.
-func recordedID(read func(string) ([]byte, error), p string) (string, bool) {
-	b, err := read(p)
+	name, err := domain.PlanName(in.Name, in.Cwd)
 	if err != nil {
-		return "", false
+		return PlanOut{}, err
 	}
-	id, _, _ := strings.Cut(string(b), "\n")
-	return id, ValidID(id)
+	d := domain.PlanIn{Name: name, Cwd: in.Cwd, Restore: in.Restore, Wake: in.Wake, Inside: in.Inside, Extra: in.Extra,
+		Program: in.Settings.Program(), Args: in.Settings.Args, Env: in.Settings.Env, WakeDelay: in.Settings.Wake(),
+		ResumeKey: system.TextRoot + "resume-command"}
+	if in.Restore {
+		if b, err := in.ReadFile(IDFile(in.Dir, name)); err == nil {
+			d.Record, d.HasRecord = b, true
+		}
+	}
+	if in.Wake {
+		d.Resume = in.Roles.Text("resume-command", map[string]string{"name": name})
+	}
+	return domain.Plan(d)
 }
 
 // StartIn is a plan to run on a Tmux, and where the notes go.
