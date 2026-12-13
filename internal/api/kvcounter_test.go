@@ -6,6 +6,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,16 +83,28 @@ func sumsEqual(a, b store.KVSumOf) bool {
 	return string(x) == string(y)
 }
 
-// N is taken only as plain digits: a form ParseInt reads but JSON does not ("+5", "007", "-0") would reach the client's
-// json.Marshal as a json.Number and fail there, not as a refusal.
-func TestKVDeltasTakesNOnlyAsPlainDigits(t *testing.T) {
-	for _, n := range []string{"+5", "007", "-0", "1.0", "1e3", " 5", ""} {
-		if _, err := KVDeltas(map[string]json.Number{"c/a": json.Number(n)}, nil); err == nil || !strings.Contains(err.Error(), "whole number") {
-			t.Errorf("inc %q: want a refusal, got %v", n, err)
-		}
-	}
-	got, err := KVDeltas(map[string]json.Number{"c/a": "5"}, map[string]json.Number{"c/b": "1000000000"})
-	if err != nil || got["c/a"] != 5 || got["c/b"] != -1000000000 {
-		t.Fatalf("plain digits: %v %v", got, err)
+// The numbers are judged in internal/api/domain; the shell wraps a refusal into store.ErrRefused and keeps the nil of an
+// empty write.
+func TestKVDeltasRefusesAsErrRefused(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		inc, dec map[string]json.Number
+		want     map[string]int64
+		wantErr  string
+	}{
+		{name: "empty", want: nil},
+		{name: "plain digits", inc: map[string]json.Number{"c/a": "5"}, dec: map[string]json.Number{"c/b": "1000000000"}, want: map[string]int64{"c/a": 5, "c/b": -1000000000}},
+		{name: "a sign", inc: map[string]json.Number{"c/a": "+5"}, wantErr: `inc.c/a: N is a whole number from 1 to 1000000000, got "+5"`},
+		{name: "both", inc: map[string]json.Number{"k": "1"}, dec: map[string]json.Number{"k": "1"}, wantErr: `key "k" is in both inc and dec: nothing written`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := KVDeltas(c.inc, c.dec)
+			if (err == nil) != (c.wantErr == "") || err != nil && (!errors.Is(err, store.ErrRefused) || !strings.HasSuffix(err.Error(), ": "+c.wantErr)) {
+				t.Fatalf("error %v, want a refusal ending %q", err, c.wantErr)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("got %v want %v", got, c.want)
+			}
+		})
 	}
 }

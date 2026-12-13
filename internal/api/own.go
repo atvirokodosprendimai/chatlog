@@ -7,8 +7,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -36,13 +34,6 @@ func ownMarked(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r.WithContext(ctx))
 	})
-}
-
-// ownShaped reports whether a header value could be a project name: at most store.OProjectMax bytes, valid UTF-8, and no
-// control or format character (a zero-width space or a direction override makes a word that prints as another).
-func ownShaped(own string) bool {
-	return len(own) <= store.OProjectMax && utf8.ValidString(own) &&
-		!strings.ContainsFunc(own, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 
 // sentOwn reports whether ctx's request named its own project by OwnProjectHeader (one ownMarked took).

@@ -7,13 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/api/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -23,27 +21,11 @@ const KVDeltaMax = 1000000000
 // KVDeltas turns a write's inc and dec into one map of signed deltas for store.KVPlan.Inc: each N is a whole number
 // 1..KVDeltaMax, dec negated; a key in both is refused. Nil when both are empty. MCP, HTTP and the CLI check with it.
 func KVDeltas(inc, dec map[string]json.Number) (map[string]int64, error) {
-	if len(inc)+len(dec) == 0 {
-		return nil, nil
+	out := domain.Deltas(domain.DeltasIn{Inc: inc, Dec: dec, Max: KVDeltaMax})
+	if err := refusal(out.Refusal); err != nil {
+		return nil, err
 	}
-	out := make(map[string]int64, len(inc)+len(dec))
-	for _, side := range []struct {
-		name string
-		m    map[string]json.Number
-		sign int64
-	}{{"inc", inc, 1}, {"dec", dec, -1}} {
-		for _, k := range slices.Sorted(maps.Keys(side.m)) {
-			n, err := strconv.ParseInt(string(side.m[k]), 10, 64)
-			if err != nil || n < 1 || n > KVDeltaMax || strconv.FormatInt(n, 10) != string(side.m[k]) { // plain digits only: "+5" or "007" would fail later in the client's json.Marshal
-				return nil, fmt.Errorf("%w: %s.%s: N is a whole number from 1 to %d, got %q", store.ErrRefused, side.name, k, KVDeltaMax, side.m[k])
-			}
-			if _, both := out[k]; both {
-				return nil, fmt.Errorf("%w: key %q is in both inc and dec: nothing written", store.ErrRefused, k)
-			}
-			out[k] = side.sign * n
-		}
-	}
-	return out, nil
+	return out.Deltas, nil
 }
 
 // KVReadSums is the answer of a plain read (follow 0 or 1, no limit) that asked for sums: the keys as without, and the

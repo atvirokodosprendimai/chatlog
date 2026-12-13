@@ -5,11 +5,10 @@ package api
 
 import (
 	"context"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/api/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/rel"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -48,11 +47,8 @@ func kvNear(in kvNearIn) []string {
 	if len(keys) == 0 {
 		return nil
 	}
-	slices.Sort(keys)
-	var skipped []string // past the cap: named in a line, never dropped in silence
-	if len(keys) > kvNearMaxKeys {
-		keys, skipped = keys[:kvNearMaxKeys], keys[kvNearMaxKeys:]
-	}
+	sel := domain.NearSelect(domain.NearSelectIn{Keys: keys, Max: kvNearMaxKeys})
+	keys, skipped := sel.Keys, sel.Skipped // past the cap: named in a line, never dropped in silence
 
 	notes, err := in.Svc.Store.KVRead(ctx, in.Project, []string{rel.KeyOn(roles)}, nil, time.Time{})
 	if err != nil {
@@ -86,11 +82,6 @@ func kvNear(in kvNearIn) []string {
 		}
 		lines = append(lines, rel.Line(roles, k, ks))
 	}
-	if near.By == search.RankedByFTS {
-		lines = append(lines, "near: by words, "+strings.Join(near.Why, "; "))
-	}
-	if len(skipped) > 0 {
-		lines = append(lines, fmt.Sprintf("near: not looked up (at most %d keys a write): %s", kvNearMaxKeys, strings.Join(skipped, " ")))
-	}
+	lines = append(lines, domain.NearTail(domain.NearTailIn{ByWords: near.By == search.RankedByFTS, Why: near.Why, Skipped: skipped, Max: kvNearMaxKeys}).Lines...)
 	return lines
 }
