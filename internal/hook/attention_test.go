@@ -59,13 +59,17 @@ func TestAttentionLinesAtThePromptComeFromTheSessionsRows(t *testing.T) {
 	}
 }
 
-// With no hit the lines say so, never a made-up list.
+// With no hit the lines say so, never a made-up list; a point note that does not read is named at the prompt.
 func TestAttentionLinesWithNoHitSayNone(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("log")
-	got, _ := r.run("UserPromptSubmit", `{"session_id":"s2","prompt":"hello there"}`)
-	if !strings.Contains(got, "attention: none from hook\nneglected: none") {
-		t.Fatalf("no hit: %q", got)
+	r.kv("global/attention/p/broken", "no cons here")
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s2","prompt":"hello there"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook\nneglected: none") || !strings.Contains(got, "attention/p/broken") {
+		t.Fatalf("no hit, the bad note named: %q", got)
 	}
 }
 
@@ -75,13 +79,18 @@ func TestAttentionAtStopInModeLogRecordsAndPasses(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("log")
 	r.turnOne()
-	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	if _, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`); err != nil {
+		t.Fatal(err)
+	}
 	if got := r.raw("Stop", `{"session_id":"s1","last_assistant_message":"no lines here"}`); strings.Contains(got, "block") {
 		t.Fatalf("mode log blocked: %s", got)
 	}
-	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"once more"}`)
+	if _, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"once more"}`); err != nil {
+		t.Fatal(err)
+	}
 	r.raw("Stop", `{"session_id":"s1","last_assistant_message":"attention: 79 cut-out\nneglected: 79 cut-out (1)"}`)
 	rows := rowsOf(r, "stop/attention")
+	// rows[0] is turnOne's own stop; the two after it are this test's
 	if len(rows) != 3 || !strings.HasPrefix(rows[1], "attention-miss key=") || !strings.HasSuffix(rows[1], "count=2") ||
 		!strings.HasPrefix(rows[2], "attention key=") || !strings.HasSuffix(rows[2], "count=0") {
 		t.Fatalf("stop rows: %q", rows)
@@ -94,7 +103,9 @@ func TestAttentionAtStopInModeBlockRefusesOnce(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("block")
 	r.turnOne()
-	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	if _, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`); err != nil {
+		t.Fatal(err)
+	}
 	got := r.raw("Stop", `{"session_id":"s1","last_assistant_message":"attention: none"}`)
 	for _, want := range []string{`"decision":"block"`, "attention lines missing or wrong: cut-out", `attention: 79 cut-out\nneglected: 79 cut-out (2)`} {
 		if !strings.Contains(got, want) {
@@ -106,5 +117,38 @@ func TestAttentionAtStopInModeBlockRefusesOnce(t *testing.T) {
 	}
 	if rows := rowsOf(r, "stop/attention"); !slices.ContainsFunc(rows, func(s string) bool { return strings.HasPrefix(s, "block key=") }) {
 		t.Fatalf("no block row: %q", rows)
+	}
+}
+
+// A call whose output only mentions hooks or a refusal is no deny: only the hook's own marks count.
+func TestAttentionCountsOnlyMarkedRefusals(t *testing.T) {
+	r := newRig(t)
+	r.kv("global/attention/p/hooks", "0 :: hook", "global/attention/src/his", "0", "global/attention/src/deny", "70",
+		"hook/on/prompt/attention", "on", "hook/on/prompt/attention/action", "attention")
+	r.raw("UserPromptSubmit", `{"session_id":"s1","prompt":"go"}`)
+	r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"cat a"}}`)
+	r.raw("PostToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"cat a"},"tool_response":"the hook refused nothing; denied none"}`)
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"next"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook") {
+		t.Fatalf("an unmarked output counted as a refusal: %q", got)
+	}
+}
+
+// When Claude Code sends no last_assistant_message the Stop row keeps the transcript's answer.
+func TestAStopRowFallsBackToTheTranscriptsAnswer(t *testing.T) {
+	r := newRig(t)
+	tp := r.transcript(userLine, `{"type":"assistant","message":{"content":[{"type":"text","text":"the answer names cutx"}]}}`)
+	r.raw("Stop", `{"session_id":"s1","transcript_path":"`+tp+`"}`)
+	var stops []string
+	for _, e := range r.events() {
+		if e.Event == "Stop" {
+			stops = append(stops, e.Input)
+		}
+	}
+	if len(stops) != 1 || stops[0] != "the answer names cutx" {
+		t.Fatalf("the stop row's input: %q", stops)
 	}
 }

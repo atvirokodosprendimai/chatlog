@@ -27,6 +27,8 @@ func TestParseReadsAnAttentionNoteAtPromptAndStop(t *testing.T) {
 		{"mode on a say", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "say x", "hook/on/stop/a/mode", "block"}, nil, []string{"hook/on/stop/a/mode"}, ""},
 		{"attention with a text", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "attention x"}, nil, []string{"hook/on/prompt/a/action"}, ""},
 		{"attention at pretool", []string{"hook/on/pretool/a", "on", "hook/on/pretool/a/action", "attention"}, nil, []string{"hook/on/pretool/a/action"}, ""},
+		{"attention with a count", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "attention", "hook/on/prompt/a/count", "2"}, nil, []string{"hook/on/prompt/a/action"}, ""},
+		{"attention with a when", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "attention", "hook/on/stop/a/when", "w"}, nil, []string{"hook/on/stop/a/action"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Parse(ParseIn{KVs: kvs(c.pairs...)})

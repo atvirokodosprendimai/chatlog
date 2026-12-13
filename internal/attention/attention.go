@@ -17,9 +17,17 @@ const (
 	KindSaid  = "said"  // an answer of the assistant: a point whose name it holds is attended at its turn
 )
 
-// FailedMark begins the stored output of a tool call that failed (the hook writes it, FromRows reads it), as
-// "[denied: ...]" begins a refused one's.
-const FailedMark = "[failed] "
+// The marks a tool call's stored output begins with when it did not run as asked (the hook writes them, FromRows and
+// the rows read match them as prefixes, never a word anywhere in an output): FailedMark when it failed, DeniedMark when
+// the classifier refused it ("[denied]" or "[denied: <reason>]"), RefusedMark when a hook refused it.
+const (
+	FailedMark  = "[failed] "
+	DeniedMark  = "[denied"
+	RefusedMark = "[refused by "
+)
+
+// Marks are the marks in the order FromRows reads them.
+var Marks = []string{FailedMark, DeniedMark, RefusedMark}
 
 // Prefix is where the attention notes live in kv (global ones under global/ too): p/<name> = "<cons> :: <regex>",
 // src/<kind> = a weight; 00 is their index.

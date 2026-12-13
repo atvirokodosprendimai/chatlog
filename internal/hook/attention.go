@@ -5,7 +5,6 @@ package hook
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -17,11 +16,11 @@ import (
 // attention.Prefix and the session's rows (store.AttentionRows, one read), adds the event that runs now (its own row is
 // written after the notes act: a prompt's text, a stop's answer), and pipes them through FromRows, Score and Lines. It
 // returns nil with the error when a read fails: the note then says nothing. A note that does not read is skipped and
-// named in the error (the hook's log), never fatal.
-func (d Deps) attention(ctx context.Context, in Input, answer string) (*attention.LinesOut, error) {
+// named in bad (its key as stored) for the prompt to name, never fatal.
+func (d Deps) attention(ctx context.Context, in Input, answer string) (*attention.LinesOut, []string, error) {
 	kvs, err := d.kv(ctx, in, attention.Prefix)
 	if err != nil {
-		return nil, fmt.Errorf("attention: notes not read, nothing said: %w", err)
+		return nil, nil, fmt.Errorf("attention: notes not read, nothing said: %w", err)
 	}
 	notes := make([]attention.Note, 0, len(kvs))
 	for _, e := range kvs {
@@ -29,13 +28,13 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 		notes = append(notes, attention.Note{Key: key, Value: e.Value})
 	}
 	p := attention.ParseNotes(attention.NotesIn{Notes: notes})
-	var errs []error
-	if len(p.Bad) > 0 {
-		errs = append(errs, fmt.Errorf("attention: notes that do not read, skipped: %s", strings.Join(p.Bad, " ")))
+	var bad []string
+	for _, k := range p.Bad {
+		bad = append(bad, attention.Prefix+k)
 	}
-	got, err := d.Store.AttentionRows(ctx, store.AttentionRowsIn{Session: in.SessionID})
+	got, err := d.Store.AttentionRows(ctx, store.AttentionRowsIn{Session: in.SessionID, Marks: attention.Marks})
 	if err != nil {
-		return nil, errors.Join(append(errs, fmt.Errorf("attention: rows not read, nothing said: %w", err))...)
+		return nil, bad, fmt.Errorf("attention: rows not read, nothing said: %w", err)
 	}
 	rows := make([]attention.Row, 0, len(got.Rows)+1)
 	for _, e := range got.Rows {
@@ -49,5 +48,5 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 	}
 	ev := attention.FromRows(attention.RowsIn{Rows: rows})
 	lines := attention.Lines(attention.Score(attention.In{Events: ev.Events, Points: p.Points, Src: p.Src, Turn: ev.Turn}))
-	return &lines, errors.Join(errs...)
+	return &lines, bad, nil
 }

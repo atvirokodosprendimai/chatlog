@@ -3,19 +3,13 @@
 
 package attention
 
-import (
-	"regexp"
-	"strings"
-)
-
-// denyRX is what makes a tool row's output a refusal.
-var denyRX = regexp.MustCompile(`(?i)refused|denied|hook`)
+import "strings"
 
 // FromRows turns the session's hook rows, oldest first, into its events: a prompt row (UserPromptSubmit) starts the
 // next turn and is the person's (KindHis, its input); a Stop row is the turn's last answer (KindSaid, its input; an
-// empty one is skipped); any other row is a tool call: an output starting "[failed]" is KindError, else an output
-// naming a refusal (refused, denied, hook; any case) is KindDeny, else it is no event. A row before the first prompt
-// is at turn 0. Turn is the turn of the last row.
+// empty one is skipped); any other row is a tool call: an output that begins with FailedMark is KindError, one that
+// begins with DeniedMark or RefusedMark is KindDeny, any other is no event (an output that only mentions a refusal,
+// such as a file about hooks, is not one). A row before the first prompt is at turn 0. Turn is the turn of the last row.
 func FromRows(in RowsIn) RowsOut {
 	var out RowsOut
 	for _, r := range in.Rows {
@@ -29,7 +23,7 @@ func FromRows(in RowsIn) RowsOut {
 			}
 		case strings.HasPrefix(r.Output, FailedMark):
 			out.Events = append(out.Events, Event{Kind: KindError, Text: r.Output, Turn: out.Turn})
-		case denyRX.MatchString(r.Output):
+		case strings.HasPrefix(r.Output, DeniedMark), strings.HasPrefix(r.Output, RefusedMark):
 			out.Events = append(out.Events, Event{Kind: KindDeny, Text: r.Output, Turn: out.Turn})
 		}
 	}

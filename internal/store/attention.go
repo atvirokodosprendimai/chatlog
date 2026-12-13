@@ -5,16 +5,20 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 )
 
 // DefaultAttentionRows is how many rows AttentionRows reads when its Limit is not set.
 const DefaultAttentionRows = 2000
 
-// AttentionRowsIn names a session and how many of its newest rows to read (<= 0: DefaultAttentionRows).
+// AttentionRowsIn names a session, how many of its newest rows to read (<= 0: DefaultAttentionRows), and the marks a
+// tool call's output must begin with to be read (exact, case-sensitive; none: no tool row is read).
 type AttentionRowsIn struct {
 	Session string
 	Limit   int
+	Marks   []string
 }
 
 // AttentionRowsOut is the rows read, oldest first, each with only its Event, Input and Output set.
@@ -24,19 +28,27 @@ type AttentionRowsOut struct {
 
 // AttentionRows reads the session's own hook rows that can be an attention event: every prompt (UserPromptSubmit,
 // its input the prompt), every turn's end (Stop, its input the last answer), and the tool call rows whose output
-// reads as a failure or a refusal. The LIKE is only a prefilter that keeps plain calls out of the read (SQLite LIKE
-// is ASCII case-insensitive, as the T's match is); the pure T (attention.FromRows) decides what each row is.
+// begins with one of in.Marks. It only selects: the pure T (attention.FromRows) decides what each row is. A session
+// with no id reads nothing: rows with an empty session belong to no one session.
 func (s *Store) AttentionRows(ctx context.Context, in AttentionRowsIn) (AttentionRowsOut, error) {
 	var out AttentionRowsOut
+	if in.Session == "" {
+		return out, nil
+	}
 	limit := in.Limit
 	if limit <= 0 {
 		limit = DefaultAttentionRows
 	}
+	args := []any{in.Session}
+	marks := []string{"0"}
+	for _, m := range in.Marks {
+		marks = append(marks, fmt.Sprintf("substr(output, 1, %d)=?", len([]rune(m))))
+		args = append(args, m)
+	}
 	rows, err := s.r.QueryContext(ctx, `SELECT event, input, output FROM events WHERE session=? AND (
 		event IN ('UserPromptSubmit','Stop')
-		OR (event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied')
-			AND (output LIKE '[failed]%' OR output LIKE '%refused%' OR output LIKE '%denied%' OR output LIKE '%hook%')))
-		ORDER BY id DESC LIMIT ?`, in.Session, limit)
+		OR (event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied') AND (`+strings.Join(marks, " OR ")+`)))
+		ORDER BY id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return out, err
 	}

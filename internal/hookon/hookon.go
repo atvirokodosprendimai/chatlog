@@ -337,6 +337,9 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 			n.Mode = v
 		}
 	}
+	if word == "attention" && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
+		bad = append(bad, key("action")) // attention reads the session's rows, no counter: a threshold or a gate on one would say nothing
+	}
 	return n, bad
 }
 

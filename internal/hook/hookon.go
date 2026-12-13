@@ -234,8 +234,9 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return tr
 	}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "attention" }) {
-		lines, err := d.attention(ctx, in, m.Answer)
+		lines, bad, err := d.attention(ctx, in, m.Answer)
 		errs = append(errs, err)
+		out.Bad = append(out.Bad, bad...) // named at the prompt with the hook notes that do not read
 		act.Attention, act.Answer = lines, m.Answer
 	}
 	a := hookon.Act(act)
