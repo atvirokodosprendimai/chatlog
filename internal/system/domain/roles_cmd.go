@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-package system
+package domain
 
 // The roles and texts of the cmd part (see parts.go): a row a part needs beyond coreRoles goes here.
 var (
