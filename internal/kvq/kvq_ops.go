@@ -205,6 +205,38 @@ func (q *Queue) read(ctx context.Context, r Request) (Answer, error) {
 	return Answer{Items: out, CursorSeq: at}, nil
 }
 
+// ListIn names one list (its project and prefix) and one reader (its cursor name).
+type ListIn struct{ Project, Prefix, Cursor string }
+
+// ListOut is the list's live items in seq order and the seq the reader's cursor stands at (0: it has acked none).
+type ListOut struct {
+	Items  []Item
+	Cursor int
+}
+
+// List reads one list and one reader's cursor in a single read: what a reader needs to say what is left to it (the
+// items after Cursor) and how far it is (k of N). It moves nothing.
+func (q *Queue) List(ctx context.Context, in ListIn) (ListOut, error) {
+	prefix, err := checkPrefix(in.Prefix)
+	if err != nil {
+		return ListOut{}, err
+	}
+	if err := checkCursor(in.Cursor); err != nil {
+		return ListOut{}, err
+	}
+	items, cursors, err := q.entries(ctx, in.Project, prefix, false, false)
+	if err != nil {
+		return ListOut{}, err
+	}
+	out := ListOut{Items: items}
+	if c, ok := cursors[in.Cursor]; ok {
+		if out.Cursor, err = cursorSeq(c.Value); err != nil {
+			return ListOut{}, err
+		}
+	}
+	return out, nil
+}
+
 // ack moves one cursor forward to seq, with if_value on its head (if_absent when new); no other cursor is written.
 func (q *Queue) ack(ctx context.Context, r Request) (Answer, error) {
 	if err := checkCursor(r.Cursor); err != nil {

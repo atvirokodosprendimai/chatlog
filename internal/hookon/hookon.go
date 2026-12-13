@@ -56,8 +56,8 @@ type Note struct {
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
-	Action        string         // say, deny, inc, dec, reset, rag or push
-	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix
+	Action        string         // say, deny, inc, dec, reset, rag, push or pop
+	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix; pop: the plan's prefix, {agent} in it filled at the event
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
 	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
@@ -272,6 +272,8 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 		}
 	case word == "push" && (event == "posttool" || event == "denied") && pushPrefix(rest):
 		n.Action, n.Text = word, strings.TrimSuffix(rest, "/")
+	case word == "pop" && event == "stop" && pushPrefix(strings.ReplaceAll(rest, PopAgent, "agent")):
+		n.Action, n.Text = word, strings.TrimSuffix(rest, "/") // its urgent list <prefix>/now must fit the store's depth too
 	default:
 		bad = append(bad, key("action"))
 	}
@@ -344,6 +346,10 @@ func pushPrefix(words string) bool {
 	segs := strings.Split(strings.TrimPrefix(p, store.GlobalPrefix), "/")
 	return p != store.GlobalProject && store.CheckKey(p) == nil && len(segs) <= store.KVDepth-2 && !slices.Contains(segs, "")
 }
+
+// PopAgent is the word a pop's prefix may hold for the agent's name; the hook fills it from the event (docs/hooks.md,
+// "pop PREFIX").
+const PopAgent = "{agent}"
 
 func sorted(set map[string]bool) []string {
 	var out []string
@@ -424,6 +430,8 @@ func Match(in MatchIn) MatchOut {
 		kt := keyText(n, in.Tool, text, q)
 		h := Hit{Note: n, KeyText: kt, Hash: hash(kt), Query: Similar(tei.Clip(q, MaxQuery))}
 		switch {
+		case n.Action == "pop":
+			// a pop keeps no counter: what it reads is the agent's queue, after the hook's own match
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
 		case session:
@@ -570,6 +578,9 @@ type ActOut struct {
 	Found map[string]int
 	// Pushes are the push hits that acted, in name order: the hook queues one item for each (docs/hooks.md, "push PREFIX").
 	Pushes []Hit
+	// Pops are the pop hits that matched (stop), in name order: the hook reads the queue of the first and may block with
+	// its next item (docs/hooks.md, "pop PREFIX"); Act itself neither blocks for them nor records them as fired.
+	Pops []Hit
 }
 
 // CountIn is a hit's count: the events of its window when the note has one (windowed, by key and window), else the
@@ -676,6 +687,9 @@ func Act(in ActIn) ActOut {
 			out.Found[h.Note.Name] = len(keys)
 		case "push":
 			out.Pushes = append(out.Pushes, h)
+		case "pop":
+			out.Pops = append(out.Pops, h)
+			continue // fired only when it blocks: the hook writes that row (its cursors), not every stop that passes
 		}
 		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: action, Hash: h.Hash, Count: count})
 	}

@@ -64,6 +64,9 @@ type Input struct {
 	LastAssistantMessage string `json:"last_assistant_message"`
 	Error                string `json:"error"`        // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
 	IsInterrupt          bool   `json:"is_interrupt"` // PostToolUseFailure: the person stopped the call (Esc), no failure of its own
+	// gateBlock is the Stop handler's, never read from the JSON: a Stop gate already blocks this event, so a pop note
+	// says nothing and records nothing (the gate's reason is the one given).
+	gateBlock bool
 }
 
 // Deps is what a handler works with, so a test can give its own store and clock.
@@ -420,6 +423,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		// Stop hook already blocked, so no block note acts on it (never twice in a row, never two reasons)
 		sin := in
 		sin.StopHookActive = in.StopHookActive || block != ""
+		sin.gateBlock = block != ""
 		on, err := d.hookOn(ctx, sin, nil, false)
 		errs = append(errs, err)
 		text = on.Context

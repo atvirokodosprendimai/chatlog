@@ -246,6 +246,11 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, d.pushNote(ctx, in, m, project, h))
 	}
 	out.Deny, out.Block = a.Deny, a.Block
+	if out.Block == "" && len(a.Pops) > 0 && !in.gateBlock { // a gate's or a block note's reason wins: the pop then says nothing
+		b, err := d.popNote(ctx, in, project, a.Pops[0])
+		errs = append(errs, err)
+		out.Block = b
+	}
 	if a.Context != "" {
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
