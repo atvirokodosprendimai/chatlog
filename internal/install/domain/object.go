@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-package install
+// Package domain is the pure part of install: the JSON object edit, which hook entries and MCP server entry go in or
+// come out, and the text written. It touches no file and no environment; the shell reads and writes.
+package domain
 
 import (
 	"bytes"
@@ -11,19 +13,19 @@ import (
 	"io"
 )
 
-// object is a JSON object that keeps its keys in file order and every value it does not touch as it was, so a merge
+// Object is a JSON object that keeps its keys in file order and every value it does not touch as it was, so a merge
 // into someone's settings changes only what it means to change.
-type object []member
+type Object []member
 
 type member struct {
 	key   string
 	value json.RawMessage
 }
 
-// parseObject reads a JSON object; an empty or blank input is an empty object.
-func parseObject(b []byte) (object, error) {
+// ParseObject reads a JSON object; an empty or blank input is an empty object.
+func ParseObject(b []byte) (Object, error) {
 	if len(bytes.TrimSpace(b)) == 0 {
-		return object{}, nil
+		return Object{}, nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	tok, err := dec.Token()
@@ -33,7 +35,7 @@ func parseObject(b []byte) (object, error) {
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
 		return nil, errors.New("not a JSON object")
 	}
-	o := object{}
+	o := Object{}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -54,7 +56,8 @@ func parseObject(b []byte) (object, error) {
 	return o, nil
 }
 
-func (o object) get(k string) (json.RawMessage, bool) {
+// Get is a key's value and whether the key is there.
+func (o Object) Get(k string) (json.RawMessage, bool) {
 	for _, m := range o {
 		if m.key == k {
 			return m.value, true
@@ -63,8 +66,8 @@ func (o object) get(k string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// set replaces a key's value where it stands, or appends the key.
-func (o *object) set(k string, v json.RawMessage) {
+// Set replaces a key's value where it stands, or appends the key.
+func (o *Object) Set(k string, v json.RawMessage) {
 	for i, m := range *o {
 		if m.key == k {
 			(*o)[i].value = v
@@ -74,7 +77,8 @@ func (o *object) set(k string, v json.RawMessage) {
 	*o = append(*o, member{k, v})
 }
 
-func (o *object) del(k string) {
+// Del takes a key out.
+func (o *Object) Del(k string) {
 	out := (*o)[:0]
 	for _, m := range *o {
 		if m.key != k {
@@ -85,7 +89,7 @@ func (o *object) del(k string) {
 }
 
 // MarshalJSON writes the members in order.
-func (o object) MarshalJSON() ([]byte, error) {
+func (o Object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
 	for i, m := range o {
@@ -101,21 +105,21 @@ func (o object) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// subObject reads a member that must be an object, empty when absent.
-func (o object) subObject(k string) (object, error) {
-	v, ok := o.get(k)
+// SubObject reads a member that must be an object, empty when absent.
+func (o Object) SubObject(k string) (Object, error) {
+	v, ok := o.Get(k)
 	if !ok || string(v) == "null" {
-		return object{}, nil
+		return Object{}, nil
 	}
-	sub, err := parseObject(v)
+	sub, err := ParseObject(v)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", k, err)
 	}
 	return sub, nil
 }
 
-// raw marshals a value built here, without HTML escaping, as a person writes JSON.
-func raw(v any) json.RawMessage {
+// Raw marshals a value built here, without HTML escaping, as a person writes JSON.
+func Raw(v any) json.RawMessage {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -125,9 +129,9 @@ func raw(v any) json.RawMessage {
 	return bytes.TrimRight(b.Bytes(), "\n")
 }
 
-// pretty is the file's text: two-space indent, as Claude Code writes its own. json.Indent leaves the strings as they
+// Pretty is the file's text: two-space indent, as Claude Code writes its own. json.Indent leaves the strings as they
 // were; json.MarshalIndent would rewrite <, > and & in someone's values as \u escapes.
-func pretty(o object) ([]byte, error) {
+func Pretty(o Object) ([]byte, error) {
 	b, _ := o.MarshalJSON()
 	var out bytes.Buffer
 	if err := json.Indent(&out, b, "", "  "); err != nil {

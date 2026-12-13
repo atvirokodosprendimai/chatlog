@@ -14,24 +14,22 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
+	"github.com/atvirokodosprendimai/chatlog/internal/install/domain"
 )
 
 // HookTimeout is the seconds Claude Code gives one hook before it kills it; the hook's own budget is shorter.
-const HookTimeout = 10
+const HookTimeout = domain.HookTimeout
 
 // SkillMarker is the line that says a SKILL.md is chatlog's own, so uninstall removes only that.
-const SkillMarker = "<!-- written by chatlog install; chatlog install --uninstall removes it -->"
+const SkillMarker = domain.SkillMarker
 
 // SkillFile is the SKILL.md written for a skill text: the text, then the marker on a line of its own.
-func SkillFile(text string) string {
-	return strings.TrimRight(text, "\n") + "\n\n" + SkillMarker + "\n"
-}
+func SkillFile(text string) string { return domain.SkillFile(text) }
 
 // Options says which files and which binary.
 type Options struct {
@@ -48,27 +46,17 @@ type Options struct {
 	Out        io.Writer // one line per file: what changed
 }
 
-// ours matches a hook command chatlog wrote, whatever the binary's directory: "<path>/chatlog hook <Event>".
-var ours = regexp.MustCompile(`(^|[/'"\s])chatlog['"]? hook [A-Za-z]+\s*$`)
-
 // IsOurs says whether a hook command is one of chatlog's.
-func IsOurs(command string) bool { return ours.MatchString(command) }
+func IsOurs(command string) bool { return domain.IsOurs(command) }
 
 // Command is the hook command for an event.
-func Command(bin, event string) string { return shellQuote(bin) + " hook " + event }
-
-func shellQuote(s string) string {
-	if regexp.MustCompile(`^[A-Za-z0-9_./+-]+$`).MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func Command(bin, event string) string { return domain.Command(bin, event) }
 
 type file struct {
 	path   string
 	before []byte
 	exists bool
-	obj    object
+	obj    domain.Object
 }
 
 func load(path string) (*file, error) {
@@ -85,7 +73,7 @@ func load(path string) (*file, error) {
 	default:
 		f.before, f.exists = b, true
 	}
-	if f.obj, err = parseObject(f.before); err != nil {
+	if f.obj, err = domain.ParseObject(f.before); err != nil {
 		return nil, fmt.Errorf("%s does not parse as a JSON object, nothing was changed: %w", path, err)
 	}
 	return f, nil
@@ -134,7 +122,7 @@ func hermes(o Options) error {
 		return err
 	}
 	var homes []string
-	if v, ok := f.obj.get("homes"); ok {
+	if v, ok := f.obj.Get("homes"); ok {
 		if err := json.Unmarshal(v, &homes); err != nil {
 			return fmt.Errorf("%s: \"homes\" is not a list of paths, nothing was changed: %w", o.HermesFile, err)
 		}
@@ -161,9 +149,9 @@ func hermes(o Options) error {
 		note = "hermes: no longer reads " + o.Hermes
 	}
 	if len(homes) == 0 {
-		f.obj.del("homes")
+		f.obj.Del("homes")
 	} else {
-		f.obj.set("homes", raw(homes))
+		f.obj.Set("homes", domain.Raw(homes))
 	}
 	return f.write(o, note)
 }
@@ -177,14 +165,18 @@ func runOnce(o Options) error {
 	if err != nil {
 		return err
 	}
-	hookNote, err := mergeHooks(&settings.obj, o.Bin, !o.Uninstall)
+	hooksOut, err := domain.MergeHooks(hooksIn(settings.obj, o.Bin, !o.Uninstall))
 	if err != nil {
 		return fmt.Errorf("%s: %w", o.Settings, err)
 	}
-	mcpNote, err := mergeMCP(&claude.obj, o.Bin, !o.Uninstall)
+	settings.obj = hooksOut.Settings
+	hookNote := hooksOut.Note
+	mcpOut, err := domain.MergeMCP(domain.MCPIn{Claude: claude.obj, Bin: o.Bin, Add: !o.Uninstall})
 	if err != nil {
 		return fmt.Errorf("%s: %w", o.ClaudeJSON, err)
 	}
+	claude.obj = mcpOut.Claude
+	mcpNote := mcpOut.Note
 	if err := settings.write(o, hookNote); err != nil {
 		return err
 	}
@@ -214,7 +206,7 @@ func (f *file) restore() error {
 }
 
 func (f *file) write(o Options, note string) error {
-	after, err := pretty(f.obj)
+	after, err := domain.Pretty(f.obj)
 	if err != nil {
 		return err
 	}
@@ -300,154 +292,8 @@ func skill(o Options) error {
 	return nil
 }
 
-type handler struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-	Timeout int    `json:"timeout,omitempty"`
-}
-
-// mergeHooks takes chatlog's hook entries out of every event, then, when adding, appends one group per event of
-// hook.Events. Groups of other tools stay where they are; an event or "hooks" left empty by the removal goes too.
-func mergeHooks(settings *object, bin string, add bool) (string, error) {
-	hooks, err := settings.subObject("hooks")
-	if err != nil {
-		return "", err
-	}
-	_, hadHooks := settings.get("hooks")
-	hadMembers := len(hooks) > 0
-	removed := 0
-	var emptied []string // events whose last entries were ours: those keys go; an event the user left empty stays
-	for i := range hooks {
-		ev := hooks[i].key
-		var groups []json.RawMessage
-		if err := json.Unmarshal(hooks[i].value, &groups); err != nil {
-			return "", fmt.Errorf("hooks.%s is not a list: %w", ev, err)
-		}
-		n := 0
-		kept := groups[:0]
-		for _, g := range groups {
-			g2, k, err := withoutOurs(g)
-			if err != nil {
-				return "", fmt.Errorf("hooks.%s: %w", ev, err)
-			}
-			n += k
-			if g2 != nil {
-				kept = append(kept, g2)
-			}
-		}
-		if n == 0 {
-			continue
-		}
-		removed += n
-		if len(kept) == 0 {
-			emptied = append(emptied, ev)
-		}
-		hooks[i].value = raw(kept)
-	}
-	for _, k := range emptied {
-		hooks.del(k)
-	}
-	if add {
-		for _, ev := range hook.Events {
-			g := object{}
-			if slices.Contains(hook.ToolEvents, ev) {
-				g.set("matcher", raw("*"))
-			}
-			g.set("hooks", raw([]handler{{Type: "command", Command: Command(bin, ev), Timeout: HookTimeout}}))
-			var groups []json.RawMessage
-			if v, ok := hooks.get(ev); ok {
-				json.Unmarshal(v, &groups) // parsed above
-			}
-			gb, _ := g.MarshalJSON()
-			hooks.set(ev, raw(append(groups, gb)))
-		}
-	}
-	switch {
-	case len(hooks) > 0:
-		settings.set("hooks", raw(hooks))
-	case hadMembers || !hadHooks:
-		settings.del("hooks") // emptied by this removal, or never there
-	}
-	if add {
-		return fmt.Sprintf("%d chatlog hooks set (%d old ones replaced)", len(hook.Events), removed), nil
-	}
-	return fmt.Sprintf("%d chatlog hooks removed", removed), nil
-}
-
-// withoutOurs returns a hook group without chatlog's handlers and how many it took out; nil when nothing is left.
-// A group with none of ours comes back byte for byte.
-func withoutOurs(g json.RawMessage) (json.RawMessage, int, error) {
-	obj, err := parseObject(g)
-	if err != nil {
-		return nil, 0, err
-	}
-	v, ok := obj.get("hooks")
-	if !ok {
-		return g, 0, nil
-	}
-	var hs []json.RawMessage
-	if err := json.Unmarshal(v, &hs); err != nil {
-		return nil, 0, fmt.Errorf("a group's hooks is not a list: %w", err)
-	}
-	kept := hs[:0]
-	for _, h := range hs {
-		var x handler
-		if json.Unmarshal(h, &x) == nil && IsOurs(x.Command) {
-			continue
-		}
-		kept = append(kept, h)
-	}
-	n := len(hs) - len(kept)
-	switch {
-	case n == 0:
-		return g, 0, nil
-	case len(kept) == 0:
-		return nil, n, nil
-	}
-	obj.set("hooks", raw(kept))
-	b, _ := obj.MarshalJSON()
-	return b, n, nil
-}
-
 // MCPName is the server's name in mcpServers.
-const MCPName = "chatlog"
-
-type mcpEntry struct {
-	Type    string            `json:"type"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
-}
-
-// mergeMCP sets or removes mcpServers.chatlog. Removal takes only an entry whose command is a chatlog binary.
-func mergeMCP(claude *object, bin string, add bool) (string, error) {
-	servers, err := claude.subObject("mcpServers")
-	if err != nil {
-		return "", err
-	}
-	_, had := servers.get(MCPName)
-	note := ""
-	if add {
-		servers.set(MCPName, raw(mcpEntry{Type: "stdio", Command: bin, Args: []string{"mcp"}, Env: map[string]string{}}))
-		note = "mcpServers.chatlog set to " + bin + " mcp"
-	} else if had {
-		v, _ := servers.get(MCPName)
-		var e mcpEntry
-		if json.Unmarshal(v, &e) != nil || filepath.Base(e.Command) != "chatlog" {
-			return "mcpServers.chatlog is not a chatlog binary: left as it is", nil
-		}
-		servers.del(MCPName)
-		note = "mcpServers.chatlog removed"
-	} else {
-		return "no chatlog server to remove", nil
-	}
-	if len(servers) == 0 && (had || !add) {
-		claude.del("mcpServers")
-	} else {
-		claude.set("mcpServers", raw(servers))
-	}
-	return note, nil
-}
+const MCPName = domain.MCPName
 
 // Missing lists what an install should have put in place and is not there, for `chatlog doctor`.
 func Missing(o Options) ([]string, error) {
@@ -456,7 +302,7 @@ func Missing(o Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	hooks, err := settings.obj.subObject("hooks")
+	hooks, err := settings.obj.SubObject("hooks")
 	if err != nil {
 		return nil, err
 	}
@@ -472,16 +318,15 @@ func Missing(o Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	servers, err := claude.obj.subObject("mcpServers")
+	servers, err := claude.obj.SubObject("mcpServers")
 	if err != nil {
 		return nil, err
 	}
-	v, ok := servers.get(MCPName)
-	var e mcpEntry
-	if !ok || json.Unmarshal(v, &e) != nil {
+	cmd := domain.MCPCommand(domain.CommandIn{Servers: servers})
+	if !cmd.Found {
 		out = append(out, "mcpServers.chatlog in "+o.ClaudeJSON)
-	} else if _, err := os.Stat(e.Command); err != nil {
-		out = append(out, "the MCP server's binary "+e.Command)
+	} else if _, err := os.Stat(cmd.Command); err != nil {
+		out = append(out, "the MCP server's binary "+cmd.Command)
 	}
 	if o.Skill != "" {
 		if b, err := os.ReadFile(o.Skill); err != nil || !strings.Contains(string(b), SkillMarker) {
@@ -497,7 +342,7 @@ func Recorded(o Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	hooks, err := settings.obj.subObject("hooks")
+	hooks, err := settings.obj.SubObject("hooks")
 	if err != nil {
 		return nil, err
 	}
@@ -514,34 +359,12 @@ func Recorded(o Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	servers, err := claude.obj.subObject("mcpServers")
+	servers, err := claude.obj.SubObject("mcpServers")
 	if err != nil {
 		return nil, err
 	}
-	var e mcpEntry
-	if v, ok := servers.get(MCPName); ok && json.Unmarshal(v, &e) == nil {
-		add(e.Command)
+	if cmd := domain.MCPCommand(domain.CommandIn{Servers: servers}); cmd.Found {
+		add(cmd.Command)
 	}
 	return out, nil
-}
-
-// hookBinary is the binary chatlog's hook for an event runs, "" when the event has none of chatlog's hooks.
-func hookBinary(hooks object, ev string) string {
-	v, _ := hooks.get(ev)
-	var groups []struct {
-		Hooks []handler `json:"hooks"`
-	}
-	json.Unmarshal(v, &groups)
-	for _, g := range groups {
-		for _, h := range g.Hooks {
-			if IsOurs(h.Command) && strings.HasSuffix(h.Command, " hook "+ev) {
-				bin := strings.TrimSuffix(h.Command, " hook "+ev)
-				if strings.HasPrefix(bin, "'") {
-					bin = strings.ReplaceAll(strings.Trim(bin, "'"), `'\''`, "'")
-				}
-				return bin
-			}
-		}
-	}
-	return ""
 }
