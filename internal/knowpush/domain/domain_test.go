@@ -47,7 +47,7 @@ func TestClassify(t *testing.T) {
 		{"a project's tool note", ClassifyIn{made, Note{Key: "kit/saw"}}, ClassifyOut{Skip: skipProject}},
 		{"a tool a solved_by points at is not pushed", ClassifyIn{made, Note{Key: "kit/fix", Global: true, Facts: solution}}, ClassifyOut{Skip: skipTool}},
 		{"a tool note with a solution of its own is not pushed", ClassifyIn{made, Note{Key: "kit/x", Global: true, Facts: solves}}, ClassifyOut{Skip: skipTool}},
-		{"a tool's name only shares letters", ClassifyIn{made, Note{Key: "kits/a", Global: true}}, ClassifyOut{Skip: skipTool}},
+		{"a tool's name only shares letters", ClassifyIn{made, Note{Key: "kits/a", Global: true}}, ClassifyOut{Skip: skipNone}},
 		{"a shelf outside knowledge", ClassifyIn{made, Note{Key: "state/x", Global: true}}, ClassifyOut{Skip: skipNone}},
 		{"a memo's name only shares letters", ClassifyIn{made, Note{Key: "memos/a", Global: true}}, ClassifyOut{Skip: skipNone}},
 		{"a scoped memo", ClassifyIn{made, Note{Key: "memo/i", Global: true, Facts: Facts{ScopeNodes: []string{"zone/common", "zone/north"}}}},
