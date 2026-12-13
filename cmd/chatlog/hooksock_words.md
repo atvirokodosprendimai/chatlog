@@ -5,7 +5,8 @@
 meaning went over the socket. When the socket leads to a server on another machine (a forwarded socket), the hook filled
 an empty local database and read none of the server's hook notes, gates, situations, rules or counters: a failure there
 was never counted, never recalled, never owed a solution. Now the hook sends the whole event to the server it can reach,
-and the server runs the same handler (hook.Run) on its own store.
+and the server runs the same handler (hook.RunAnswer) on its own store. The first-use help it plans is run back on the
+client's host (internal/helprun), with the client's PATH and HOME.
 
 ## Invariants
 1. One handler. The server's POST /hook and the local path both run hook.RunAnswer with a hook.Deps made by hookDeps
@@ -43,7 +44,8 @@ store and notes, and stdout holds what that handler answered. When no server ans
 - No authentication beyond the socket's own file permissions, as for every other endpoint; no cap on concurrent
   /hook requests (the socket's owner is trusted, as for /kv/write).
 - The server's config.json (hooks.off, sizes) governs a forwarded event, read at server start; a forwarded event keeps
-  a server started by `chatlog mcp` from idling out while sessions run.
+  a server started by `chatlog mcp` from idling out while sessions run. The one exception: the first-use help text the
+  client adds is cut to the CLIENT's hooks field cap (it runs and says it there).
 - A PreToolUse forwarded and its PostToolUse handled locally (the server went away between them) leave a half row in
   each store.
 

@@ -256,3 +256,35 @@ func TestReal(t *testing.T) {
 		})
 	}
 }
+
+// A planned argv is run only in the help shape, whoever planned it: a run that comes over the wire is never more than a
+// help call. Until, when earlier than Budget, is the deadline of every run.
+func TestStepRunsOnlyHelpCallsAndEndsByUntil(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	f := &fakeRun{now: t0}
+	runs := []hookon.Run{{Tool: `x`, Argv: [][]string{{`x`, `--help`}, {`rm`, `-rf`, `/`}, {`x`}, {}, {`x`, `--help`, `--core`, `$(id)`}}}}
+	until := t0.Add(time.Second)
+	got := Step(context.Background(), StepIn{Runs: runs, Exec: f.Exec, Now: f.Now, Until: until})
+	if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0].Argv, []string{`x`, `--help`}) {
+		t.Fatalf(`ran %+v, want only x --help`, f.calls)
+	}
+	if !f.calls[0].Deadline.Equal(until) {
+		t.Fatalf(`deadline %v, want Until %v`, f.calls[0].Deadline, until)
+	}
+	want := hookon.Say(hookon.SayIn{Results: []hookon.Result{
+		{Tool: `x`, Argv: []string{`x`, `--help`}, Output: helpOf([]string{`x`, `--help`})},
+		{Tool: `x`, Argv: []string{`rm`, `-rf`, `/`}, NotRun: hookon.NotHelp},
+		{Tool: `x`, Argv: []string{`x`}, NotRun: hookon.NotHelp},
+		{Tool: `x`, Argv: []string{}, NotRun: hookon.NotHelp},
+		{Tool: `x`, Argv: []string{`x`, `--help`, `--core`, `$(id)`}, NotRun: hookon.NotHelp},
+	}}).Context
+	if got.Context != want {
+		t.Fatalf(`said %q, want %q`, got.Context, want)
+	}
+	// Until later than Budget: Budget holds
+	f2 := &fakeRun{now: t0}
+	Step(context.Background(), StepIn{Runs: runs[:1], Exec: f2.Exec, Now: f2.Now, Until: t0.Add(time.Hour)})
+	if len(f2.calls) != 1 || !f2.calls[0].Deadline.Equal(t0.Add(Budget)) {
+		t.Fatalf(`ran %+v, want one run under Budget`, f2.calls)
+	}
+}

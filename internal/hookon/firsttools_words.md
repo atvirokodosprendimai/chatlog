@@ -63,9 +63,10 @@ the port that runs the help is the `chatlog hook` client on the caller's host (i
 - A help call: its counter goes up by one; nothing is run.
 - A use whose counter is 0: a run, and its counter goes up by one. The program of each line: the command name as
   written when it is absolute, or starts with `~/` (kept as written: the client that runs it makes `~/` its own HOME,
-  so the server never needs a home directory and such a use always runs and counts); else (a bare name, or a relative
-  path such as `./mytool` or `sub/mytool`) the tool's bare word, found through the client's PATH. Then the line's
-  other words.
+  so the server never needs a home directory; such a use always counts, and a client with no HOME says it is not run,
+  internal/helprun); else (a bare name, or a relative path such as `./mytool` or `sub/mytool`) the tool's bare word,
+  found through the client's PATH. Then the line's other words. The client runs a line only in the help shape
+  (`HelpArgs`), whoever planned it: a planned argv that is not one is said `not run (not a help line)`.
 - A use counted already: nothing. At most 3 tools are run for one call, each at most 3 lines (3 x 3 runs at most): the
   rest wait for their next call (counter left at 0). A line cut by the deadline (below) stays counted: accepted, the
   help is not shown again in that session.
@@ -81,16 +82,17 @@ the port that runs the help is the `chatlog hook` client on the caller's host (i
 - The server never starts a program. The port is the client's (internal/helprun, in `chatlog hook` on the caller's
   host, a Real and a Fake): it runs words as given, no shell, the event's cwd when it exists, stdin empty, an
   environment of its own PATH and HOME only, a leading `~/` made its own HOME, its own process group killed when time
-  runs out. All runs of one call share one deadline, 4 seconds after the client's clock read: Claude Code kills a hook
-  at 10 seconds (internal/install.HookTimeout), and the server's notes take up to 1.5 seconds of it, so a slow help
-  never gets the whole hook killed (a note's deny with it). The real port kills the group a little before the deadline
-  so its wait for the output ends inside it, and kills the group again after the wait whatever came of it (a help that
-  left a child behind holding the output). A line whose turn comes after the deadline is not run, never started.
+  runs out. All runs of one call share one deadline: 4 seconds after the client's clock read, or 8 seconds after the
+  hook started when that comes first (`chatlog hook`, hookHelpEnd): Claude Code kills a hook at 10 seconds
+  (internal/install.HookTimeout), and git, the forward and the server's notes come before, so a slow help never gets
+  the whole hook killed (a note's deny with it). The real port kills the group a little before the deadline so its
+  wait for the output ends inside it, and kills the group again after the wait whatever came of it (a help that left a
+  child behind holding the output). A line whose turn comes after the deadline is not run, never started.
 - Versions: an older client ignores `first_runs` (its JSON decode drops an unknown field): no help is shown, the call
   goes on (fail-open). An older server sends none: its `out` already holds the help it ran itself.
 - The server's printed answer (`out`) holds no help text: the client adds the said text to the context of what it
-  prints (internal/helprun). `hook.Run`, which prints and returns nothing more, drops the runs: a caller that prints
-  through it alone (the local path with no server) shows no help.
+  prints (internal/helprun). Both paths of `chatlog hook` (forwarded, and local with no server) call `hook.RunAnswer`
+  and run the runs; `hook.Run`, which prints and returns nothing more, drops them and has no such caller.
 - `Say(SayIn{Results, Cap}) SayOut{Context}` (the client calls it); `Result{Tool, Argv, Output, Exit, NotFound, Timeout, NotRun}`. Per run
   `first use of <name> in this session: <words>` then its output (stdout and stderr as one, many tools print their
   help on stderr); an exit not 0 keeps the output under the line, the line ending ` (exit N)` (many tools print their

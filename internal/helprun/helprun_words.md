@@ -29,15 +29,17 @@ is the real one, a test passes a Fake.
 
 ## Step (pure but for the port): the planned runs, run
 
-`Step(ctx, StepIn{Runs, Exec, Now, Home, Dir, Cap}) StepOut{Context}`
+`Step(ctx, StepIn{Runs, Exec, Now, Home, Dir, Cap, Until}) StepOut{Context}`
 - `Runs` is what hookon.Decide planned (on the server, or a local handler): per tool, its argv lines and `NotRun`.
-- One deadline for all runs of the call: `Now()` read once at the start, plus `Budget` (4 s). Claude Code kills a hook
-  at 10 s; the server's own work comes before, so a slow help never gets the whole hook killed.
-- Per run, per argv, in order: a `NotRun` from the plan is kept and nothing runs; else a line whose turn comes at or
-  after the deadline (`Now()` not before it) is `NotRun "deadline"`, never started; else an argv[0] starting `~/` is
-  the caller's `Home` + `/` + the rest (a trailing `/` of Home dropped), and with `Home` "" it is `NotRun "no home
-  directory"`; else it runs through `Exec` with `Dir` and the deadline. The input is never changed: a made path is a
-  new argv.
+- One deadline for all runs of the call: `Now()` read once at the start, plus `Budget` (4 s), or `Until` when it is
+  set and earlier (`chatlog hook` sets it 8 s after the hook started: Claude Code kills a hook at 10 s, and git, the
+  forward and the server's work come before).
+- Per run, per argv, in order: a `NotRun` from the plan is kept and nothing runs; else an argv not in the help shape
+  (hookon.HelpArgs: one help word, then flags only) is `NotRun "not a help line"`: a run that came over the wire is
+  never more than a help call; else a line whose turn comes at or after the deadline (`Now()` not before it) is
+  `NotRun "deadline"`, never started; else an argv[0] starting `~/` is the caller's `Home` + `/` + the rest (a
+  trailing `/` of Home dropped), and with `Home` "" it is `NotRun "no home directory"`; else it runs through `Exec`
+  with `Dir` and the deadline. The input is never changed: a made path is a new argv.
 - Then the text is hookon.Say(`SayIn{Results, Cap}`): the same words, cleaning and cap as before the move.
 - No runs: Context "".
 

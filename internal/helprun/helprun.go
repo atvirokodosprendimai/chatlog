@@ -21,8 +21,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 )
 
-// Budget is the one deadline all runs of one call share (helprun_words.md, "Step"): well inside the 10 s at which
-// Claude Code kills a hook, after the server's own work.
+// Budget is the longest all runs of one call may take together (helprun_words.md, "Step"); StepIn.Until may end them
+// sooner, so the whole hook ends before Claude Code kills it at 10 s.
 const Budget = 4 * time.Second
 
 // outputCap is the most of one run's output kept: the text is cut to the hooks' field cap after.
@@ -159,15 +159,16 @@ func run(ctx context.Context, env Env, prog string, in ExecIn) ExecOut {
 }
 
 // StepIn is the planned runs of one call and what running them needs: the port, the clock, the caller's HOME (for a
-// program path written from home in argv[0]), the event's working directory and the one cap of the text
-// (hookon.SayIn.Cap).
+// program path written from home in argv[0]), the event's working directory, the one cap of the text
+// (hookon.SayIn.Cap) and the latest end the caller allows (zero: none; the deadline is the earlier of it and Budget).
 type StepIn struct {
-	Runs []hookon.Run
-	Exec Exec
-	Now  func() time.Time
-	Home string
-	Dir  string
-	Cap  int
+	Runs  []hookon.Run
+	Exec  Exec
+	Now   func() time.Time
+	Home  string
+	Dir   string
+	Cap   int
+	Until time.Time
 }
 
 // StepOut is the text for the call's context, "" when nothing was planned.
@@ -176,21 +177,28 @@ type StepOut struct {
 }
 
 // Step runs the planned runs under one shared deadline and says them (helprun_words.md, "Step"): a plan's NotRun is
-// kept; a line whose turn comes at or after the deadline is not run ("deadline"); an argv[0] written from home is made
-// the caller's home ("no home directory" without one); else it runs through the port. Then hookon.Say.
+// kept; an argv not in the help shape is not run (hookon.NotHelp: whoever planned it, only a help call runs here); a
+// line whose turn comes at or after the deadline is not run ("deadline"); an argv[0] written from home is made the
+// caller's home ("no home directory" without one); else it runs through the port. Then hookon.Say.
 func Step(ctx context.Context, in StepIn) StepOut {
 	if len(in.Runs) == 0 {
 		return StepOut{}
 	}
 	deadline := in.Now().Add(Budget) // one deadline for all the runs, by the caller's clock
+	if !in.Until.IsZero() && in.Until.Before(deadline) {
+		deadline = in.Until // the hook as a whole must end in time: the help gets what is left
+	}
 	var results []hookon.Result
 	for _, r := range in.Runs {
 		for _, argv := range r.Argv {
 			res := hookon.Result{Tool: r.Tool, Argv: argv, NotRun: r.NotRun}
+			if res.NotRun == "" && (len(argv) == 0 || !hookon.HelpArgs(argv[1:])) {
+				res.NotRun = hookon.NotHelp
+			}
 			if res.NotRun == "" && !in.Now().Before(deadline) {
 				res.NotRun = "deadline" // its turn came after the deadline: never started
 			}
-			if res.NotRun == "" && len(argv) > 0 {
+			if res.NotRun == "" {
 				res.Argv, res.NotRun = homed(argv, in.Home)
 			}
 			if res.NotRun == "" {

@@ -123,19 +123,29 @@ func registry(kvs []store.KV, prefix string) ([]tool, []string) {
 	return tools, bad
 }
 
-// helpLine says whether a line's words are in the help shape of word: the first word (or its base name) the word, the
-// second exactly one help word, then at most maxHelpFlags flag words.
+// helpLine says whether a line's words are in the help shape of word: the first word (or its base name) the word, then
+// HelpArgs of the rest.
 func helpLine(words []string, word string) bool {
-	if len(words) < 2 || len(words) > 2+maxHelpFlags || path.Base(words[0]) != word || !slices.Contains(helpWords, words[1]) {
+	return len(words) >= 2 && path.Base(words[0]) == word && HelpArgs(words[1:])
+}
+
+// HelpArgs says whether the words after a program are in the help shape: exactly one help word, then at most
+// maxHelpFlags flag words. The registry is held to it, and a client checks every planned argv with it again before it
+// runs one: a run that comes over the wire is never more than a help call.
+func HelpArgs(args []string) bool {
+	if len(args) < 1 || len(args) > 1+maxHelpFlags || !slices.Contains(helpWords, args[0]) {
 		return false
 	}
-	for _, w := range words[2:] {
+	for _, w := range args[1:] {
 		if !helpFlag.MatchString(w) {
 			return false
 		}
 	}
 	return true
 }
+
+// NotHelp is why a client does not run a planned argv that is not in the help shape (HelpArgs).
+const NotHelp = "not a help line"
 
 // Plan finds the registered tools a call runs (firsttools_words.md, "Plan"): a simple command whose command name
 // (Commands) is a tool's word, or a path whose base name is; a help call when one simple command's words are one of

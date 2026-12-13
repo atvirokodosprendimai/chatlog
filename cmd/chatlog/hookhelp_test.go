@@ -173,3 +173,26 @@ func TestHookFirstUseHelpRunsWithTheCallersPath(t *testing.T) {
 		})
 	}
 }
+
+// The forward may have spent the hook's ctx: the runs are made anyway, under their own bound, and a panic in the step
+// prints the answer without the help.
+func TestClientHelpOutlivesASpentContextAndAPanic(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var live bool
+	exec := func(c context.Context, in helprun.ExecIn) helprun.ExecOut {
+		live = c.Err() == nil
+		return helprun.ExecOut{Output: "zt usage"}
+	}
+	help := []hookon.Run{{Tool: "zt", Argv: [][]string{{"zt", "--help"}}}}
+	got, err := clientHelp(ctx, clientHelpIn{Runs: help, Exec: exec, Now: fixedNow, Cap: config.DefaultMaxField})
+	if err != nil || !live || string(got.Out) != helpLine(t, "first use of zt in this session: zt --help\nzt usage") {
+		t.Fatalf("printed %q, %v, ran with a live ctx %v", got.Out, err, live)
+	}
+	boom := func(context.Context, helprun.ExecIn) helprun.ExecOut { panic("boom") }
+	ans := helpLine(t, "note says hi")
+	got, err = clientHelp(context.Background(), clientHelpIn{Out: []byte(ans), Runs: help, Exec: boom, Now: fixedNow})
+	if err == nil || string(got.Out) != ans {
+		t.Fatalf("printed %q, %v; want the answer as it was and an error", got.Out, err)
+	}
+}

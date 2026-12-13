@@ -34,6 +34,9 @@ const (
 	hookBudget = 3 * time.Second        // the whole hook; Claude Code's own timeout for it is set to 10 s by install
 	hookBusy   = time.Second            // the longest a hook waits for the server's write lock
 	hookSettle = 500 * time.Millisecond // the longest the forward asks the server for its directory's key, before the budget
+	// hookHelpEnd is when, after the hook started, the first-use runs must be done: Claude Code kills the hook at 10 s
+	// (install.HookTimeout); the runs get the earlier of this and helprun.Budget, so git, the forward and the help together end in time
+	hookHelpEnd = 8 * time.Second
 )
 
 func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
@@ -53,10 +56,17 @@ type hookCmdIn struct {
 
 func hookCmd(hc hookCmdIn) *cli.Command {
 	cfg, now := hc.Cfg, hc.Now
+	if now == nil {
+		now = time.Now
+	}
+	if hc.Env == nil {
+		hc.Env = os.Getenv
+	}
 	return &cli.Command{
 		Name: "hook", ArgsUsage: "EVENT",
 		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; the first-use help it plans is run here, on this host with its own PATH and HOME; exits 0 (but PreCompact with hooks.compact clear inside tmux: 2, the reason on stderr), failures go to hooks.log (the server's for a forwarded event)",
 		Action: func(ctx context.Context, cmd *cli.Command) (retErr error) {
+			start := now() // the hook-wide end of the first-use runs is counted from here (hookHelpEnd)
 			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {
 				if r := recover(); r != nil {
@@ -112,7 +122,7 @@ func hookCmd(hc hookCmdIn) *cli.Command {
 			// the caller's host with its PATH and HOME, and merged into the answer (cmd/chatlog/hooksock_words.md)
 			answer := func(ans []byte, runs []hookon.Run) {
 				h, err := clientHelp(ctx, clientHelpIn{Out: ans, Runs: runs, Event: event, Exec: exec, Now: now,
-					Home: hc.Env("HOME"), Dir: head.Cwd, Cap: cfg.Hooks.Max()})
+					Home: hc.Env("HOME"), Dir: head.Cwd, Cap: cfg.Hooks.Max(), Until: start.Add(hookHelpEnd)})
 				if err != nil {
 					hook.Log(dir, now(), "hook %s: %v", event, err)
 				}
