@@ -1,7 +1,6 @@
 package search
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +28,7 @@ func seeded(t *testing.T) *Service {
 	t.Cleanup(func() { st.Close() })
 	put := func(uuid string, at time.Time, words, answer string) {
 		r := store.Row{UUID: uuid, Session: "s", Source: "f", Time: at, End: at, Project: "p", Words: words, Answer: answer, Sha: uuid, Text: words + "\n" + answer}
-		if err := st.Apply(context.Background(), "f-"+uuid, []store.Row{r}, store.Cursor{}); err != nil {
+		if err := st.Apply(testCtx, "f-"+uuid, []store.Row{r}, store.Cursor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,7 +50,7 @@ func uuids(r Response) string {
 
 func TestSearchRoleUserFindsOnlyTheUsersWordsAndAssistantOnlyTheAnswer(t *testing.T) {
 	svc := seeded(t)
-	ctx := context.Background()
+	ctx := testCtx
 	for role, want := range map[string]string{"": "a,b,m,z", "any": "a,b,m,z", "user": "b,m,z", "assistant": "a,b"} {
 		got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeFTS, Role: role})
 		if err != nil || uuids(got) != want {
@@ -66,7 +65,7 @@ func TestSearchRoleUserFindsOnlyTheUsersWordsAndAssistantOnlyTheAnswer(t *testin
 
 func TestSearchRefusesWhatItCannotApplyAndSaysWhatToWrite(t *testing.T) {
 	svc := seeded(t)
-	ctx := context.Background()
+	ctx := testCtx
 	for name, c := range map[string]struct {
 		r    Request
 		want string
@@ -86,7 +85,7 @@ func TestSearchRefusesWhatItCannotApplyAndSaysWhatToWrite(t *testing.T) {
 
 func TestSearchUntilPairsWithSinceAsAHalfOpenRange(t *testing.T) {
 	svc := seeded(t)
-	ctx := context.Background()
+	ctx := testCtx
 	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeFTS, Since: "2026-11-11", Until: "2026-11-12"})
 	if err != nil || uuids(got) != "a" {
 		t.Fatalf("[11, 12): the 11th only, the row at exactly midnight of the 12th is out: %q %v", uuids(got), err)
@@ -121,12 +120,12 @@ func TestSearchByMeaningUnderARoleKeepsOnlyWhatSaysAWordThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id := int64(1); id <= 4; id++ { // every exchange is a perfect semantic match: only the role can tell them apart
-		if err := vec.Add(context.Background(), id, []float32{1, 0}); err != nil {
+		if err := vec.Add(testCtx, id, []float32{1, 0}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	svc.Vec, svc.TEI = vec, tei.New(fake.URL, fake.URL)
-	ctx := context.Background()
+	ctx := testCtx
 	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector, Role: "user"})
 	if err != nil || uuids(got) != "b,m,z" || len(got.Degraded) != 0 {
 		t.Fatalf("user: %q %v %v", uuids(got), got.Degraded, err)

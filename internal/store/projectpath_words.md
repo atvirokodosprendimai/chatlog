@@ -48,7 +48,8 @@ workspace root (`svc`, `lib`, `svc/sub`) instead of a hidden root-commit sha. Th
   wins; two hits on one project agree; two hits on two projects are REFUSED, naming both (say `../P` for the folder, the
   sha for the other); a head that is an ambiguous short sha is no hit when the path hits (else refused as before). No
   hit: a P with '/' is REFUSED, listing the known paths (the roots inside the workspace, relative, sorted, at most 20); a
-  bare word resolves as before (ResolveProject) and is checked as before. Stored `<key>` or `<key>/<sub>`.
+  bare word no project has comes back as typed, found false, and is checked as before. An absolute P is a PATH only,
+  matched against every known root (projectresolve_words.md). Stored `<key>` or `<key>/<sub>`.
 - A DELETE finds the live edge. A name that resolves to a known project deletes that project's edge, as an add would
   store it. A name that names no project now (refused, or a word no project is known by: an alias removed since, a root
   gone from the cache) is matched against the subject's live (s, p, o) edges in its scope: the one whose o_project reads
@@ -65,7 +66,7 @@ workspace root (`svc`, `lib`, `svc/sub`) instead of a hidden root-commit sha. Th
 - A request's project name (api requestProject) is read by store.ProjectFor as its cwd's project reads it: a known path
   or old name gives its key (the sub dropped: a request reads a whole project), so `kv_read project=lib` reads the
   project whose folder is lib; any other name, or one projectNamed refuses, goes on as given (ResolveProject: "*",
-  global, a new project's word, its own refusal of an ambiguous short sha).
+  global, the caller's own project, its refusal of an unknown name or an ambiguous short sha).
 
 ## DEFERRED
 - Filtering notes by subfolder: the sub is a label carried and printed; the notes read are the whole project's.
@@ -80,16 +81,17 @@ projectpath.go:
 - pathsFor(ctx, reader): read the roots; the reader's root = the ctx's root (WithRoot) when a cached root of the
   reader's key equals it, else the best root of the reader's key (alias name, shortest, by name); workspace = its
   parent, "" when none.
-- resolve(name): "" workspace -> not found. Drop one leading `../`; abs = Clean(workspace/name); not inside the
-  workspace -> not found. Longest root r inside the workspace with abs == r or abs under r/: key r.Key, sub = the rest.
+- resolve(name): absolute -> abs = Clean(name), any known root may hold it. Relative: "" workspace -> not found; drop
+  one leading `../`; abs = Clean(workspace/name); not inside the workspace -> not found; only roots inside the
+  workspace. Longest root r with abs == r or abs under r/: key r.Key, sub = the rest.
 - known(): each root under the workspace (not the workspace itself), relative, sorted, unique, the first 20.
 - projectLabel(key): the best root of key under the workspace, relative; else the first alias; else the short key.
 - splitOProject(v) / joinOProject(key, sub).
-- projectNamed(ctx, paths, name) -> (key, sub, found, err): `*`/global as they are; `../P`: resolve or refuse (unknown:
-  the known paths, or no workspace); else byPath = resolve(name); ResolveProject(head before '/'): an ambiguous-sha
-  refusal with byPath -> the path; byName = that key is a known project (knownProject), sub = the rest; both on two
-  keys: refuse naming both and `../name`; one: it, found; none: with '/' refuse as unknown, bare: ResolveProject's word,
-  found false.
+- projectNamed(ctx, paths, name) -> (key, sub, found, err): `*`/global as they are; `../P` or an absolute path: resolve
+  or refuse (unknown: every root for an absolute path, the known paths, or no workspace); else byPath = resolve(name);
+  ResolveProject(head before '/'): a refusal with byPath -> the path; an unknown head -> no hit by name; byName = that
+  key is a known project (knownProject), sub = the rest; both on two keys: refuse naming both and `../name`; one: it,
+  found; none: with '/' refuse as unknown, bare: the word as typed, found false.
 - WithRoot(ctx, root) puts one request's state in ctx: its root, and the roots read at the first knownRoots (then kept).
 - ProjectFor(Reader, Name): pathsFor(Reader), projectNamed; found -> key; refused or not found -> Name as given.
 objectProject(labels, col, l Link, known, lenient): caps (OProjectMax, control characters); the root cache from labels
@@ -112,8 +114,8 @@ mcpserver: kv_read, kv_search, kv_write, kv_link send Cwd = here.Root ("" under 
 ## Limits said plainly
 - The sub is not checked: no file system port reaches the project's folder from the store (the server may not even run
   on the host of that folder). A typo in the sub is stored and printed as written; delete it by the same words.
-- An absolute path (`/abs/path/svc`) is joined under the workspace like any other and so names nothing there:
-  refused. Symlinks are not resolved: the roots are stored resolved (project.FromCwd), a path is compared as written.
+- An absolute path (`/abs/path/svc`) is matched as written (cleaned) against every known root, inside the workspace or
+  not. Symlinks are not resolved: the roots are stored resolved (project.FromCwd), a path is compared as written.
 - `svc, svc/sub` in one uses note keeps the first (one project is read once; its label is the
   first spelling).
 - The hook's rag reads with no request root: its workspace is the cache's best root of the project (it records its

@@ -4,7 +4,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +17,7 @@ import (
 // mode fts answers from the full-text index: this server has no embedder, so a search by meaning could not answer at all.
 func TestKVSearchModeFTSFindsByWordsWithoutAnEmbedder(t *testing.T) {
 	srv, st := server(t)
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"fact/gate": "deploys pass the quokka gate", "fact/other": "nothing"}, nil); err != nil {
+	if _, err := st.KVWrite(testCtx, "p", map[string]string{"fact/gate": "deploys pass the quokka gate", "fact/other": "nothing"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	code, body := post(t, srv, "/kv/search", `{"project":"p","query":"quokka","mode":"fts"}`)
@@ -35,7 +34,7 @@ func TestKVSearchModeFTSFindsByWordsWithoutAnEmbedder(t *testing.T) {
 // cut after the join; more than eight phrasings, or an unknown mode, is refused (400) before anything is searched.
 func TestKVSearchQueriesJoinsThePhrasingsByWords(t *testing.T) {
 	srv, st := server(t)
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"fact/gate": "deploys pass the quokka gate",
+	if _, err := st.KVWrite(testCtx, "p", map[string]string{"fact/gate": "deploys pass the quokka gate",
 		"fact/fence": "a wombat fence", "fact/both": "quokka and wombat", "fact/other": "nothing"}, nil); err != nil {
 		t.Fatal(err)
 	}

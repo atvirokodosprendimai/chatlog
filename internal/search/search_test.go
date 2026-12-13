@@ -4,10 +4,17 @@
 package search
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
+
+// testCtx is the context every test of the package works in: its own default project is "p", the made-up literal most
+// tests write under first (a project a caller does not name as its own must be one the store knows).
+var testCtx = store.WithOwn(context.Background(), "p")
 
 func TestFuse(t *testing.T) {
 	if got := Fuse([]int64{1, 2, 3}, []int64{3, 4}); !reflect.DeepEqual(got, []int64{3, 1, 2, 4}) {

@@ -7,7 +7,8 @@
 // A project is the repository the work is in, named by its root commit: that survives a renamed or moved folder and a
 // changed remote. A directory outside any repository is named by its path. The names people use are aliases the store keeps
 // (see store.ResolveProject); the folder's base name is the first one. The CHATLOG_PROJECT variable overrides all of it with
-// a name, a short sha or an alias: an agent working in ~/work/x for the project y says so there.
+// a name, a short sha or an alias: an agent working in ~/work/x for the project y says so there. A name the store does not
+// know yet is accepted only as such a caller's own default; named anywhere else it is refused.
 //
 // A directory is named, and its repository found, by its path with the links resolved (EvalSymlinks): the same directory
 // reached through a link, or spelled by Claude Code one way and by the system's working directory another (macOS: /var is

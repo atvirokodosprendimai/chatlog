@@ -107,9 +107,11 @@ func hookCmd(hc hookCmdIn) *cli.Command {
 			}
 			client := api.NewClient(socketPath(cmd))
 			if forward { // the key the server's root cache holds for this root, the CLI's there; unchanged if the server does not answer
+				client.Own = id.Key                                   // the hook's own default, on every request the client sends (the settle, the forward, the recall)
 				sctx, scancel := context.WithTimeout(ctx, hookSettle) // its own bound: never spends the forward's budget
 				id = client.ProjectOf(sctx, id)
 				scancel()
+				client.Own = id.Key
 			}
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()

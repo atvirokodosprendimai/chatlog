@@ -70,6 +70,7 @@ func projectCmd() *cli.Command {
 // describeProject says which project a directory is, as the hooks and the MCP server see it from there, and how that was found.
 func describeProject(ctx context.Context, st *store.Store, cwd string) (string, error) {
 	id := project.Resolve(cwd, st)
+	ctx = store.WithOwn(ctx, id.Key) // the directory's own project: a new repository is resolved, not refused
 	key, err := st.ResolveProject(ctx, id.Key)
 	if err != nil {
 		return "", err

@@ -15,6 +15,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
@@ -23,7 +24,7 @@ import (
 func TestKVIncDecGetCommands(t *testing.T) {
 	dir, st := ownStore(t)
 	defer st.Close()
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"c/w": "word"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"c/w": "word"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(testenv.SockDir(t), "s.sock")

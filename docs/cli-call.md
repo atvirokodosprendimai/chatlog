@@ -15,8 +15,8 @@ Up: index.md
 - `chatlog kv dump [--prefix P]... [--project X]` reads the notes (kv_read, full and follow 1) and prints, through the
   pure `mcpserver.DumpLines`, one kv_write line per note (head, body, expiry) and then one kv_link line per note with
   out-edges. `chatlog kv dump --prefix x/ | chatlog call` replays x/ into the store the second command talks to.
-- A global note dumps as key `global/<key>`, project `global`. A project note dumps under the project as kv_read
-  printed it (`[short sha]` or the key).
+- A global note dumps as key `global/<key>`, project `global`. A project note dumps under the project's whole key (not
+  the `[short sha]` label kv_read prints), so a replay names the same project.
 
 ## How it was proven (2026-12-13, host-1)
 - Unit, offline: `TestCall` (fake handler table), `TestEveryToolHasCallFace` (every tool tools/list names answers call;
@@ -28,7 +28,8 @@ Up: index.md
 
 ## Known limits (DEFERRED)
 - A dump of a note whose expiry has passed fails that note's replay line: the store refuses a past expiry.
-- A project note replayed into a store that never saw the project lands under the short sha as a new name.
+- A project note replayed into a store that never saw the project lands under its whole key when that key is a root-commit
+  sha; a `path:` key or an old literal name the new store does not know is refused (an unknown project is never made).
 - A prefix dump carries the out-edges of the dumped notes only: an edge into the prefix from a note outside it is not
   dumped, and an edge out of it replays even when its object is not in the new store.
 - `call` builds the table the way `chatlog mcp` does, which asks the server for the project of the directory (up to 2 s

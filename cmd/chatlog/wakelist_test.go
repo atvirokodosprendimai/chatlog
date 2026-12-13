@@ -243,7 +243,7 @@ func TestAProjectsOwnWakeKeysAreItsLayer(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := project.Resolve(h.dir, st).Key
-	if _, err := st.KVWrite(context.Background(), key, map[string]string{"wake/file/09": h.path("docs/shop.md"), "wake/files/01": "a typo"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), key), key, map[string]string{"wake/file/09": h.path("docs/shop.md"), "wake/files/01": "a typo"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -409,7 +409,8 @@ func TestWakeFollowLineAndFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	ctx, key := context.Background(), project.Resolve(h.dir, st).Key
+	key := project.Resolve(h.dir, st).Key
+	ctx := store.WithOwn(context.Background(), key) // the directory's own project, written before the store has seen it
 	if _, err := st.KVWrite(ctx, key, map[string]string{"now/a": "A", "known/k": "K", "rule/r": "R"}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@
 package kvtool
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -16,7 +15,7 @@ const shaKey = "526abcd0000000000000000000000000000000aa"
 // live lists the keys a project reads now, its global ones included.
 func live(t *testing.T, s *store.Store, project string) map[string]bool {
 	t.Helper()
-	got, err := s.KVRead(context.Background(), project, nil, []string{""}, time.Time{})
+	got, err := s.KVRead(testCtx, project, nil, []string{""}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,13 +29,13 @@ func live(t *testing.T, s *store.Store, project string) map[string]bool {
 // staleNow makes now/ the stale prefix of the store's roles (none goes old by default), so its notes go old after 12h.
 func staleNow(t *testing.T, s *store.Store) {
 	t.Helper()
-	if _, err := s.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
+	if _, err := s.KVWrite(testCtx, store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestSweepDeletesStaleNotesOlderThanTheBoundInEachProject(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	staleNow(t, s)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/old": "STATE x", "rule/x": "RULE kept", "global/now/g": "STATE global"}, nil); err != nil {
 		t.Fatal(err)
@@ -86,7 +85,7 @@ func TestSweepDeletesStaleNotesOlderThanTheBoundInEachProject(t *testing.T) {
 }
 
 func TestSweepSkipsTheKeysAWriteWouldHoldAndCountsThem(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	staleNow(t, s)
 	if _, err := s.KVWritePlan(ctx, store.KVPlan{Project: "p", Set: map[string]string{
 		"now/a": "stale parent", "now/a/keep": "a live child, not stale",
@@ -96,7 +95,7 @@ func TestSweepSkipsTheKeysAWriteWouldHoldAndCountsThem(t *testing.T) {
 	}, Expires: map[string]string{"now/a/keep": "36500d"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KVWrite(ctx, "q", map[string]string{"lock/now": "append", "now/q": "stale, under q's lock"}, nil); err != nil {
+	if _, err := s.KVWrite(store.WithOwn(ctx, "q"), "q", map[string]string{"lock/now": "append", "now/q": "stale, under q's lock"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC) // past every note's staleness, before now/a/keep expires
@@ -144,7 +143,7 @@ func TestSweepLineNamesTheSkippedOnlyWhenThereAreSome(t *testing.T) {
 // A child written between the sweep's question and its write holds the parent in the write's own transaction: the
 // sweep asks again, leaves the parent out and counts it, never failing on it.
 func TestSweepWriteAsksAgainWhenTheWriteIsHeld(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/z": "stale parent", "now/y": "stale leaf"}, nil); err != nil {
 		t.Fatal(err)
 	}

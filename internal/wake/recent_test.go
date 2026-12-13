@@ -4,7 +4,6 @@
 package wake
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -39,7 +38,7 @@ func TestTheRecentWindowKeepsWhatChangedInItAndNothingElse(t *testing.T) {
 // ReadRecent reads the project's and the global notes, the deleted ones too, each with its edges either way; 0 minutes
 // reads nothing. The window's end is the time a key was read back at, so the test needs no clock of its own.
 func TestReadRecentHasTheProjectsTheGlobalAndTheDeletedKeysWithTheirEdges(t *testing.T) {
-	ctx := context.Background()
+	ctx := own("p")
 	st := openStore(t)
 	if _, err := st.KVWritePlan(ctx, store.KVPlan{Project: "p", Set: map[string]string{"now/a": "the handoff", "task/gone": "was open", "known/k": "a gotcha"}, Body: map[string]string{"now/a": "the long text"}}); err != nil {
 		t.Fatal(err)

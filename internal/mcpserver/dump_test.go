@@ -144,3 +144,33 @@ func TestDumpRoundTrip(t *testing.T) {
 		t.Errorf("decoded links %+v, want %+v", gotLinks, wantLinks)
 	}
 }
+
+// TestDumpWholeKey: with the read's whole key known, a note labelled with that project (its short sha, alone or with an
+// alias) is written back under the whole key; a global note stays global, and a note of another project (a "*" read)
+// keeps its label.
+func TestDumpWholeKey(t *testing.T) {
+	whole := "abc1234" + strings.Repeat("0", 33)
+	notes := []store.KV{
+		{Key: "test/a", Value: "head a", Project: "[abc1234]"},
+		{Key: "test/b", Value: "head b", Project: "[abc1234] billing"},
+		{Key: "x/y", Value: "head xy", Project: "global"},
+		{Key: "test/c", Value: "head c", Project: "[def5678]"},
+	}
+	out, err := DumpLines(DumpIn{Notes: notes, Key: whole})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{whole, whole, "global", "[def5678]"}
+	if len(out.Lines) != len(want) {
+		t.Fatalf("%d lines, want %d: %q", len(out.Lines), len(want), out.Lines)
+	}
+	for i, line := range out.Lines {
+		_, args, err := callArgs("", []byte(line))
+		if err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if got, _ := args["project"].(string); got != want[i] {
+			t.Errorf("line %d project %q, want %q: %s", i, got, want[i], line)
+		}
+	}
+}

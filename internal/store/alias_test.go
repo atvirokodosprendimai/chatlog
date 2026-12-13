@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -20,13 +19,13 @@ func putKeyed(t *testing.T, s *Store, key, name string, minute int, text string)
 	t.Helper()
 	at := time.Date(2026, 11, 2, 10, minute, 0, 0, time.UTC)
 	r := Row{UUID: key[:8] + text, Session: "s", Source: "f", Time: at, End: at, Project: name, PKey: key, Words: "w", Answer: "a", Sha: text, Text: text}
-	if err := s.Apply(context.Background(), "f-"+r.UUID, []Row{r}, Cursor{}); err != nil {
+	if err := s.Apply(testCtx, "f-"+r.UUID, []Row{r}, Cursor{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestTheFoldersNameBecomesAnAliasWhenFirstSeenAndNeverTwiceForTwoKeys(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")
 	putKeyed(t, s, keyB, "app", 2, "b1")  // another repository, the same folder name: the alias stays with the first
 	putKeyed(t, s, keyA, "shop", 3, "a2") // the folder was renamed: the same key gets a second name
@@ -48,7 +47,7 @@ func TestTheFoldersNameBecomesAnAliasWhenFirstSeenAndNeverTwiceForTwoKeys(t *tes
 }
 
 func TestAliasCommandsKeepOneKeyPerName(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")
 	putKeyed(t, s, keyB, "other", 2, "b1")
 	if err := s.AddAlias(ctx, "app", "gateway-N"); err != nil {
@@ -89,7 +88,7 @@ func TestAliasCommandsKeepOneKeyPerName(t *testing.T) {
 }
 
 func TestEveryNameOfAProjectReadsItsTailAndFindsItsExchanges(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")
 	putKeyed(t, s, keyA, "shop", 2, "a2")
 	putKeyed(t, s, keyB, "app", 3, "b1")
@@ -120,7 +119,7 @@ func TestEveryNameOfAProjectReadsItsTailAndFindsItsExchanges(t *testing.T) {
 // Every project `project ls` lists is named by the short sha it prints, in any of the forms a person types it: whatever
 // the rows that hold the key (notes only, exchanges only, an alias only), with or without brackets, in any case.
 func TestTheShortShaTheListingShowsNamesTheProjectEverywhere(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")                         // exchanges and an alias
 	const notesOnly = "095355b00000000000000000000000000000000c" // the case of the report: digits first
 	const aliasOnly = "1234567000000000000000000000000000000000"
@@ -148,7 +147,7 @@ func TestTheShortShaTheListingShowsNamesTheProjectEverywhere(t *testing.T) {
 }
 
 func TestAnAliasSpelledInCapitalsLikeHexStillResolves(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")
 	if err := s.AddAlias(ctx, "app", "CAFE"); err != nil {
 		t.Fatal(err)

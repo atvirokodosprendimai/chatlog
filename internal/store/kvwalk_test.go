@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -13,7 +12,7 @@ import (
 // walkGraph: a -> b -> c -> a is a cycle, c -> d, e -> d, d -> x -> y (x deleted), a -> chat:1 (a pointer, not a key).
 func walkGraph(t *testing.T, s *Store) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	seed(t, s, map[string]string{"fact/a": "A", "fact/b": "B", "fact/c": "C", "fact/d": "D", "fact/e": "E", "fact/x": "X", "fact/y": "Y"})
 	if err := s.KVLink(ctx, "p", []Link{{S: "fact/a", P: "see_also", O: "fact/b"}, {S: "fact/b", P: "see_also", O: "fact/c"},
 		{S: "fact/c", P: "see_also", O: "fact/a"}, {S: "fact/c", P: "affects", O: "fact/d"}, {S: "fact/e", P: "applies_to", O: "fact/d"},
@@ -28,7 +27,7 @@ func walkGraph(t *testing.T, s *Store) {
 func walk(t *testing.T, s *Store, in KVWalkIn) KVWalkOut {
 	t.Helper()
 	in.Project = "p"
-	out, err := s.KVWalk(context.Background(), in)
+	out, err := s.KVWalk(testCtx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +90,7 @@ func TestKVWalkTakesDeletedKeysOnlyWhenAsked(t *testing.T) {
 // (two keys a part here) and still meets the hub once.
 func TestKVWalkStopsAtTheCapAndReadsAWideLevelInParts(t *testing.T) {
 	s := open(t)
-	ctx := context.Background()
+	ctx := testCtx
 	set := map[string]string{"hub": "H"}
 	var spokes []string
 	var links []Link
@@ -120,7 +119,7 @@ func TestKVWalkStopsAtTheCapAndReadsAWideLevelInParts(t *testing.T) {
 func TestKVWalkTakesTheFirstEdgeOfTheWholeLevel(t *testing.T) {
 	s := open(t)
 	seed(t, s, map[string]string{"k/0": "0", "k/1": "1", "k/2": "2", "hub": "H"})
-	if err := s.KVLink(context.Background(), "p", []Link{{S: "k/1", P: "see_also", O: "hub"}, {S: "hub", P: "affects", O: "k/2"}}, nil); err != nil {
+	if err := s.KVLink(testCtx, "p", []Link{{S: "k/1", P: "see_also", O: "hub"}, {S: "hub", P: "affects", O: "k/2"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := walked(walk(t, s, KVWalkIn{Start: []string{"k/0", "k/1", "k/2"}, Depth: 2, batch: 2}))
@@ -132,7 +131,7 @@ func TestKVWalkTakesTheFirstEdgeOfTheWholeLevel(t *testing.T) {
 // A link object written under global/ reaches the global note, named as a read of it names it, and the walk goes on from it.
 func TestKVWalkReachesAGlobalNote(t *testing.T) {
 	s := open(t)
-	ctx := context.Background()
+	ctx := testCtx
 	seed(t, s, map[string]string{"fact/a": "A", "fact/h": "H", "global/fact/g": "G"})
 	if err := s.KVLink(ctx, "p", []Link{{S: "fact/a", P: "see_also", O: "global/fact/g"}, {S: "global/fact/g", P: "affects", O: "fact/h"}}, nil); err != nil {
 		t.Fatal(err)
@@ -169,7 +168,7 @@ func TestKVWalkObjectsReturnsPointersNotDeletedKeys(t *testing.T) {
 // From a problem the walk reaches its solution first, by solved_by or by the older fixed_by (the same relation), before
 // the problem's other neighbours, whatever their predicates' spelling; the rest keep the (p, o) order.
 func TestKVWalkReachesAProblemsSolutionFirst(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"lesson/p": "P", "known/q": "Q", "fact/a": "A", "sit/x": "X", "rule/s": "S", "rule/t": "T"})
 	if err := s.KVLink(ctx, "p", []Link{{S: "lesson/p", P: "affects", O: "fact/a"}, {S: "lesson/p", P: "problem_of", O: "sit/x"},
 		{S: "lesson/p", P: "solved_by", O: "rule/s"}, {S: "known/q", P: "applies_to", O: "fact/a"}, {S: "known/q", P: "fixed_by", O: "rule/t"}}, nil); err != nil {

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,7 +15,7 @@ import (
 // With deleted, a key whose project row and global row are both deleted is the project's row only, as kvLast reads it:
 // a read by rid (kv_search) never returns two rows of one key.
 func TestKVLatestWithDeletedBothTombstonesIsTheProjectsRow(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, keyA, map[string]string{"fact/x": "P", "global/fact/x": "G"}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@
 package hook
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -27,7 +26,7 @@ func TestRagSaysTheSolvedProblemsFirst(t *testing.T) {
 		"rule/set-u-default", "give every variable a default: ${rv:-}",
 		"rule/z", "the third solution", "rule/zz", "a fourth solution, past the cap",
 		"rule/g", "the project's own rule/g, not the one named", "global/rule/g", "the global rule/g")
-	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{
 		{S: "known/rv-unbound", P: "fixed_by", O: "rule/set-u-default"},
 		{S: "known/rv-unbound", P: "solved_by", O: "rule/set-u-default"}, // the same solution again: said once
 		{S: "known/rv-unbound", P: "solved_by", O: "global/rule/g"},      // named under global/: the global head

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ import (
 // KVHeads is the scope of every read by rid: a project's own note of a key hides the global one, a global note it does
 // not hold shows, a deleted key does not, a prefix under global/ reads the global notes alone; each with its last rid.
 func TestKVHeadsAreTheLastLiveRowInTheProjectsScope(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"rule/a": "global a", "rule/g": "global g"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,7 @@ func TestKVHeadsAreTheLastLiveRowInTheProjectsScope(t *testing.T) {
 
 // AllAliases is every project's aliases in one read, the same names Projects lists one project at a time.
 func TestAllAliasesIsWhatProjectsLists(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	putKeyed(t, s, keyA, "app", 1, "a1")
 	putKeyed(t, s, keyB, "other", 2, "b1")
 	if err := s.AddAlias(ctx, "app", "gateway-N"); err != nil {

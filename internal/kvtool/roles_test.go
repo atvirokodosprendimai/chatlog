@@ -5,7 +5,6 @@ package kvtool
 
 import (
 	"bytes"
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -104,7 +103,7 @@ func TestAutolinkReadsTheAutolinkPrefixes(t *testing.T) {
 		{in{map[string]string{"autolink": "zone/ memo/"}, []string{"other/"}}, 1},
 		{in{nil, []string{"other/", "memo/"}}, 2},
 	} {
-		out, err := Autolink(context.Background(), AutolinkIn{Store: ex, Dry: true, Prefixes: c.in.prefixes, Roles: rolesOf(t, c.in.roles), Out: &bytes.Buffer{}})
+		out, err := Autolink(testCtx, AutolinkIn{Store: ex, Dry: true, Prefixes: c.in.prefixes, Roles: rolesOf(t, c.in.roles), Out: &bytes.Buffer{}})
 		if err != nil || out.Found.Keys != c.want {
 			t.Errorf("%+v: keys %d, want %d (%v)", c.in, out.Found.Keys, c.want, err)
 		}

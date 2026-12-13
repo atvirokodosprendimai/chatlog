@@ -4,13 +4,12 @@
 package store
 
 import (
-	"context"
 	"testing"
 )
 
 // A Hermes file is one file in the status, however many sessions it holds: each session's cursor is part of it.
 func TestStatsCountsAHermesFileOnceNotItsSessions(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for _, p := range []string{"/p/a.jsonl", "hermes:/h/state.db", "hermes:/h/state.db#s1", "hermes:/h/state.db#s2", "/p/odd#name.jsonl"} {
 		if err := s.Apply(ctx, p, nil, Cursor{Offset: 1, ReadTo: 1}); err != nil {
 			t.Fatal(err)

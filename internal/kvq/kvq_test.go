@@ -32,7 +32,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{ctx: context.Background(), path: filepath.Join(t.TempDir(), "chatlog.db"),
+	r := &rig{ctx: store.WithOwn(context.Background(), "p"), path: filepath.Join(t.TempDir(), "chatlog.db"), // "p": the tests' own project
 		clock: &fakeClock{t: time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)}, rec: &Recorder{}}
 	r.open(t)
 	return r

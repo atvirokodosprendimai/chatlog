@@ -56,7 +56,7 @@ func TestTheClientWorksThroughAForwardedSocket(t *testing.T) {
 			}()
 		}
 	}()
-	c := NewClient(forwarded)
+	c := ownClient(forwarded, "webshop-remote") // the remote host's own project: its first write is born there
 	ctx := context.Background()
 	if _, err := c.KVWrite(ctx, KVWriteRequest{Project: "webshop-remote", Set: map[string]string{"now/x": "from the remote host", "global/rule/r": "for all"}}); err != nil {
 		t.Fatal(err)

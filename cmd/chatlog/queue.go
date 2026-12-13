@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/urfave/cli/v3"
 
@@ -22,16 +21,14 @@ func queueCmd() *cli.Command {
 	for _, o := range kvq.Ops {
 		cmds = append(cmds, &cli.Command{
 			Name: o.Name, ArgsUsage: o.Args, Usage: o.Does,
-			Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"}},
+			Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"}},
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				req, err := queueRequest(o, cmd.Args().Slice())
 				if err != nil {
 					return err
 				}
-				if req.Project = cmd.String("project"); req.Project == "" {
-					if req.Cwd, err = os.Getwd(); err != nil {
-						return err
-					}
+				if err = cliProject(cmd, &req.Project, &req.Cwd); err != nil {
+					return err
 				}
 				ans, err := api.NewClient(socketPath(cmd)).KVQueue(ctx, req)
 				if err != nil {

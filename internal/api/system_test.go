@@ -39,7 +39,7 @@ func TestSystemAndSystemRolesReadGlobalNotes(t *testing.T) {
 			map[string]string{"hooks": "hk/", "wake": "wake/"}, "the text"},
 	} {
 		if c.write != "" {
-			if code, body := post(t, srv, "/kv/write", c.write); code != 200 {
+			if code, body := postOwn(t, srv, "p", "/kv/write", c.write); code != 200 {
 				t.Fatalf("%s: write %d %s", c.name, code, body)
 			}
 		}
@@ -47,7 +47,7 @@ func TestSystemAndSystemRolesReadGlobalNotes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		client, err := NewClient(sock).SystemRoles(ctx, "p")
+		client, err := ownClient(sock, "p").SystemRoles(ctx, "p")
 		if err != nil {
 			t.Fatal(err)
 		}

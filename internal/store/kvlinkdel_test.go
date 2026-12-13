@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ func TestDecideLinkDel(t *testing.T) {
 // Through the store: a delete of a live edge ends it and counts 1; of one that is not live writes no row and is named;
 // of a global edge from a project says global holds it, and the edge stays.
 func TestKVLinkDelCountsOnlyLiveEdges(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "A", "global/rule/g": "G"}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -155,7 +155,7 @@ func TestASituationsRecallNotePrintsTheLinkedNotesValues(t *testing.T) {
 	r := newRig(t)
 	r.kv("situation/shop", "the shop | read what kv knows before acting", "situation/shop/words/1", `shop|\bws\b`,
 		"fact/shop/db", "the shop db runs version 15", "known/shop/cache", "the cache lies after a deploy")
-	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{{S: "fact/shop/db", P: "applies_to", O: "topic/shop"}, {S: "known/shop/cache", P: "applies_to", O: "topic/shop"}}, nil); err != nil {
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{{S: "fact/shop/db", P: "applies_to", O: "topic/shop"}, {S: "known/shop/cache", P: "applies_to", O: "topic/shop"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	before, err := r.prompt("s1", "what broke on the shop today", "")
@@ -264,7 +264,7 @@ func TestActRecallAndTheRagShareOneSearchDeadline(t *testing.T) {
 // without store.WithUses, meaning without RecallAsksUses (R2 4).
 func TestActRecallDoesNotReachUsedProjects(t *testing.T) {
 	r := newRig(t)
-	ctx, st := context.Background(), r.d.Store
+	ctx, st := own(r.d.project(Input{})), r.d.Store
 	project := r.d.project(Input{})
 	deploy := "dddd444" + strings.Repeat("0", 33)
 	if err := st.AddAlias(ctx, deploy, "projd"); err != nil {

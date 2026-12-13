@@ -1,14 +1,13 @@
 package store
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
 )
 
 func TestRoleMatchKeepsTheCandidatesWhoseRoleColumnHoldsAWordAndTheirRankingOrder(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	at := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
 	for i, r := range []Row{
 		{UUID: "u", Words: "zebra here", Answer: "nothing"},

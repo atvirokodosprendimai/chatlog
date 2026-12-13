@@ -21,7 +21,7 @@ var (
 
 func usesFixture(t *testing.T) (context.Context, *Store) {
 	t.Helper()
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for alias, key := range map[string]string{"A": usesKeyA, "B": usesKeyB, "C": usesKeyC} {
 		if err := s.AddAlias(ctx, key, alias); err != nil {
 			t.Fatal(err)
@@ -41,7 +41,7 @@ func usesFixture(t *testing.T) (context.Context, *Store) {
 
 func usesWrite(t *testing.T, s *Store, project string, set map[string]string) {
 	t.Helper()
-	if _, err := s.KVWrite(context.Background(), project, set, nil); err != nil {
+	if _, err := s.KVWrite(testCtx, project, set, nil); err != nil {
 		t.Fatal(err)
 	}
 }

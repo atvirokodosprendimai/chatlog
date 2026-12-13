@@ -21,7 +21,7 @@ import (
 // kv_write never removes a lock (docs/kv-lock.md section 3): a del of a lock key, or a set of one to anything but
 // "append", is refused before the write with the contract's text, naming the CLI command; adding a lock passes.
 func TestKVLockChangeRefusedByKVWrite(t *testing.T) {
-	ctx := context.Background()
+	ctx := store.WithOwn(context.Background(), "p") // the server's own project, new to the store
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
 		t.Fatal(err)

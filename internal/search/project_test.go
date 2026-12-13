@@ -4,7 +4,6 @@
 package search
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestRepoTakesAnAliasAShortShaOrAPathWord(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +42,7 @@ func TestRepoTakesAnAliasAShortShaOrAPathWord(t *testing.T) {
 }
 
 func TestTheArchiveIsSearchedOnlyWhenAskedAndMarked(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)

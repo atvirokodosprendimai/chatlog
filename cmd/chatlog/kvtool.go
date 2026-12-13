@@ -14,7 +14,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
-	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -67,7 +66,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			&cli.StringFlag{Name: "undo", Usage: "delete exactly the edges an earlier run wrote to this undo file, in one transaction (with --dry: count them)"},
 			&cli.BoolFlag{Name: "dangling", Usage: "print a plan: each edge with an end that is no live key and its fix (repoint or delete); writes nothing"},
 			&cli.StringFlag{Name: "apply", Usage: "write a plan --dangling printed (filtered by hand as you like), in one transaction"},
-			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
+			&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"},
 			&cli.StringFlag{Name: "from", Usage: "read the notes from a kv_read answer saved to FILE (prefixes [\"\"], follow 1), not the store: with --dry or --dangling"},
 			&cli.BoolFlag{Name: "similar", Usage: "link each under-linked note to its nearest notes by the stored head vectors"},
 			&cli.IntFlag{Name: "min-links", Value: kvtool.SimilarMinLinks, Usage: "with --similar: a note with fewer links than this is linked"},
@@ -148,13 +147,14 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 			}
 			defer st.Close()
 			roles := storeRoles(ctx, st, os.Stderr)
-			p := cmd.String("project")
+			p := projectFlag(cmd)
+			cwd, err := os.Getwd()
+			if err != nil && p == "" {
+				return fmt.Errorf("the working directory cannot be read (%v): name the project with --project", err)
+			}
+			ctx, own := cwdOwn(ctx, st, cwd) // a relative --project is read from the cwd's root, as through the server
 			if p == "" {
-				cwd, err := os.Getwd()
-				if err != nil {
-					return fmt.Errorf("the working directory cannot be read (%v): name the project with --project", err)
-				}
-				p = project.Resolve(cwd, st).Key
+				p = own // the command's own default: the one project an unknown word may be born as
 			}
 			failed := 0
 			progress := cmd.Root().ErrWriter // a line every few seconds, so a long run is never silent
@@ -279,7 +279,7 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "dry", Usage: "count them; delete nothing"},
 			&cli.IntFlag{Name: "min-age", Value: 3, Usage: "days a stale note must be old to go"},
-			&cli.StringFlag{Name: "project", Value: store.AllProjects, Usage: `one project, or "*" for every project`},
+			&cli.StringFlag{Name: "project", Value: store.AllProjects, Usage: "one project (" + projectUsage + `), or "*" for every project`},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() > 0 {
@@ -297,7 +297,9 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 			if days < 0 || days > 36500 {
 				return fmt.Errorf("--min-age is days, 0 to 36500")
 			}
-			out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: cmd.String("project"), MinAge: time.Duration(days) * 24 * time.Hour,
+			cwd, _ := os.Getwd()
+			ctx, _ = cwdOwn(ctx, st, cwd) // a relative --project is read from the cwd's root, as through the server
+			out, err := kvtool.Sweep(ctx, kvtool.SweepIn{Store: st, Project: projectFlag(cmd), MinAge: time.Duration(days) * 24 * time.Hour,
 				Dry: cmd.Bool("dry"), Now: now()})
 			if err != nil {
 				return err

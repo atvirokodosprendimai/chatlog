@@ -7,15 +7,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // DumpIn is what `chatlog kv dump` encodes: the notes kv_read answers with prefixes, full 1 and follow 1, each with its
-// body and its out edges.
+// body and its out edges. Key, when known, is the whole key of the project the read was for: a note the read labels
+// with that project ([short sha], its alias after it) is written back under the whole key, which a store that never
+// saw the project takes as a new repository's, where the short label would be refused as an unknown word.
 type DumpIn struct {
 	Notes []store.KV
+	Key   string
 }
 
 // DumpOut is the dump: one compact JSON line per call, {"tool": NAME, "args": {...}}, which `chatlog call` replays
@@ -46,7 +51,7 @@ func DumpLines(in DumpIn) (DumpOut, error) {
 		if n.HasBody && n.Body == "" {
 			return DumpOut{}, fmt.Errorf("kv dump: %s has a body that was not read (read with full 1): the dump would drop it", n.Key)
 		}
-		key, proj := dumpScope(n)
+		key, proj := dumpScope(n, in.Key)
 		args := map[string]any{"project": proj, "set": map[string]string{key: n.Value}}
 		if n.Body != "" {
 			args["body"] = map[string]string{key: n.Body}
@@ -76,11 +81,16 @@ func DumpLines(in DumpIn) (DumpOut, error) {
 }
 
 // dumpScope is the key and project a note is written back under. A global note (read with project "global") goes under
-// global/, which the store always writes to the global scope whatever the project (store.scoped); a project note goes
-// under the project as the read printed it ([short sha], or the key itself), which store.ResolveProject reads back.
-func dumpScope(n store.KV) (key, proj string) {
+// global/, which the store always writes to the global scope whatever the project (store.scoped); a note of the project
+// whose whole key is known (whole, its label [short sha] alone or with an alias) goes under that key; any other project
+// note under the project as the read printed it ([short sha], or the key itself), which store.ResolveProject reads back
+// in a store that knows the project.
+func dumpScope(n store.KV, whole string) (key, proj string) {
 	if n.Project == store.GlobalProject {
 		return store.GlobalPrefix + n.Key, store.GlobalProject
+	}
+	if label, _, _ := strings.Cut(n.Project, " "); whole != "" && label == project.Short(whole) {
+		return n.Key, whole
 	}
 	return n.Key, n.Project
 }

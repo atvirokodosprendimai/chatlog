@@ -4,7 +4,6 @@
 package search
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,7 +28,7 @@ func TestRerankSendsOnlyTheHeadOfThePool(t *testing.T) {
 		u := fmt.Sprintf("u%02d", i)
 		at := midnight.Add(time.Duration(i) * time.Minute)
 		r := store.Row{UUID: u, Session: "s", Source: "f", Time: at, End: at, Project: "p", Words: "zebra question", Answer: "zebra answer", Sha: u, Text: "zebra question\nzebra answer"}
-		if err := st.Apply(context.Background(), "f-"+u, []store.Row{r}, store.Cursor{}); err != nil {
+		if err := st.Apply(testCtx, "f-"+u, []store.Row{r}, store.Cursor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,7 +55,7 @@ func TestRerankSendsOnlyTheHeadOfThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{Store: st, Vec: vec, TEI: tei.New(fake.URL, fake.URL)}
-	got, err := svc.Search(context.Background(), Request{Query: "zebra", Mode: ModeRerank, Limit: 20})
+	got, err := svc.Search(testCtx, Request{Query: "zebra", Mode: ModeRerank, Limit: 20})
 	if err != nil || len(got.Degraded) != 0 {
 		t.Fatalf("%v %v", err, got.Degraded)
 	}

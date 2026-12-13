@@ -123,8 +123,9 @@ acts on the project of the session, and `kv_*` also on the notes under `global/`
 shows it); a rule for one project goes without the prefix. A project's own live note of a key wins over a global one;
 deleting it shows the global one again (mute a global note by writing your own value, `off` for a hook note). A project
 that needs another's knowledge says so once in its note `uses` (a path such as `alpha`, or an alias) or links one
-note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
-key goes wherever a project is named. A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet`:
+note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha, the
+key or a path goes wherever a project is named; any other word is refused naming the aliases, so a typo never makes a new project.
+A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet` (a new name is accepted as a caller's own default):
 its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`.
 
 ## Waking up

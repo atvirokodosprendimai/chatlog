@@ -21,7 +21,6 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
-	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
@@ -41,7 +40,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			"Without a list, or with --digest, --kind or --bytes, it prints the digest: the rule, the notes, the latest exchanges.", wake.PageMax),
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "kind", Value: wake.Start, Usage: "digest: compact (full), clear (notes only) or start"},
-			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
+			&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"},
 			&cli.IntFlag{Name: "bytes", Value: cfg.Hooks.Wake(), Usage: "digest: the cap"},
 			&cli.BoolFlag{Name: "digest", Usage: "print the digest even when a wake list exists"},
 			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the counts to answer with", wake.PageMax)},
@@ -65,10 +64,11 @@ func wakeCmd(cfg config.File) *cli.Command {
 			}
 			defer st.Close()
 			roles := storeRoles(ctx, st, os.Stderr)
-			p := cmd.String("project")
 			cwd, _ := os.Getwd()
+			ctx, own := cwdOwn(ctx, st, cwd) // a relative --project is read from the cwd's root, as through the server
+			p := projectFlag(cmd)
 			if p == "" {
-				p = project.Resolve(cwd, st).Key
+				p = own // the command's own default: the one project an unknown word may be born as
 			}
 			if !digestAsked {
 				l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: p, Roles: roles})
@@ -194,7 +194,7 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes each owed situation's done note (<situations><g>/done) = the line answered",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "dir", Usage: "the dump dir; default the one the reminder names for this project"},
-			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
+			&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"},
 			&cli.IntFlag{Name: "sweep", Usage: "then soft-delete stale notes older than this many days, as chatlog kv sweep does (0: no sweep)"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -206,10 +206,11 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			defer st.Close()
 			roles := storeRoles(ctx, st, os.Stderr)
 			refused := roles.Text("wake-not-cleared", nil)
-			p := cmd.String("project")
+			cwd, _ := os.Getwd()
+			ctx, own := cwdOwn(ctx, st, cwd)
+			p := projectFlag(cmd)
 			if p == "" {
-				cwd, _ := os.Getwd()
-				p = project.Resolve(cwd, st).Key
+				p = own
 			}
 			dir := cmd.String("dir")
 			if dir == "" {
@@ -270,7 +271,7 @@ func wakeLoadCmd() *cli.Command {
 		Flags: []cli.Flag{&cli.BoolFlag{Name: "dry-run", Usage: "say what would be written and deleted, write nothing"},
 			&cli.BoolFlag{Name: "clear", Usage: "allow a file with no list entries: the layer is deleted"},
 			&cli.StringFlag{Name: "layer", Usage: "global (the list every project shares) or project (this project's own wake/ keys); default the file's layer line, else global"},
-			&cli.StringFlag{Name: "project", Usage: "the project of a project layer; default: the project of the current directory"}},
+			&cli.StringFlag{Name: "project", Usage: "the project of a project layer: " + projectUsage + "; default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			var r io.Reader = os.Stdin
 			if f := cmd.Args().First(); f != "" && f != "-" {
@@ -299,13 +300,15 @@ func wakeLoadCmd() *cli.Command {
 			}
 			proj, prefix := store.GlobalProject, wake.ListPrefixFor(roles)
 			if layer == wake.LayerProject {
-				proj = cmd.String("project")
+				proj = projectFlag(cmd)
+				cwd, err := os.Getwd()
+				if err != nil && proj == "" {
+					return fmt.Errorf("--layer project: the current directory: %w; name the project with --project", err)
+				}
+				var own string
+				ctx, own = cwdOwn(ctx, st, cwd)
 				if proj == "" {
-					cwd, err := os.Getwd()
-					if err != nil {
-						return fmt.Errorf("--layer project: the current directory: %w; name the project with --project", err)
-					}
-					proj = project.Resolve(cwd, st).Key
+					proj = own
 				}
 				if proj == "" || proj == store.GlobalProject {
 					return fmt.Errorf("--layer project: no project here (the current directory resolves to none); name one with --project")

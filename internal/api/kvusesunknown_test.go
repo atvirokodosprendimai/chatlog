@@ -5,7 +5,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,7 +14,7 @@ import (
 // resolves to nothing is said: in the header of a plain read and in the field of a page.
 func TestUsesUnknownOnlyWhenANameResolvesToNothing(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := ownCtx("b") // b, a made-up project, is born by its first write as its caller's own
 	keyA := "aaaa111" + strings.Repeat("0", 33)
 	if err := st.AddAlias(ctx, keyA, "A"); err != nil {
 		t.Fatal(err)

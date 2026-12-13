@@ -242,6 +242,7 @@ func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
 	c := api.NewClient(sock)
+	c.Own = "p" // the channel's own project, as hereOf marks it
 	roles := channelRoles(map[string]string{"hooks": "ctl/"})
 	if v, err := windowNote(t.Context(), c, roles); v != "" || err != nil {
 		t.Fatalf("no note: %q %v", v, err)

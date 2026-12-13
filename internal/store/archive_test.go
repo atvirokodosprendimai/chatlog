@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,7 +17,7 @@ func putArchived(t *testing.T, s *Store, uuid, text string, refs ...string) int6
 	t.Helper()
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	r := Row{UUID: uuid, Session: "import", Source: "f", Time: at, End: at, Project: "webshop", Words: "room " + uuid, Answer: text, Sha: uuid + text, Text: text, Archived: true, Refs: refs}
-	if err := s.Apply(context.Background(), "f-"+uuid, []Row{r}, Cursor{}); err != nil {
+	if err := s.Apply(testCtx, "f-"+uuid, []Row{r}, Cursor{}); err != nil {
 		t.Fatal(err)
 	}
 	var id int64
@@ -30,11 +29,11 @@ func putArchived(t *testing.T, s *Store, uuid, text string, refs ...string) int6
 
 func found(t *testing.T, s *Store, f Filter) []string {
 	t.Helper()
-	ids, err := s.FTS(context.Background(), "needle", 50, f)
+	ids, err := s.FTS(testCtx, "needle", 50, f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.Rows(context.Background(), ids, f, false, false)
+	rows, err := s.Rows(testCtx, ids, f, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,7 @@ func found(t *testing.T, s *Store, f Filter) []string {
 }
 
 func TestArchivedRowsAreHiddenUnlessTheArchiveIsAsked(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	put(t, s, "webshop", 1, "needle live")
 	old := putArchived(t, s, "old", "needle archived")
 	if got := found(t, s, Filter{}); !slices.Equal(got, []string{"webshop-1"}) {
@@ -78,7 +77,7 @@ func TestArchivedRowsAreHiddenUnlessTheArchiveIsAsked(t *testing.T) {
 }
 
 func TestRestoringOneRowNeedsAWhyAndRestoresOnlyThatRow(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	a := putArchived(t, s, "a", "needle a", "drawer:1", "ent:db", "ent:cache")
 	b := putArchived(t, s, "b", "needle b", "ent:db", "ent:cache") // shares two links with a
 	c := putArchived(t, s, "c", "needle c", "ent:db")              // shares one
@@ -136,7 +135,7 @@ func TestRestoringOneRowNeedsAWhyAndRestoresOnlyThatRow(t *testing.T) {
 }
 
 func TestNeighboursAreCappedAndCounted(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	first := putArchived(t, s, "first", "needle", "ent:hub")
 	for i := 0; i < NeighbourMax+5; i++ {
 		putArchived(t, s, fmt.Sprintf("n%02d", i), "needle", "ent:hub")
@@ -149,7 +148,7 @@ func TestNeighboursAreCappedAndCounted(t *testing.T) {
 
 // An import run again must change nothing: not the links, and not a row someone restored in between.
 func TestImportingAgainDoesNotArchiveARestoredRowAgain(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	id := putArchived(t, s, "x", "needle x", "ent:a")
 	if _, err := s.SetArchived(ctx, id, false, "checked"); err != nil {
 		t.Fatal(err)

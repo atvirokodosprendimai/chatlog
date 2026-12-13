@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -9,7 +8,7 @@ import (
 )
 
 func TestKVBodyIsKeptWithTheHeadAndReadOnlyWithFull(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	body := "line one\nline two\n" + strings.Repeat("é", 100)
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"lib/long": "head: the long note -> body"}, Body: map[string]string{"lib/long": body}}); err != nil {
 		t.Fatal(err)
@@ -27,7 +26,7 @@ func TestKVBodyIsKeptWithTheHeadAndReadOnlyWithFull(t *testing.T) {
 }
 
 func TestKVBodyIsRefusedWithoutAHeadOrPastTheLimitOrNotText(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	bad := map[string]KVPlan{
 		"no head":           {Set: map[string]string{"a": "h"}, Body: map[string]string{"b": "text"}},
 		"over 8 KiB":        {Set: map[string]string{"a": "h"}, Body: map[string]string{"a": strings.Repeat("x", KVBodyMax+1)}},
@@ -52,7 +51,7 @@ func TestKVBodyIsRefusedWithoutAHeadOrPastTheLimitOrNotText(t *testing.T) {
 }
 
 func TestKVSetWithoutBodyKeepsTheBody(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1"}, Body: map[string]string{"a": "old body"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +66,7 @@ func TestKVSetWithoutBodyKeepsTheBody(t *testing.T) {
 }
 
 func TestKVSetWithEmptyBodyDropsItAndSaysSoButTheHistoryKeepsIt(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1"}, Body: map[string]string{"a": "old body"}})
 	between := time.Now()
 	warn, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v2"}, Body: map[string]string{"a": ""}})
@@ -91,7 +90,7 @@ func TestKVSetWithEmptyBodyDropsItAndSaysSoButTheHistoryKeepsIt(t *testing.T) {
 }
 
 func TestKVDeletedNoteKeepsItsLastBodyForWithDeleted(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v"}, Body: map[string]string{"a": "the body"}})
 	s.KVWrite(ctx, "p", nil, []string{"a"})
 	got, err := s.KVReadFull(ctx, "p", []string{"a"}, nil, time.Time{}, true, true)
@@ -101,7 +100,7 @@ func TestKVDeletedNoteKeepsItsLastBodyForWithDeleted(t *testing.T) {
 }
 
 func TestKVSearchIndexesTheHeadOnly(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "the head"}, Body: map[string]string{"a": "SECRETBODYWORD"}})
 	pend, err := s.KVPending(ctx, 10)
 	if err != nil || len(pend) != 1 || pend[0].Text != "a: the head" {
@@ -114,7 +113,7 @@ func TestKVSearchIndexesTheHeadOnly(t *testing.T) {
 }
 
 func TestKVSetKeepsOrDropsEachKeyByItsOwnBodyEntry(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1", "b": "v1", "c": "v1", "n": "v1", "global/g": "v1"}, Body: map[string]string{"a": "long a", "b": "long b", "c": "long c", "global/g": "long g"}})
 	warn, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v2", "b": "v2", "c": "v2", "n": "v2", "new": "v1", "global/g": "v2"}, Body: map[string]string{"b": "longer", "c": "", "n": ""}})
 	if err != nil || len(warn) != 1 || !strings.HasPrefix(warn[0], "c: body dropped (6 bytes)") {
@@ -134,7 +133,7 @@ func TestKVSetKeepsOrDropsEachKeyByItsOwnBodyEntry(t *testing.T) {
 }
 
 func TestKVSetOfOneNoteUnderTwoSpellingsIsRefused(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"global/g": "v1"}, Body: map[string]string{"global/g": "old"}})
 	// from the global scope "g" and "global/g" are one note: which head and which body would it keep?
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: GlobalProject, Set: map[string]string{"g": "v2", "global/g": "v3"}, Body: map[string]string{"g": ""}})
@@ -148,7 +147,7 @@ func TestKVSetOfOneNoteUnderTwoSpellingsIsRefused(t *testing.T) {
 }
 
 func TestKVIncKeepsTheBodyOfACountedKey(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"c": "5"}, Body: map[string]string{"c": "what the count means"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +161,7 @@ func TestKVIncKeepsTheBodyOfACountedKey(t *testing.T) {
 }
 
 func TestKVSetAfterADeleteStartsWithoutTheOldBody(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v1"}, Body: map[string]string{"a": "old body"}})
 	s.KVWrite(ctx, "p", nil, []string{"a"})
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "v2"}}); err != nil {
@@ -175,7 +174,7 @@ func TestKVSetAfterADeleteStartsWithoutTheOldBody(t *testing.T) {
 }
 
 func TestKVTombstoneReadAtATimeTakesTheLastValueNotAfterThatTime(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	at := func(h, m int) string { return time.Date(2026, 11, 12, h, m, 0, 0, time.UTC).Format(kvStamp) }
 	// the clock stepped back: the delete (09:30) has a later rid than a write stamped 10:00
 	for _, r := range []struct {
@@ -193,7 +192,7 @@ func TestKVTombstoneReadAtATimeTakesTheLastValueNotAfterThatTime(t *testing.T) {
 }
 
 func TestKVBodyWithExpiryAndTheDeletedPathsSayHasBodyWithoutLoadingIt(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a": "h"}, Body: map[string]string{"a": "text"}, Expires: map[string]string{"a": "1h"}}); err != nil {
 		t.Fatal(err)
 	}

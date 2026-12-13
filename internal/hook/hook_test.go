@@ -46,6 +46,12 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
+// own marks a test's seed of notes, written outside any hook event, with the project it writes as the writer's own
+// default, as the MCP server of a session in that project would: the strict resolver takes a new word only so.
+func own(project string) context.Context {
+	return store.WithOwn(context.Background(), project)
+}
+
 // run sends one event as Claude Code would and returns the injected context ("" when nothing was printed).
 func (r *rig) run(event, js string) (string, error) {
 	r.t.Helper()

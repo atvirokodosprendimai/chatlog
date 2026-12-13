@@ -51,7 +51,7 @@ func (f *ftStore) KVWriteOut(ctx context.Context, p store.KVPlan) (store.KVWrite
 func ftRig(t *testing.T) *rig {
 	r := newRig(t)
 	r.d.FirstTools = "tools/"
-	if _, err := r.d.Store.KVWritePlan(context.Background(), store.KVPlan{Project: "unknown",
+	if _, err := r.d.Store.KVWritePlan(own("unknown"), store.KVPlan{Project: "unknown",
 		Set: map[string]string{"tools/mytool": "mytool"}, Body: map[string]string{"tools/mytool": "mytool instructions\nmytool --help"}}); err != nil {
 		t.Fatal(err)
 	}

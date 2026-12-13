@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ const heldPrefix = "refused: held, nothing written: "
 
 func mustWrite(t *testing.T, s *Store, p KVPlan) {
 	t.Helper()
-	if _, err := s.KVWritePlan(context.Background(), p); err != nil {
+	if _, err := s.KVWritePlan(WithOwn(testCtx, p.Project), p); err != nil { // the plan's project is the writer's own
 		t.Fatal(err)
 	}
 }
@@ -24,7 +23,7 @@ func mustWrite(t *testing.T, s *Store, p KVPlan) {
 // liveKeys is what project reads now, its global notes included.
 func liveKeys(t *testing.T, s *Store, project string) map[string]string {
 	t.Helper()
-	got, err := s.KVRead(context.Background(), project, nil, []string{""}, time.Time{})
+	got, err := s.KVRead(testCtx, project, nil, []string{""}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +55,7 @@ func lockText(key, lock, unlock string) string {
 func itoa(n int) string { return string(rune('0' + n)) } // the tests count under 10
 
 func TestKVHeldDelOfALeafPasses(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a/x": "v", "a/x/c": "child"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"a/x/c"}); err != nil {
 		t.Fatalf("a leaf: %v", err)
@@ -67,7 +66,7 @@ func TestKVHeldDelOfALeafPasses(t *testing.T) {
 }
 
 func TestKVHeldParentWithALiveChildIsRefusedAndNothingOfTheWriteLands(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a/x": "v", "a/x/c": "child", "b": "w", "b/c": "child"}})
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"other": "1"}, Del: []string{"b", "a/x"}, Inc: map[string]int64{"n": 1}})
 	refusedAs(t, err, parentText("a/x", 1, "a/x/c")+"; "+parentText("b", 1, "b/c"))
@@ -77,7 +76,7 @@ func TestKVHeldParentWithALiveChildIsRefusedAndNothingOfTheWriteLands(t *testing
 }
 
 func TestKVHeldSoftDeletedChildDoesNotCount(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a/x": "v", "a/x/c": "child"}})
 	mustWrite(t, s, KVPlan{Project: "p", Del: []string{"a/x/c"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"a/x"}); err != nil {
@@ -86,7 +85,7 @@ func TestKVHeldSoftDeletedChildDoesNotCount(t *testing.T) {
 }
 
 func TestKVHeldParentAndEveryChildInOneWritePass(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"hook/on/x": "v", "hook/on/x/action": "a", "hook/on/x/tool": "t", "hook/on/xy": "sibling"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"hook/on/x", "hook/on/x/action", "hook/on/x/tool"}); err != nil {
 		t.Fatalf("a whole tree in one write: %v", err)
@@ -100,14 +99,14 @@ func TestKVHeldParentAndEveryChildInOneWritePass(t *testing.T) {
 }
 
 func TestKVHeldOverThreeChildrenNamesThreeAndTheCount(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a/x": "v", "a/x/5": "5", "a/x/2": "2", "a/x/1": "1", "a/x/4": "4", "a/x/3/d": "3"}})
 	_, err := s.KVWrite(ctx, "p", nil, []string{"a/x"})
 	refusedAs(t, err, parentText("a/x", 5, "a/x/1, a/x/2, a/x/3/d, ... (5 in all)"))
 }
 
 func TestKVHeldGlobalLockOnGlobalRefusesAGlobalDel(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/global": "append", "global/rule/x": "v"}})
 	_, err := s.KVWrite(ctx, "p", nil, []string{"global/rule/x"})
 	refusedAs(t, err, lockText("global/rule/x", "global/lock/global", "chatlog kv unlock global"))
@@ -116,7 +115,7 @@ func TestKVHeldGlobalLockOnGlobalRefusesAGlobalDel(t *testing.T) {
 }
 
 func TestKVHeldGlobalLockCoversThePrefixInEveryProject(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v", "zone/x/y": "c", "zone": "root", "zones": "other"}})
 	_, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"})
 	refusedAs(t, err, lockText("zone/x", "global/lock/zone", "chatlog kv unlock zone"))
@@ -131,7 +130,7 @@ func TestKVHeldGlobalLockCoversThePrefixInEveryProject(t *testing.T) {
 }
 
 func TestKVHeldProjectLockCoversOnlyThatProject(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"lock/zone": "append", "zone/x": "v"}})
 	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"zone/x": "v"}})
 	_, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"})
@@ -147,7 +146,7 @@ func TestKVHeldProjectLockCoversOnlyThatProject(t *testing.T) {
 }
 
 func TestKVHeldSetAndIncUnderALockPass(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v"}})
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"zone/x": "w", "zone/new": "n"}, Inc: map[string]int64{"zone/n": 2}}); err != nil {
 		t.Fatalf("set and inc under a lock: %v", err)
@@ -158,7 +157,7 @@ func TestKVHeldSetAndIncUnderALockPass(t *testing.T) {
 }
 
 func TestKVHeldALockKeyNotAppendLocksNothing(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "off", "lock/zone": "appended", "zone/x": "v"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"}); err != nil {
 		t.Fatalf("a lock key not exactly append: %v", err)
@@ -171,7 +170,7 @@ func TestKVHeldALockKeyNotAppendLocksNothing(t *testing.T) {
 }
 
 func TestKVHeldDelOfALockKeyPassesUnlessItHasALiveChild(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "global/lock/zone/x": "append", "lock/zone": "append"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"lock/zone"}); err != nil {
 		t.Fatalf("a project unlock: %v", err)
@@ -187,7 +186,7 @@ func TestKVHeldDelOfALockKeyPassesUnlessItHasALiveChild(t *testing.T) {
 }
 
 func TestKVHeldJudgesADelByTheChildrenOfItsOwnScope(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a/x/c": "child of p", "global/g/c": "global child", "b/c": "child of p"}})
 	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"a/x": "q's", "g": "q's", "global/b": "global"}})
 	if _, err := s.KVWrite(ctx, "q", nil, []string{"a/x"}); err != nil {
@@ -202,7 +201,7 @@ func TestKVHeldJudgesADelByTheChildrenOfItsOwnScope(t *testing.T) {
 }
 
 func TestKVHeldKVDelHeldNamesTheSameTextsAndWritesNothing(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v", "a": "v", "a/b": "c", "leaf": "v"}})
 	got, err := s.KVDelHeld(ctx, "p", []string{"zone/x", "a", "leaf"})
 	if err != nil {
@@ -227,7 +226,7 @@ func TestKVHeldKVDelHeldNamesTheSameTextsAndWritesNothing(t *testing.T) {
 
 // A write that deletes K and in the same breath sets or counts a key under K would leave a live child behind.
 func TestKVHeldAChildTheSameWriteSetsOrCountsIsLive(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a": "v", "b": "v"}})
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"a/new": "v"}, Del: []string{"a"}})
 	refusedAs(t, err, parentText("a", 1, "a/new"))
@@ -240,7 +239,7 @@ func TestKVHeldAChildTheSameWriteSetsOrCountsIsLive(t *testing.T) {
 
 // A lock the same write sets holds the dels under it, as one already live would.
 func TestKVHeldALockTheSameWriteSetsHolds(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"zone/x": "v"}})
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append"}, Del: []string{"zone/x"}})
 	refusedAs(t, err, lockText("zone/x", "global/lock/zone", "chatlog kv unlock zone"))
@@ -248,7 +247,7 @@ func TestKVHeldALockTheSameWriteSetsHolds(t *testing.T) {
 
 // A project key named exactly global is not one of the global notes: the lock on them does not cover it.
 func TestKVHeldABareProjectKeyGlobalIsNotUnderTheGlobalNotesLock(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/global": "append", "global": "a project note"}})
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"global"}); err != nil {
 		t.Fatalf("the project's own key: %v", err)
@@ -258,7 +257,7 @@ func TestKVHeldABareProjectKeyGlobalIsNotUnderTheGlobalNotesLock(t *testing.T) {
 // A lock note never goes stale, so nothing that deletes stale notes can remove it; and a caller that asks first (the
 // sweep) is told a lock note is held: only the CLI's unlock removes one.
 func TestKVHeldALockNoteTakesNoExpiresAndIsHeldForAsking(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/now": "append"}, Expires: map[string]string{"global/lock/now": "1h"}})
 	if err == nil || !errors.Is(err, ErrRefused) {
 		t.Fatalf("a lock note with an expiry: %v", err)
@@ -274,7 +273,7 @@ func TestKVHeldALockNoteTakesNoExpiresAndIsHeldForAsking(t *testing.T) {
 // Exactly 3 children are named without a count; a lock on a folder of the global notes covers only that folder; a key
 // that is both under a lock and a parent is named for the lock.
 func TestKVHeldThreeChildrenGlobalFolderLockAndLockBeforeParent(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a": "v", "a/1": "v", "a/2": "v", "a/3": "v",
 		"global/lock/global/rule": "append", "global/rule/x": "v", "global/other": "v",
 		"global/lock/zone": "append", "zone/y": "v", "zone/y/c": "v"}})

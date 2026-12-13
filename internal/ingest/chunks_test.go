@@ -4,7 +4,6 @@
 package ingest
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -25,7 +24,7 @@ import (
 // gave), a server start loads them back from that table into the index bit for bit, and no chromem directory is made.
 func TestEmbedWritesChunks(t *testing.T) {
 	dir, p, in := setup(t)
-	ctx := context.Background()
+	ctx := own("p")
 	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)

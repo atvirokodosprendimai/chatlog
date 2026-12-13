@@ -66,7 +66,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 	if out := hook("UserPromptSubmit", in(`,"prompt":"before done"`)); !strings.Contains(out, "WAKE NOT DONE") {
 		t.Fatalf("owed before done: %s", out)
 	}
-	if out, err := h.chatlog(d, "", "wake", "--project", "elsewhere", "--dump", h.path("other")); err != nil {
+	if out, err := h.chatlog(d, "", "wake", "--project", strings.Repeat("e1", 20), "--dump", h.path("other")); err != nil { // another project: a made-up key
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if out, err := h.chatlog(d, "", "wake", "done", "--dir", h.path("other"), "LOADED x"); err == nil || !strings.Contains(out, "is of project") {
@@ -117,8 +117,8 @@ func TestWakeDumpWithoutAWakeSectionIsAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	key := project.Resolve(h.dir, st).Key
+	ctx := store.WithOwn(context.Background(), key) // the directory's own project, read before the store has seen it
 	l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: key})
 	if err != nil {
 		t.Fatal(err)

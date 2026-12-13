@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -21,7 +20,7 @@ func keys(f []KVFound) []string {
 }
 
 func TestKVFindFindsANoteByARareWordAtItsLastValueInScope(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/deploy": "deploys go through the quokka gate", "fact/old": "the quokka was here",
 		"now/x": "unrelated", "fact/gone": "quokka soon deleted"}, nil); err != nil {
 		t.Fatal(err)
@@ -29,7 +28,7 @@ func TestKVFindFindsANoteByARareWordAtItsLastValueInScope(t *testing.T) {
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/old": "replaced, no animal now"}, []string{"fact/gone"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KVWrite(ctx, "q", map[string]string{"fact/other": "another project's quokka"}, nil); err != nil {
+	if _, err := s.KVWrite(as("q"), "q", map[string]string{"fact/other": "another project's quokka"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "Quokka?"})
@@ -51,7 +50,7 @@ func TestKVFindFindsANoteByARareWordAtItsLastValueInScope(t *testing.T) {
 }
 
 func TestKVFindCountsAKeyOnceAndStopsAtTheLimit(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for i := range 100 { // one key, a hundred values, each with the word: only its last value is a hit
 		if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/many": fmt.Sprintf("quokka version %d", i)}, nil); err != nil {
 			t.Fatal(err)
@@ -80,14 +79,14 @@ func TestKVFindCountsAKeyOnceAndStopsAtTheLimit(t *testing.T) {
 	if got, err := s.KVFind(ctx, KVFindIn{Project: "p", Query: "quokka", Limit: 5}); err != nil || len(got) != 5 {
 		t.Fatalf("limit: %v %v", keys(got), err)
 	}
-	if got, err := s.KVFind(ctx, KVFindIn{Project: "fresh", Query: "quokka"}); err != nil || len(got) != 0 { // another project's notes
+	if got, err := s.KVFind(as("fresh"), KVFindIn{Project: "fresh", Query: "quokka"}); err != nil || len(got) != 0 { // another project's notes
 		t.Fatalf("scope: %v %v", keys(got), err)
 	}
 }
 
 func TestKVFindIndexesTheNotesOfAFileFromBeforeTheIndex(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.db")
-	ctx := context.Background()
+	ctx := testCtx
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)

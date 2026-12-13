@@ -4,14 +4,13 @@
 package store
 
 import (
-	"context"
 	"testing"
 	"time"
 )
 
 // Forget deletes a forgotten exchange's vector in the same transaction; a kv vector of the same parent number stays.
 func TestForgetRemovesChunk(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	put(t, s, "p", 1, "one")
 	pend, err := s.PendingEmbeds(ctx, 10, time.Time{})
 	if err != nil || len(pend) != 1 {

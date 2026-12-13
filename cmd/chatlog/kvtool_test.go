@@ -52,7 +52,7 @@ func autolinkRoles(t *testing.T, st *store.Store) {
 
 func TestKVAutolinkCommand(t *testing.T) {
 	dir, st := ownStore(t)
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "FACT x", "fact/c": "SUPERSEDED see chat:9", "now/x": "STATE"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "FACT x", "fact/c": "SUPERSEDED see chat:9", "now/x": "STATE"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	autolinkRoles(t, st)
@@ -76,7 +76,7 @@ func TestKVAutolinkCommand(t *testing.T) {
 // A run with --undo-file, then --undo of that file, leaves the edges as they were; --dangling prints a plan, --apply
 // writes it; each step's edges are read back from the store.
 func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
-	ctx := context.Background()
+	ctx := store.WithOwn(context.Background(), "p") // the fixture's writer works in p
 	dir, st := ownStore(t)
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "FACT x"}, nil); err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 }
 
 func TestKVAutolinkSimilarCommand(t *testing.T) {
-	ctx := context.Background()
+	ctx := store.WithOwn(context.Background(), "p") // the fixture's writer works in p
 	dir, st := ownStore(t)
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE a", "rule/b": "RULE b", "fact/c": "FACT c", "now/x": "STATE"}, nil); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestKVSweepCommand(t *testing.T) {
 	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil { // now/ goes old (a role)
 		t.Fatal(err)
 	}
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"now/x": "STATE", "rule/a": "RULE"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"now/x": "STATE", "rule/a": "RULE"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -237,6 +237,41 @@ func TestKVSweepCommand(t *testing.T) {
 		if out, err := runOwn(t, dir, later, append([]string{"kv", "sweep"}, c.args...)...); err != nil || out != c.want {
 			t.Fatalf("kv sweep %v: %v\n%q, want %q", c.args, err, out, c.want)
 		}
+	}
+}
+
+// A store-direct command (kv sweep reads the store itself) reads a relative --project from the cwd's root, as a
+// request through the server does: ../b from a names b, its sibling in the workspace; an unknown path is refused.
+func TestKVSweepRelativeProject(t *testing.T) {
+	t.Setenv("CHATLOG_PROJECT", "")
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := filepath.Join(ws, "a"), filepath.Join(ws, "b")
+	for _, d := range []string{a, b} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, st := ownStore(t)
+	keyA, keyB := strings.Repeat("a1", 20), strings.Repeat("b2", 20)
+	st.PutRootKey(a, keyA)
+	st.PutRootKey(b, keyB)
+	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), keyB), keyB, map[string]string{"now/x": "STATE"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	t.Chdir(a)
+	later := kvCmdWith(func() time.Time { return time.Now().Add(4 * 24 * time.Hour) })
+	if out, err := runOwn(t, dir, later, "kv", "sweep", "--dry", "--project", "../b"); err != nil || out != "dry 1 ["+keyB[:7]+"]: 1\n" {
+		t.Fatalf("kv sweep --project ../b from a: %v\n%q", err, out)
+	}
+	if out, err := runOwn(t, dir, later, "kv", "sweep", "--dry", "--project", "../nowhere"); err == nil {
+		t.Fatalf("kv sweep --project ../nowhere: no refusal\n%q", out)
 	}
 }
 

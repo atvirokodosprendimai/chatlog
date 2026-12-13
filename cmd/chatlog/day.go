@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func dayCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "day", ArgsUsage: "[YYYY-MM-DD]",
 		Usage: "one day's exchanges as a readable log, oldest first: each prompt, its tool calls, the answer (default: today, local time)",
-		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "one project (name, alias or key); default: every project"}},
+		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "one project: " + projectUsage + "; default: every project"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() > 1 {
 				return errors.New("give one DATE, YYYY-MM-DD")
@@ -44,8 +45,10 @@ func dayCmdWith(now func() time.Time) *cli.Command {
 				return err
 			}
 			defer st.Close()
+			cwd, _ := os.Getwd()
+			ctx, _ = cwdOwn(ctx, st, cwd) // a relative --project is read from the cwd's root, as through the server
 			w := bufio.NewWriter(cmd.Root().Writer)
-			_, err = st.Window(ctx, store.WindowIn{Since: day.UTC(), Until: day.AddDate(0, 0, 1).UTC(), Project: cmd.String("project"),
+			_, err = st.Window(ctx, store.WindowIn{Since: day.UTC(), Until: day.AddDate(0, 0, 1).UTC(), Project: projectFlag(cmd),
 				Each: func(r store.Row) error {
 					_, err := w.WriteString(dayEntry(r))
 					return err

@@ -66,7 +66,9 @@ func errText(err error) string {
 // clientRoles reads the roles from the server on the socket, through c, for the current directory's project.
 func clientRoles(ctx context.Context, c *api.Client, errw io.Writer) system.Roles {
 	cwd, _ := os.Getwd()
-	res, err := c.SystemRoles(ctx, project.Resolve(cwd, nil).Key)
+	key := project.Resolve(cwd, nil).Key
+	c.Own = key // the CLI's own default: a project the store has not seen yet is read, not refused
+	res, err := c.SystemRoles(ctx, key)
 	return say(errw, readRoles(rolesIn{Read: res, Failed: errText(err)}))
 }
 

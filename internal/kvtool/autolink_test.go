@@ -26,6 +26,10 @@ func openStore(t *testing.T) *store.Store {
 	return s
 }
 
+// testCtx is the context of every test here: its caller's own project is "p", the made-up project the tests write
+// under, as a door marks a request with its caller's own default (store.WithOwn).
+var testCtx = store.WithOwn(context.Background(), "p")
+
 func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	got := Find(FindIn{
 		Notes: []store.KV{
@@ -132,7 +136,7 @@ func TestFindRules(t *testing.T) {
 }
 
 func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "SUPERSEDED see chat:5 and rule/a"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +173,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 
 // Undo takes back exactly what one run wrote: an edge written by hand stays.
 func TestUndoDeletesOnlyTheRunsEdges(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "see fact/b", "fact/b": "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +239,7 @@ func TestDangleProposesRepointOrDelete(t *testing.T) {
 }
 
 func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "a", "rule/x-1205": "x", "rule/old": "o"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +303,7 @@ func TestFindReadsFileLinesAndURLs(t *testing.T) {
 // Every edge autolink writes says by=src (it was read from a pointer); a second run over the files and URLs finds them
 // linked and writes nothing.
 func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b, chat:5, example.sh:104, https://x.dev/a", "fact/b": "FACT"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -349,12 +353,12 @@ func TestExportKeepsByAndDryShowsTwenty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, in, err := ex.KVEdges(context.Background(), "", []string{"rule/a"}, time.Time{})
+	out, in, err := ex.KVEdges(testCtx, "", []string{"rule/a"}, time.Time{})
 	if err != nil || !slices.Equal(out["rule/a"], []store.Edge{{P: "see_also", O: "x.md:1", By: "src"}}) || !slices.Equal(in["rule/a"], []store.Edge{{S: "rule/b", P: "affects", By: "m"}}) {
 		t.Fatalf("%+v %+v %v", out, in, err)
 	}
 	var dry bytes.Buffer
-	if _, err := Autolink(context.Background(), AutolinkIn{Store: ex, Dry: true, Prefixes: []string{"fact/"}, Out: &dry}); err != nil {
+	if _, err := Autolink(testCtx, AutolinkIn{Store: ex, Dry: true, Prefixes: []string{"fact/"}, Out: &dry}); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(dry.String(), "\n"), "\n")

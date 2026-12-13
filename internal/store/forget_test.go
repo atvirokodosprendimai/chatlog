@@ -4,13 +4,12 @@
 package store
 
 import (
-	"context"
 	"testing"
 	"time"
 )
 
 func TestForgetSessionAndBefore(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	put(t, s, "p", 1, "one")   // session "s", 10:01
 	put(t, s, "p", 5, "five")  // 10:05
 	put(t, s, "q", 9, "other") // 10:09
@@ -51,7 +50,7 @@ func TestForgetSessionAndBefore(t *testing.T) {
 // Forget deletes the chunks of the exchanges it removes: an exchange id is reused by the next import (no AUTOINCREMENT),
 // and an orphan chunk would give the new exchange the old vector. Another exchange's chunk stays.
 func TestForgetDeletesTheChunksOfTheExchangesRemoved(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	put(t, s, "p", 1, "gone") // session "s"
 	put(t, s, "q", 9, "kept")
 	s.w.Exec(`UPDATE exchanges SET session='keep' WHERE uuid='q-9'`)

@@ -52,7 +52,7 @@ func TestDoctorFixThenSearchAnswersAsBefore(t *testing.T) {
 	}
 	const n = 6
 	for i := 0; i < n; i++ {
-		if _, err := st.KVWrite(ctx, "p", map[string]string{fmt.Sprintf("fact/n%d", i): "note"}, nil); err != nil {
+		if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{fmt.Sprintf("fact/n%d", i): "note"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

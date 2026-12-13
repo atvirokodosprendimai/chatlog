@@ -33,7 +33,7 @@ func (f fakeVectors) Get(_ context.Context, ids []int64) (map[int64][]float32, e
 // known/e has no vector yet. rule/c already links rule/a (an edge the other way round must not be written again).
 func similarFixture(t *testing.T) (*store.Store, fakeVectors) {
 	t.Helper()
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	notes := map[string]string{"rule/a": "RULE alpha", "rule/b": "RULE beta", "rule/c": "RULE gamma", "fact/d": "FACT delta",
 		"now/x": "STATE", "waits/w": "WAIT", "todo/t": "TODO", "rule/full": "RULE linked enough", "known/e": "KNOWN no vector"}
 	if _, err := s.KVWrite(ctx, "p", notes, nil); err != nil {
@@ -65,7 +65,7 @@ func similarFixture(t *testing.T) (*store.Store, fakeVectors) {
 }
 
 func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, vecs := similarFixture(t)
 	var dry bytes.Buffer
 	out, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Dry: true, Out: &dry})
@@ -106,7 +106,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 }
 
 func TestSimilarDefaultsAndNamedPrefixes(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, vecs := similarFixture(t)
 	// MinLinks 0 is 5 and K 0 is 3; prefix rule/ only: rule/full has 5 links, so rule/a, rule/b, rule/c are the subjects
 	out, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}})

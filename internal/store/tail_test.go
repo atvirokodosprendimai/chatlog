@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ func put(t *testing.T, s *Store, project string, minute int, text string) {
 	at := time.Date(2026, 11, 2, 10, minute, 0, 0, time.UTC)
 	r := Row{UUID: fmt.Sprintf("%s-%d", project, minute), Session: "s", Source: "f", Time: at, End: at, Project: project,
 		Words: "w", Answer: "a", Sha: text, Text: text}
-	if err := s.Apply(context.Background(), "f-"+r.UUID, []Row{r}, Cursor{}); err != nil {
+	if err := s.Apply(testCtx, "f-"+r.UUID, []Row{r}, Cursor{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -30,7 +29,7 @@ func texts(items []Tailed) string {
 }
 
 func TestTailPagesBackFromTheEndOldestFirst(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	// inserted out of time order: the tail goes by time, not by id
 	put(t, s, "webshop", 3, "c3")
 	put(t, s, "webshop", 1, "a1")
@@ -51,7 +50,7 @@ func TestTailPagesBackFromTheEndOldestFirst(t *testing.T) {
 }
 
 func TestTailCutsAnExchangeLargerThanTheBudget(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	put(t, s, "webshop", 1, "éééé")
 	items, _, err := s.Tail(ctx, "webshop", "", 0, 3)
 	if err != nil || len(items) != 1 || items[0].Text != "é" || items[0].TotalBytes != 8 {

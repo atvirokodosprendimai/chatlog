@@ -27,7 +27,9 @@ func TestKVQueueRouteServesPushNotifiesAndRefusesUnknownFields(t *testing.T) {
 	h := Serve(ServeIn{Svc: &search.Service{Store: st}, Notify: rec})
 	call := func(body string) (int, string) {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/kv/queue", strings.NewReader(body)))
+		req := httptest.NewRequest(http.MethodPost, "/kv/queue", strings.NewReader(body))
+		req.Header.Set(OwnProjectHeader, "p") // the made-up project p is the caller's own
+		h.ServeHTTP(w, req)
 		return w.Code, w.Body.String()
 	}
 	code, body := call(`{"op":"push","project":"p","prefix":"agent/x","item":"step 1"}`)

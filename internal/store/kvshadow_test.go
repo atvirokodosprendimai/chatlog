@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -14,7 +13,7 @@ import (
 // known/example-shadow-bug: a project's deleted copy of a key, or of a link, must never hide the
 // live global one in a read that merges the project over the global notes (kvshadow_words.md).
 func TestADeletedProjectNoteNeverHidesALiveGlobalOne(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	const key = "hook/on/posttool/x"
 	if _, err := s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "on"}, nil); err != nil {
 		t.Fatal(err)
@@ -93,7 +92,7 @@ func TestADeletedProjectNoteNeverHidesALiveGlobalOne(t *testing.T) {
 
 // A project's own LIVE value still wins over the global note: the way to mute a global hook note is to write "off".
 func TestAProjectsOwnLiveValueStillWinsOverTheGlobalOne(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	const key = "hook/on/posttool/x"
 	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "on"}, nil)
 	s.KVWrite(ctx, "alpha", map[string]string{key: "off"}, nil)
@@ -111,7 +110,7 @@ func TestAProjectsOwnLiveValueStillWinsOverTheGlobalOne(t *testing.T) {
 // kv_search with with_deleted answers as kv_read with_deleted: where the project deleted a key and the global note is
 // live, the global row only, never the project's deleted row beside it.
 func TestWithDeletedASearchReturnsTheGlobalRowOnlyAsAReadDoes(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	const key = "hook/on/posttool/x"
 	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "on"}, nil)
 	s.KVWrite(ctx, "alpha", map[string]string{key: "own"}, nil)
@@ -153,7 +152,7 @@ func lastStamp(t *testing.T, s *Store, table string) time.Time {
 // An at= read merges the notes and links as they stood then: a project's delete after at still shows its live row; a
 // delete at or before at shows the global one.
 func TestAnAtReadMergesTheProjectOverTheGlobalAsTheyStoodThen(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	const key = "rule/gate"
 	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + key: "global", GlobalPrefix + "rule/g": "a global rule"}, nil)
 	s.KVWrite(ctx, "alpha", map[string]string{key: "own"}, nil)
@@ -203,7 +202,7 @@ func TestAnAtReadMergesTheProjectOverTheGlobalAsTheyStoodThen(t *testing.T) {
 // With with_deleted, where no global row is live the project's deleted row is the one read: both deleted, or the project
 // deleted and no global row at all.
 func TestWithDeletedAReadReturnsTheProjectsDeletedRowWhenNoGlobalIsLive(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + "rule/both": "global", "rule/both": "own both", "rule/alone": "own alone"}, nil)
 	s.KVWrite(ctx, "alpha", nil, []string{"rule/both", "rule/alone"})
 	s.KVWrite(ctx, "alpha", nil, []string{GlobalPrefix + "rule/both"})
@@ -223,7 +222,7 @@ func TestWithDeletedAReadReturnsTheProjectsDeletedRowWhenNoGlobalIsLive(t *testi
 
 // liveKey: a key deleted in the project and in the global notes is no key: a link from it is refused.
 func TestALinkFromAKeyDeletedInBothScopesIsRefused(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + "rule/g": "global", "rule/g": "own"}, nil)
 	s.KVWrite(ctx, "alpha", nil, []string{"rule/g", GlobalPrefix + "rule/g"})
 	if err := s.KVLink(ctx, "alpha", []Link{{S: "rule/g", P: "see_also", O: "fact/y"}}, nil); !errors.Is(err, ErrRefused) {

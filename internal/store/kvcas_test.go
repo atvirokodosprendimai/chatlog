@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,7 @@ import (
 )
 
 func TestKVIfAbsentClaimsAKeyOnceAndTheRefusalNamesTheHolder(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"task/adr/7": "claimed by a"}, IfAbsent: []string{"task/adr/7"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,7 @@ func TestKVIfAbsentClaimsAKeyOnceAndTheRefusalNamesTheHolder(t *testing.T) {
 }
 
 func TestKVIfValueIsACompareAndSwapAndNamesEveryFailingKey(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"n/next": "7", "n/other": "a"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +65,7 @@ func TestKVIfValueIsACompareAndSwapAndNamesEveryFailingKey(t *testing.T) {
 }
 
 func TestKVOfParallelClaimsOfOneKeyExactlyOneWins(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	var won, refused atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
@@ -87,7 +86,7 @@ func TestKVOfParallelClaimsOfOneKeyExactlyOneWins(t *testing.T) {
 }
 
 func TestKVWithoutConditionsWritesAsBefore(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for _, v := range []string{"v1", "v2"} {
 		if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"k": v}}); err != nil {
 			t.Fatal(err)
@@ -99,7 +98,7 @@ func TestKVWithoutConditionsWritesAsBefore(t *testing.T) {
 }
 
 func TestKVConditionEdges(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"k": "v"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +140,7 @@ func TestOpenAddsTheColumnsToAnOlderFileAndAnOlderWriterStillWorks(t *testing.T)
 		t.Fatal(err)
 	}
 	defer s.Close()
-	ctx := context.Background()
+	ctx := testCtx
 	if got, err := s.KVRead(ctx, "p", []string{"old"}, nil, time.Time{}); err != nil || len(got) != 1 || got[0].Value != "v" {
 		t.Fatalf("an old row reads as before: %v %v", got, err)
 	}
@@ -176,7 +175,7 @@ func TestKVParallelClaimsFromTwoStoresOnOneFileLeaveOneWinnerAndRefusedLosers(t 
 			if i%2 == 1 {
 				s = b
 			}
-			_, err := s.KVWritePlan(context.Background(), KVPlan{Project: "p", Set: map[string]string{"task/adr/9": "mine"}, IfAbsent: []string{"task/adr/9"}})
+			_, err := s.KVWritePlan(testCtx, KVPlan{Project: "p", Set: map[string]string{"task/adr/9": "mine"}, IfAbsent: []string{"task/adr/9"}})
 			switch {
 			case err == nil:
 				won.Add(1)
@@ -215,7 +214,7 @@ func TestAddKVColumnToleratesAnotherProcessHavingAddedIt(t *testing.T) {
 	}
 }
 func TestKVIfValueOnADeletedKeyNamesTheDeleter(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWrite(ctx, "p", map[string]string{"a": "v"}, nil)
 	s.KVWritePlan(ctx, KVPlan{Project: "p", Del: []string{"a"}})
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"b": "w"}, IfValue: map[string]string{"a": "v"}})
@@ -227,7 +226,7 @@ func TestKVIfValueOnADeletedKeyNamesTheDeleter(t *testing.T) {
 // A note belongs to a project (a repository's root commit, shown with its alias): a condition is checked in the scope the key
 // would be written to, so one project's claim is not another's, and a global/ key is claimed for every project.
 func TestKVConditionsAreCheckedInTheScopeOfTheKey(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if err := s.AddAlias(ctx, "abcdef1234567890abcdef1234567890abcdef12", "shop"); err != nil {
 		t.Skipf("no alias API: %v", err)
 	}
@@ -235,7 +234,7 @@ func TestKVConditionsAreCheckedInTheScopeOfTheKey(t *testing.T) {
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: shop, Set: map[string]string{"task/adr/7": "shop claim"}, IfAbsent: []string{"task/adr/7"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "other", Set: map[string]string{"task/adr/7": "other claim"}, IfAbsent: []string{"task/adr/7"}}); err != nil {
+	if _, err := s.KVWritePlan(as("other"), KVPlan{Project: "other", Set: map[string]string{"task/adr/7": "other claim"}, IfAbsent: []string{"task/adr/7"}}); err != nil {
 		t.Fatalf("the same key in another project is another note: %v", err)
 	}
 	_, err := s.KVWritePlan(ctx, KVPlan{Project: shop, Set: map[string]string{"task/adr/7": "again"}, IfAbsent: []string{"task/adr/7"}})

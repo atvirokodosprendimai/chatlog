@@ -23,7 +23,7 @@ import (
 // The roles watch rule/ and known/ (system/knowledge); the switch is hook/rel under the default hooks prefix.
 func nearServer(t *testing.T, notes map[string]string) (*httptest.Server, *search.Service) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
 		t.Fatal(err)

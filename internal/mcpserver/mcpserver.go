@@ -121,21 +121,31 @@ func newServer(c *api.Client, version string) *server.MCPServer {
 }
 
 // hereOf is the project of the directory the MCP server runs in, keyed as the server's root cache keys it, so the
-// MCP default is the key the hooks and the CLI use there. No client (a test) or no answer leaves the resolved key.
+// MCP default is the key the hooks and the CLI use there. No client (a test) or no answer leaves the resolved key. It
+// is also the client's own default (api.Client.Own): every request the server sends marks it, so the project this MCP
+// server works in by default (its CHATLOG_PROJECT, or its directory's) may be new to the store; a project a caller
+// NAMES is resolved by the store as named.
 func hereOf(c *api.Client, cwd string) project.ID {
 	id := project.Resolve(cwd, nil)
 	if c == nil {
 		return id
 	}
+	c.Own = id.Key
 	// wall time: the wait is an OS wait on the socket, and a server that does not answer must not hold the start
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return c.ProjectOf(ctx, id)
+	id = c.ProjectOf(ctx, id)
+	c.Own = id.Key
+	return id
 }
 
 // newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
-// fixed one instead of the checkout's directory (and CHATLOG_PROJECT) it happens to run in.
+// fixed one instead of the checkout's directory (and CHATLOG_PROJECT) it happens to run in. The given project is the
+// server's default, so it is also the client's own (api.Client.Own), marked before the first request (the roles read).
 func newServerFor(c *api.Client, version string, here project.ID) *server.MCPServer {
+	if c != nil {
+		c.Own = here.Key
+	}
 	return newServerWith(c, version, here, rolesOf(c, here.Key, os.Stderr))
 }
 
