@@ -147,12 +147,15 @@ type KVLinkRequest struct {
 }
 
 // KVLinkResponse says how many links were added and deleted, and Stated how many of the added carried a by: a server
-// from before by leaves it out, so a client that sent a by can tell its by was dropped.
+// from before by leaves it out, so a client that sent a by can tell its by was dropped. Deleted counts only the edges a
+// delete really ended; NotFound names the deletes that found no live edge in their scope (held_in says global when the
+// global notes hold it), and no tombstone is written for those.
 type KVLinkResponse struct {
-	Added    int      `json:"added"`
-	Deleted  int      `json:"deleted"`
-	Stated   int      `json:"stated,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
+	Added    int                `json:"added"`
+	Deleted  int                `json:"deleted"`
+	NotFound []store.KVLinkMiss `json:"not_found,omitempty"`
+	Stated   int                `json:"stated,omitempty"`
+	Warnings []string           `json:"warnings,omitempty"`
 }
 
 // KVWriteResponse says how many keys were written and which values are past the soft limit; Counters, only when the
@@ -454,7 +457,7 @@ func Serve(in ServeIn) http.Handler {
 			}
 			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, nil, fresh)
 		}
-		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req), Warnings: warn}, err)
+		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: res.Deleted, NotFound: res.NotFound, Stated: stated(req), Warnings: warn}, err)
 	})
 	mux.HandleFunc("POST /kv/search", func(w http.ResponseWriter, r *http.Request) {
 		var req KVSearchRequest

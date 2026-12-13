@@ -360,9 +360,12 @@ func (s *Store) KVLink(ctx context.Context, project string, add, del []Link) err
 }
 
 // KVLinkResult is what one link call did: New are the added links that were not live in their scope before it, as the
-// caller wrote them, with Global set when the link landed in the global notes.
+// caller wrote them, with Global set when the link landed in the global notes. Deleted counts the deletes that ended a live
+// edge; NotFound names the others (no tombstone is written for them).
 type KVLinkResult struct {
-	New []KVNewLink
+	New      []KVNewLink
+	Deleted  int
+	NotFound []KVLinkMiss
 }
 
 // KVNewLink is one added link that is new: as written, its subject as stored (no global/), and its scope.
@@ -375,7 +378,7 @@ type KVNewLink struct {
 // KVLinkOut is KVLink that also says which added links are new; the check runs in the link's own transaction.
 func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) (KVLinkResult, error) {
 	var out KVLinkResult
-	err := s.kvLink(ctx, project, add, del, &out.New)
+	err := s.kvLink(ctx, project, add, del, &out)
 	if err != nil {
 		return KVLinkResult{}, err
 	}
@@ -472,7 +475,7 @@ func refuseLoops(ctx context.Context, tx *sql.Tx, roles system.Roles, project st
 	return nil
 }
 
-func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fresh *[]KVNewLink) error {
+func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, out *KVLinkResult) error {
 	if len(add)+len(del) == 0 {
 		return refuse("nothing to link")
 	}
@@ -522,16 +525,38 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			return refuse("link %s %s %s: %q is not a key; write it first", l.S, l.P, l.O, l.S)
 		}
 	}
+	probes := make([]LinkDelProbe, len(sets[1]))
+	for j, l := range sets[1] {
+		col, st := linkScope(project, l)
+		probes[j] = LinkDelProbe{Link: del[j]}
+		if probes[j].Here, err = liveLinkRow(ctx, tx, col, st); err != nil {
+			return err
+		}
+		if !probes[j].Here && col != "" { // a project reads a global edge, but a delete there cannot end it
+			if probes[j].Global, err = liveLinkRow(ctx, tx, "", st); err != nil {
+				return err
+			}
+		}
+	}
+	dec := decideLinkDel(LinkDelIn{Probes: probes})
+	ended := map[int]bool{}
+	for _, j := range dec.Ended {
+		ended[j] = true
+	}
+	out.Deleted, out.NotFound = len(dec.Ended), dec.NotFound
 	now := time.Now().UTC().Format(kvStamp)
 	for i, ls := range sets {
 		for j, l := range ls {
 			col, st := linkScope(project, l)
+			if i == 1 && !ended[j] {
+				continue
+			}
 			if i == 0 {
 				var gone int
 				err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv_link WHERE s = ? AND p = ? AND o = ? AND o_project = ? AND project = ? ORDER BY rid DESC LIMIT 1`, st.S, st.P, st.O, st.OProject, col).Scan(&gone)
 				switch {
 				case errors.Is(err, sql.ErrNoRows), err == nil && gone != 0:
-					*fresh = append(*fresh, KVNewLink{Link: add[j], Stored: st.S, Global: col == ""})
+					out.New = append(out.New, KVNewLink{Link: add[j], Stored: st.S, Global: col == ""})
 				case err != nil:
 					return err
 				}
