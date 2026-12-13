@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -63,5 +65,59 @@ func TestKVWriteWarnsOnceWhenItCreatesTheCallersOwnProject(t *testing.T) {
 	got, err := s.KVRead(WithOwn(ctx, "q-fleet"), "q-fleet", []string{"now/a"}, nil, time.Time{})
 	if err != nil || len(got) != 1 || got[0].Value != "1" {
 		t.Fatalf("the write still happens: %+v %v", got, err)
+	}
+}
+
+// Writers that all make the first note of one new word at once: the check runs after the write's IMMEDIATE transaction
+// began, so the writers take turns and exactly one of them is the write that creates the project.
+func TestKVWriteNewProjectWarnsOnceUnderConcurrentFirstWrites(t *testing.T) {
+	s := open(t)
+	ctx := WithOwn(context.Background(), "c-fleet")
+	const n = 8
+	warns, errs := make([][]string, n), make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			out, err := s.KVWriteOut(ctx, KVPlan{Project: "c-fleet", Set: map[string]string{fmt.Sprintf("now/%d", i): "1"}})
+			warns[i], errs[i] = out.Warnings, err
+		})
+	}
+	wg.Wait()
+	var all []string
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		all = append(all, warns[i]...)
+	}
+	if len(all) != 1 {
+		t.Fatalf("%d first writes at once: want exactly one new-project warning, got %q", n, all)
+	}
+}
+
+// A word the store knows only through an alias's key or only through an exchange is a project already: its first note
+// is no typo. A first write that only deletes still lands a row there, so it creates the project and warns.
+func TestKVWriteNewProjectKnownByAliasOrExchangeAndDelOnly(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO project_alias(alias, key) VALUES('al-name', 'a-word')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO exchanges(uuid, session, agent, seq, source, time, end_time, cwd, project, pkey, prio, closed, cut_bytes, over_limit, text_len, sha, updated_at, words, answer, embed_text, text)
+		VALUES('u1', 's', '', 0, 'f', '2026-11-01T10:00:00Z', '2026-11-01T10:00:00Z', '/u/e', 'e-word', 'e-word', 0, 1, 0, 0, 5, 'sha', '2026-11-01T10:00:00Z', 'w', 'a', 'e', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"a-word", "e-word"} {
+		out, err := s.KVWriteOut(WithOwn(ctx, w), KVPlan{Project: w, Set: map[string]string{"now/a": "1"}})
+		if err != nil || len(out.Warnings) != 0 {
+			t.Fatalf("%s is known already: %q %v", w, out.Warnings, err)
+		}
+	}
+	want := []string{newProjectWarning(newProjectIn{Name: classifyProject("d-word"), Lands: true}).Warning}
+	for i, want := range [][]string{want, nil} {
+		out, err := s.KVWriteOut(WithOwn(ctx, "d-word"), KVPlan{Project: "d-word", Del: []string{"now/x"}})
+		if err != nil || !slices.Equal(out.Warnings, want) {
+			t.Fatalf("del-only write %d into a new word: got %q %v, want %q", i+1, out.Warnings, err, want)
+		}
 	}
 }
