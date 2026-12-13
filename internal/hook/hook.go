@@ -59,8 +59,11 @@ type Input struct {
 	Reason              string          `json:"reason"`           // SessionEnd; PermissionDenied: the classifier's reason, its rule in brackets first
 	AgentID             string          `json:"agent_id"`         // a subagent's call: its id, whose transcript is <session>/subagents/agent-<id>.jsonl
 	StopHookActive      bool            `json:"stop_hook_active"` // Stop: a Stop hook already blocked this turn once
-	Error               string          `json:"error"`            // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
-	IsInterrupt         bool            `json:"is_interrupt"`     // PostToolUseFailure: the person stopped the call (Esc), no failure of its own
+	// LastAssistantMessage is Stop's: the turn's last answer as Claude Code sends it; "" when it sends none (then the
+	// transcript's is read: know.Turn.Answer)
+	LastAssistantMessage string `json:"last_assistant_message"`
+	Error                string `json:"error"`        // PostToolUseFailure: why the call failed (a Bash exit not 0 among them)
+	IsInterrupt          bool   `json:"is_interrupt"` // PostToolUseFailure: the person stopped the call (Esc), no failure of its own
 }
 
 // Deps is what a handler works with, so a test can give its own store and clock.
@@ -411,9 +414,16 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			errs = append(errs, err)
 			block = b
 		}
-		on, err := d.hookOn(ctx, in, nil, false)
+		// the notes come after the gates: a gate that blocks is the one reason given, and the notes see this stop as one a
+		// Stop hook already blocked, so no block note acts on it (never twice in a row, never two reasons)
+		sin := in
+		sin.StopHookActive = in.StopHookActive || block != ""
+		on, err := d.hookOn(ctx, sin, nil, false)
 		errs = append(errs, err)
 		text = on.Context
+		if block == "" {
+			block = on.Block
+		}
 	case "SubagentStop":
 		on, err := d.hookOn(ctx, in, nil, false)
 		errs = append(errs, err)

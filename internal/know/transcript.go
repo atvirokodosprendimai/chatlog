@@ -148,17 +148,23 @@ type TurnIn struct {
 	Machine []string
 }
 
-// TurnOut is the last turn read; OK is false when the tail holds no prompt.
+// TurnOut is the last turn read; OK is false when the tail holds no prompt. Answer is the turn's last answer: the text of
+// the assistant's entries after the turn's last tool call ("" none).
 type TurnOut struct {
-	Turn Turn
-	OK   bool
+	Turn   Turn
+	OK     bool
+	Answer string
 }
 
-// TurnOf reads the last turn of a transcript: the prompt and every tool call after it, in order.
+// TurnOf reads the last turn of a transcript: the prompt, every tool call after it, in order, and the last answer: the
+// text blocks after the turn's last tool call (the walk is backwards: text is taken until the first tool call is met).
 func TurnOf(in TurnIn) (TurnOut, error) {
 	var t Turn
+	var said string
 	ok := false
 	var uses []Use
+	var answer []string // backwards, reversed at the end
+	called := false     // a tool call was met: the text before it is no part of the last answer
 	err := backwards(in.Path, func(line []byte) bool {
 		var e entry
 		if json.Unmarshal(line, &e) != nil || e.Sidechain && !in.Agent || e.Meta {
@@ -168,7 +174,8 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 		case "user":
 			if p, isPrompt := typed(e, in.Machine); isPrompt {
 				slices.Reverse(uses)
-				t, ok = Turn{Prompt: p, Uses: uses}, true
+				slices.Reverse(answer)
+				t, ok, said = Turn{Prompt: p, Uses: uses}, true, strings.Join(answer, "\n")
 				return true
 			}
 		case "assistant":
@@ -177,19 +184,24 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 				ID    string          `json:"id"`
 				Name  string          `json:"name"`
 				Input json.RawMessage `json:"input"`
+				Text  string          `json:"text"`
 			}
 			if json.Unmarshal(e.Message.Content, &blocks) != nil {
 				return false
 			}
 			for j := len(blocks) - 1; j >= 0; j-- { // the walk is backwards: the whole list is reversed at the end
-				if blocks[j].Type == "tool_use" {
+				switch {
+				case blocks[j].Type == "tool_use":
 					uses = append(uses, Use{Name: blocks[j].Name, Input: blocks[j].Input, ID: blocks[j].ID})
+					called = true
+				case blocks[j].Type == "text" && !called:
+					answer = append(answer, blocks[j].Text)
 				}
 			}
 		}
 		return false
 	})
-	return TurnOut{t, ok}, err
+	return TurnOut{Turn: t, OK: ok, Answer: said}, err
 }
 
 // Used is the context a conversation holds now: the last main-thread assistant message's input, cache read and cache

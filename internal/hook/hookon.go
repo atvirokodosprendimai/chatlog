@@ -4,6 +4,7 @@
 package hook
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -103,6 +104,7 @@ func owedFresh(text string, now time.Time) (string, int) {
 // not read, for the prompt to name.
 type onOut struct {
 	Context, Deny string
+	Block         string // Stop: a block note's reason to refuse the turn's end, "" none
 	Bad           []string
 }
 
@@ -152,6 +154,12 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		t, err := d.turnOf(in) // the turn's prompt is what in is matched against
 		errs = append(errs, err)
 		m.Prompt = t.Turn.Prompt
+		if in.Event == "Stop" { // a stop note's tool reads the turn's calls, answer and notanswer its last answer
+			for _, u := range t.Turn.Uses {
+				m.Tools = append(m.Tools, u.Name)
+			}
+			m.Answer = cmp.Or(in.LastAssistantMessage, t.Answer)
+		}
 	}
 	hits := hookon.Match(m)
 	if len(hits.Hits) == 0 {
@@ -209,7 +217,8 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		}
 		windowed[w] = hookon.Windowed(rows, since, cut)
 	}
-	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID, Roles: d.roles}
+	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID, Roles: d.roles,
+		StopHookActive: in.StopHookActive}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" || h.Note.DenyRag }) {
 		t, err := d.turnOf(in) // a deny (and a deny rag) passes after a recall in the actor's turn
 		errs = append(errs, err)
@@ -229,7 +238,7 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	for _, h := range a.Pushes {
 		errs = append(errs, d.pushNote(ctx, in, m, project, h))
 	}
-	out.Deny = a.Deny
+	out.Deny, out.Block = a.Deny, a.Block
 	if a.Context != "" {
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
