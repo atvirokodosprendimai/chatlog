@@ -19,6 +19,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -133,16 +134,25 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 // owedGroups is the wake groups owed for a project now: its situation notes (under the situations role's prefix) and the
 // global ones, the global done counted.
 func owedGroups(ctx context.Context, st *store.Store, p string, roles system.Roles) ([]string, error) {
+	owed, err := owedArms(ctx, st, p, roles)
+	return armGroups(owed), err
+}
+
+func armGroups(arms []know.Arm) []string {
+	var groups []string
+	for _, a := range arms {
+		groups = append(groups, a.Group)
+	}
+	return groups
+}
+
+// owedArms is owedGroups with the time each wake was armed.
+func owedArms(ctx context.Context, st *store.Store, p string, roles system.Roles) ([]know.Arm, error) {
 	notes, err := st.KVRead(ctx, p, nil, []string{roles.Prefix("situations")}, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	owed, err := wake.OwedWith(ctx, st, roles, notes)
-	var groups []string
-	for _, a := range owed {
-		groups = append(groups, a.Group)
-	}
-	return groups, err
+	return wake.OwedWith(ctx, st, roles, notes)
 }
 
 // runWakeCommand is the real Runner: the program run directly (no shell), in its directory, bounded by its time, its
@@ -213,11 +223,12 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			if m.Project != p {
 				return fmt.Errorf("%s: the dump in %s is of project %s, not %s: dump this project's", refused, dir, m.Project, p)
 			}
-			owed, err := owedGroups(ctx, st, p, roles)
+			arms, err := owedArms(ctx, st, p, roles)
 			if err != nil {
 				return err
 			}
-			groups := wake.Finishes(owed, m)
+			owed := armGroups(arms)
+			groups := wake.Finishes(wake.FinishIn{Owed: arms, Dump: m})
 			if len(owed) > len(groups) {
 				fmt.Printf("owed but not in this dump (it was made before they were armed): %s; dump again for them\n", strings.Join(slices.DeleteFunc(slices.Clone(owed), func(g string) bool { return slices.Contains(groups, g) }), " "))
 			}

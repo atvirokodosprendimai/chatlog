@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
@@ -34,6 +35,9 @@ const (
 	RunMax = 256 << 10
 	// MaxDumpAge is the oldest dump `chatlog wake done` takes: a session that read an older one did not load the state now.
 	MaxDumpAge = time.Hour
+	// ArmGrace is how long after a dump was made a wake may be armed and still be finished by it. A pre-clear hook makes
+	// the dump a few seconds before the cleared session arms its wake, and the dump holds the state that wake asks for.
+	ArmGrace = time.Minute
 	// ManifestName is the file beside the pages that says what the dump holds; never a page.
 	ManifestName = ".wake-dump.json"
 	manifestMax  = 1 << 20
@@ -465,13 +469,20 @@ func DoneSetFor(roles system.Roles, groups []string, loaded string) map[string]s
 	return set
 }
 
-// Finishes is the groups a done may finish: owed now and owed when the dump was made. A wake that became owed after the
-// dump was not in its pages.
-func Finishes(owedNow []string, m Manifest) []string {
+// FinishIn is what Finishes decides on: the wakes owed now (with when each was armed) and the dump's manifest.
+type FinishIn struct {
+	Owed []know.Arm
+	Dump Manifest
+}
+
+// Finishes is the groups a done may finish: owed now and owed when the dump was made, or armed at most ArmGrace after
+// it (a pre-clear hook dumps just before the new session arms its wake). A wake armed later was not in the dump's pages.
+func Finishes(in FinishIn) []string {
 	var out []string
-	for _, g := range owedNow {
-		if slices.Contains(m.Groups, g) {
-			out = append(out, g)
+	for _, a := range in.Owed {
+		late := a.Since.Sub(in.Dump.Time)
+		if slices.Contains(in.Dump.Groups, a.Group) || (late > 0 && late <= ArmGrace) {
+			out = append(out, a.Group)
 		}
 	}
 	return out
