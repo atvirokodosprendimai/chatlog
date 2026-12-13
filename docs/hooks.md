@@ -56,7 +56,7 @@ unset PreCompact is what it was. The part never changes what the hook printed; e
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
-| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
+| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; a `stop` hook note with `action = block` blocks once too, when the gate does not (below, "block at stop"); else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
 | PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), the clear and resume commands typed (session part) | yes: nothing is lost to the compaction | as Stop |
 | SessionEnd | a row with `reason` | nothing | yes | as Stop |
@@ -152,12 +152,17 @@ for experiments; the first use is the fail rule below. A note does what a script
   (SubagentStop). `<name>`:
   `[a-z0-9-]`, 1 to 32. Project notes and `global/` ones are read as the gates' are (the project's own wins).
 - Parameters, `hook/on/<event>/<name>/<param>`, each optional:
-  - `tool`: a pattern over the whole tool name (the gates' tool form); default any tool. Tool events only.
+  - `tool`: a pattern over the whole tool name (the gates' tool form); default any tool. Tool events, and `stop`: there
+    the note acts only when the turn called a tool whose name matches (below, "block at stop").
   - `in`: a pattern, case-insensitive, per line (the gates' input form), over the Bash command, any other tool's input
     JSON, the prompt (`prompt`), or the turn's prompt (`stop`, `substop`); default any.
   - `notin`: a pattern in the same form as `in` (case-insensitive, per line, over the same text); a call or prompt
     with a line it matches skips the note: no counter move, no say, no deny, no rag, no push. Default none. Go RE2 has no
     negative lookahead, so "this, except that" is `in` plus `notin` (below, "notin").
+  - `answer`: `stop` only: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the turn's last
+    answer; the note acts only when a line matches. Default any.
+  - `notanswer`: `stop` only: a pattern in the same form; the note acts only when NO line of the answer matches.
+    Default none (below, "block at stop").
   - `match`: tool events only: `input` (default: `in` and `notin` read the text above) or `command` (they read the
     command words of a Bash call: quoted text and heredoc bodies are text, not commands; below, "match command"). A
     call with no Bash command never matches a `command` note.
@@ -190,6 +195,8 @@ for experiments; the first use is the fail rule below. A note does what a script
     `pretool` with `deny yes` the found keys' heads go into the refusal). `deny` is pretool's only; `err` posttool's only.
     `push PREFIX`: `posttool` and `denied` only, a reading action (as say): the failure or the denial itself becomes one
     item of the kv queue `PREFIX/<session8>`, for a reader to claim (below, "push PREFIX").
+    `block TEXT`: `stop` only: the turn's end is refused once with TEXT (`{count}` and `{key}` as in say; below,
+    "block at stop").
 - One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
@@ -522,6 +529,64 @@ and a rule in text fades; so the hook shows the help itself at the first call th
   piece is off until the person sets the role `first_tools`.
 - The contract: internal/hookon/firsttools_words.md.
 
+### block at stop
+
+Why: a rule over the answer a turn ends on (work that arrives from a tracker is intent: the answer must split it into
+need, spec and how before anything is done with it) could only be a reminder: a say at `stop` reaches the session after
+the answer is given, and nothing holds the turn. A `block` note refuses the turn's end once, so the session writes what
+the rule asks for before it stops, and the rule is one kv note, not a Stop script of its own.
+
+- `action = block TEXT`, on `stop` only (elsewhere the note is bad, stays off and is named at the next prompt as other
+  bad notes are). When the note acts, the turn's end is refused once: Stop answers
+  `{"decision":"block","reason":"chatlog hook/on/stop/<name>: TEXT"}`, the same shape and the same path the recall
+  gate's block uses (docs/gates.md). TEXT may hold `{count}` and `{key}` as a say's does.
+- Never twice in a row: when Claude Code sends `stop_hook_active` (a Stop hook already blocked this turn) no block note
+  acts; when a Stop gate (the recall gate) already blocks this event, the gate's reason is the one given and no note
+  blocks (the gate wins).
+- The parameters at `stop` (stop only; at `substop` each of them is bad):
+  - `tool`: a pattern over the whole tool name (the gates' tool form): the note acts only when the turn called a tool
+    whose name matches. The turn is every main-thread tool call since the person's last typed prompt, the same turn the
+    gates read. A subagent's calls live in its own transcript and are not in it: an Agent call counts as the tool
+    `Agent`, not as the calls inside it.
+  - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
+    the note acts only when a line matches.
+  - `notanswer`: the same form: the note acts only when NO line of the answer matches.
+  - The last answer: Claude Code's `last_assistant_message` field of the Stop input when it sends one; else the text
+    blocks of the transcript's assistant entries after the turn's last tool call.
+  - `in` and `notin` keep their meaning at `stop`: the turn's prompt.
+  - Warning: a block note with none of `tool`, `answer`, `notanswer` and `in` acts at every stop (once in a row, by the
+    rule above). Give it at least one.
+- `say` and `block` may both sit at `stop`; a say at `stop` is unchanged.
+- Each block that acts is one `HookOn` row: `block key=<hash> count=<n>`.
+- No `stop` note on: Stop answers byte for byte as before.
+- PROMISE: a block note refuses a turn's end only when every condition it names holds (a matching tool in the turn, an
+  answer line that `answer` matches, no answer line that `notanswer` matches, the prompt's `in` and `notin`), at most
+  once in a row, and never over a Stop gate's own block; with no `stop` note on, Stop answers as before.
+- DEFERRED, on purpose: `block`, `answer` and `notanswer` at `substop`; a check that ALL of several lines exist:
+  `notanswer` is per line, so `notanswer = ^\s*(need|spec|how):` passes when any ONE of the three is present; for a
+  strict check write one note per word (below). The block-kind gate (answer blocks of kind `problem:` and `solution:`
+  whose keys are checked in kv) is a later user of this action.
+- The notes, an example (work that arrives from a tracker's MCP tools is intent; the answer must split it into need,
+  spec and how):
+  ```
+  hook/on/stop/intentfilter = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*(need|spec|how):
+                                   /action = block intent_filter missing: write need:, spec: and how: lines (their how is a claim)
+  ```
+  The strict form, one note per line the answer must hold:
+  ```
+  hook/on/stop/intentneed = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*need:
+                                 /action = block intent_filter missing: write a need: line
+  hook/on/stop/intentspec = on   /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*spec:
+                                 /action = block intent_filter missing: write a spec: line
+  hook/on/stop/intenthow = on    /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*how:
+                                 /action = block intent_filter missing: write a how: line (their how is a claim)
+  ```
+  A turn's end is refused at most once in a row, by one note: with two words missing, one note's TEXT is given, and the
+  stop after it comes with `stop_hook_active`, so no note blocks again; the other word is named only at a later turn's
+  end.
+- Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
+  and names it at the next prompt.
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
@@ -535,8 +600,8 @@ and a rule in text fades; so the hook shows the help itself at the first call th
 - Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
   lookup slower; "temp" is the window of the read, not a delete.
 
-Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a `block` action at `stop`, a
-key from a pattern's group, a compaction of old counter rows.
+Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a key from a pattern's group,
+a compaction of old counter rows.
 
 ## The notes near a written note: `hook/rel`
 
