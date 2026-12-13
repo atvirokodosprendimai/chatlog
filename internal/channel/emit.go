@@ -32,6 +32,10 @@ type RunIn struct {
 	// it answers, and when it is empty or bad, the window is 30s. Clock times the window; nil: RealClock.
 	Window func(context.Context) (string, error)
 	Clock  Clock
+	// Mode, when set, is asked like Window for the raw value of the knowledge mode note (KnowledgeModeNote: the session's
+	// project first, then the projects it uses, then the global one; "" when there is none); until it answers, and when it
+	// is empty or a word it does not know, the mode is ModeAll.
+	Mode func(context.Context) (string, error)
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
@@ -73,6 +77,7 @@ func Run(ctx context.Context, in RunIn) error {
 	resolve, said := in.Projects, false
 	follows, saidFollows := in.Follows, false
 	window, saidWindow := in.Window, false
+	mode, saidMode := in.Mode, false
 	for {
 		if resolve != nil {
 			names, err := resolve(ctx)
@@ -109,6 +114,21 @@ func Run(ctx context.Context, in RunIn) error {
 			case !saidWindow:
 				log("channel: the knowledge window note " + KnowledgeWindowNote(filter.Roles) + " is not known yet (" + err.Error() + "); until it is, the window is " + defaultWindow.String())
 				saidWindow = true
+			}
+		}
+		if mode != nil {
+			raw, err := mode(ctx)
+			switch {
+			case err == nil:
+				m, warn := ParseMode(KnowledgeModeNote(filter.Roles), raw)
+				if warn != "" {
+					log(warn)
+				}
+				filter.Mode = m
+				mode = nil
+			case !saidMode:
+				log("channel: the knowledge mode note " + KnowledgeModeNote(filter.Roles) + " is not known yet (" + err.Error() + "); until it is, the mode is " + string(ModeAll))
+				saidMode = true
 			}
 		}
 		for more := true; more; {

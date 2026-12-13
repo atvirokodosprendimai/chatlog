@@ -42,6 +42,9 @@ type Filter struct {
 	// Knowledge takes the knowledge lines; Follows are the prefixes of the project's wake follow lines (<scope><name>).
 	Knowledge bool
 	Follows   []string
+	// Mode is the knowledge mode (mode.go): ModeScoped takes only the lines scoped to this session's own node, a follow
+	// line that is exactly <scope><name>; any other value, the zero one too, is ModeAll (every line as above).
+	Mode Mode
 	// Roles say which prefix is the scope node's and where the knowledge window note sits (zero: the defaults).
 	Roles system.Roles
 }
@@ -103,7 +106,8 @@ func Translate(in TranslateIn) TranslateOut {
 	}}
 }
 
-// knowledge translates a knowledge line: "knowledge: <key> - <head>" with the key and the kind as meta.
+// knowledge translates a knowledge line: "knowledge: <key> - <head>" with the key and the kind as meta. In ModeScoped only a
+// line scoped to the session's own node goes; in any other mode every unscoped line and a followed scope's line go.
 func knowledge(e event, f Filter) TranslateOut {
 	switch {
 	case !f.Knowledge:
@@ -112,6 +116,8 @@ func knowledge(e event, f Filter) TranslateOut {
 		return TranslateOut{Skip: "a knowledge line of a project (" + e.Project + "): only global notes are pushed"}
 	case e.Key == "":
 		return TranslateOut{Skip: "a knowledge line names no key"}
+	case f.Mode == ModeScoped && !slices.ContainsFunc(e.Scopes, func(s string) bool { return ownNode(f.Roles, f.Follows, s) }):
+		return TranslateOut{Skip: "knowledge mode scoped: the line is not scoped to this session's own node (scopes: " + strings.Join(e.Scopes, ", ") + ")"}
 	case len(e.Scopes) > 0 && !slices.ContainsFunc(e.Scopes, func(s string) bool { return knowpush.Followed(f.Roles, f.Follows, s) }):
 		return TranslateOut{Skip: "scoped knowledge (" + strings.Join(e.Scopes, ", ") + ") this session's wake does not follow"}
 	}

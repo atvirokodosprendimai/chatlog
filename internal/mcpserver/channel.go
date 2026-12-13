@@ -117,6 +117,9 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 			return followPrefixes(ctx, in.Client, in.Here.Key, in.Channel.Roles)
 		}
 		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client, in.Channel.Roles) }
+		run.Mode = func(ctx context.Context) (string, error) {
+			return modeNote(ctx, in.Client, in.Here.Key, in.Channel.Roles)
+		}
 	}
 	return run, nil
 }
@@ -143,6 +146,39 @@ func windowNote(ctx context.Context, c *api.Client, r system.Roles) (string, err
 		return "", err
 	}
 	return kvs[0].Value, nil
+}
+
+// modeNote reads the knowledge mode note (channel.KnowledgeModeNote of the roles) through the server, in the session's
+// project and the projects it uses (the read kv_read does for a project with a uses note) and in global: its value, or ""
+// when no project has one (the channel then keeps ModeAll).
+func modeNote(ctx context.Context, c *api.Client, project string, r system.Roles) (string, error) {
+	note := channel.KnowledgeModeNote(r)
+	out, err := c.KVReadWithUses(ctx, api.KVReadRequest{Project: project, Keys: []string{note, channel.GlobalKnowledgeModeNote(r)}, Uses: true})
+	if err != nil {
+		return "", err
+	}
+	return pickMode(out.Keys, project, note), nil
+}
+
+// pickMode is the value the session's mode note resolves to among the rows a read returned: the project's own row first,
+// then a row of a project it uses (the first the read returned), then the global row; "" when there is none.
+func pickMode(rows []store.KV, project, note string) string {
+	var used, global string
+	for _, kv := range rows {
+		switch {
+		case kv.Key == store.GlobalPrefix+note || kv.Project == store.GlobalProject:
+			global = kv.Value
+		case kv.Key != note:
+		case kv.Project == project:
+			return kv.Value
+		case used == "":
+			used = kv.Value
+		}
+	}
+	if used != "" {
+		return used
+	}
+	return global
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.

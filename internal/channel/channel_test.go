@@ -185,3 +185,62 @@ func TestTranslateSendsKnowledgeAndScopedKnowledgeOnlyToAFollower(t *testing.T) 
 		t.Errorf("a queue named knowledge: %+v", out)
 	}
 }
+
+// The knowledge mode: all (the default, today's rows above) or scoped, where only a line scoped to this session's own
+// node goes; a follow line of the whole scope does not widen it, and a mode word the channel does not know reads as all.
+func TestTranslateScopedModeSendsOnlyTheOwnNodesKnowledge(t *testing.T) {
+	line := func(scopes string) string {
+		s := `{"project":"global","prefix":"knowledge","seq":0,"key":"memo/x","item":"knowledge: memo/x - head","kind":"memo","at":"2026-12-07T01:00:00Z"`
+		if scopes != "" {
+			s += `,"islands":[` + scopes + `]`
+		}
+		return s + "}"
+	}
+	with := func(mode Mode, follows ...string) Filter {
+		return Filter{Projects: []string{"0a1b2c3d"}, Knowledge: true, Roles: zoned, Follows: follows, Mode: mode}
+	}
+	for _, c := range []struct {
+		name   string
+		line   string
+		filter Filter
+		send   bool
+	}{
+		{"scoped: the own node's line is sent", line(`"north"`), with(ModeScoped, "zone/north"), true},
+		{"scoped: the common node's line is skipped", line(`"common"`), with(ModeScoped, "zone/north"), false},
+		{"scoped: another node's line is skipped", line(`"south"`), with(ModeScoped, "zone/north"), false},
+		{"scoped: an unscoped line is skipped", line(""), with(ModeScoped, "zone/north"), false},
+		{"scoped: one of its scopes is the own node", line(`"common","north"`), with(ModeScoped, "zone/north"), true},
+		{"scoped: the global spelling of the follow line", line(`"north"`), with(ModeScoped, "global/zone/north"), true},
+		{"scoped: a follow line of every scope does not widen it", line(`"north"`), with(ModeScoped, "zone/"), false},
+		{"scoped: a follow line under the node is not the node", line(`"north"`), with(ModeScoped, "zone/north/sub"), false},
+		{"scoped: no follow lines, nothing", line(`"north"`), with(ModeScoped), false},
+		{"all: an unscoped line is sent", line(""), with(ModeAll, "zone/north"), true},
+		{"all: the common node's line goes to a follower of every scope", line(`"common"`), with(ModeAll, "zone/"), true},
+		{"zero mode is all", line(""), with("", "zone/north"), true},
+		{"a bad mode word is all", line(""), with("bogus", "zone/north"), true},
+	} {
+		out := Translate(TranslateIn{Line: []byte(c.line), Filter: c.filter})
+		if out.Send != c.send {
+			t.Errorf("%s: send %v, want %v (skip %q)", c.name, out.Send, c.send, out.Skip)
+			continue
+		}
+		if !c.send && out.Skip == "" {
+			t.Errorf("%s: skipped without a reason", c.name)
+		}
+	}
+}
+
+// The mode note's first word: all or scoped (any case; the rest may say why); empty is all; any other word is all and one
+// line that names the note and the value.
+func TestParseModeReadsTheFirstWord(t *testing.T) {
+	for v, want := range map[string]struct {
+		mode Mode
+		warn bool
+	}{"": {ModeAll, false}, "all": {ModeAll, false}, "scoped": {ModeScoped, false}, " Scoped only the own node": {ModeScoped, false},
+		"ALL": {ModeAll, false}, "bogus": {ModeAll, true}, "scope": {ModeAll, true}} {
+		mode, warn := ParseMode("the-note", v)
+		if mode != want.mode || (warn != "") != want.warn || (want.warn && (!strings.Contains(warn, v) || !strings.Contains(warn, "the-note"))) {
+			t.Errorf("%q: %q %q, want %q warn=%v", v, mode, warn, want.mode, want.warn)
+		}
+	}
+}
