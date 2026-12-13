@@ -102,12 +102,3 @@ func TestTheCacheSavesWalkingTheHistory(t *testing.T) {
 	}
 	memo.Delete(r)
 }
-
-func TestShort(t *testing.T) {
-	sha := strings.Repeat("526abcd", 6)[:40]
-	for in, want := range map[string]string{sha: "[526abcd]", "path:/u/x": "path:/u/x", "webshop": "webshop"} {
-		if got := Short(in); got != want {
-			t.Errorf("Short(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

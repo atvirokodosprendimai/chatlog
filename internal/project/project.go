@@ -26,19 +26,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/project/domain"
 )
 
 // ID is a project as a call names it.
-type ID struct {
-	Key  string // the root commit's sha; "path:<root>" without a repository; the CHATLOG_PROJECT value as given
-	Name string // the base name of the root: the alias first seen
-	Root string // the repository root, or the cwd without a repository; "" for an override
-	Env  bool   // Key is the CHATLOG_PROJECT value: it may be an alias or a short sha, for the store to resolve
-}
+type ID = domain.ID
 
 // Cache remembers the root commit of a repository by its root path, so a hook does not walk a repository's history at
 // every call: for a large one that costs seconds. A nil Cache is no cache.
@@ -46,8 +41,6 @@ type Cache interface {
 	RootKey(root string) (key string, ok bool)
 	PutRootKey(root, key string)
 }
-
-var shaRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // gitWait is the longest Resolve waits for git; past it the project is named by its path, and is not cached.
 const gitWait = 2 * time.Second
@@ -57,8 +50,8 @@ var failed sync.Map // root -> when git last failed to name its root commit
 
 // Resolve names the project of a call: the override, else the project of the cwd.
 func Resolve(cwd string, c Cache) ID {
-	if p := strings.TrimSpace(os.Getenv("CHATLOG_PROJECT")); p != "" {
-		return ID{Key: p, Name: p, Env: true}
+	if o := domain.Override(domain.OverrideIn{Value: os.Getenv("CHATLOG_PROJECT")}); o.Set {
+		return o.ID
 	}
 	return FromCwd(cwd, c)
 }
@@ -67,27 +60,32 @@ func Resolve(cwd string, c Cache) ID {
 // path. What is read out of a transcript is named this way: the server that ingests it may have been started by a call
 // that has an override of its own.
 func FromCwd(cwd string, c Cache) ID {
-	if cwd == "" {
-		return ID{Key: "unknown", Name: "unknown"}
+	if o := domain.Origin(domain.OriginIn{Cwd: cwd}); o.Unknown {
+		return o.ID
 	}
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real // one directory is one project however it is spelled: the hook is given Claude Code's spelling, the CLI the system's
 	}
 	root := Root(cwd)
-	id := ID{Key: "path:" + root, Name: filepath.Base(root), Root: root}
-	if c != nil { // the cache before the memo: a key this process learned from git never stands in for the recorded one
-		if k, ok := c.RootKey(root); ok {
-			memo.Store(root, k)
-			id.Key = k
-			return id
-		}
+	id := domain.Named(domain.NamedIn{Root: root}).ID
+	in := domain.PlanIn{Root: root}
+	if c != nil {
+		in.CacheKey, in.CacheOK = c.RootKey(root)
 	}
 	if v, ok := memo.Load(root); ok {
-		id.Key = v.(string)
-		return id
+		in.MemoKey, in.MemoOK = v.(string), true
 	}
-	if t, ok := failed.Load(root); ok && time.Since(t.(time.Time)) < time.Minute {
-		return id // git did not answer a moment ago: not again at every call of this process
+	if t, ok := failed.Load(root); ok {
+		in.Failed, in.FailedFor = true, time.Since(t.(time.Time))
+	}
+	plan := domain.Plan(in)
+	id.Key = plan.Key
+	switch plan.Source {
+	case domain.SourceCache:
+		memo.Store(root, plan.Key)
+		return id
+	case domain.SourceMemo, domain.SourceFailed:
+		return id
 	}
 	if k, err := RootCommit(root); err == nil {
 		memo.Store(root, k)
@@ -103,17 +101,13 @@ func FromCwd(cwd string, c Cache) ID {
 
 // Root is the nearest directory at or above cwd that holds a .git (a directory, or a file in a worktree), else cwd.
 func Root(cwd string) string {
-	cwd = filepath.Clean(cwd)
-	for dir := cwd; ; {
+	up := domain.Ancestors(domain.AncestorsIn{Cwd: cwd})
+	for _, dir := range up.Dirs {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return dir
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return cwd
-		}
-		dir = parent
 	}
+	return up.Cwd
 }
 
 // RootCommit is the sha of the oldest root commit of the repository at root (several when histories were merged).
@@ -124,23 +118,18 @@ func RootCommit(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if !shaRE.MatchString(first) {
+	got := domain.RootCommit(domain.RootCommitIn{Out: string(out)})
+	if !got.OK {
 		return "", os.ErrNotExist
 	}
-	return first, nil
+	return got.Sha, nil
 }
 
 // Short is a key as people read it: [526abcd] for a sha, the key itself otherwise.
-func Short(key string) string {
-	if shaRE.MatchString(key) {
-		return "[" + key[:7] + "]"
-	}
-	return key
-}
+func Short(key string) string { return domain.Short(domain.ShortIn{Key: key}).Text }
 
 // IsSha says whether s is a whole root commit sha.
-func IsSha(s string) bool { return shaRE.MatchString(s) }
+func IsSha(s string) bool { return domain.IsSha(domain.IsShaIn{S: s}).Sha }
 
 // Settle gives id the key the cache holds for its root, when it holds one. A root's recorded key names its project:
 // FromCwd asks the cache before git, so a repository whose history was replaced (a new root commit) keeps the key its
@@ -149,11 +138,9 @@ func IsSha(s string) bool { return shaRE.MatchString(s) }
 // names one project. An override (Env), an ID with no root, a nil cache or a root the cache does not hold is returned
 // as it is.
 func Settle(id ID, c Cache) ID {
-	if id.Env || id.Root == "" || c == nil {
-		return id
+	in := domain.SettleIn{ID: id, HasCache: c != nil}
+	if domain.SettleAsk(domain.SettleAskIn{ID: id, HasCache: in.HasCache}).Ask {
+		in.Key, in.Found = c.RootKey(id.Root)
 	}
-	if k, ok := c.RootKey(id.Root); ok && k != "" {
-		id.Key = k
-	}
-	return id
+	return domain.Settle(in).ID
 }
