@@ -21,6 +21,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/shellwords"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
@@ -62,6 +63,8 @@ type Note struct {
 	When          string         // a counter name: the note acts only while that counter's session key (key none) is 1 or more
 	Intent        *regexp.Regexp // pretool, Bash: the call's description must match (an empty one never does); nil: any
 	DenyRag       bool           // a pretool rag: refuse the call when a key passes, naming the keys and their heads
+	Command       bool           // match command: in and notin read the Words of a Bash call's command (internal/shellwords/command_words.md)
+	LiftNever     bool           // lift never: a pretool deny refuses every call it matches, a recall in the turn or not
 }
 
 // ParseIn is the notes a hook read (any keys; only those under PrefixOf(Roles) are looked at) and the roles.
@@ -153,8 +156,10 @@ func moving(action string) bool { return action == "inc" || action == "dec" || a
 // takes says whether an event has a parameter.
 func takes(event, param string) bool {
 	switch param {
-	case "tool":
+	case "tool", "match":
 		return toolEvent(event)
+	case "lift":
+		return event == "pretool"
 	case "out":
 		return event == "posttool" || event == "denied"
 	case "err":
@@ -184,6 +189,15 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 	}
 	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
 	n.NotIn = rx("notin", gate.InputRX)
+	if v, ok := p["match"]; ok {
+		switch v {
+		case "input":
+		case "command":
+			n.Command = true
+		default:
+			bad = append(bad, key("match"))
+		}
+	}
 	if _, ok := p["intent"]; ok && event != "pretool" {
 		bad = append(bad, key("intent")) // only a call about to run has its description to match
 	}
@@ -287,6 +301,13 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 			bad = append(bad, key("deny")) // only a call about to run can be refused, and only a rag has keys to name
 		} else {
 			n.DenyRag = v == "yes"
+		}
+	}
+	if v, ok := p["lift"]; ok {
+		if v != "recall" && v != "never" || word != "deny" {
+			bad = append(bad, key("lift")) // only a deny has a refusal to lift
+		} else {
+			n.LiftNever = v == "never"
 		}
 	}
 	return n, bad
@@ -438,9 +459,23 @@ func Match(in MatchIn) MatchOut {
 	return out
 }
 
-// matches says whether a note's conditions hold for the event; text is what in is matched against.
+// matches says whether a note's conditions hold for the event; text is what in is matched against, unless the note
+// matches command: then in and notin read the command words of the call's Bash command, and a call with none never
+// matches.
 func (n Note) matches(in MatchIn, text string) bool {
-	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
+	if n.Tool != nil && !n.Tool.MatchString(in.Tool) {
+		return false
+	}
+	if n.Command { // the command words are read only for a note that got this far, and only when in or notin reads them
+		cmd := know.BashCommand(in.Tool, in.Input)
+		if cmd == "" {
+			return false
+		}
+		if n.In != nil || n.NotIn != nil {
+			text = shellwords.Words(shellwords.WordsIn{Command: cmd}).Words
+		}
+	}
+	if n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
 		return false
 	}
 	if n.Err == "yes" && !in.Failed || n.Err == "no" && in.Failed {
@@ -542,7 +577,7 @@ func Act(in ActIn) ActOut {
 		case "say":
 			says = append(says, text)
 		case "deny":
-			if out.Deny != "" || passes(in, h) {
+			if out.Deny != "" || !h.Note.LiftNever && passes(in, h) {
 				continue
 			}
 			out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text

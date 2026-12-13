@@ -10,10 +10,11 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<event>` must be one of prompt, pretool, posttool, denied, stop, substop, else the key is bad.
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
-- A parameter name not in {tool, in, out, err, key, counter, count, window, action, minscore, miss} is bad and keeps its
-  note off (whether or not the note is on). A parameter the event does not have is the same: `tool` only on
-  pretool/posttool/denied, `out` only on posttool/denied, `err` only on posttool, `key=tool` only on a tool event,
-  `deny` only on pretool; `minscore` and `miss` only on a rag note.
+- A parameter name not in {tool, in, notin, out, err, key, counter, count, window, action, minscore, miss, before, when,
+  intent, deny, match, lift} is bad and keeps its note off (whether or not the note is on). A parameter the event does
+  not have is the same: `tool` and `match` only on pretool/posttool/denied, `out` only on posttool/denied, `err` only
+  on posttool, `key=tool` only on a tool event, `intent`, `deny` and `lift` only on pretool; `minscore` and `miss`
+  only on a rag note, `deny` only on a rag note, `lift` only on a deny note.
 - Values are checked only for notes that are on (an off note's patterns are not compiled):
   - `tool`: compiled as the gates' tool form (whole name); a compile error is bad.
   - `in`, `out`: the gates' input form (case-insensitive, per line); a compile error is bad.
@@ -335,3 +336,28 @@ Known limits (found in review, accepted):
 - Match: a note matches only when `in` is unset or matches the text AND `notin` is unset or does not match it. It is
   the one matcher, so the event, its counter moves and a deny's look back for the last same-key call all agree: a
   skipped call moves nothing, says nothing and writes no row.
+
+## match command (internal/shellwords/command_words.md)
+
+- `hook/on/<event>/<name>/match` = `input` (the default) or `command`; any event that has a tool (pretool, posttool,
+  denied); any other value, or `match` on an event with no tool, is bad (the `/match` key is named, the note stays off).
+- `input`: `in` and `notin` read the text they read today (know.ToolText: a Bash call's command, another tool's input
+  JSON). A note without `match` answers byte for byte as before.
+- `command`: `in` and `notin` read the Words of the call's shell command (shellwords.Words: the words the shell runs,
+  quoted text, comments and heredoc bodies left out). A call that has no shell command (a tool other than Bash, or a
+  Bash input with no command) never matches a `command` note: a guard of commands has no command to judge there.
+- Only what `in` and `notin` read changes. The counter's key text, the hash, the rag's query and a deny's look back at
+  the turn stay as they are (the look back calls the same matcher, so a call it counts is one the note matched).
+- PROMISE: a note with `match command` matches a Bash call only when its `in` (or no `in`) holds and its `notin` does
+  not, over the Words of the command. Without `match`, or with `match input`, every note answers exactly as before.
+
+## lift (a pretool deny's way out)
+
+- Parse: `lift` is `recall` (the default) or `never`, on a pretool note whose action is `deny` only; any other value, a
+  rag note (`deny yes` included: a rag's deny keeps passing on a recall), or another event is bad.
+- Act: a deny with `lift never` never consults passes(): no recall in the turn, and no turn read at all, lets it
+  through. Match's free check still wins: a call that only turns hook notes off, or is itself a recall, is never
+  refused. A note without `lift` answers as before.
+- `lift never` still obeys the note's count, window and when (they decide whether the hit acts; lift only decides
+  whether an acting deny can pass).
+- DEFERRED: `lift read PATTERN`, a deny lifted only by reading one named note.

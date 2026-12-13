@@ -158,15 +158,21 @@ func MatchWords(words []Word, prompt string) []string {
 // ToolText is what a signature is matched against: the command itself for Bash (so a newline is a newline and ^ a line
 // start), the input's JSON for any other tool.
 func ToolText(tool string, input json.RawMessage) string {
-	if tool == "Bash" {
-		var in struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(input, &in) == nil && in.Command != "" {
-			return in.Command
-		}
+	if c := BashCommand(tool, input); c != "" {
+		return c
 	}
 	return compact(input)
+}
+
+// BashCommand is a Bash call's command, "" for another tool, for none, or for an input that does not parse.
+func BashCommand(tool string, input json.RawMessage) string {
+	var v struct {
+		Command string `json:"command"`
+	}
+	if tool != "Bash" || json.Unmarshal(input, &v) != nil {
+		return ""
+	}
+	return v.Command
 }
 
 func compact(raw json.RawMessage) string {

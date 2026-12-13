@@ -82,6 +82,11 @@ type Deps struct {
 	// roles is what this call read of the system notes (handle reads them once): every shelf and text the pieces ask
 	// (docs/system.md); the zero value reads the defaults.
 	roles system.Roles
+	// FirstTools is the first-use help registry's prefix (internal/hookon/firsttools_words.md); "": the role first_tools
+	// of the system notes. The piece reads nothing when both are off. Run runs one program for it; nil: RealRun.
+	FirstTools string
+	Run        func(ctx context.Context, in RunIn) RunOut
+	firstStore firstStore // the first-use help's store; nil: Store (a test gives one that counts or fails)
 }
 
 // project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too;
@@ -225,6 +230,9 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			errs = append(errs, errors.New("system note: "+w))
 		}
 	}
+	if d.FirstTools == "" {
+		d.FirstTools = d.roles.Prefix("first_tools")
+	}
 	switch in.Event {
 	case "UserPromptSubmit":
 		prev, ok, err := d.Store.LastEvent(ctx, in.SessionID, in.Event)
@@ -281,6 +289,15 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 				o.Deny = on.Deny
 				if on.Context != "" {
 					text = strings.TrimPrefix(text+"\n"+on.Context, "\n")
+				}
+			}
+			// the first-use help: after the notes, and only for a call nothing refused: a refused call reaches it not at
+			// all, no registry read (firsttools_words.md)
+			if o.Deny == "" {
+				ft, err := d.firstTools(ctx, in, false)
+				errs = append(errs, err)
+				if ft != "" {
+					text = strings.TrimPrefix(text+"\n"+ft, "\n")
 				}
 			}
 			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {

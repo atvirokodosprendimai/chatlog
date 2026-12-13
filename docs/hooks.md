@@ -158,6 +158,11 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `notin`: a pattern in the same form as `in` (case-insensitive, per line, over the same text); a call or prompt
     with a line it matches skips the note: no counter move, no say, no deny, no rag, no push. Default none. Go RE2 has no
     negative lookahead, so "this, except that" is `in` plus `notin` (below, "notin").
+  - `match`: tool events only: `input` (default: `in` and `notin` read the text above) or `command` (they read the
+    command words of a Bash call: quoted text and heredoc bodies are text, not commands; below, "match command"). A
+    call with no Bash command never matches a `command` note.
+  - `lift`: a pretool deny only (not a rag): `recall` (default: a recall or a scout in the turn after the last call of
+    the same key lets the call through) or `never` (the deny refuses every call it matches; below, "lift never").
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -345,8 +350,8 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
 - DEFERRED, on purpose: `notin` is per line like `in`, so one matching line skips the whole call: a two-line command
   whose first line is `ssh host '...'` and whose second line is a local `cat f | tail` is skipped as a whole (a session
   could hide a local cut behind a first ssh line; the note is a reminder at the action, not a sandbox); no `notout`
-  (posttool results) yet; quoted text and heredoc bodies are still matched as text (the guard's quote awareness is not
-  here).
+  (posttool results) yet; quoted text and heredoc bodies are matched as text unless the note says `match command`
+  (below).
 - The notes (the starter set writes them off), each `pretool`, `tool = Bash`:
   ```
   helpcut  /in = (instructions|--help|-h|skills)\b[^|]*\|\s*(tail|head|grep|cut)\b
@@ -357,7 +362,8 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
            /action = deny no sleep: run it in the background, or wait on the event
   ```
   A deny lifts as every deny does (a recall, or an agent of the `gate_helper` role, in the turn after the last call of the
-  same key).
+  same key), unless it says `lift never`; with `match command` a word inside quotes or a heredoc body no longer fires these
+  notes.
 - Rollback: an older chatlog names `notin` bad and keeps the note off.
 
 ### window DUR
@@ -455,10 +461,66 @@ the denials are a list of their own.
   a session's denials.
 - Rollback: an older chatlog names a push note bad and keeps it off; the items already pushed stay plain notes.
 
+### match command
+
+Why: a guard that matches the raw command also refuses text that only names a word (`echo 'sleep later'`, a commit
+message whose body says "the head of the list", a file written through a heredoc). A guard that fires on text teaches
+agents to route around it.
+
+- `match = command` on a tool event: `in` and `notin` read the command words of the call's Bash command
+  (internal/shellwords, `Words`): words outside quotes as written; a wholly quoted word is text, except as a command
+  name; mixed words joined as the shell joins them (`s'l'eep` is `sleep`); escapes and ANSI-C quotes decoded; comments
+  and heredoc bodies are text; commands inside `$(...)`, backquotes, a shell's `-c`, `eval`, and a heredoc, here-string
+  or pipe fed to a shell are read as commands, at most 4 levels deep. The contract, case by case:
+  internal/shellwords/command_words.md.
+- Only what `in` and `notin` read changes: the counter's key text, the hash, a rag's query and a deny's look back stay
+  as they are, and the look back uses the same matcher.
+- PROMISE: a word the shell would run is in the command words, written plainly or split by quotes and escapes; text that
+  is only carried (quotes, comments, heredoc bodies) cannot fire the note. A note without `match` answers as before.
+- DEFERRED: variables, aliases and functions are not expanded (`x=sleep; $x 5` passes); a program carried as text by
+  another runner (`ssh host '...'`, `xargs`, `find -exec`, `watch`, `su -c`) is text.
+- The guards above as command notes: add `/match = command` to `cut`, `sleep` and `helpcut`, and the `notin` for ssh is
+  no longer needed for a quoted remote pipeline.
+
+### lift never
+
+- `lift = never` on a pretool deny: the deny refuses every call it matches, whatever the turn holds (no recall lifts
+  it), for refusals that are never right on a host (a busy loop, a broad kill). The free check still wins: a call that
+  only turns hook notes off, or is itself a recall, is never refused, so a note cannot lock the session out of undoing it.
+- `count`, `window` and `when` still decide whether the note acts; `lift` only decides whether an acting deny can pass.
+- `lift` on another event, on a note whose action is not deny, or on a rag note (`deny yes` included) is bad.
+
+### First-use help (role `first_tools`)
+
+Why: an agent uses a tool from what it remembers of tools with the same name. The tool's own help is one command away,
+and a rule in text fades; so the hook shows the help itself at the first call that uses the tool in a session.
+
+- The registry: the role `first_tools` (docs/system.md, a prefix, off by default) names a prefix; each note under it is
+  one tool: value = its command name (one word, no `/`), body = up to 3 help lines, each the command name, exactly one
+  help word (`instructions`, `--help`, `-h`, `help`) and at most 3 options (`mytool instructions --core`). Any other line
+  is skipped and logged. No tool name is in the code.
+- At PreToolUse, for a Bash call that is not refused: a tool is used when it is the command name of a simple command of
+  the call (internal/shellwords, `Commands`; never an argument, never a lookup such as `command -v`). Its counter is per
+  session and agent (a subagent gets the help too); while it is 0, the hook runs the tool's help lines, puts their output
+  into the call's context and counts the tool; a help call the agent runs itself counts without a run.
+- The run: through a port, no shell, the call's own command word as the program when it is an absolute or `~/` path,
+  else the bare name through PATH; an environment of PATH and HOME only; empty stdin; one shared deadline of 4 s for all
+  runs of a call (Claude Code kills a hook after its hook timeout, 10 s); the process group killed at the end; the output
+  cleaned of control bytes and terminal escapes and cut to the hooks' field cap.
+- Who can write a registry note: anyone who can write notes, the session's own agent included; `chatlog kv lock` does
+  not stop a set. So a note never names a program: it only picks help words for the program the call itself runs. What
+  is left: the run happens before the call's own permission check, outside its sandbox, with the person's rights. The
+  piece is off until the person sets the role.
+- In this release the server passes no registry (the role lands with the role table): the piece is wired and tested,
+  and inert.
+- The contract: internal/hookon/firsttools_words.md.
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
   names it at the next prompt.
+- An older chatlog reads a note with `match` or `lift` as bad and off, and names it at the next prompt: a deny written
+  with either stops refusing after a downgrade. Remove both from the notes before running an older binary.
 - A rag searches inside the hook: up to 1.5 s of meaning search per acting rag note (also at a denied event, whose output
   is owed); two rag notes with one query search twice. Its solutions cost one links read per project its keys live in
   and one or two head reads per project the solutions live in, on the same store, after the search.

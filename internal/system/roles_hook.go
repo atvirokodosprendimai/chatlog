@@ -12,6 +12,7 @@ var (
 		{Name: "score_skip", Kind: KindPattern, Default: `^<task-notification>|^$`, Reads: "the prompt lines chatlog score does not count when no score note sets them"},
 		{Name: "gate_tool_extra", Kind: KindPattern, Default: None, Reads: "one more alternative the wake and act gates add to their default tool pattern (a write tool of one setup)"},
 		{Name: "gate_bash_extra", Kind: KindPattern, Default: None, Reads: "one more alternative the wake and act gates add to their default bash pattern (a write command of one setup)"},
+		{Name: "first_tools", Kind: KindPrefix, Default: None, Optional: true, Reads: "the registry of the first-use help: a note under it names a tool's command word, and the hook runs that tool's help line once for a session and adds it to the call's answer"},
 	}
 	hookTexts = []Text{
 		{Name: "context-checkpoint", Accepts: []Var{{"meter", "the context line"}}, Default: "CHECKPOINT: {meter} Write down where the work stands (what is being done, what is open, what waits on someone) before going on."},

@@ -64,6 +64,7 @@ pipe: kv notes under global/system/  ->  system.Resolve (pure: notes in, roles o
 | score_skip | pattern | | `^<task-notification>\|^$` | the prompt lines `chatlog score` does not count when no `score/skip` hook note sets them |
 | gate_tool_extra | pattern | | `-` | one more alternative the wake and act gates add to their default tool pattern |
 | gate_bash_extra | pattern | | `-` | one more alternative the wake and act gates add to their default bash pattern |
+| first_tools | prefix | yes | `-` | the registry of the first-use help (hooks.md, First-use help): a note under it names a tool's command word; the hook runs its help once for a session and agent and adds it to the call's answer; none: the piece reads nothing |
 
 Texts of the hook part (default `""` means the line is off until a note gives it):
 
