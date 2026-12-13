@@ -54,6 +54,10 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
 - mcp-go's 100-notification queue limit stays as it was (a batch makes it far less likely to matter).
 
 ## The code in plain English
+- Shape: the decisions are the pure T in internal/channel/domain (Translate, ParseWindow, WindowNote, Take, Fire, End,
+  Batch, Plan, Split: one In and one Out each, table tests). The names below (`parseWindow`, `batch`, `piece`, the
+  holder's fields) are now the domain's `ParseWindow`, `Batch`, `Piece`, `State`; the holder in debounce.go keeps the
+  lock, the timer and the batch in flight, and translate.go maps roles, knowpush and the store into the domain In.
 - channel.go: TranslateOut gets `Knowledge bool`, true only on a knowledge line it sends.
 - clock.go: `Clock` with `AfterFunc(d, f) (stop func() bool)`; `RealClock` is time.AfterFunc.
 - debounce.go: `parseWindow(note, v)` takes the first word; empty: the default, no warning; a positive Go duration: it; else
