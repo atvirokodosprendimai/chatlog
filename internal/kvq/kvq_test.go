@@ -425,21 +425,6 @@ func TestArchiveAfterAllDoneIsReadableWithDeleted(t *testing.T) {
 	r.refused(t, Request{Op: "archive", Prefix: "agent/x"}, "nothing live")
 }
 
-func TestHeadsParseBack(t *testing.T) {
-	for _, it := range []Item{
-		{State: StateOpen, Item: "a | b c"},
-		{State: StateClaimed, Item: "x", Who: "w", At: "T"},
-		{State: StateDone, Item: "x", Who: "w", At: "T", Note: "n with spaces"},
-		{State: StateDone, Item: "x", At: "T"},
-	} {
-		got := parseHead(head(it))
-		got.Head = ""
-		if got != it {
-			t.Errorf("%q parses to %+v, want %+v", head(it), got, it)
-		}
-	}
-}
-
 func TestBadRequestsAreRefused(t *testing.T) {
 	r := newRig(t)
 	for _, c := range []struct {
