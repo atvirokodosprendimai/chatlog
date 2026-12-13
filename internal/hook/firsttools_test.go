@@ -149,10 +149,27 @@ func TestFirstToolsACallAGateRefusesReadsNothing(t *testing.T) {
 // and the use runs and counts.
 func TestFirstToolsATildeUseIsAnsweredAsWritten(t *testing.T) {
 	r := ftRig(t)
-	t.Setenv("HOME", "")
 	runs, err := r.d.firstToolsWith(context.Background(), r.d.Store, ftInput("~/bin/mytool run"), false)
 	if err != nil || !reflect.DeepEqual(runs, ftRuns("~/bin/mytool")) || r.counter(ftKeyOf("s1", "")) != 1 {
 		t.Fatalf("a ~/ use: runs %v, %v, count %d", runs, err, r.counter(ftKeyOf("s1", "")))
+	}
+}
+
+// Planning a first use never changes what is printed: with a note's context present, Out is the same bytes as with the
+// role off, and the runs go back beside it for the client to make.
+func TestFirstToolsPlanningLeavesOutUnchanged(t *testing.T) {
+	note := []string{"hook/on/pretool/tell", "on", "hook/on/pretool/tell/tool", "Bash", "hook/on/pretool/tell/action", "say careful now"}
+	on, off := ftRig(t), ftRig(t)
+	off.d.FirstTools = ""
+	on.kv(note...)
+	off.kv(note...)
+	a, aerr := on.answer("PreToolUse", ftCall("s1", "", "mytool run x"))
+	b, berr := off.answer("PreToolUse", ftCall("s1", "", "mytool run x"))
+	if aerr != nil || berr != nil || !reflect.DeepEqual(a.Runs, ftRuns("mytool")) || len(b.Runs) != 0 {
+		t.Fatalf("on: runs %v, %v; off: runs %v, %v", a.Runs, aerr, b.Runs, berr)
+	}
+	if !strings.Contains(string(a.Out), "careful now") || string(a.Out) != string(b.Out) {
+		t.Fatalf("on printed %q\noff printed %q\nwant the same bytes, the note's context in them", a.Out, b.Out)
 	}
 }
 
