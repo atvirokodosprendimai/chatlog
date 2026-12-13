@@ -126,6 +126,9 @@ An example of what a set of situations can look like (names are free; pick your 
 | config | config, network | compose files, `.env`: read secrets by key names only |
 | bulk | export, bulk write | bulk writes go to a new generation, never into the live one |
 | hotfix | hotfix | a red test first, the smallest fix, then the full lane |
+| etl | pipeline, ETL | words like etl, kiss, offline, pipeline: Q -> T -> Q, the shortest pipe of what exists, a pure T tested offline In -> Out |
+| search | search index, vectors | words like index, mapping, vector, embed: read the store's examples note first |
+| ask-first | destructive command | a force push, a drop, a recursive delete: stop, say what it touches, wait for the person's word |
 
 `chatlog seed` writes one plain example (`ask-first`) to start from.
 
@@ -137,6 +140,9 @@ old, the word that marks a repeated mistake), and one note per role says which p
 ```
 global/system/<role> = <value>     global/system/hooks = hook/    global/system/situations = sit/
 ```
+
+`situations = sit/` is the value used in this example: the situations prefix is a role (default `situation/`), and a user
+who renames it keeps the same entry key `sit`.
 
 - A role with no note reads its plain general default, so a fresh install works with no note at all.
 - A user sets their vocabulary with ONE `kv_write` of `global/system/<role>` keys and reads it back with `kv_read`; a

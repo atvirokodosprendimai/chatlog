@@ -78,11 +78,17 @@ situation  ->  recall (memory)  ->  the source, now  ->  the answer or a plan
 | a claim checked against the source | `fact/<name>` | before stating it |
 | how a tool is used, learned the hard way | `tool/<name>` | before using it |
 | outside truth kept verbatim (docs, a working config) | `examples/<topic>/NN` in the body, `00` the index | before the first use of that topic |
+| the node of a named project: its sources, decisions, open work | `island/<name>` | first, for any question that names that project |
+| a shared number taken by one agent only | `claim/<name>` (written with `if_absent`) | before handing out a number |
+| how to read the notes: marks, pointers, shelves | `legend/<name>` | when a mark or a pointer form is unclear |
 | a project's own progress | the project's md tree (`README.md` Index -> `docs/index.md` -> leaves, `docs/open.md` where it stopped) | at the start of work in that project |
 | what every session must load before it can search | `CLAUDE.md`, the wake list | loaded by the harness and the wake |
 
 The entry key `sit` (written by the starter set) says what each shelf holds and where a new kind of thing goes. Read it
 before the first write of a session.
+The entry key `sit` is a convention, not a role: the prefix that holds the situations is a role (default `situation/`),
+the entry key is not, so renaming the prefix keeps the entry key. Before proposing or redoing something, read the
+done-or-decided shelves first (`task/done/`, `rule/`, `known/`, `lesson/`): it may already be done or decided.
 
 ### 4.1 How a note is written
 
@@ -101,7 +107,8 @@ before the first write of a session.
 
 ### 4.2 How keys are organised
 
-- **The prefix is the shelf** (`now/`, `waits/`, `task/`, `rule/`, `known/`, `lesson/`, `fact/`, `tool/`, `examples/`);
+- **The prefix is the shelf** (`now/`, `waits/`, `task/`, `rule/`, `known/`, `lesson/`, `fact/`, `tool/`, `examples/`,
+  `island/`, `claim/`, `legend/`);
   keys have at most 5 segments. State goes on a shelf that goes old (12 h); lasting knowledge (a cause, a behaviour, a
   measurement with what it measured) goes on one that never does. Any key may carry its own `expires`.
 - **Global or project.** `global/<key>` is seen by every project, a key without it by this project only, and the
@@ -118,7 +125,8 @@ before the first write of a session.
 ### 4.3 How connections are made
 
 - **Links, not arrows in text.** `kv_link {s, p, o}` with a typed predicate: `decided_by`, `applies_to`, `affects`,
-  `blocked_by`, `problem_of`, `solved_by`, `supersedes`, `uses`, `see_also` (the weakest: use it only when nothing
+  `blocked_by`, `problem_of`, `solved_by` (`fixed_by` is its older name and reads the same), `supersedes`, `uses`,
+  `see_also` (the weakest: use it only when nothing
   stronger fits). Never write "-> other key" inside a value.
 - **Two or three exact links per note**, each one a later recall would follow: a rule gets `decided_by` (the person's
   words) and `applies_to` (what it governs); a problem gets `problem_of` (where it happens) and `solved_by` (its fix).
@@ -186,7 +194,7 @@ key without spaces, a word such as `wake` or `commit`; the meaning is in the val
 To add one: write `sit/<g>` and one trigger, link the rules that apply, and watch `chatlog events` (event `Karma`) to see
 it fire. A situation that never fires is dropped. The full example table: [docs/design.md](docs/design.md#3-rules-as-data-situations).
 
-Situations worth having (the starter set writes the first five; add the rest in your own words):
+Situations worth having (the starter set writes the first five and the pipeline row; add the rest in your own words):
 
 | Situation | Fires on | Move |
 |---|---|---|
@@ -201,6 +209,9 @@ Situations worth having (the starter set writes the first five; add the rest in 
 | debug, slowness | slow, trace, benchmark | measure the parts first; one change, one measure |
 | a system's data | a command opening another system's files | go through that system's own tool or API |
 | repeated failure | the same error again with no note | say it, recall, write the problem before the next try |
+| pipeline, ETL | etl, kiss, offline, pipeline | Q -> T -> Q: the shortest pipe of what exists first (KISS); a pure T tested offline In -> Out; nothing eats its own output |
+| search index | index, mapping, tokenizer, search settings | read the store's examples note first, then touch the index |
+| vectors | vector, embed, chunk, semantic search | read the store's examples note first; the SQLite chunks table stays the source of truth |
 
 ## 6. Rules at the action: hooks and gates
 
@@ -255,6 +266,8 @@ notes, as a second `kv_write`:
  "global/sit/commit/sig/1": "Bash :: \\bgit\\s+(-C\\s+\\S+\\s+)?(commit|push|merge|rebase)\\b",
  "global/sit/memory": "WRITE MEMORY | move: one line under 200 B pointing to the truth, on the shelf sit names; kv_link it the same turn",
  "global/sit/memory/sig/1": "mcp__chatlog__kv_write :: \"(global/)?(rule|fact|known|lesson)/",
+ "global/sit/etl": "PIPELINE OR ETL | move: Q -> T -> Q, the shortest pipe of what exists first (KISS); a pure T tested offline In -> Out; nothing eats its own output",
+ "global/sit/etl/words/1": "(?i)\\b(etl|kiss|offline|pipeline\\w*)\\b",
  "global/hook/prompt/02": "RECALL FIRST: before an answer about a decision, a state or a design, chat_search the person's words and kv_search the subject",
  "global/hook/prompt/03": "PIPE FIRST: a request, bug or feature is first the shortest pipe of what exists; only what no line covers is new work",
  "global/hook/check/change/01": "git +(commit|push)",
