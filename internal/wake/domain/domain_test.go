@@ -307,6 +307,8 @@ func TestPaginate(t *testing.T) {
 		{"a long line is cut at the page size", PaginateIn{Text: "abcdefgh", Max: 3}, PaginateOut{Pages: []string{"abc", "def", "gh"}}},
 		{"a cut never splits a rune", PaginateIn{Text: "世界", Max: 4}, PaginateOut{Pages: []string{"世", "界"}}},
 		{"a long line then lines", PaginateIn{Text: "abcdefg\nxy\n", Max: 5}, PaginateOut{Pages: []string{"abcde", "fg\n", "xy\n"}}},
+		{"a page size of zero keeps the text as one page", PaginateIn{Text: "ab\ncd", Max: 0}, PaginateOut{Pages: []string{"ab\ncd"}}},
+		{"a negative page size keeps the text as one page", PaginateIn{Text: "abc", Max: -1}, PaginateOut{Pages: []string{"abc"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Paginate(c.in)
@@ -331,6 +333,9 @@ func TestCutAtLine(t *testing.T) {
 		{"no line end: the first max bytes", CutAtLineIn{Text: "abcdefgh", Max: 4}, CutAtLineOut{Text: "abcd"}},
 		{"no line end: back to a rune start", CutAtLineIn{Text: "世界x", Max: 4}, CutAtLineOut{Text: "世"}},
 		{"a cut of zero", CutAtLineIn{Text: "abc", Max: 0}, CutAtLineOut{}},
+		{"a text not longer than max is kept whole", CutAtLineIn{Text: "ab\ncd", Max: 5}, CutAtLineOut{Text: "ab\ncd"}},
+		{"a text shorter than max is kept whole", CutAtLineIn{Text: "abc", Max: 10}, CutAtLineOut{Text: "abc"}},
+		{"a negative cut is empty", CutAtLineIn{Text: "abc", Max: -1}, CutAtLineOut{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := CutAtLine(c.in); got != c.want {
