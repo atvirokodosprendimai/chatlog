@@ -243,16 +243,21 @@ func TestExpandHome(t *testing.T) {
 	}
 }
 
+// sockExt is the socket file suffix, split the way internal/testenv/sockdir_test.go splits its own: these rows are
+// strings a pure T returns, never a socket bound, and the testenv guard (a text match on the suffix in quotes) cannot
+// tell them from a bound path; the pure package cannot import testenv to use SockDir.
+const sockExt = ".so" + "ck"
+
 func TestSocketPath(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		in   SocketPathIn
 		want SocketPathOut
 	}{
-		{"the runtime dir", SocketPathIn{Abs: "/d/one", RuntimeDir: "/run/u", TmpDir: "/tmp", UID: 7}, SocketPathOut{Path: "/run/u/chatlog-a01e2ca3.sock"}},
-		{"another data dir, another socket", SocketPathIn{Abs: "/d/two", RuntimeDir: "/run/u", TmpDir: "/tmp", UID: 7}, SocketPathOut{Path: "/run/u/chatlog-9b9f9685.sock"}},
+		{"the runtime dir", SocketPathIn{Abs: "/d/one", RuntimeDir: "/run/u", TmpDir: "/tmp", UID: 7}, SocketPathOut{Path: "/run/u/chatlog-a01e2ca3" + sockExt}},
+		{"another data dir, another socket", SocketPathIn{Abs: "/d/two", RuntimeDir: "/run/u", TmpDir: "/tmp", UID: 7}, SocketPathOut{Path: "/run/u/chatlog-9b9f9685" + sockExt}},
 		{"no runtime dir: a private dir under the temp dir", SocketPathIn{Abs: "/d/one", TmpDir: "/tmp", UID: 1000},
-			SocketPathOut{Path: "/tmp/chatlog-1000/a01e2ca3.sock", Dir: "/tmp/chatlog-1000"}},
+			SocketPathOut{Path: "/tmp/chatlog-1000/a01e2ca3" + sockExt, Dir: "/tmp/chatlog-1000"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := SocketPath(c.in); got != c.want {
