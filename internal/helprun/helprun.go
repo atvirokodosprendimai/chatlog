@@ -32,13 +32,12 @@ const outputCap = 64 << 10
 // deadline, so the wait ends inside it.
 const killWait = 500 * time.Millisecond
 
-// pathVar and homeVar start the two variables of a run's environment; sep is the path separator; noHome is why a
-// program path written from home is not run when the caller has no home directory.
+// pathVar and homeVar start the two variables of a run's environment; sep is the path separator; homePrefix starts a
+// program path written from the home directory; noHome is why such a path is not run when the caller has no home.
 const (
-	pathVar = "PATH" + "="
-	homeVar = "HOME" + "="
-	sep     = string(filepath.Separator)
-	// homePrefix starts a program path written from the home directory: a tilde, then the separator.
+	pathVar    = "PATH="
+	homeVar    = "HOME="
+	sep        = string(filepath.Separator)
 	homePrefix = "~" + sep
 	noHome     = "no home directory"
 )
