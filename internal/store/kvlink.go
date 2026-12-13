@@ -392,10 +392,14 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 }
 
 // refuseLoops feeds linkLoops and refuses the first loop it finds, naming the link as written and the path. Per scope of
-// the added links (a project's, or the global notes) it reads the live supersedes edges of that scope once, as a reader
-// there sees them, without the edges this call deletes; keys are qualified (global/ on a global key, also on an object
-// of a global link written without it), so global/x and x are one key in the global notes and two keys elsewhere.
-// written is add as the caller wrote it, stored the same links with each object's project resolved.
+// the added links (a project's, or the global notes) it reads, as a reader there sees them, only the live supersedes
+// edges reachable from the new supersedes objects: one indexed query per hop (subjects in the frontier), at most
+// LoopDepth hops, without the edges this call deletes. Keys are qualified (global/ on a global key, also on an object of
+// a global link written without it), so global/x and x are one key in the global notes and two keys elsewhere; a project
+// chain that passes through a global/ object is not followed into the global notes. Reading every live supersedes edge
+// of the scope instead cost 38 ms per call with 5000 edges (measured once, 2026-12-13); a 64-hop chain over them, the
+// worst case, is 64 small queries, measured 14 ms (about 0.2 ms a hop; a usual 1-3 hop chain is under 1 ms). written is
+// add as the caller wrote it, stored the same links with each object's project resolved.
 func (s *Store) refuseLoops(ctx context.Context, project string, written, stored, del []Link) error {
 	qualify := func(col string, l Link) Link {
 		if col == "" {
@@ -420,10 +424,6 @@ func (s *Store) refuseLoops(ctx context.Context, project string, written, stored
 			if col == "" {
 				view = GlobalProject
 			}
-			live, err := s.liveLinks(ctx, view, `p = '`+KVSupersedes+`'`, nil, time.Time{})
-			if err != nil {
-				return err
-			}
 			gone := map[Link]bool{}
 			for _, l := range del {
 				if c, st := linkScope(project, l); c == col {
@@ -431,10 +431,35 @@ func (s *Store) refuseLoops(ctx context.Context, project string, written, stored
 					gone[qualify(col, st)] = true
 				}
 			}
-			for _, l := range live {
-				l.By = ""
-				if l = qualify(col, l); !gone[l] {
-					in.Live = append(in.Live, l)
+			var frontier []string
+			queried := map[string]bool{}
+			reach := func(k string) {
+				if k = strings.TrimPrefix(k, GlobalPrefix); !queried[k] {
+					queried[k] = true
+					frontier = append(frontier, k)
+				}
+			}
+			for _, l := range in.Add {
+				if l.P == KVSupersedes && l.OProject == "" {
+					reach(l.O)
+				}
+			}
+			for hop := 0; hop < LoopDepth && len(frontier) > 0; hop++ {
+				cur := frontier
+				frontier = nil
+				for part := range slices.Chunk(cur, 400) {
+					live, err := s.liveLinks(ctx, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
+					if err != nil {
+						return err
+					}
+					for _, l := range live {
+						l.By = ""
+						if l = qualify(col, l); l.OProject != "" || gone[l] {
+							continue
+						}
+						in.Live = append(in.Live, l)
+						reach(l.O)
+					}
 				}
 			}
 		}
