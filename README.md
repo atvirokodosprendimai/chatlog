@@ -219,6 +219,8 @@ cause and its consequence, not a list of faults: it is whatever you want to happ
     chatlog ingest --all | FILE...              read existing transcripts once, from where each was left
     chatlog server [--once] [--idle D] [--stop] ingest, embed, serve the socket
     chatlog mcp                                 the stdio MCP server
+    chatlog call [TOOL] | --list                every MCP tool from a shell: stdin NDJSON, the same handlers (docs/cli-call.md)
+    chatlog kv dump [--prefix P] [--project X]  notes as lines `chatlog call` replays (dump | call copies them into a store)
     chatlog search QUERY | status | events | export | forget | instructions [--core] | eval FILE
 
 ## Development

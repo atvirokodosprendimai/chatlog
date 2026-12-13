@@ -39,9 +39,11 @@ const (
 		"  chatlog search QUERY [--since] [--until] [--role user|assistant|any] [--repo] [--limit] [--json]\n" +
 		"  chatlog status | events | export | forget\n" +
 		"  chatlog mcp                                 stdio MCP server: the chat_* and kv_* tools\n" +
+		"  chatlog call [TOOL] | --list                any MCP tool from a shell, by the server's own handlers: stdin NDJSON (the tool's arguments, or {\"tool\",\"args\"}), one JSON line out per line\n" +
 		"  chatlog eval FILE                           score the retrieval variants\n" +
 		"  chatlog wake [--dump DIR] | load FILE | done LINE   the wake list loaded whole, or the recovery digest without one\n" +
-		"  chatlog kv link | autolink | sweep | inc | dec | get | lock | unlock   keep the notes in order\n" +
+		"  chatlog kv link | autolink | sweep | inc | dec | get | lock | unlock | dump   keep the notes in order\n" +
+		"  chatlog kv dump [--prefix P]... [--project X]  notes (head, body, expiry, out-edges) as lines chatlog call replays: kv dump --prefix x/ | chatlog call\n" +
 		"  chatlog q push|claim|done|release|ls|read|ack|archive PREFIX ...   a kv prefix as a queue or a task list\n" +
 		"  chatlog score SESSION | day [DATE]          corrections per prompt of a session; one day as a readable log\n" +
 		"\n" +
