@@ -89,7 +89,7 @@ kv_write {"set": {"now/release": "STATE build green, tag pending | repo@3f2a1c9 
   `docs` (a node -> its documentation file, a path in a project). **Few and exact**: a problem gets `problem_of` +
   `solved_by`, a rule `decided_by` + `applies_to`; 2-3 links per note, each one a recall would follow, so a problem met
   again is one hop from its fix and one memory does not unfold into a big graph. A key never links to itself (refused: its
-  history already keeps the old value).
+  history already keeps the old value), and a `supersedes` chain never comes back to its start (A > B > A is refused).
   `kv_read follow=1` lists each key's edges both ways (a problem's `solved_by` first); `linked_to=<object>` reads everything linked to it.
   Recall walks the graph: `kv_read follow=5` (a depth 0..10) adds every key met within that many levels, each once with
   its head, depth and the edge that reached it; read the best 5-10 of them whole after. An in-edge {s, p} is the other key

@@ -23,6 +23,9 @@ missing source edges (~3000 keys under 5 links) come from a generator, never by 
   the edge starts over. An add and a del of one (s, p, o) in one call is refused whatever their `by`. An add from a key to
   itself (the same key in the same scope; global/x and x are one key in the global notes) is refused: a rewritten key keeps
   its old value in its history, so the edge says nothing; a delete of such an edge is taken, so old ones can be removed.
+  The same holds for a `supersedes` chain that comes back (A supersedes B while B already leads to A through supersedes
+  edges, live or added earlier in the call, within 64 hops): refused with the path `A > B > A`; other predicates may go
+  both ways. One pure function decides both (store.linkLoops); kvLink only reads the live supersedes edges for it.
 - Read back where edges are read: kv_read follow 1 (out `{p,o,by}`, in `{s,p,by}`), the walk's `via` (follow 2+), the
   offline export (`--from`). Empty `by` is left out of the JSON, so an answer about old edges is byte-for-byte as before.
   Under `"*"` (every project) one (s, p, o) held by several projects reads the strongest `by`: m, then src, then me.
