@@ -3,7 +3,11 @@
 
 package store
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
 
 // A caller's own default project may be a plain word no alias, key or path names yet (an agent's CHATLOG_PROJECT): the
 // store accepts it and the project is born with the first note written there. A typo in that word would file notes under
@@ -26,4 +30,14 @@ func newProjectWarning(in newProjectIn) newProjectOut {
 		return newProjectOut{}
 	}
 	return newProjectOut{Warning: fmt.Sprintf("new project %s: no alias, key or path knew it; created as this caller's own (chatlog project ls)", in.Name.Name)}
+}
+
+// landsIn says whether a write puts a row in the project itself: a set, del or inc key not under global/.
+func landsIn(project string, set, del []string, inc map[string]int64) bool {
+	for _, k := range slices.Concat(set, del, slices.Collect(maps.Keys(inc))) {
+		if col, _ := scoped(project, k); col != "" {
+			return true
+		}
+	}
+	return false
 }
