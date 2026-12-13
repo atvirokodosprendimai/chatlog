@@ -141,7 +141,7 @@ func TestDayEntry(t *testing.T) {
 		want DayEntryOut
 	}{
 		{"prompt, a call with its clock and input, the answer",
-			DayEntryIn{Time: at, End: at.Add(55 * time.Second), Session: "abcdef0123456789", Cwd: "/home/x/proj", Words: "hi",
+			DayEntryIn{Time: at, End: at.Add(55 * time.Second), Session: "abcdef0123456789", Cwd: "/home/user/proj", Words: "hi",
 				Text: "[tool Bash 09:00:01Z 2.5s]\nls -la\n[output]\nok", Answer: "done"},
 			DayEntryOut{Head: "\n===== 03:04:05Z abcdef01 [proj] YOU =====\nhi\n",
 				Tools: []string{"09:00:01Z abcdef01   tool Bash 09:00:01Z 2.5s ls -la"},
