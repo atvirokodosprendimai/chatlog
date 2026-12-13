@@ -23,16 +23,16 @@ type PopList struct {
 	Cursor int
 }
 
-// PopMark is where the cursors stood at a pop's last block in the session: the plan's prefix and
-// both cursors.
+// PopMark is where the list stood at a pop's block: the plan's prefix, both cursors, and Top, the highest seq of the
+// urgent list's live items (0 none), so urgent work pushed after the block is seen without an ack.
 type PopMark struct {
-	Prefix       string
-	Plan, Urgent int
+	Prefix            string
+	Plan, Urgent, Top int
 }
 
 // PopIn is what one pop reads. Reader is the cursor name (the agent); Plan is the plan list and
 // Urgent the list read before it (<prefix>/now); StopActive is Claude Code's stop_hook_active; Last
-// is the mark of the session's last pop block, nil when there was none.
+// is the mark of the pop's block in THIS turn, nil when the pop has not blocked in it.
 type PopIn struct {
 	Reader       string
 	Plan, Urgent PopList
@@ -55,11 +55,12 @@ type PopOut struct {
 //  1. The next step is the first Urgent item with a seq above the Urgent cursor; when there is none,
 //     the first Plan item with a seq above the Plan cursor; when there is none either, Pop passes
 //     (a zero PopOut).
-//  2. When StopActive (a Stop hook already blocked this turn), Pop blocks again only when Last is
-//     set, Last names the same plan prefix, and a cursor moved since that block (the Plan cursor or
-//     the Urgent cursor is above the one in Last); otherwise it passes. The queue is finite and every
-//     repeat block needs an ack, so the stop cannot loop.
-//  3. A block carries Mark = the plan prefix and both cursors now, and a Text that names the step and
+//  2. When StopActive (a Stop hook already blocked this turn), Pop passes only when Last is set,
+//     names the same plan prefix, and nothing moved since that block: neither cursor is above the
+//     one in Last and no urgent item above Last.Top was pushed. No mark of its own this turn (another
+//     block won the first stop) blocks. Every repeat block needs an ack or a new urgent push, and
+//     both lists are finite, so the stop cannot loop.
+//  3. A block carries Mark = the plan prefix, both cursors and the urgent top now, and a Text that names the step and
 //     the ack that marks it done: for a plan step "next <pos>/<N> of <plan prefix>: <item> (done:
 //     kv_queue op=ack prefix=<plan prefix> cursor=<reader> seq=<seq>)", where N is the number of plan
 //     items and pos the step's 1-based place among them; for an urgent step "urgent first, <urgent
@@ -78,13 +79,17 @@ func Pop(in PopIn) PopOut {
 			return PopOut{}
 		}
 	}
+	top := 0
+	for _, it := range in.Urgent.Items {
+		top = max(top, it.Seq)
+	}
 	if in.StopActive {
 		l := in.Last
-		if l == nil || l.Prefix != in.Plan.Prefix || (in.Plan.Cursor <= l.Plan && in.Urgent.Cursor <= l.Urgent) {
+		if l != nil && l.Prefix == in.Plan.Prefix && in.Plan.Cursor <= l.Plan && in.Urgent.Cursor <= l.Urgent && top <= l.Top {
 			return PopOut{}
 		}
 	}
-	out := PopOut{Block: true, Mark: PopMark{Prefix: in.Plan.Prefix, Plan: in.Plan.Cursor, Urgent: in.Urgent.Cursor}}
+	out := PopOut{Block: true, Mark: PopMark{Prefix: in.Plan.Prefix, Plan: in.Plan.Cursor, Urgent: in.Urgent.Cursor, Top: top}}
 	if uok {
 		out.Text = fmt.Sprintf("urgent first, %s: %s (done: kv_queue op=ack prefix=%s cursor=%s seq=%d)",
 			in.Urgent.Prefix, urgent.Item, in.Urgent.Prefix, in.Reader, urgent.Seq)
@@ -105,24 +110,25 @@ func nextItem(l PopList) (PopItem, bool) {
 	return PopItem{}, false
 }
 
-// String writes the mark as "<prefix> plan=<n> now=<m>", the form ParseMark reads back.
+// String writes the mark as "<prefix> plan=<n> now=<m> top=<t>", the form ParseMark reads back.
 func (m PopMark) String() string {
-	return fmt.Sprintf("%s plan=%d now=%d", m.Prefix, m.Plan, m.Urgent)
+	return fmt.Sprintf("%s plan=%d now=%d top=%d", m.Prefix, m.Plan, m.Urgent, m.Top)
 }
 
 // ParseMark reads a mark written by String. Anything else (empty, other fields, a non-number or a
 // negative number) gives false.
 func ParseMark(s string) (PopMark, bool) {
 	f := strings.Fields(s)
-	if len(f) != 3 {
+	if len(f) != 4 {
 		return PopMark{}, false
 	}
 	plan, ok1 := markNum(f[1], "plan=")
 	now, ok2 := markNum(f[2], "now=")
-	if !ok1 || !ok2 {
+	top, ok3 := markNum(f[3], "top=")
+	if !ok1 || !ok2 || !ok3 {
 		return PopMark{}, false
 	}
-	return PopMark{Prefix: f[0], Plan: plan, Urgent: now}, true
+	return PopMark{Prefix: f[0], Plan: plan, Urgent: now, Top: top}, true
 }
 
 // markNum reads the non-negative number after key in field.

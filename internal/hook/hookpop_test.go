@@ -111,7 +111,7 @@ func TestHookPopBlocksAfterYieldingToABlockNote(t *testing.T) {
 	if n := r.popMarks(); n != 0 {
 		t.Fatalf("no mark when the pop yielded: %d", n)
 	}
-	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/2 of task/agentx: one")) {
+	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/2 of task/agentx: one (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=1)")) {
 		t.Fatalf("the turn ends with 2 steps left: %s", got)
 	}
 	if got := r.popStop("s1", true); got != "" {
@@ -125,7 +125,7 @@ func TestHookPopReadsOnlyThisTurnsMark(t *testing.T) {
 	r, do := popRig(t)
 	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "one"})
 	r.popPrompt("s1")
-	if got := r.popStop("s1", false); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one")) {
+	if got := r.popStop("s1", false); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=1)")) {
 		t.Fatalf("turn 1 blocks: %s", got)
 	}
 	r.popPrompt("s1")
@@ -133,7 +133,7 @@ func TestHookPopReadsOnlyThisTurnsMark(t *testing.T) {
 	if got := r.popStop("s1", false); !strings.Contains(got, "a note's reason") {
 		t.Fatalf("turn 2: the note wins: %s", got)
 	}
-	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one")) {
+	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=1)")) {
 		t.Fatalf("turn 2 after the note: the pop blocks, the earlier turn's mark is not this turn's: %s", got)
 	}
 }

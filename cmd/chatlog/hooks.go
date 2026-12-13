@@ -140,7 +140,7 @@ func hookCmd(hc hookCmdIn) *cli.Command {
 			// local path, whose hook.RunAnswer logs it
 			if forward {
 				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: id.Key,
-					KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT")})
+					KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT"), Agent: hc.Env("CHATLOG_AGENT")})
 				switch {
 				case err == nil:
 					answer([]byte(ans.Out), runsOf(ans.FirstRuns))
@@ -162,7 +162,7 @@ func hookCmd(hc hookCmdIn) *cli.Command {
 			}
 			// the pushed notes: a session without a channel (claude -p) hears new global notes at its next prompt
 			d := hookDeps(hookDepsIn{Dir: dir, Store: st, Config: cfg, Recall: recall,
-				KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT")})
+				KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT"), Agent: hc.Env("CHATLOG_AGENT")})
 			a, err := hook.RunAnswer(ctx, event, bytes.NewReader(in), d)
 			if err != nil {
 				hook.Log(dir, now(), "hook %s: %v", event, err)

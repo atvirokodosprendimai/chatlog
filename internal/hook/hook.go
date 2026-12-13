@@ -85,6 +85,9 @@ type Deps struct {
 	// forwarded to the server was resolved on the client from its own cwd, which need not exist where the store is.
 	// "": the project of the event's cwd (project.Resolve), as before.
 	Project string
+	// Agent is the fleet agent this session works as, CHATLOG_AGENT as read through the hook's env port: the pop note's
+	// {agent} and its cursor name. "": the session is no named agent and a pop note passes.
+	Agent string
 	// roles is what this call read of the system notes (handle reads them once): every shelf and text the pieces ask
 	// (docs/system.md); the zero value reads the defaults.
 	roles system.Roles
