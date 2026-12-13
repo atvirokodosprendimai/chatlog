@@ -2,5 +2,6 @@
 internal/attention
 internal/kvlock
 internal/shellwords
+internal/chunk/domain
 internal/redact/domain
 internal/rel/domain
