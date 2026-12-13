@@ -6,3 +6,4 @@ internal/chunk/domain
 internal/redact/domain
 internal/rel/domain
 internal/score/domain
+internal/helprun/domain
