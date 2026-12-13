@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search/domain"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -27,7 +29,7 @@ func freshOf(in freshIn) freshOut {
 	roles := system.Resolve(system.ResolveIn{Notes: in.System}).Roles
 	out := freshOut{Factors: map[string]float64{}, Why: kvFreshWhy(roles)}
 	for k, d := range in.Ages {
-		out.Factors[k] = kvFresh(roles.List("lasting"), k, time.Duration(d*24*float64(time.Hour)))
+		out.Factors[k] = domain.Factor(domain.FactorIn{Lasting: roles.List("lasting"), Key: k, GlobalPrefix: store.GlobalPrefix, Age: time.Duration(d * 24 * float64(time.Hour))}).F
 	}
 	return out
 }
