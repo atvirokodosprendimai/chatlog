@@ -400,7 +400,9 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 // of the scope instead cost 38 ms per call with 5000 edges (measured once, 2026-12-13); a 64-hop chain over them, the
 // worst case, is 64 small queries, measured 14 ms (about 0.2 ms a hop; a usual 1-3 hop chain is under 1 ms). written is
 // add as the caller wrote it, stored the same links with each object's project resolved.
-func (s *Store) refuseLoops(ctx context.Context, project string, written, stored, del []Link) error {
+// The reads run on tx, the write transaction of the call: the writer is one connection, so no other write can close a
+// cycle between this check and the commit.
+func refuseLoops(ctx context.Context, tx *sql.Tx, project string, written, stored, del []Link) error {
 	qualify := func(col string, l Link) Link {
 		if col == "" {
 			l.S, l.O = GlobalPrefix+strings.TrimPrefix(l.S, GlobalPrefix), GlobalPrefix+strings.TrimPrefix(l.O, GlobalPrefix)
@@ -448,7 +450,7 @@ func (s *Store) refuseLoops(ctx context.Context, project string, written, stored
 				cur := frontier
 				frontier = nil
 				for part := range slices.Chunk(cur, 400) {
-					live, err := s.liveLinks(ctx, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
+					live, err := liveLinksOn(ctx, tx, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
 					if err != nil {
 						return err
 					}
@@ -507,14 +509,14 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
 	}
-	if err := s.refuseLoops(ctx, project, add, sets[0], sets[1]); err != nil {
-		return err
-	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := refuseLoops(ctx, tx, project, add, sets[0], sets[1]); err != nil {
+		return err
+	}
 	for _, l := range sets[0] {
 		col, st := linkScope(project, l)
 		if ok, err := liveKey(ctx, tx, col, st.S); err != nil {
@@ -597,6 +599,17 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 // Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
 // read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
+	return liveLinksOn(ctx, s.r, project, cond, vals, at)
+}
+
+// queryer is what liveLinksOn reads through: the reader pool, or the write transaction of a call that checks before it
+// writes.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// liveLinksOn is liveLinks read through q.
+func liveLinksOn(ctx context.Context, q queryer, project, cond string, vals []string, at time.Time) ([]Link, error) {
 	args := make([]any, 0, 2*len(vals)+2)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
 	for range strings.Count(cond, "%s") {
@@ -611,12 +624,12 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o JOIN kv_link ok ON ok.rid = o.rid
 			WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.o_project = l.o_project AND o.project <> '' AND ok.deleted = 0))`
 	}
-	q := `WITH last AS (SELECT s, p, o, o_project, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
+	query := `WITH last AS (SELECT s, p, o, o_project, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
 	if !at.IsZero() {
-		q += ` AND time <= ?`
+		query += ` AND time <= ?`
 		args = append(args, at.UTC().Format(kvStamp))
 	}
-	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, o_project, project)
+	rows, err := q.QueryContext(ctx, query+` GROUP BY s, p, o, o_project, project)
 		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank, args...)
 	if err != nil {
 		return nil, err
