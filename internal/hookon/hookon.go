@@ -65,6 +65,9 @@ type Note struct {
 	DenyRag       bool           // a pretool rag: refuse the call when a key passes, naming the keys and their heads
 	Command       bool           // match command: in and notin read the Words of a Bash call's command (internal/shellwords/command_words.md)
 	LiftNever     bool           // lift never: a pretool deny refuses every call it matches, a recall in the turn or not
+	// Answer and NotAnswer are stop's: a line of the turn's last answer must match Answer, and none may match NotAnswer
+	// (in's form); nil: any. At stop Tool matches the names of the turn's calls, not one call's (hookon_words.md, "block").
+	Answer, NotAnswer *regexp.Regexp
 }
 
 // ParseIn is the notes a hook read (any keys; only those under PrefixOf(Roles) are looked at) and the roles.
@@ -156,8 +159,12 @@ func moving(action string) bool { return action == "inc" || action == "dec" || a
 // takes says whether an event has a parameter.
 func takes(event, param string) bool {
 	switch param {
-	case "tool", "match":
+	case "tool":
+		return toolEvent(event) || event == "stop" // at stop: a tool the turn called
+	case "match":
 		return toolEvent(event)
+	case "answer", "notanswer":
+		return event == "stop" // only a turn that ends has its last answer
 	case "lift":
 		return event == "pretool"
 	case "out":
@@ -189,6 +196,7 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 	}
 	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
 	n.NotIn = rx("notin", gate.InputRX)
+	n.Answer, n.NotAnswer = rx("answer", gate.InputRX), rx("notanswer", gate.InputRX)
 	if v, ok := p["match"]; ok {
 		switch v {
 		case "input":
@@ -246,7 +254,7 @@ func read(prefix, event, name string, p map[string]string) (Note, []string) {
 	switch {
 	case !ok:
 		bad = append(bad, key("action")) // a note with nothing to do is named, not kept doing nothing
-	case word == "say" && rest != "", word == "deny" && rest != "" && event == "pretool":
+	case word == "say" && rest != "", word == "deny" && rest != "" && event == "pretool", word == "block" && rest != "" && event == "stop":
 		n.Action, n.Text = word, rest
 	case moving(word) && len(strings.Fields(rest)) <= 1 && (rest == "" || store.CheckKey(rest) == nil):
 		n.Action, n.Text = word, rest
@@ -356,9 +364,13 @@ type MatchIn struct {
 	// Description is a Bash call's description (the few words Claude Code sends with it), "" none: an intent note
 	// matches it, and at pretool it opens the rag's query.
 	Description string
-	Session     string
-	Notes       []Note
-	Roles       system.Roles
+	// Tools are the names of the turn's calls (stop: every main-thread call since the person's last prompt, in order) and
+	// Answer the turn's last answer (stop): what a stop note's tool, answer and notanswer read.
+	Tools   []string
+	Answer  string
+	Session string
+	Notes   []Note
+	Roles   system.Roles
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
@@ -463,7 +475,15 @@ func Match(in MatchIn) MatchOut {
 // matches command: then in and notin read the command words of the call's Bash command, and a call with none never
 // matches.
 func (n Note) matches(in MatchIn, text string) bool {
-	if n.Tool != nil && !n.Tool.MatchString(in.Tool) {
+	switch {
+	case n.Event == "stop":
+		if n.Tool != nil && !slices.ContainsFunc(in.Tools, n.Tool.MatchString) {
+			return false // at stop the tool is one the turn called, any of them
+		}
+	case n.Tool != nil && !n.Tool.MatchString(in.Tool):
+		return false
+	}
+	if n.Answer != nil && !n.Answer.MatchString(in.Answer) || n.NotAnswer != nil && n.NotAnswer.MatchString(in.Answer) {
 		return false
 	}
 	if n.Command { // the command words are read only for a note that got this far, and only when in or notin reads them
@@ -523,6 +543,9 @@ type ActIn struct {
 	// not read and says its keys as found, never as open.
 	Solved map[string]map[string][]Solution
 	Roles  system.Roles
+	// StopHookActive is stop's: a Stop hook already blocked this turn (Claude Code's stop_hook_active, or a gate that
+	// blocks this event), so no block note acts: a turn is never refused twice in a row.
+	StopHookActive bool
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -535,8 +558,10 @@ type Fired struct {
 // rag that acted said, by name (its row's found=).
 type ActOut struct {
 	Context, Deny string
-	Fired         []Fired
-	Found         map[string]int
+	// Block is the first block by name that acted (stop): the reason the turn's end is refused with, "" none.
+	Block string
+	Fired []Fired
+	Found map[string]int
 	// Pushes are the push hits that acted, in name order: the hook queues one item for each (docs/hooks.md, "push PREFIX").
 	Pushes []Hit
 }
@@ -581,6 +606,11 @@ func Act(in ActIn) ActOut {
 				continue
 			}
 			out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text
+		case "block":
+			if out.Block != "" || in.StopHookActive {
+				continue // once: another block won, or a Stop hook already blocked this turn
+			}
+			out.Block = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text
 		case "rag":
 			found, searched := in.Found[h.Note.Name]
 			if !searched {

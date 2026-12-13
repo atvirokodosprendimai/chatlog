@@ -38,7 +38,8 @@ func (r *rig) link(s, o string) {
 
 func (r *rig) off(pieces ...string) { r.d.Config.Hooks.Off = pieces }
 
-// transcript writes a fixture transcript and returns its path.
+// transcript writes a fixture transcript and returns its path. It is ONE path per rig: a second call overwrites the
+// first, so a test writes a transcript right before the event that reads it, never a table of them ahead of use.
 func (r *rig) transcript(lines ...string) string {
 	r.t.Helper()
 	p := filepath.Join(r.dir, "t.jsonl")
