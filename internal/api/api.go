@@ -14,12 +14,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/api/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
@@ -82,40 +82,20 @@ type KVReadRequest struct {
 // The shapes a kv_read answers, by its request (Shape): the walk {keys, reached} (KVReadWalk), the page {keys, truncated,
 // total} (KVReadPage), the keys with their sums {keys, sums} (KVReadSums), or the plain array of keys.
 const (
-	ShapeWalk  = "walk"
-	ShapePage  = "page"
-	ShapeSums  = "sums"
-	ShapePlain = "plain"
+	ShapeWalk  = domain.ShapeWalk
+	ShapePage  = domain.ShapePage
+	ShapeSums  = domain.ShapeSums
+	ShapePlain = domain.ShapePlain
 )
 
 // Shape names the answer a request gets: a walk when Follow is 2 or more, else a page when Limit is not 0 (a negative
 // one is refused by the read), else {keys, sums} when Sums, else the plain array. The server, the MCP tool and the
 // client all route by it.
-func (r KVReadRequest) Shape() string {
-	switch {
-	case r.Follow >= 2:
-		return ShapeWalk
-	case r.Limit != 0:
-		return ShapePage
-	case r.Sums:
-		return ShapeSums
-	}
-	return ShapePlain
-}
+func (r KVReadRequest) Shape() string { return domain.Shape(shapeIn(r)).Shape }
 
 // readsWith refuses a request whose answer is not the shape a client method reads, naming the method that reads it.
 func readsWith(r KVReadRequest, want string) error {
-	switch got := r.Shape(); {
-	case got == want:
-		return nil
-	case got == ShapeWalk:
-		return fmt.Errorf("%w: follow %d answers {keys, reached}: read it with KVReadWalk", store.ErrRefused, r.Follow)
-	case got == ShapePage:
-		return fmt.Errorf("%w: limit %d answers {keys, truncated, total}: read it with KVReadPage", store.ErrRefused, r.Limit)
-	case got == ShapeSums:
-		return fmt.Errorf("%w: sums answers {keys, sums}: read it with KVReadSums", store.ErrRefused)
-	}
-	return fmt.Errorf("%w: no limit answers the plain array: read it with KVRead", store.ErrRefused)
+	return refusal(domain.ReadsWith(domain.ReadsWithIn{Want: want, Shape: shapeIn(r)}).Refusal)
 }
 
 // KVWriteRequest sets and deletes keys in one transaction.
@@ -654,44 +634,13 @@ func (kvModeError) Is(target error) bool { return target == store.ErrRefused }
 // kvWriteMax bounds the body of one /kv/write: a value is at most 500 bytes and a body 8 KiB, so this is thousands of keys.
 const kvWriteMax = 4 << 20
 
-// looksLikeGuard says whether an unknown field of /kv/write could be a condition in another spelling (if-absent, IfValue, absent).
-func looksLikeGuard(f string) bool {
-	n := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(f))
-	return strings.HasPrefix(n, "if") || strings.Contains(n, "absent")
-}
-
-// unknownFields names the top-level JSON fields of body that v's struct has no tag for.
-func unknownFields(body []byte, v any) []string {
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(body, &raw) != nil {
-		return nil
-	}
-	known := map[string]bool{}
-	t := reflect.TypeOf(v)
-	for i := 0; i < t.NumField(); i++ {
-		known[strings.ToLower(strings.Split(t.Field(i).Tag.Get("json"), ",")[0])] = true // encoding/json reads names without regard to case
-	}
-	var out []string
-	for f := range raw {
-		if !known[strings.ToLower(f)] {
-			out = append(out, f)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // FollowRecommended is the depth a recall walk is told to use.
 const FollowRecommended = 5
 
 // CheckFollow refuses a follow that is not a whole depth 0..store.KVWalkMaxDepth, naming the range and the recommended depth;
 // the MCP server, whose numbers arrive as floats, asks it before it converts.
 func CheckFollow(f float64) error {
-	if f < 0 || f > store.KVWalkMaxDepth || f != float64(int(f)) {
-		return fmt.Errorf("%w: follow is a depth 0..%d (%d recommended), got %v: 0 no edges, 1 each key's edges, 2 or more also walks the links that far and returns each key met with its head",
-			store.ErrRefused, store.KVWalkMaxDepth, FollowRecommended, f)
-	}
-	return nil
+	return refusal(domain.CheckFollow(domain.FollowIn{Follow: f, Max: store.KVWalkMaxDepth, Recommended: FollowRecommended}).Refusal)
 }
 
 // kvRead is a read with its edges: the keys linked to LinkedTo join the named ones, and a Follow of 1 or more hangs each
@@ -708,21 +657,8 @@ func kvRead(ctx context.Context, st *store.Store, req KVReadRequest, at time.Tim
 			return nil, fmt.Errorf("%w: changed_since: %s", store.ErrRefused, err)
 		}
 	}
-	if err := CheckFollow(float64(req.Follow)); err != nil {
+	if err := checkRead(req); err != nil {
 		return nil, err
-	}
-	switch {
-	case req.Context == "" && req.Rerank:
-		return nil, fmt.Errorf("%w: rerank orders keys by a context: give context too (limit alone needs none: it caps the plain answer)", store.ErrRefused)
-	case req.Context != "" && req.Follow < 2:
-		return nil, fmt.Errorf("%w: context ranks the keys a walk reached: give follow 2 or more (%d recommended)", store.ErrRefused, FollowRecommended)
-	case req.Limit < 0:
-		return nil, fmt.Errorf("%w: limit is 1 or more (with context: default %d ranked keys; without: leave it out to read every key)", store.ErrRefused, search.KVRankLimit)
-	case req.LinkedToProject != "" && req.LinkedTo == "":
-		return nil, fmt.Errorf("%w: linked_to_project names the project of linked_to: give linked_to too", store.ErrRefused)
-	}
-	if req.Stale != 0 && req.Stale != 1 {
-		return nil, fmt.Errorf("%w: stale is 0 or 1", store.ErrRefused)
 	}
 	keys := req.Keys
 	if req.LinkedTo != "" {
@@ -800,15 +736,6 @@ func kvReadPage(ctx context.Context, st *store.Store, req KVReadRequest, at time
 	out := KVReadPage{Total: len(kv)}
 	out.Keys, out.Truncated = cutAt(kv, req.Limit)
 	return out, nil
-}
-
-// cutAt keeps the first limit items when there are more and says it cut; a limit of 0 or less, or one the items fit in,
-// keeps them all. The plain read's page and a context-less walk cut by it.
-func cutAt[T any](xs []T, limit int) ([]T, bool) {
-	if limit > 0 && len(xs) > limit {
-		return xs[:limit], true
-	}
-	return xs, false
 }
 
 // KVReadWalk answers a read with follow 2 or more: Keys are what follow 1 returns (with inverse names), Reached the keys the
@@ -894,36 +821,13 @@ func kvReadWalk(ctx context.Context, svc *search.Service, req KVReadRequest, at 
 	return out, nil
 }
 
-// pageLen is the length a get asked for, bounded by GetDefault: a caller
-// reading a byte range from its notes asks for less, never for more.
-func pageLen(s string) int {
-	if n, err := strconv.Atoi(s); err == nil && n > 0 && n < GetDefault {
-		return n
-	}
-	return GetDefault
-}
-
 // Paginate cuts the range offset..offset+n out of the full text, widened to
 // rune boundaries: an offset from a note can fall inside a rune.
 func Paginate(row store.Row, offset, n int) Page {
 	text := row.Text
 	row.Text, row.Words, row.Answer = "", "", "" // the text holds both: a range carries only its bytes
-	end := min(offset+n, len(text))
-	for offset < len(text) && text[offset]&0xC0 == 0x80 {
-		offset++
-	}
-	p := Page{Row: row, TotalBytes: len(text), Offset: offset}
-	if offset >= len(text) {
-		return p
-	}
-	for end < len(text) && text[end]&0xC0 == 0x80 {
-		end++
-	}
-	p.Text = text[offset:end]
-	if end < len(text) {
-		p.NextOffset = end
-	}
-	return p
+	o := domain.Paginate(domain.PaginateIn{Text: text, Offset: offset, N: n})
+	return Page{Row: row, Text: o.Text, TotalBytes: o.TotalBytes, Offset: o.Offset, NextOffset: o.NextOffset}
 }
 
 func reply(w http.ResponseWriter, v any, err error) {
@@ -1137,13 +1041,11 @@ func (c *Client) KVLink(ctx context.Context, r KVLinkRequest) (KVLinkResponse, e
 
 // stated counts the added links of a request that say who stated them (a delete's by is not kept: it ends the edge).
 func stated(r KVLinkRequest) int {
-	n := 0
-	for _, l := range r.Add {
-		if l.By != "" {
-			n++
-		}
+	bys := make([]string, len(r.Add))
+	for i, l := range r.Add {
+		bys[i] = l.By
 	}
-	return n
+	return domain.Stated(domain.StatedIn{Bys: bys}).N
 }
 
 // KVSearch finds the session's notes by meaning.
