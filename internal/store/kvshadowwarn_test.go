@@ -48,7 +48,7 @@ func TestKVWriteShadowWarnsOnceWhenAProjectKeyHidesALiveGlobalOne(t *testing.T) 
 	if got := write(KVPlan{Project: "p", Set: map[string]string{"global/tool/x": "shared 2"}}); len(got) != 0 {
 		t.Fatalf("a global/ write shadows nothing: %q", got)
 	}
-	if got := write(KVPlan{Project: "q", Set: map[string]string{"global/tool/y": "shared"}}); len(got) != 0 {
+	if got := write(KVPlan{Project: "p", Set: map[string]string{"global/tool/y": "shared"}}); len(got) != 0 {
 		t.Fatalf("a new global note: %q", got)
 	}
 	if got := write(KVPlan{Project: GlobalProject, Set: map[string]string{"tool/y": "shared 2"}}); len(got) != 0 {
