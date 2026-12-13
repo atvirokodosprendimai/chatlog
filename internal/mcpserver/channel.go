@@ -148,37 +148,54 @@ func windowNote(ctx context.Context, c *api.Client, r system.Roles) (string, err
 	return kvs[0].Value, nil
 }
 
-// modeNote reads the knowledge mode note (channel.KnowledgeModeNote of the roles) through the server, in the session's
-// project and the projects it uses (the read kv_read does for a project with a uses note) and in global: its value, or ""
-// when no project has one (the channel then keeps ModeAll).
+// modeNote reads the knowledge mode note (channel.KnowledgeModeNote of the roles) through the server: the session's
+// project's own note, else the note of a project it uses (the read kv_read does for a project with a uses note), else the
+// global one; "" when none has it (the channel then keeps ModeAll). Two reads, because a row does not say over the wire
+// whether it is the project's own or a used project's (both carry a label, not the key the session names its project
+// by): the plain read answers only the own row or, where the project has none, the global row; the read with uses adds
+// the used projects' rows.
 func modeNote(ctx context.Context, c *api.Client, project string, r system.Roles) (string, error) {
-	note := channel.KnowledgeModeNote(r)
-	out, err := c.KVReadWithUses(ctx, api.KVReadRequest{Project: project, Keys: []string{note, channel.GlobalKnowledgeModeNote(r)}, Uses: true})
+	req := api.KVReadRequest{Project: project, Keys: []string{channel.KnowledgeModeNote(r)}}
+	own, err := c.KVRead(ctx, req)
 	if err != nil {
 		return "", err
 	}
-	return pickMode(out.Keys, project, note), nil
+	if v, ok := ownRow(own); ok {
+		return v, nil
+	}
+	req.Uses = true
+	used, err := c.KVReadWithUses(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return pickMode(own, used.Keys), nil
 }
 
-// pickMode is the value the session's mode note resolves to among the rows a read returned: the project's own row first,
-// then a row of a project it uses (the first the read returned), then the global row; "" when there is none.
-func pickMode(rows []store.KV, project, note string) string {
-	var used, global string
+// ownRow is the value of the project's own row in a plain read (any row that is not the global one).
+func ownRow(rows []store.KV) (string, bool) {
 	for _, kv := range rows {
-		switch {
-		case kv.Key == store.GlobalPrefix+note || kv.Project == store.GlobalProject:
-			global = kv.Value
-		case kv.Key != note:
-		case kv.Project == project:
-			return kv.Value
-		case used == "":
-			used = kv.Value
+		if kv.Project != store.GlobalProject {
+			return kv.Value, true
 		}
 	}
-	if used != "" {
-		return used
+	return "", false
+}
+
+// pickMode is the mode note's value from the plain read (own, else global) and the read with uses: the own row, else
+// the first used project's row, else the global row, else "".
+func pickMode(plain, withUses []store.KV) string {
+	if v, ok := ownRow(plain); ok {
+		return v
 	}
-	return global
+	if v, ok := ownRow(withUses); ok {
+		return v
+	}
+	for _, kv := range plain {
+		if kv.Project == store.GlobalProject {
+			return kv.Value
+		}
+	}
+	return ""
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.
