@@ -72,7 +72,7 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
   defaults); session.json, a side file, has no such cost.
 
 ## Cases (each a test on the Fake port; the ones marked * are a selftest case of the scripts this replaces)
-Session: S1* no NAME: the folder's last part (`/home/u/code/my proj` gives `my-proj`); S2* `/` gives `claude`; S3* a folder
+Session: S1* no NAME: the folder's last part (`/work/my proj` gives `my-proj`); S2* `/` gives `claude`; S3* a folder
 starting with a dot: the dot dropped (`/x/.dots` gives `dots`); S4* a NAME with a space is refused; S5* a NAME starting
 with `-` is refused; S6* restore with no record: a new session (`-n NAME`); S7* start (no restore) with a record: a new
 session; S8* restore: the recorded id is resumed (`--resume ID -n NAME`); S9* restore with a record that is not an id: a

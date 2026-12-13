@@ -139,7 +139,7 @@ func TestBuildReadsEachPrefixWholeWithBodiesAndCountsThem(t *testing.T) {
 
 func TestOutlineNamesTheKeyThatFinishesTheWake(t *testing.T) {
 	r := buildOf(t, listStore(t), List{}, "/w")
-	if out := r.Outline("醒"); !strings.Contains(out, `kv_write situation/醒/done = "<that LOADED line>"`) {
+	if out := r.Outline("example"); !strings.Contains(out, `kv_write situation/example/done = "<that LOADED line>"`) {
 		t.Errorf("%s", out)
 	}
 	if out := r.Outline(); !strings.Contains(out, "situation/<g>/done") || !strings.Contains(out, "chatlog wake --dump") {
@@ -156,9 +156,9 @@ func TestPagesAreWithinTheCapAndJoinToTheContent(t *testing.T) {
 		"exact":       strings.Repeat("x", PageMax-1) + "\n" + "y\n",
 		"one big nl":  strings.Repeat("\n", PageMax*2+3),
 		"small":       "tiny",
-		"three-bytes": strings.Repeat("醒", 40000),
+		"three-bytes": strings.Repeat("€", 40000),
 		"exact page":  strings.Repeat("x", PageMax),
-		"rune cut":    "x" + strings.Repeat("醒", 40000), // the first cut falls inside a rune and backs off
+		"rune cut":    "x" + strings.Repeat("€", 40000), // the first cut falls inside a rune and backs off
 	} {
 		pages := Paginate(s, PageMax)
 		if strings.Join(pages, "") != s {
@@ -225,11 +225,11 @@ func TestDumpWritesPagesReplacesOnlyItsOwnAndRefusesALink(t *testing.T) {
 }
 
 func TestListFileLinesAndTheKeysTheyBecome(t *testing.T) {
-	l, notes, err := ParseListFile(strings.NewReader("# c\n\nfile ~/a.md\nfile  $PWD/CLAUDE.md \nprefix rule/\nstep call skill x y\nnote situation/醒 wake | load\n"), system.Roles{})
+	l, notes, err := ParseListFile(strings.NewReader("# c\n\nfile ~/a.md\nfile  $PWD/CLAUDE.md \nprefix rule/\nstep call skill x y\nnote situation/example wake | load\n"), system.Roles{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(l.Files, "|") != "~/a.md|$PWD/CLAUDE.md" || l.Prefixes[0] != "rule/" || l.Steps[0] != "call skill x y" || len(notes) != 1 || notes[0].Key != "situation/醒" || notes[0].Value != "wake | load" {
+	if strings.Join(l.Files, "|") != "~/a.md|$PWD/CLAUDE.md" || l.Prefixes[0] != "rule/" || l.Steps[0] != "call skill x y" || len(notes) != 1 || notes[0].Key != "situation/example" || notes[0].Value != "wake | load" {
 		t.Fatalf("%+v %+v", l, notes)
 	}
 	k := l.Keys()
@@ -392,7 +392,7 @@ func TestACutFileAndASkippedOneAreInTheLoadedLine(t *testing.T) {
 }
 
 func TestANoteLineWritesOnlyUnderTheSituations(t *testing.T) {
-	for _, ok := range []string{"note situation/醒 x\n", "note global/situation/醒/on/1 startup\n"} {
+	for _, ok := range []string{"note situation/example x\n", "note global/situation/example/on/1 startup\n"} {
 		if _, _, err := ParseListFile(strings.NewReader(ok), system.Roles{}); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}

@@ -1,0 +1,5 @@
+{"type":"user","isSidechain":false,"origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>build finished</task-notification>"}}
+{"type":"user","isSidechain":false,"origin":{"kind":"agent-message"},"message":{"role":"user","content":"<agent-message from=\"helper\">the review is done</agent-message>"}}
+{"type":"user","isSidechain":false,"isMeta":true,"origin":{"kind":"hook"},"message":{"role":"user","content":"Stop hook feedback: write down where the work stands"}}
+{"type":"user","isSidechain":false,"origin":{"kind":"human"},"message":{"role":"user","content":"go ahead"}}
+{"type":"user","isSidechain":false,"origin":{"kind":"human"},"message":{"role":"user","content":"next step please"}}

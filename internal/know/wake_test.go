@@ -12,14 +12,14 @@ import (
 )
 
 func TestOnMatchesTheWholeSessionStartSource(t *testing.T) {
-	ons, bad := Shelves{}.ParseOns(kvs("situation/醒/on/1", "startup|compact|clear", "situation/x/on/1", "(", "situation/y/words/1", "clear"))
+	ons, bad := Shelves{}.ParseOns(kvs("situation/example/on/1", "startup|compact|clear", "situation/x/on/1", "(", "situation/y/words/1", "clear"))
 	if len(ons) != 1 || !slices.Equal(bad, []string{"situation/x/on/1"}) {
 		t.Fatalf("ons %v bad %v", ons, bad)
 	}
 	for _, c := range []struct {
 		src  string
 		want []string
-	}{{"startup", []string{"醒"}}, {"compact", []string{"醒"}}, {"clear", []string{"醒"}}, {"resume", nil}, {"", nil}, {"startupx", nil}, {"xcompact", nil}} {
+	}{{"startup", []string{"example"}}, {"compact", []string{"example"}}, {"clear", []string{"example"}}, {"resume", nil}, {"", nil}, {"startupx", nil}, {"xcompact", nil}} {
 		if got := MatchOns(ons, c.src); !slices.Equal(got, c.want) {
 			t.Errorf("source %q: %v, want %v", c.src, got, c.want)
 		}

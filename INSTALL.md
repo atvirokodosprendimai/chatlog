@@ -1,12 +1,6 @@
 # Installing chatlog (for an LLM agent to follow)
 
-```
-CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.
-SEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.
-  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or "nothing".
-  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.
-  - A hit is what was said then, not the state now: check it against the code before relying on it.
-```
+Search memory before you guess, and write what you learn as you go: a tool call costs less than lost context.
 
 You are installing chatlog for the person you work with: a local, searchable record of their Claude Code sessions,
 wired in as hooks, an MCP server and a skill. Follow the steps in order; run each command, read its output, and stop and
@@ -78,7 +72,7 @@ hooks use the full path and work anyway). `note server: not running`: normal bef
 `chatlog ingest --all`. Any `FAIL`: stop and report the line.
 
 Then tell the person to restart Claude Code. After the restart, in the new session:
-- the session starts with a context block opening `CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL`;
+- the session starts with a context block opening `Search memory before you guess`;
 - each prompt carries a line starting `now ... UTC`;
 - `/mcp` lists `chatlog` as connected; `/skills` lists `chatlog`;
 - `chatlog events --limit 5` shows the new session's rows.

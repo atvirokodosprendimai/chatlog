@@ -3,9 +3,9 @@
 Up: index.md
 
 What an engineer and their agents learned over months of daily work, written as rules any agent with a memory can
-use. Each rule says what to do and why: the failure it prevents. They were drawn from about 2200 notes of a real memory,
-cleaned of every project, host and person, merged where they said the same thing, and ordered by how often the lesson
-came back. The entry point is [BOOTSTRAP.md](../BOOTSTRAP.md); the system map is [design.md](design.md).
+use. Each rule says what to do and why: the failure it prevents. They are merged where they said the same thing, and
+ordered by how often the lesson came back. The entry point is [BOOTSTRAP.md](../BOOTSTRAP.md); the system map is
+[design.md](design.md).
 
 ## thinking-and-talking
 
@@ -114,7 +114,7 @@ came back. The entry point is [BOOTSTRAP.md](../BOOTSTRAP.md); the system map is
 3. **Stop only your own processes, by pid or working directory, never by a name pattern.**
    Why: pattern kills hit other users' and other agents' work, or the killing shell itself; a waiter matching its own command line never ends.
 
-4. **Treat production as read-only by default; every write needs the owner's word for that exact step, through the repository and its deploy tool.**
+4. **Treat production as read-only by default; every write needs the user's word for that exact step, through the repository and its deploy tool.**
    Why: hand edits and one-off fixes on the live system were lost at the next deploy, and containers started there caused incidents.
 
 5. **Start independent work now and in parallel; shared files cost one rebase, not a queue.**
@@ -123,8 +123,8 @@ came back. The entry point is [BOOTSTRAP.md](../BOOTSTRAP.md); the system map is
 6. **Never poll or wait in the foreground; run long work in the background and wake on its completion event, with every wait bounded.**
    Why: sleep loops hold the session, fill its context, and a lost notice leaves a job nobody is watching.
 
-7. **Search stored decisions before asking the owner; ask only about destructive, production or core-design calls, and turn a denied call into a question.**
-   Why: re-asking settled points wastes the owner's time, while routing around a refusal silently hides a real decision.
+7. **Search stored decisions before asking the user; ask only about destructive, production or core-design calls, and turn a denied call into a question.**
+   Why: re-asking settled points wastes the user's time, while routing around a refusal silently hides a real decision.
 
 8. **Ship a change as a second version beside the live one, switch at the next run, and keep the old one until a timed probe passes.**
    Why: replacing a live path in place made most calls fail at once and left no way back.
@@ -133,7 +133,7 @@ came back. The entry point is [BOOTSTRAP.md](../BOOTSTRAP.md); the system map is
    Why: a sudden refusal broke configs that used to work, and one missed reader failed open.
 
 10. **Treat any report, summary or audit item as a claim; done means the gate's own green line was quoted and the final review has ended.**
-    Why: worker summaries and early done markers led owners to act on unreviewed or red work.
+    Why: worker summaries and early done markers led people to act on unreviewed or red work.
 
 11. **Commit every small step, stage only your own files in your own worktree, and commit before any destructive experiment.**
     Why: a checkout wiped uncommitted work, a shared tree swept another agent's edits into a commit, and failed verification records vanished.
@@ -253,7 +253,7 @@ Why: a foreground or trailing-ampersand start holds the session or signals compl
 Why: any command that reads input waits forever, ssh eats a loop's input, and a failed directory change lets the next command run in the wrong place.
 
 **14. Read another system's data through its own tool interface, never by opening its storage files, and check which binary a bare name resolves to before running it.**
-Why: direct file access bypasses the owner's rules and corrupts or misreads state, and a same-named script on the path can silently take the call.
+Why: direct file access bypasses the system's own rules and corrupts or misreads state, and a same-named script on the path can silently take the call.
 
 **15. Validate the result against the real runtime: check with the released binary of the target version, read the real grammar from the binary, and run a real call rather than only the static check.**
 Why: help text can omit keys, a source-built or older version can differ, and static checks pass configs that fail at run.
@@ -288,7 +288,7 @@ Why: help text can omit keys, a source-built or older version can differ, and st
    Why: some output fields are shown only to the person, others only to the model, and some start a new turn, so a misplaced message is silently ignored.
 
 9. **Wire both outcomes of an action: handle failure and denial events as well as success.**
-   Why: a hook set that sees only successful calls leaves failed or denied ones open forever, and a denied call is itself a question for the owner that must be asked at once.
+   Why: a hook set that sees only successful calls leaves failed or denied ones open forever, and a denied call is itself a question for the user that must be asked at once.
 
 10. **Replace polling with events, and make every watcher report only changes and go loud on silence.**
     Why: pollers waste work and bulk updates can flood the receiver, so batch notifications into one summary, wake on a channel, and alert when a progress file goes stale or an agent dies without a result.
@@ -301,7 +301,7 @@ Why: help text can omit keys, a source-built or older version can differ, and st
 
 ## Situation examples
 
-- Ask-first: a force push or database drop in a command, or such words in a prompt; move: stop and ask the owner before acting.
+- Ask-first: a force push or database drop in a command, or such words in a prompt; move: stop and ask the user before acting.
 - Broken thing: fix, bug, hotfix or red-test words; move: load the debug notes and past lessons for that system before editing.
 - Edit: any file write, in-place sed or heredoc write; move: route it through the single audited file tool.
 - Merge: git merge, commit, rebase, push or worktree add; move: show the merge checklist and the lessons forgotten at that step.
@@ -310,7 +310,7 @@ Why: help text can omit keys, a source-built or older version can differ, and st
 - Search or vector work: engine words such as mapping, tokenizer, embedding or chunk; move: read that engine's example note first, deny the work until then.
 - Config: a call that writes or runs with a compose file, network definition or env file; move: read the config notes and check ports, users and paths.
 - Debug or slowness: trace, benchmark, latency or bottleneck words, or strace and perf commands; move: measure first, profile before changing.
-- Short reply: a one-letter or shorthand answer from the owner; move: state how it was read and ask once before treating it as a go-ahead.
+- Short reply: a one-letter or shorthand answer from the user; move: state how it was read and ask once before treating it as a go-ahead.
 - Wake: session start, a compaction or a clear; move: dump memory, read all pages in parallel, read recent conversation, record the loaded state.
 - Repeated failure: the same error with no matching note, more than three times; move: say plainly that the same thing keeps failing and record it.
 

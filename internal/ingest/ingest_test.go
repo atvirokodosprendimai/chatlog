@@ -70,11 +70,11 @@ func count(t *testing.T, dir string) (n int, answers string) {
 func TestRestartAppendAndHalfLine(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
-	appendTo(t, p, human("u1", "pirma")+reply("a1", "viena"))
+	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n, a := count(t, dir); n != 1 || a != "viena" {
+	if n, a := count(t, dir); n != 1 || a != "reply" {
 		t.Fatalf("%d %q", n, a)
 	}
 
@@ -116,9 +116,9 @@ func TestRestartAppendAndHalfLine(t *testing.T) {
 func TestRewrittenFileIsReadAgain(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
-	appendTo(t, p, human("u1", "pirma")+reply("a1", "viena")+reply("a2", "dvi"))
+	appendTo(t, p, human("u1", "first")+reply("a1", "reply")+reply("a2", "two"))
 	in.Scan(ctx)
-	if err := os.WriteFile(p, []byte(human("u9", "kita")), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(human("u9", "other")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := in.Scan(ctx); err != nil {
@@ -144,7 +144,7 @@ func TestSinceSkipsOlder(t *testing.T) {
 func TestEmbedLaterWhenTEIReturns(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
-	appendTo(t, p, human("u1", "pirma")+reply("a1", "viena"))
+	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestEmbedKeepsFewTextsInFlight(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
 	for i := range 20 {
-		appendTo(t, p, human(fmt.Sprintf("u%d", i), fmt.Sprintf("klausimas %d", i))+reply(fmt.Sprintf("a%d", i), fmt.Sprintf("atsakymas %d", i)))
+		appendTo(t, p, human(fmt.Sprintf("u%d", i), fmt.Sprintf("question %d", i))+reply(fmt.Sprintf("a%d", i), fmt.Sprintf("answer %d", i)))
 	}
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)

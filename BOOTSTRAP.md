@@ -6,9 +6,10 @@ This file is a starting point that already works: a way of thinking for the agen
 starter set of rules that the hooks apply from the first prompt. Load it once, then change any part to fit how you work.
 Every rule here is data in the notes, so changing it is a `kv_write`, never a release.
 
-How the parts fit (the four pipes, the one writer): [docs/design.md](docs/design.md). The working rules by topic, drawn
-from a real memory of months of work: [docs/principles.md](docs/principles.md). Day-to-day use:
-[docs/playbook.md](docs/playbook.md). A project's own memory as md files: [AGENTS.md](AGENTS.md).
+How the parts fit (the four pipes, the one writer): [docs/design.md](docs/design.md). How chatlog learns your own shelf
+names and texts (roles as `global/system/<role>` notes, texts as `global/system/text/<name>`, written with `kv_write`): [docs/system.md](docs/system.md). The working rules by topic:
+[docs/principles.md](docs/principles.md). Day-to-day use: [docs/playbook.md](docs/playbook.md). A project's own memory
+as md files: [AGENTS.md](AGENTS.md).
 
 ## 1. Install and load (once)
 
@@ -19,7 +20,8 @@ chatlog doctor      # every hook wired, every note readable
 ```
 
 Then put sections 2 and 3 of this file into your `CLAUDE.md` (or the system prompt), and ask the agent, once:
-"apply the starter set in BOOTSTRAP.md section 7". It sends one `kv_write` and one `kv_link`. From the next prompt on the
+"apply the starter set in BOOTSTRAP.md section 7". It sends two `kv_write` calls (the roles, then the notes) and one
+`kv_link`. From the next prompt on the
 hooks print the situations, the reminders and the memory hits written there.
 
 ## 2. The thinking model (put this in CLAUDE.md)
@@ -149,10 +151,29 @@ reverse links, a search of the old name and value) and write new ones that `supe
 note stays as history. A change with no invalidation pass is half a change; a note found wrong on read is handled the same
 way at once.
 
-## 5. Situations: `sit/<g>`
+### 4.6 Your shelves are yours: roles
 
-A situation is cause and effect kept as notes: when this happens, print that. Its name is one short key; a single CJK
-glyph works well (short, no spaces, never mistaken for a word), but any name does. The meaning is in the value.
+The shelves above are a suggestion. chatlog itself names none of them: it knows ROLES (the shelf of hook notes, the
+situations, the prefixes whose notes go old, the shelves of lasting knowledge) and reads one note per role,
+`global/system/<role> = <value>`. A role with no note reads a plain general default, so nothing breaks before you write one;
+a list role such as `stale` or `knowledge` is off until you name your prefixes.
+
+- See them: `kv_read prefixes ["global/system/"]`; a role you have not written reads its default. Roles are global: a
+  project's own `system/` notes are not read.
+- Set or move them: one `kv_write` of `global/system/<role>` keys, as many as you like in the one call (section 7 shows
+  one). For a careful move, add `if_value` with the value you read, so a change made in between refuses the write.
+- One holder per role (a key has one value); two single-prefix roles never share one prefix: a later role that names a
+  taken prefix reads its own default instead.
+- The texts chatlog shows (instructions, wake, gate and hook messages) are notes too, `global/system/text/<name>`: the
+  body (else the value) is the text, and its `{name}` placeholders are filled with the value the hook or command has.
+  No note: the plain default text.
+- A role note changes only how chatlog reads; it moves none of your notes. The full table: [docs/system.md](docs/system.md).
+
+## 5. Situations
+
+A situation is cause and effect kept as notes: when this happens, print that. Its notes live under the prefix of the
+role `situations` (default `situation/`; the starter set in section 7 names it `sit/`, as below). Its name is one short
+key without spaces, a word such as `wake` or `commit`; the meaning is in the value.
 
 | Key | Value | Effect |
 |---|---|---|
@@ -163,7 +184,7 @@ glyph works well (short, no spaces, never mistaken for a word), but any name doe
 | `kv_link rule/<x> applies_to sit/<g>` | | the rule is printed with it |
 
 To add one: write `sit/<g>` and one trigger, link the rules that apply, and watch `chatlog events` (event `Karma`) to see
-it fire. A situation that never fires is dropped. The full example table: [docs/design.md](docs/design.md#3-rules-as-data-situations-sitg).
+it fire. A situation that never fires is dropped. The full example table: [docs/design.md](docs/design.md#3-rules-as-data-situations).
 
 Situations worth having (the starter set writes the first five; add the rest in your own words):
 
@@ -206,19 +227,34 @@ what memory holds, remind to write the solution), the act gate (it searches memo
 of a turn) and a wake that loads every rule linked to `wake/core`. All are `global/`, so every project gets them. Six notes
 are written off, to turn on when you want them: `pendpush`, `denypush`, `toolrag`, `helpcut`, `cut` and `sleep`.
 
+First the roles the rest leans on, as one `kv_write`:
+
+```json
+{"set": {
+ "global/system/situations": "sit/",
+ "global/system/stale": "now/ waits/ task/",
+ "global/system/records": "task/done/",
+ "global/system/knowledge": "rule/ known/ lesson/ fact/ tool/",
+ "global/system/tools": "tool/",
+ "global/system/lasting": "rule/ fact/ tool/"}}
+```
+
+The hook notes use the default of the role `hooks` (`hook/`) and the wake list the default of `wake` (`wake/`). Then the
+notes, as a second `kv_write`:
+
 ```json
 {"set": {
  "global/sit": "ENTRY memory: shelves and situations; read before the first write of a session -> body",
- "global/sit/醒": "WAKE: session start, compaction, clear | move: chatlog wake --dump DIR, read every page in one turn, then kv_write sit/醒/done = the LOADED line",
- "global/sit/醒/on/1": "startup|compact|clear",
- "global/sit/聞": "SHORT REPLY | move: say in one clause how you read it; chat_search the person's words before acting",
- "global/sit/聞/words/1": "^\\S+(\\s+\\S+){0,2}\\s*$",
- "global/sit/道": "DESIGN OR A NEW THING | move: recall first; write the shortest pipe of what exists; a new part only for what no line covers",
- "global/sit/道/words/1": "\\b(design|architecture|new (tool|service|store|module)|should we|how (do|should) we)\\b",
- "global/sit/合": "COMMIT OR PUSH | move: on a branch; commit each small step; push when the task is done; task/done with the sha",
- "global/sit/合/sig/1": "Bash :: \\bgit\\s+(-C\\s+\\S+\\s+)?(commit|push|merge|rebase)\\b",
- "global/sit/記": "WRITE MEMORY | move: one line under 200 B pointing to the truth, on the shelf sit names; kv_link it the same turn",
- "global/sit/記/sig/1": "mcp__chatlog__kv_write :: \"(global/)?(rule|fact|known|lesson)/",
+ "global/sit/wake": "WAKE: session start, compaction, clear | move: chatlog wake --dump DIR, read every page in one turn, then kv_write sit/wake/done = the LOADED line",
+ "global/sit/wake/on/1": "startup|compact|clear",
+ "global/sit/short": "SHORT REPLY | move: say in one clause how you read it; chat_search the person's words before acting",
+ "global/sit/short/words/1": "^\\S+(\\s+\\S+){0,2}\\s*$",
+ "global/sit/design": "DESIGN OR A NEW THING | move: recall first; write the shortest pipe of what exists; a new part only for what no line covers",
+ "global/sit/design/words/1": "\\b(design|architecture|new (tool|service|store|module)|should we|how (do|should) we)\\b",
+ "global/sit/commit": "COMMIT OR PUSH | move: on a branch; commit each small step; push when the task is done; task/done with the sha",
+ "global/sit/commit/sig/1": "Bash :: \\bgit\\s+(-C\\s+\\S+\\s+)?(commit|push|merge|rebase)\\b",
+ "global/sit/memory": "WRITE MEMORY | move: one line under 200 B pointing to the truth, on the shelf sit names; kv_link it the same turn",
+ "global/sit/memory/sig/1": "mcp__chatlog__kv_write :: \"(global/)?(rule|fact|known|lesson)/",
  "global/hook/prompt/02": "RECALL FIRST: before an answer about a decision, a state or a design, chat_search the person's words and kv_search the subject",
  "global/hook/prompt/03": "PIPE FIRST: a request, bug or feature is first the shortest pipe of what exists; only what no line covers is new work",
  "global/hook/check/change/01": "git +(commit|push)",
@@ -256,10 +292,10 @@ are written off, to turn on when you want them: `pendpush`, `denypush`, `toolrag
  "global/hook/gate/act": "on",
  "global/wake/core": "anchor: a rule linked here (applies_to) is a standing rule the wake loads whole",
  "global/wake/prefix/01": "rule/ linked=wake/",
- "global/wake/prefix/02": "sit",
- "global/wake/prefix/03": "hook/",
- "global/wake/prefix/04": "lesson/ heads",
- "global/wake/step/01": "state: kv_read now/ waits/ task/open/ (a stale one: say stale, check the source)"},
+ "global/wake/prefix/02": "hook/",
+ "global/wake/prefix/03": "lesson/ heads",
+ "global/wake/step/01": "entry: kv_read keys [\"sit\"] (the shelves and where each kind of note goes)",
+ "global/wake/step/02": "state: kv_read now/ waits/ task/open/ (a stale one: say stale, check the source)"},
  "body": {"global/sit": "SHELVES: now/ state (12 h) | waits/ on the person | task/open -> task/done | rule/ the person's rules | known/ bugs, gaps | lesson/ own mistakes | fact/ checked | tool/ how a tool is used | examples/<topic>/NN verbatim. SITUATIONS: learned how something fails -> known/; own mistake -> lesson/ + the rule moved to the action; the person decided -> rule/ + decided_by; checked a claim -> fact/; state -> now/; needs the person -> waits/; nothing fits -> do not write, propose a shelf to the person."}}
 ```
 
@@ -306,6 +342,7 @@ local `tail` or `head` (a pipeline run over ssh is let through by `notin`) and a
 
 ## 9. Make it yours
 
-Nothing above is fixed. Rename the glyphs, drop a situation that never fires, raise a count, add the two or three
-reminders your agent breaks most as `hook/prompt/<n>`. Keep three things, because the rest leans on them: the record is
-written by the hooks, a note is a pointer, and a rule lives at the action where it is needed.
+Nothing above is fixed. Rename a situation, drop one that never fires, raise a count, add the two or three reminders your
+agent breaks most as `hook/prompt/<n>`, move a shelf or reword a message with a `kv_write` of its `global/system/` note. Keep
+three things, because the rest leans on them: the record is written by the hooks, a note is a pointer, and a
+rule lives at the action where it is needed.

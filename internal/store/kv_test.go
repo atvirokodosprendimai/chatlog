@@ -32,20 +32,20 @@ func values(kv []KV) map[string]string {
 
 func TestKVReadsTheLastValueOfEachKeyAndItsPrefixes(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/jur/api": "STATE live", "now/jur/next": "WAIT M", "rule/md": "RULE md is M's"}, nil); err != nil {
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/x/api": "STATE live", "now/x/next": "WAIT x", "rule/md": "RULE md is y's"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/jur/api": "STATE live, image 8f06776"}, []string{"rule/md"}); err != nil {
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/x/api": "STATE live, image 8f06776"}, []string{"rule/md"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.KVRead(ctx, "p", []string{"rule/md", "absent"}, []string{"now/"}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := values(got); len(m) != 2 || m["now/jur/api"] != "STATE live, image 8f06776" || m["now/jur/next"] != "WAIT M" {
+	if m := values(got); len(m) != 2 || m["now/x/api"] != "STATE live, image 8f06776" || m["now/x/next"] != "WAIT x" {
 		t.Fatalf("the last value of each key, a deleted key left out: %v", m)
 	}
-	if got[0].Key != "now/jur/api" || got[0].Time.IsZero() {
+	if got[0].Key != "now/x/api" || got[0].Time.IsZero() {
 		t.Fatalf("sorted by key, with its time: %+v", got)
 	}
 	all, err := s.KVRead(ctx, "p", nil, []string{""}, time.Time{})

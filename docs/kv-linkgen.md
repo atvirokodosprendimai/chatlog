@@ -2,7 +2,7 @@
 
 Up: index.md
 
-Intent: the graph `kv_read follow` walks is too thin (audit 2026-12-04: ~95% of keys under 5 links, 209+ edges to keys
+Intent: the graph `kv_read follow` walks is too thin (an audit found ~95% of keys under 5 links, 209+ edges to keys
 that do not exist). What a value already says is turned into edges by rule, deterministically and with no model; meaning
 edges come later from a model per shard and are not this command's work.
 
@@ -36,12 +36,12 @@ KVLink call (one transaction: one bad edge writes nothing, the exit is non-zero)
 exists; created only when there is an edge to write) gets each new edge as a JSON line {s,p,o,rule} BEFORE the write, so
 a crash between the two leaves a line for an edge never written (its undo is a harmless tombstone), never an edge without
 its line. `--undo F` deletes exactly those edges in one transaction (a tombstone each, so kv_read at still sees them as
-they stood). Every edge a run writes says by=src (task/chatby, kv-link-by.md); the undo file still names each edge with
-its rule. A run expects to be the one writer of links while it runs (way 10): a second writer between its read and its
+they stood). Every edge a run writes says by=src (kv-link-by.md); the undo file still names each edge with
+its rule. A run expects to be the one writer of links while it runs (one store, one writer): a second writer between its read and its
 write could make it add an edge that writer also added, and its undo would then take both.
 
 Dangling (`--dangling`): read from every live key, an edge whose subject is no live key, or whose object reads as a key
-(prefix/name, and its first segment is a live key's first segment, so docs/x.md or projd/... are pointers, not
+(prefix/name, and its first segment is a live key's first segment, so docs/x.md or svc/... are pointers, not
 keys) and is no live key, is printed with a fix and why: `repoint` to X for `global/X` when X is live (`global`),
 `repoint` to the newest live member of the gone end's family (`family`), else `delete` (`gone`); a repoint under a
 `link_never` prefix or

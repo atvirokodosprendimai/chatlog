@@ -12,7 +12,7 @@ import (
 )
 
 func ex(parts ...transcript.Part) transcript.Exchange {
-	return transcript.Exchange{Words: "M words here", Answer: "the answer", Parts: parts}
+	return transcript.Exchange{Words: "user words here", Answer: "the answer", Parts: parts}
 }
 
 func out(n int) transcript.Part {
@@ -24,7 +24,7 @@ func TestUnderLimitIsWhole(t *testing.T) {
 	if c.CutBytes != 0 || c.OverLimit || strings.Contains(c.Embed, "cut") {
 		t.Fatalf("%+v", c)
 	}
-	if !strings.Contains(c.Embed, "ls") || !strings.Contains(c.Full, "M words here") || !strings.Contains(c.Full, "the answer") {
+	if !strings.Contains(c.Embed, "ls") || !strings.Contains(c.Full, "user words here") || !strings.Contains(c.Full, "the answer") {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -89,7 +89,7 @@ func TestProtectedTextOverLimitIsFlagged(t *testing.T) {
 }
 
 func TestCutIsValidUTF8(t *testing.T) {
-	c := Build(ex(transcript.Part{Kind: transcript.ToolOutput, Text: strings.Repeat("ąčę", 20000)}), 4000)
+	c := Build(ex(transcript.Part{Kind: transcript.ToolOutput, Text: strings.Repeat("éàè", 20000)}), 4000)
 	if !utf8.ValidString(c.Embed) {
 		t.Fatal("broken rune")
 	}

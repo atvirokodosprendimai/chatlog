@@ -1,8 +1,8 @@
 # kvWrite and a key's body: words before code
 
 Intent. A `set` names a key's head. Before this change it also replaced the whole note, so a key that had a body and was
-set without one lost the body from every read (the history kept it; the write warned). Three agents lost a body that way
-on 2026-12-11. Now a set changes only what it names: the head always, the body only when the write has a body entry
+set without one lost the body from every read (the history kept it; the write warned). Agents lost a body that way.
+Now a set changes only what it names: the head always, the body only when the write has a body entry
 for that key.
 
 Promise (what a caller may believe when the write returns success):
@@ -20,7 +20,7 @@ Promise (what a caller may believe when the write returns success):
 
 Deferred on purpose: no new way to keep an old head while changing only the body (a body still needs its key in set);
 expires is not carried over (a set without expires still clears it, as before); kvq keeps passing its body explicitly.
-A head-only set keeps a body that may no longer fit the new head: that is the owner's choice (keep unless told), and
+A head-only set keeps a body that may no longer fit the new head: that is a choice (keep the old body unless the writer says otherwise), and
 body "" is how a writer says the body is done.
 
 The code in plain English:

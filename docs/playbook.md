@@ -5,13 +5,7 @@ how notes are written, how a session wakes after a compaction. `chatlog install`
 skill in Claude Code; it writes no note into the store: the rules of this page and one example of each knowledge rule
 below are yours to write with `kv_write`.
 
-```
-CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.
-SEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.
-  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or "nothing".
-  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.
-  - A hit is what was said then, not the state now: check it against the code before relying on it.
-```
+Search memory before you guess, and write what you learn as you go: a tool call costs less than lost context.
 
 ## Why
 
@@ -61,10 +55,10 @@ they are checked against the code or the running system before a session acts on
 - **Shape**: `GIST | pointer | date`, for example `STATE release build green | repo@3f2a1c9 | 2026-11-08`.
 - **Pointers**: `chat:<id>` (an exchange), `chat:<id>@<from>-<to>` (a byte range of it), `file:path:line`,
   `repo@sha:path:A-B`, a URL.
-- **The user's words** go in quotes with their date, in the user's own language: `rule/tests-first: user 11-05 'pirma
-  testai'`. Lexical recall needs the user's words in the note.
-- **The session's own conclusions** are marked as such (`claim:` or "(my reading)"); a dated quote of the user
-  outranks a claim.
+- **The user's words** go in quotes, in the user's own language, with the chat id: `rule/tests-first: "<the user's words>", chat:<id>`.
+  Lexical recall needs the user's words in the note.
+- **The session's own conclusions** are marked as such (`claim:` or "(my reading)"); a quote of the user with its
+  chat id outranks a claim.
 - **Times** come from the clock (`date -u`, or the time the hook injected), never from a guess.
 
 ## Writing
@@ -128,7 +122,7 @@ acts on the project of the session, and `kv_*` also on the notes under `global/`
 `global/` (`global/hook/prompt/1` is a line printed in every project's prompts, and `kv_read prefixes=["hook/prompt/"]`
 shows it); a rule for one project goes without the prefix. A project's own live note of a key wins over a global one;
 deleting it shows the global one again (mute a global note by writing your own value, `off` for a hook note). A project
-that needs another's knowledge says so once in its note `uses` (a path such as `projd`, or an alias) or links one
+that needs another's knowledge says so once in its note `uses` (a path such as `alpha`, or an alias) or links one
 note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha or the
 key goes wherever a project is named. A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet`:
 its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`.

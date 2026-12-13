@@ -71,8 +71,8 @@ func Check(t testing.TB, paths ...string) {
 const SockDirMax = 70
 
 // SockDir is a fresh, short directory for a test's unix sockets, removed when the test ends. t.TempDir is no place for
-// one: on macOS it is /var/folders/../T/<TestName>/NNN, past the bound, and bind fails with "invalid argument" (the CI of
-// 2026-12-04 on macos-latest). It is made in the system temp directory when that is short, else in /tmp.
+// one: on macOS it is /var/folders/../T/<TestName>/NNN, past the bound, and bind fails with "invalid argument" (a CI run on
+// macos-latest runners). It is made in the system temp directory when that is short, else in /tmp.
 func SockDir(t testing.TB) string {
 	t.Helper()
 	parent := sockParent(os.TempDir())

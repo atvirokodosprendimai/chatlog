@@ -20,7 +20,7 @@ project), the hook gates and hook notes (hook/check, hook/on, sit/) would apply 
 autolink would print and link A's keys as B's. So the store reads uses projects only when the read's context asks:
 `store.WithUses(ctx)`. The three normal reads ask: the api handlers of /kv/read (its plain read, every shape) and
 /kv/search (both modes; the hook's meaning search goes through it), and the hook rag's word search (ragFind -> KVFind).
-Everything else reads exactly as before. The owner's rule (the reach inside the normal reads, kv_read, kv_search, the
+Everything else reads exactly as before. The rule (the reach inside the normal reads, kv_read, kv_search, the
 hook rag) holds; no separate tool to call.
 
 ## PROMISE (what a caller may believe on success)

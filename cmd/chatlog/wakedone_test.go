@@ -73,7 +73,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 		t.Fatalf("a dump of another project is refused: %v\n%s", err, out)
 	}
 	// a LOADED line of the form before recent= is taken as it is
-	if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, "LOADED files=1/2"); err != nil || !strings.Contains(out, "wake cleared (kv sit/醒/done): LOADED files=1/2") {
+	if out, err := h.chatlog(d, "", "wake", "done", "--dir", dir, "LOADED files=1/2"); err != nil || !strings.Contains(out, "wake cleared (kv sit/example/done): LOADED files=1/2") {
 		t.Fatalf("done: %v\n%s", err, out)
 	}
 	if out := hook("UserPromptSubmit", in(`,"prompt":"after done"`)); strings.Contains(out, "WAKE NOT DONE") {
@@ -87,7 +87,7 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	kvs, err := st.KVRead(context.Background(), project.Resolve(h.dir, st).Key, []string{"sit/醒/done"}, nil, time.Time{})
+	kvs, err := st.KVRead(context.Background(), project.Resolve(h.dir, st).Key, []string{"sit/example/done"}, nil, time.Time{})
 	if err != nil || len(kvs) != 1 || kvs[0].Value != "LOADED files=1/2" {
 		t.Fatalf("the second done wrote nothing: %v %+v", err, kvs)
 	}

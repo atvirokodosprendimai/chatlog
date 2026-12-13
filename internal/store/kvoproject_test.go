@@ -46,7 +46,7 @@ func walkFrom(t *testing.T, s *Store, project, key string) []Reached {
 }
 
 // A link of B that names o_project A reaches A's rule/a from B, with its head and A's label; the same link without
-// o_project does not (known/kvlink-cross-project-0041); the two are two edges, and a delete names which one.
+// o_project does not (known/example-cross-link); the two are two edges, and a delete names which one.
 func TestKVLinkOProjectReachesTheObjectInItsProject(t *testing.T) {
 	ctx, s := context.Background(), twoProjects(t)
 	plain := Link{S: "zone/b", P: "applies_to", O: "rule/a"}

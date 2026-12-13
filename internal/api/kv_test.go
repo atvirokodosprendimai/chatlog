@@ -726,7 +726,7 @@ func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 }
 
 // The server says how many links carried a by; a server from before by answers without it, and the client then says the
-// by was dropped (the edges are written): never a silent unknown where the caller sent the owner's word.
+// by was dropped (the edges are written): never a silent unknown where the caller sent a word.
 func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 	ctx := context.Background()
 	_, st := server(t)

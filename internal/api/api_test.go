@@ -19,18 +19,18 @@ func TestPageLenBoundsTheRequestedLength(t *testing.T) {
 }
 
 func TestPaginateReadsARangeOnRuneBoundaries(t *testing.T) {
-	row := store.Row{Text: "ąčęėįšųū"} // two bytes per rune
+	row := store.Row{Text: "àéèêîôûü"} // two bytes per rune
 	p := Paginate(row, 1, 3)           // starts and ends inside a rune
 	if !utf8.ValidString(p.Text) {
 		t.Fatalf("text %q is not valid UTF-8", p.Text)
 	}
-	if p.Offset != 2 || p.Text != "č" || p.NextOffset != 4 {
-		t.Fatalf("got offset %d text %q next %d, want 2 %q 4", p.Offset, p.Text, p.NextOffset, "č")
+	if p.Offset != 2 || p.Text != "é" || p.NextOffset != 4 {
+		t.Fatalf("got offset %d text %q next %d, want 2 %q 4", p.Offset, p.Text, p.NextOffset, "é")
 	}
 }
 
 func TestPaginateCarriesTheTextOnce(t *testing.T) {
-	row := store.Row{Words: "klausimas", Answer: "atsakymas", Text: "M: klausimas\n\nA: atsakymas"}
+	row := store.Row{Words: "question", Answer: "answer", Text: "Q: question\n\nA: answer"}
 	if p := Paginate(row, 0, 5); p.Words != "" || p.Answer != "" {
 		t.Fatalf("words %q answer %q beside the text: a range would carry the whole exchange", p.Words, p.Answer)
 	}

@@ -2,14 +2,14 @@
 
 Up: index.md
 
-## Intent (task/chatby, 2026-12-06)
-A recall walks kv_link edges and weighs what it meets by who said it: the owner's word binds, a source pointer holds until
+## Intent
+A recall walks kv_link edges and weighs what it meets by who said it: the person's word binds, a source pointer holds until
 its sha changes, the session's own claim loses to both. Until now an edge did not say who made it, so a model's guess and
-the owner's decision read the same. The owner decided 2026-12-06: a real field on the edge, not a predicate prefix; the
-missing source edges (~3000 keys under 5 links) come from a generator, never by hand.
+the person's decision read the same. Decision: a real field on the edge, not a predicate prefix; the
+missing source edges (many keys under 5 links) come from a generator, never by hand.
 
 ## The field
-- `by` on an edge: `m` (the owner said it; the chat:<id> where he said it lives in the subject's value or a decided_by
+- `by` on an edge: `m` (the person, a human, said it; the chat:<id> where it was said lives in the subject's value or a decided_by
   edge), `me` (the session's own claim), `src` (generated from a pointer in a value), or empty (unknown: every edge written
   before, and every edge an older client writes).
 - kv_link add and del take it per edge (MCP item field `by`, HTTP `{s,p,o,by}`, CLI `chatlog kv link [--by] [--del] S P O`,
@@ -45,7 +45,7 @@ reads two more pointer kinds. `--similar` edges (nearest by meaning, no pointer)
 - chat:<id> keeps decided_by (R4) on every prefix, as the live store already holds it; see_also is the default of the new
   kinds. A second run finds nothing new: a pointer that is already an object of the key's edge is a linked pair.
 - `--dry` prints the counts per rule and the first 20 edges (`--all`: every one).
-- The edges written before this change (55 source + 5375 meaning edges of 2026-12-06) keep `by` unknown: a run skips a
+- The edges written before this change (the source and meaning edges of the first run) keep `by` unknown: a run skips a
   linked pair, so it does not mark them. Marking them is a separate step (their undo file names each edge and its rule).
 
 ## In plain words, the code

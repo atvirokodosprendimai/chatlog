@@ -24,7 +24,7 @@ import (
 func TestAnEmbeddedVectorLandsOnceInChunksAndTheSearchReadsIt(t *testing.T) {
 	_, p, in := setup(t)
 	ctx := context.Background()
-	appendTo(t, p, human("u1", "pirma")+reply("a1", "viena"))
+	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAnEmbeddedVectorLandsOnceInChunksAndTheSearchReadsIt(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].Key != "rule/a" || math.Abs(float64(hits[0].Score)-1) > 1e-4 {
 		t.Fatalf("kv search: %+v %v, want rule/a at cosine 1 (its chunk), not 0 (the index in memory)", hits, err)
 	}
-	got, err := svc.Search(ctx, search.Request{Query: "pirma", Mode: search.ModeVector})
+	got, err := svc.Search(ctx, search.Request{Query: "first", Mode: search.ModeVector})
 	if err != nil || len(got.Hits) != 1 {
 		t.Fatalf("exchange search by meaning: %+v %v, want the one exchange", got.Hits, err)
 	}

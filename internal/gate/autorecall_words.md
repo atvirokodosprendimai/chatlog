@@ -1,4 +1,4 @@
-# act gate autorecall: the gate does the recall itself (part E of PR "tunnel")
+# act gate autorecall: the gate does the recall itself
 
 Up: ../../docs/gates.md
 
@@ -18,8 +18,8 @@ gate does the recall itself, over the action's own text, and lets the call pass 
 1. No gate note, no change: act is off until `hook/gate/act = on`; autorecall is a parameter of act, so with no act note
    nothing differs from before.
 2. `hook/gate/act/autorecall = off` is today's refusal byte for byte (the same reason text, the same deny shape, the same
-   closed tool row), with one exception the owner asked for: a scout agent's start now always counts as the recall, so
-   with `agents` tuned without scout that start passes where it was refused (adversary c, 2026-12-10).
+   closed tool row), with one exception, requested: a scout agent's start now always counts as the recall, so
+   with `agents` tuned without scout that start passes where it was refused (found by an adversary review).
 3. A value of autorecall that is neither on nor off (any case, spaces trimmed) is a bad note: act stays off and the key
    is named at the next prompt, as every other bad act parameter.
 4. The gate package stays pure: it never searches. It says what to search (Decision.Recall); internal/hook searches

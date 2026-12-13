@@ -6,7 +6,7 @@ pages are read in parallel, so the load is fast.
 
 ## Words
 
-- **wake**: the session loads, whole and not in part, everything its owner listed: files, kv prefixes, a few free steps.
+- **wake**: the session loads, whole and not in part, everything its list names: files, kv prefixes, a few free steps.
 - **event situation**: a situation (`sit/<g>`) with `sit/<g>/on/<n>`, a regex that must match the whole SessionStart
   source (`startup`, `resume`, `clear` or `compact`); `startup|compact|clear` is a wake. Without any `on/` key a
   situation is what it was: it fires per match and is not sticky.
@@ -22,7 +22,7 @@ pages are read in parallel, so the load is fast.
   with full 1, `global/wake/step/<n>` a free line (a skill to call, chat_tail), `global/wake/follow/<n>` (below): the
   thinking every project shares, so every project and every machine that shares the notes has it. Then the **project
   layer**, in the project's own notes: `wake/file|prefix|step|follow/<n>`, the same kinds and the same numbering, that
-  project's specifics. Owner's decision 2026-12-07: the wakeup is global thinking for all, then the project's specifics.
+  project's specifics. The wakeup is global thinking for all, then the project's specifics.
 - **layer rules**: a project key with the name of a global one (`wake/step/01` beside `global/wake/step/01`) is an
   addition: both load, the global first. A project key whose value is `off` (spaces around it do not count; `OFF` is a
   value, not the switch) loads nothing and skips the global entry of its name for that project only: the dump says `OFF
@@ -139,7 +139,7 @@ so a newer chatlog may add one; a file that does not parse, or a bad command, is
 
 ```
 {"wake": {"chat_bytes": 50000, "max_bytes": 380000, "recent_minutes": 20,
-          "commands": [{"name": "adr-state", "argv": ["node", "/path/adr-state.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
+          "commands": [{"name": "state-check", "argv": ["node", "/path/state-check.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
 ```
 
 - **commands**: each runs at `--dump`, without a shell (`argv[0]` is the program; a pipe is `["sh", "-c", "..."]`), in its

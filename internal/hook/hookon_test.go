@@ -64,7 +64,7 @@ func TestPostToolUseFailureClosesTheCallsRowWithTheError(t *testing.T) {
 	}
 }
 
-// An interrupt (the person pressed Esc) is no failure of the command: no posttool note sees it (Sonnet review 2026-12-10).
+// An interrupt (the person pressed Esc) is no failure of the command: no posttool note sees it.
 func TestAnInterruptIsNoFailureForTheNotes(t *testing.T) {
 	r := newRig(t)
 	r.kv("hook/on/posttool/fail", "on", "hook/on/posttool/fail/tool", "Bash", "hook/on/posttool/fail/err", "yes", "hook/on/posttool/fail/action", "inc")
@@ -75,7 +75,7 @@ func TestAnInterruptIsNoFailureForTheNotes(t *testing.T) {
 }
 
 // A reset of a counter that is 0 or absent writes nothing and logs nothing: every successful Bash call would else add a
-// kv row and an events row (Sonnet review 2026-12-10).
+// kv row and an events row.
 func TestAResetOfAnIdleCounterWritesNothing(t *testing.T) {
 	r := newRig(t)
 	r.kv("hook/on/posttool/ok", "on", "hook/on/posttool/ok/tool", "Bash", "hook/on/posttool/ok/err", "no", "hook/on/posttool/ok/counter", "fail", "hook/on/posttool/ok/action", "reset")
@@ -333,7 +333,7 @@ func TestADeniedNoteSaysAtTheNextHookOnce(t *testing.T) {
 	}
 }
 
-// Past the cap the oldest owed texts go, whole lines first: the newest denial's text is kept (Sonnet review 2026-12-10).
+// Past the cap the oldest owed texts go, whole lines first: the newest denial's text is kept.
 func TestOwedTextKeepsTheNewest(t *testing.T) {
 	for _, c := range []struct {
 		prev, text string
@@ -351,8 +351,8 @@ func TestOwedTextKeepsTheNewest(t *testing.T) {
 	}
 }
 
-// With a denied note on and nothing owed, a hook takes no write lock for the owed text: it reads first (rv-compat
-// review 2026-12-10). The database is held locked; a PreToolUse that writes nothing else passes without an error.
+// With a denied note on and nothing owed, a hook takes no write lock for the owed text: it reads first. The database
+// is held locked; a PreToolUse that writes nothing else passes without an error.
 func TestNothingOwedTakesNoWriteLock(t *testing.T) {
 	r := newRig(t)
 	r.off("tools", "ingest")
@@ -382,7 +382,7 @@ func TestNothingOwedTakesNoWriteLock(t *testing.T) {
 }
 
 // A denied call that names a dotenv file: a say's {key} would carry the command, values and all; the owed text keeps
-// only the file names, and no row of the events table holds the value (rv-delivery review 2026-12-10).
+// only the file names, and no row of the events table holds the value.
 func TestADeniedDotenvCallOwesNoValue(t *testing.T) {
 	r := newRig(t)
 	r.off("ingest")
@@ -400,7 +400,7 @@ func TestADeniedDotenvCallOwesNoValue(t *testing.T) {
 }
 
 // An owed text says when the call was denied, and one older than 12 h is dropped when taken (logged), so a resumed
-// session hears no stale denial as if it were now (review 2026-12-10). The clock is the rig's.
+// session hears no stale denial as if it were now. The clock is the rig's.
 func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
 	r := newRig(t)
 	r.off("ingest")
@@ -424,7 +424,7 @@ func TestAnOwedTextCarriesItsTimeAndAges(t *testing.T) {
 }
 
 // A Stop and a SubagentStop after a denial neither print nor pay the owed text (a Stop's context makes the turn go on);
-// the next PreToolUse prints it (rv-tests-design review 2026-12-10).
+// the next PreToolUse prints it.
 func TestStopsDoNotTakeTheOwedText(t *testing.T) {
 	r := newRig(t)
 	r.off("ingest", "check")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-// Package transcript turns Claude Code transcript files into exchanges: M's message, what the assistant did, its answer.
+// Package transcript turns Claude Code transcript files into exchanges: the user's message, what the assistant did, its answer.
 //
 // f(lines of a file, offset) -> exchanges + cursor. It holds no state between calls: the cursor stands at the line that
 // opens the last exchange, so a later read rebuilds that exchange whole from the file.
@@ -46,11 +46,11 @@ type Part struct {
 	Error bool          // the tool's result was an error
 }
 
-// Exchange is one message of M's and everything up to his next one. All text is already redacted.
+// Exchange is one message of the user's and everything up to the next one. All text is already redacted.
 type Exchange struct {
-	UUID    string // of the row holding M's message: stable across re-reads and across a resumed copy
+	UUID    string // of the row holding the user's message: stable across re-reads and across a resumed copy
 	Session string
-	Agent   string // set when M typed into a subagent's window
+	Agent   string // set when the user typed into a subagent's window
 	Cwd     string
 	Source  string
 	Offset  int64 // where the opening line starts in the file
@@ -59,7 +59,7 @@ type Exchange struct {
 	Words   string
 	Answer  string // the last assistant text
 	Parts   []Part
-	Closed  bool // false while no later message of M's has been seen
+	Closed  bool // false while no later message of the user's has been seen
 }
 
 // Tail is what a read leaves behind.
@@ -179,7 +179,7 @@ func Injected(in InjectedIn) bool {
 	return in.Scheduled || isMachineText(clean(in.Text), in.Machine)
 }
 
-// humanText rewrites a slash command to what M typed.
+// humanText rewrites a slash command to what the user typed.
 func humanText(s string) string {
 	if !strings.HasPrefix(s, "<command-") {
 		return s
@@ -272,7 +272,7 @@ func Finish(e Exchange) Exchange {
 	return e
 }
 
-// open starts an exchange from M's words. It returns the exchange it closes, if any.
+// open starts an exchange from the user's words. It returns the exchange it closes, if any.
 func (b *builder) open(r row, words string, offset int64) *Exchange {
 	if b.cur != nil && b.cur.Words == words && len(b.cur.Parts) == 0 {
 		return nil // the queued copy of a message and its own row, side by side

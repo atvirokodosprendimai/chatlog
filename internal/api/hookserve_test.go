@@ -22,7 +22,7 @@ func hookCall(h http.Handler, body string) (int, string) {
 // POST /hook hands the request to Serve's Hook as sent (the input untouched) and answers its out byte for byte.
 func TestHookRouteRunsTheHookAndAnswersItsOut(t *testing.T) {
 	var got []HookRequest
-	out := "{\"hookSpecificOutput\":{\"additionalContext\":\"a <b> & \\\"c\\\"\\nė\"}}\n"
+	out := "{\"hookSpecificOutput\":{\"additionalContext\":\"a <b> & \\\"c\\\"\\né\"}}\n"
 	h := Serve(ServeIn{Hook: func(_ context.Context, r HookRequest) (HookAnswer, error) {
 		got = append(got, r)
 		return HookAnswer{Out: out}, nil

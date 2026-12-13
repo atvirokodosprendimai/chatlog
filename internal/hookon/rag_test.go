@@ -26,7 +26,7 @@ func sample(t *testing.T, name string) string {
 
 // The samples are real: the same failing go test run 3 times, each in its own mktemp TMPDIR (a unix socket path past
 // the kernel's 108 bytes), another test of the same file failing for another cause, and git asked twice for an object
-// that does not exist (2026-12-10, /tmp/hrA/sim).
+// that does not exist (/tmp/ex1/sim).
 func TestSimilarGivesOneKeyPerCause(t *testing.T) {
 	bind := Similar(sample(t, "bind1.txt"))
 	want := "--- FAIL: TestBind () sim_test.go: listen unix " + strings.Repeat("s", 60) + ".sock: bind: invalid argument FAIL FAIL sim FAIL"
@@ -112,7 +112,7 @@ func TestWordScoreIsTheShareOfTheQueryTermsHeld(t *testing.T) {
 		q, key, head string
 		want         float64
 	}{
-		{"bash: rv: unbound variable", "lesson/human-sync-rv-unbound-1111", "set -u: 'rv: unbound variable'", 0.75},
+		{"bash: rv: unbound variable", "lesson/example-rv-unbound-1111", "set -u: 'rv: unbound variable'", 0.75},
 		{"RV Unbound", "x/y", "rv unbound", 0.5},
 		{"rv unbound rv", "x/rv", "nothing", 0.25},
 		{"!!", "x/y", "z", 0},
@@ -283,8 +283,8 @@ func TestWordScoreCountsAtLeastFourTerms(t *testing.T) {
 	if got := WordScore("permission denied", "known/perm", "permission denied on /var/run"); got != 0.5 {
 		t.Fatalf("permission denied: %v", got)
 	}
-	// sampled 2026-12-10: ls /tmp/hrA/nope/app.conf
-	q := Similar("ls: cannot access '/tmp/hrA/nope/app.conf': No such file or directory")
+	// sampled: ls /tmp/ex1/nope/app.conf
+	q := Similar("ls: cannot access '/tmp/ex1/nope/app.conf': No such file or directory")
 	if got := WordScore(q, "known/app-conf-missing", "ls cannot access app.conf: no such file or directory, the deploy did not copy it"); got < DefaultMinScore {
 		t.Fatalf("%q: %v", q, got)
 	}

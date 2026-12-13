@@ -1,4 +1,4 @@
-# Design: conditional kv writes, long notes, change feeds, search filters (2026-11-12)
+# Design: conditional kv writes, long notes, change feeds, search filters
 
 Why: the notes lacked conditional writes, long notes, change feeds and search filters, and every MCP tool description must stay under 1500 characters.
 Written before the code; the tests in `internal/*/` check each invariant below.
@@ -36,7 +36,7 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
 
 - `kv_write body: {key: text}`: the key must be in `set` and the head (`set` value, <= 200 B soft as today) stays required: the head is what a reader and the search see.
   Body: at most 8192 bytes, valid UTF-8, newlines allowed. Over: the whole write is refused. An empty body (`body {key: ""}`) is a drop (below).
-- A set changes what it names (since task/kvbody, 2026-12-11; before, a rewrite without `body` dropped it with a warning): a set without a `body` entry
+- A set changes what it names (before this version, a rewrite without `body` dropped it with a warning): a set without a `body` entry
   for a key KEEPS that key's body (its live last row's; a deleted or new key has none); `body {key: ""}` drops it, and the write warns
   `key: body dropped (N bytes) ...` when there was one. An `inc`/`dec` keeps the body too. One note named twice in one set (from the global scope `g`
   and `global/g`) is refused. The old row, body included, stays in the history (`kv_read at`). One place: `store.kvWrite` and `kvIncTx` through
@@ -54,14 +54,14 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
 ## 4. chat_search `until`, `role`
 
 - `until`: pairs with `since` (same formats); exclusive, so `since` and `until` tile: [since, until). A date alone is the start of that day in the SERVER's time zone (the daemon's `time.Local`, as `since` always was). A fraction of a second rounds up to the stored second. `since` >= `until`: refused.
-- `role: user|assistant|any` (default any; anything else refused). `user`: the query has to match M's words (the `words` column, full-text over that column only, and a
+- `role: user|assistant|any` (default any; anything else refused). `user`: the query has to match the user's words (the `words` column, full-text over that column only, and a
   semantic candidate is kept only if it matches there too). `assistant`: the same over the answer (the assistant's text, not tool output).
   Invariant: every hit with a role has a query word in that role's column. A purely semantic paraphrase that shares no word with it is not found under a role.
   A role with a query that has no words is refused.
 - Limits, written down: (1) the semantic list is the 500 nearest, filtered after: under a role, a match beyond them is found only by the full-text list. (2) The two reads
   (candidates, then the role check) are separate statements: an ingest between them can change one exchange's words; the next search is right. (3) The answer carries `role`
   and `until` as applied: a client that sent them and does not see them in the answer talks to an older server, which ignores both: restart the server with the binary.
-- Security review (an independent attacker pass, 2026-11-12): a query is its first 64 distinct words (the match cost grew faster than the input: 100000 repeats took 19 s); `/kv/write` reads at most 4 MiB; an unknown `/kv/write` field that could be a guard in another spelling (`if-absent`, `IfValue`, `absent`; names are read without regard to case) is refused like `if_*`.
+- Security review (an independent attacker pass): a query is its first 64 distinct words (the match cost grew faster than the input: 100000 repeats took 19 s); `/kv/write` reads at most 4 MiB; an unknown `/kv/write` field that could be a guard in another spelling (`if-absent`, `IfValue`, `absent`; names are read without regard to case) is refused like `if_*`.
 
 ## 5. Descriptions <= 1500 characters
 

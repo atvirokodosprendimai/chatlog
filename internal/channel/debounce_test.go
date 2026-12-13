@@ -238,7 +238,7 @@ func TestDebounceTheWindowNote(t *testing.T) {
 	for v, want := range map[string]struct {
 		d    time.Duration
 		warn bool
-	}{"": {30 * time.Second, false}, "45s": {45 * time.Second, false}, " 2m note": {2 * time.Minute, false}, "1s": {time.Second, false},
+	}{"": {30 * time.Second, false}, "45s": {45 * time.Second, false}, " 2m note 01-01": {2 * time.Minute, false}, "1s": {time.Second, false},
 		"abc": {30 * time.Second, true}, "0": {30 * time.Second, true}, "-5s": {30 * time.Second, true}, "500ms": {30 * time.Second, true}} {
 		d, warn := parseWindow("the-note", v)
 		if d != want.d || (warn != "") != want.warn || (want.warn && !strings.Contains(warn, v)) {

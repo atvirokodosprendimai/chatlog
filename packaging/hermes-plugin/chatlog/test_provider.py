@@ -8,6 +8,9 @@ Its notes go to a project of its own (CHATLOG_PROJECT, default hermes-provider-t
 and are deleted at the end, so a profile's own notes are never touched.
 
     python3 packaging/hermes-plugin/chatlog/test_provider.py
+    HERMES_AGENT_SRC=/path/to/hermes-agent python3 packaging/hermes-plugin/chatlog/test_provider.py
+
+The Hermes agent package must be importable: installed, or its source tree named by HERMES_AGENT_SRC.
 """
 
 import hashlib
@@ -19,8 +22,9 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-AGENT_SRC = os.environ.get("HERMES_AGENT_SRC", os.path.expanduser("~/.hermes/hermes-agent"))
-sys.path.insert(0, AGENT_SRC)
+AGENT_SRC = os.environ.get("HERMES_AGENT_SRC", "")
+if AGENT_SRC:
+    sys.path.insert(0, AGENT_SRC)
 os.environ.setdefault("CHATLOG_PROJECT", "hermes-provider-test")
 PROJECT = os.environ["CHATLOG_PROJECT"]
 # The checks below read the per-turn notes: the flag keeps them on, whatever the server ingests (test_unit.py checks auto).
@@ -82,8 +86,8 @@ def main():
 
     # Writes: a turn lands; shutdown waits for it, so no sleep is needed before the read.
     token = "ghp_" + "a1B2c3D4e5" * 4
-    long_lt = "ąčęėįšųūž " * 1200  # ~12 KB of two-byte letters: over the byte limits, under them in characters
-    p.sync_turn(marker + " question about the fleet " + token, marker + " answer " + long_lt, sid)
+    long_text = "ééééééééé " * 1200  # ~12 KB of two-byte letters: over the byte limits, under them in characters
+    p.sync_turn(marker + " question about the fleet " + token, marker + " answer " + long_text, sid)
     p.sync_turn(marker + " second question, a resumed session must not overwrite it", marker + " second answer", sid)
     p.shutdown()
     p._stopping = False

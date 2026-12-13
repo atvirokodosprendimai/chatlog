@@ -196,7 +196,7 @@ func TestTheTwoLayerDumpGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := "--- Content\n" + r.Content() + "--- Loaded\n" + r.Loaded() + "\n--- Outline\n" + r.Outline("醒")
+	got := "--- Content\n" + r.Content() + "--- Loaded\n" + r.Loaded() + "\n--- Outline\n" + r.Outline("example")
 	p := filepath.Join("testdata", "layers.golden")
 	if *updateGolden {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {

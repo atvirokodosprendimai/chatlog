@@ -11,7 +11,7 @@ record.
 Every stored text is redacted by shape first, then cut to `hooks.max_field_bytes` (default 2000) on a rune boundary with
 a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `config.json` turns pieces off (named below).
 
-**Forwarded to the server** (task/hooksock, 2026-12-11): when `CHATLOG_SOCKET` (or the default socket) answers, `chatlog hook
+**Forwarded to the server**: when `CHATLOG_SOCKET` (or the default socket) answers, `chatlog hook
 <Event>` reads stdin whole and sends it as `POST /hook` `{event, input, project, know_hook, entrypoint}`. The server runs
 the same `hook.Run` on its own store and answers `{out}`; the client prints `out` and is done. So a fleet host's hooks
 land in the one store the server owns, as if the session were local: errors, `NEW` lines and counters are the server's.
@@ -32,15 +32,15 @@ land in the one store the server owns, as if the session were local: errors, `NE
   to its `hooks.log`: a client can not make the server read an arbitrary file. A panic in the handler answers 500.
 - The server's `config.json` (hooks.off, budgets) and its idle timer govern a forwarded hook, not the client's.
 - Not built: Pre and Post of one call split between stores leave half rows; no concurrency cap on `/hook`.
-- Measured (real binaries, scratch dirs, 2026-12-11): PostToolUseFailure through the socket printed `NEW: no memory holds
+- Measured (real binaries, scratch dirs): PostToolUseFailure through the socket printed `NEW: no memory holds
   this error`, the server's counter `counter/hook/fail/...` rose to 2 under the client's project (the repo's root commit),
   the client's data dir stayed empty; with no socket the same event ran locally. Latency: forwarded 40-51 ms, local
   42-63 ms. A `/dev/zero` transcript path: 200 in 6 ms, server RSS 26 MB, nothing ingested, logged.
 - Fleet: hooks on a fleet host forward to the server their `CHATLOG_SOCKET` names (a tunnelled socket); install with the
-  host's hooks on (`FLEET_CHATLOG_HOOKS=1`) only after this branch is installed on both ends.
+  host's hooks on only after this version is installed on both ends.
 
 
-**Named sessions** (docs/session.md, task/chsess): after the event is handled (forwarded or local), `chatlog hook` runs a
+**Named sessions** (docs/session.md): after the event is handled (forwarded or local), `chatlog hook` runs a
 session part in the hook process itself, the only place that has the session's `$TMUX_PANE`. Outside tmux, in a
 non-interactive child (`CLAUDE_CODE_ENTRYPOINT` sdk-*) or with a `$TMUX_PANE` that is not a pane id it does nothing.
 SessionStart records the tmux session name -> session id under `<data dir>/session/` (for `chatlog session restore`);
@@ -118,7 +118,7 @@ negative is refused) caps the printed notes: one past it is named with `kv_read 
 it comes at the next match. Other linked keys stay names. A linked key that names a library (`<library_legend><n>`, or `<library><n>` with no legend) brings every note under `<library><n>/`, once a session. An older chatlog reads `config.json`
 strictly and refuses a key it does not know: set `karma_bytes` only once every chatlog reading that file knows it.
 
-**New global knowledge at each prompt** (piece `knowledge`, task/kpush 2026-12-07): a session without a channel (`claude -p`
+**New global knowledge at each prompt** (piece `knowledge`): a session without a channel (`claude -p`
 fleet agents; docs/channel.md says what knowledge is and how the server writes it) hears each new piece of global knowledge
 once, at its next prompt, after the other prompt parts:
 ```
@@ -140,7 +140,7 @@ and N more: kv_read changed_since <RFC3339 UTC at of the first line printed>
   off too, but an older chatlog refuses a `config.json` naming a piece it does not know: use the variable while one runs.
 **The project of a hook**: the rules a hook reads (the hooks, situations and library shelves) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.
 
-## Hook notes: `hook/on/<event>/<name>` (written before the code, 2026-12-10)
+## Hook notes: `hook/on/<event>/<name>`
 
 Why: hooks configurable from memory, one generic note-driven mechanism (not another hard-coded gate),
 for experiments; the first use is the fail rule below. A note does what a script hook would, and is a `kv_write`.
@@ -198,17 +198,17 @@ for experiments; the first use is the fail rule below. A note does what a script
   the situations shelf and `<hooks>gate/` also reads `<hooks>on/`; the other events read `<hooks>on/` once).
 - PostToolUseFailure: Claude Code (2.1.309 checked) sends a failed call (a Bash exit not 0 among them) to this event, not
   to PostToolUse, with `error`; `chatlog install` wires it and its row closes the call with the error text. A call the
-  person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before 2026-12-10 lacks
+  person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before this event was wired lacks
   the event until `chatlog install` runs again (`chatlog doctor` names it); an older binary given the event logs
   `unknown hook event` and answers nothing.
-- Decided in the code (2026-12-10): a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
+- Decided in the code: a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
   write); a `reset` and a move of the same key in one event: the reset wins; a reset of a counter that is 0 or absent
   writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
   call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
   reads `chatlog hook/on/pretool/<name>: TEXT` and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
   gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
-- Known limits (reviews of 2026-12-10, not fixed): the counter write is not spooled (a lock held past the wait loses that
+- Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
   subagent's calls share the session's counter (its deny reads its own turn); `out` on PostToolUse is matched against the
@@ -243,11 +243,11 @@ hook/on/posttool/testfail = on   /tool = Bash   /err = yes   /in = \b(go|cargo)\
 A denial answered at the next hook (the event itself takes no context):
 
 ```
-hook/on/denied/ask = on          /action = say the classifier refused this call: ask the owner now, do not work round it
+hook/on/denied/ask = on          /action = say the classifier refused this call: ask the user now, do not work round it
 hook/on/denied/why = on          /out = Irreversible   /action = rag rule/ lesson/
 ```
 
-Run on the real binary (2026-12-10, a temp data dir, its own server, the hook fed real failures; no embedder, so words
+Run on the real binary (a temp data dir, its own server, the hook fed real failures; no embedder, so words
 only): a git error with a new unknown sha 4 times: nothing 3 times, the miss at the 4th; an `ls` of a missing file in a
 new temp dir 3 times with three notes naming it and count 3: `memory x3: known/app-conf-missing
 lesson/app-conf-missing-again tool/app-conf`; a `tar` error with only a weak note: no key, the miss; a window of 3 s and
@@ -288,7 +288,7 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - Decided: the miss is said when the word search answered though the meaning search did not (the embedder down): a
   failure that repeats is worth saying even when memory was read by words only.
 
-### rag at pretool, deny, intent (task/scribeq)
+### rag at pretool, deny, intent
 
 Why: sessions write one-liners and inline programs (`python3 -c`, heredoc scripts, shell loops) for jobs a tool they
 already have does. A Bash call carries its intent in `description`, which reaches PreToolUse in `tool_input`; before
@@ -326,7 +326,7 @@ this, a note matched `in` against the command only and a rag searched with a fai
   ```
 - Rollback: an older chatlog names `deny` and `intent` bad and keeps the note off.
 
-### notin (task/scribeq)
+### notin
 
 Why (an example setup): a guard that refused `tail`, `head` and `sleep` everywhere. Two of its harms are real: a tool's help or
 instructions piped into a cut (the session reads a fifth of a manual and guesses the rest), and a local file read by
@@ -381,7 +381,7 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
 - Known limits: Stop and SubagentStop do not print it; an owed text waits while no `denied` note is on; a subagent's
   denial is printed at the session's next hook; a text cut by the size cap drops the oldest lines unlogged.
 
-### before, when (task/tunnel, 2026-12-11)
+### before, when
 - `before = yes` (a reading note: say, deny, rag): its count is read before this event's write (inc, dec, reset), so a say
   and a reset of the same counter in one event see the count as it stood; refused on a moving note and with `window`.
 - `when = COUNTER`: the note acts only while that counter's per-session key (`key none`) is 1 or more after the write;
@@ -391,7 +391,7 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
 - Limits: the read before and the reset are two transactions (two parallel successes may both say); an older binary names
   `before`/`when` bad and keeps that note off. Words: internal/hookon/hookon_words.md, "before, when".
 
-### push PREFIX (task/scribeq)
+### push PREFIX
 
 Why: a failure the hooks see was kept only as a counter (`pending`), so the session had to tell it again, from its own
 context, to whoever files it in memory; a classifier's denial was kept only in its call's row (`[denied: <reason>]`),
@@ -469,7 +469,7 @@ the denials are a list of their own.
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a `block` action at `stop`, a
 key from a pattern's group, a compaction of old counter rows.
 
-## The notes near a written note: `hook/rel` (task/kvrel, 2026-12-11)
+## The notes near a written note: `hook/rel`
 
 Why: when a note is written, the notes it repeats, replaces or contradicts must be found and linked in
 the same turn (a new way invalidates the old one). It is not a hook event: it is part of the `kv_write` answer (the
@@ -493,7 +493,7 @@ server's `POST /kv/write`), so it reaches the model in the tool result, and a ho
   near: not looked up (at most 3 keys a write): rule/e rule/f
   ```
   Nothing is linked by it: the writer reads the notes and links what applies (supersedes, solved_by, problem_of,
-  see_also), and tells the owner of a contradiction.
+  see_also), and tells the user of a contradiction.
 - The bound: the note read and the nearest lookup share one deadline of 1 s from the commit; the embed call may take 3/4
   of what is left, so words still answer when the embedder does not. A failure is a line, never the write's error.
 - A hook note on it: the answer is the PostToolUse text of `mcp__chatlog__kv_write`, e.g.
@@ -503,7 +503,7 @@ server's `POST /kv/write`), so it reaches the model in the tool result, and a ho
   (14 ms the write); a burst with no vector yet, by words (35 ms); after the server's interval, by meaning (27 to 29 ms;
   a third note of one repeated lesson named both earlier ones); a `now/` key, nothing; `hook/rel = yes`, one line.
 - Why no relation label: a small classifier for the relation was built and measured the same night and taken out
-  (docs/open.md, branch task/kvrel).
+  (internal/rel/rel_words.md tells why).
 - Known limits: the meaning search queries every vector per written key (as kv_search does); a client gone mid-write
   still costs the lookup (bounded); the hook/rel note is read on every watched write, also when off (one read).
 - Rollback: an older chatlog ignores the note; a client of an older server never sees `near`.

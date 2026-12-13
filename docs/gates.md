@@ -70,11 +70,11 @@ A tool a setup writes with (a file tool of its own) is added to `tool` or `bash`
    at reads nothing more than the notes it already read (one read serves karma and the gates).
 2. A `kv_write` that only turns gates off (sets `hook/gate/<n>` to `off`, or deletes gate notes) is never refused: a note
    written by a prompt-injected agent cannot lock the session out of the write that undoes it. A write that also moves a
-   counter (`inc` or `dec` with a key, docs/kv-counter.md) is not only a turn-off, so a gate may judge it (2026-12-10; the
+   counter (`inc` or `dec` with a key, docs/kv-counter.md) is not only a turn-off, so a gate may judge it (the
    check is one function, `gate.Loosens`, shared with the hook notes, docs/hooks.md "Hook notes").
 3. A refused call is still recorded, its tool row closed with `[refused by chatlog gate <name>]`.
 4. A hook still exits 0; a gate's read that fails is logged and the call passes.
-5. act's autorecall (2026-12-10, internal/gate/autorecall_words.md) never refuses and never grants: its answer is
+5. act's autorecall (internal/gate/autorecall_words.md) never refuses and never grants: its answer is
    `hookSpecificOutput` with `additionalContext` and no `permissionDecision` (an `allow` would skip Claude Code's own
    permission prompt). It searches the notes under the knowledge role's prefixes and the tools shelf (none set: every shelf) as a rag does: by words in the store
    (hookon.WordScore) and by meaning through the server when it answers within the recall budget, at most 3 keys at

@@ -29,18 +29,18 @@ func openStore(t *testing.T) *store.Store {
 func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	got := Find(FindIn{
 		Notes: []store.KV{
-			{Key: "rule/a", Value: "RULE x -> fact/b, see chat:12 and chatlog@0074db3f; also (rule/a) and lib/none."},
+			{Key: "rule/a", Value: "RULE x -> fact/b, see chat:12 and chatlog@abc1234f; also (rule/a) and lib/none."},
 			{Key: "fact/b", Value: "SUPERSEDED by rule/a, fact/b."},
-			{Key: "tool/c", Value: "built at webshop@0074db3 and tools@abcdef1, chat:7 chat:7"},
+			{Key: "tool/c", Value: "built at webshop@abc1234 and tools@abcdef1, chat:7 chat:7"},
 		},
 		Aliases: []string{"chatlog", "webshop"},
 	})
 	want := []Found{
 		{store.Link{S: "rule/a", P: "decided_by", O: "chat:12"}, RuleChat},
-		{store.Link{S: "rule/a", P: "see_also", O: "chatlog@0074db3f"}, RuleCommit},
+		{store.Link{S: "rule/a", P: "see_also", O: "chatlog@abc1234f"}, RuleCommit},
 		{store.Link{S: "rule/a", P: "supersedes", O: "fact/b"}, RuleNamed}, // the pair's see_also gives way to it
 		{store.Link{S: "tool/c", P: "decided_by", O: "chat:7"}, RuleChat},
-		{store.Link{S: "tool/c", P: "see_also", O: "webshop@0074db3"}, RuleCommit},
+		{store.Link{S: "tool/c", P: "see_also", O: "webshop@abc1234"}, RuleCommit},
 	}
 	if !slices.Equal(got.Links, want) {
 		t.Fatalf("links:\n%v\nwant\n%v", got.Links, want)
@@ -48,7 +48,7 @@ func TestFindReadsKeysChatIDsAndCommitsInsideValues(t *testing.T) {
 	if got.Keys != 3 || got.Supersedes != 1 || got.DecidedBy != 2 || got.SeeAlso != 2 {
 		t.Fatalf("counts: %+v", got)
 	}
-	if none := Find(FindIn{Notes: []store.KV{{Key: "rule/a", Value: "webshop@0074db3"}}}); len(none.Links) != 0 {
+	if none := Find(FindIn{Notes: []store.KV{{Key: "rule/a", Value: "webshop@abc1234"}}}); len(none.Links) != 0 {
 		t.Fatalf("with no alias known, alias@sha names nothing: %v", none.Links)
 	}
 }
@@ -65,7 +65,7 @@ func TestFindRules(t *testing.T) {
 		want    []Found
 		already int
 	}{
-		{"replaces X: the note supersedes X", []store.KV{{Key: "rule/b2", Value: "M said; replaces rule/b1"}, {Key: "rule/b1", Value: "old"}},
+		{"replaces X: the note supersedes X", []store.KV{{Key: "rule/b2", Value: "a person said; replaces rule/b1"}, {Key: "rule/b1", Value: "old"}},
 			nil, []Found{l("rule/b2", "supersedes", "rule/b1", RuleWording)}, 0},
 		{"superseded by X: X supersedes the note", []store.KV{{Key: "rule/c1", Value: "old way, superseded by rule/c2"}, {Key: "rule/c2", Value: "new"}},
 			nil, []Found{l("rule/c2", "supersedes", "rule/c1", RuleWording)}, 0},
@@ -73,8 +73,8 @@ func TestFindRules(t *testing.T) {
 			{Key: "lesson/a", Value: "x"}, {Key: "lesson/b", Value: "y"}},
 			nil, []Found{l("lesson/k", "see_also", "lesson/a", RuleNamed), l("lesson/k", "see_also", "lesson/b", RuleNamed),
 				l("lesson/a", "see_also", "lesson/b", RuleRepeats)}, 0},
-		{"chat: is where it was decided", []store.KV{{Key: "rule/d", Value: "'x' chat:61489"}},
-			nil, []Found{l("rule/d", "decided_by", "chat:61489", RuleChat)}, 0},
+		{"chat: is where it was decided", []store.KV{{Key: "rule/d", Value: "a person 01-01 'x' chat:1"}},
+			nil, []Found{l("rule/d", "decided_by", "chat:1", RuleChat)}, 0},
 		{"family: older members to the newest by write time", []store.KV{{Key: "lesson/cut-1203", Value: "c", Time: at(2)},
 			{Key: "lesson/cut-1202", Value: "b", Time: at(1)}, {Key: "lesson/cut", Value: "a", Time: at(0)},
 			{Key: "now/x-1201", Value: "s", Time: at(0)}, {Key: "now/x-1202", Value: "s", Time: at(1)}},
@@ -274,13 +274,13 @@ func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
 func TestFindReadsFileLinesAndURLs(t *testing.T) {
 	long := "https://example.com/" + strings.Repeat("x", 250)
 	got := Find(FindIn{Notes: []store.KV{
-		{Key: "rule/a", Value: "at ~/tools/brief.sh:104 and internal/store/kv.go:32-34, see https://os.example.dev/releases/a.md:5)."},
+		{Key: "rule/a", Value: "at ~/tools/example.sh:104 and internal/store/kv.go:32-34, see https://os.example.dev/releases/a.md:5)."},
 		{Key: "tool/b", Value: "addr 10.73.188.66:8090 at 12:18, v0.0.31:2, chat:7; file:docs/x.md:3, git:eng@abc1234:kernel/q.go:9; " + long},
 		{Key: "fact/c", Value: "(https://gist.example/x?y=1&z=2), projd/README.md:12."},
 	}})
 	l := func(s, p, o, rule string) Found { return Found{store.Link{S: s, P: p, O: o}, rule} }
 	want := []Found{
-		l("rule/a", "see_also", "~/tools/brief.sh:104", RuleFile),
+		l("rule/a", "see_also", "~/tools/example.sh:104", RuleFile),
 		l("rule/a", "see_also", "internal/store/kv.go:32-34", RuleFile),
 		l("rule/a", "see_also", "https://os.example.dev/releases/a.md:5", RuleURL),
 		l("tool/b", "decided_by", "chat:7", RuleChat),
@@ -300,14 +300,14 @@ func TestFindReadsFileLinesAndURLs(t *testing.T) {
 // linked and writes nothing.
 func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
 	ctx, s := context.Background(), openStore(t)
-	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b, chat:5, brief.sh:104, https://x.dev/a", "fact/b": "FACT"}, nil); err != nil {
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b, chat:5, example.sh:104, https://x.dev/a", "fact/b": "FACT"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &bytes.Buffer{}}); err != nil || out.Failed != 0 || len(out.Found.Links) != 4 {
 		t.Fatalf("%+v %v", out, err)
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
-	want := []store.Edge{{P: "decided_by", O: "chat:5", By: "src"}, {P: "see_also", O: "brief.sh:104", By: "src"}, {P: "see_also", O: "fact/b", By: "src"},
+	want := []store.Edge{{P: "decided_by", O: "chat:5", By: "src"}, {P: "see_also", O: "example.sh:104", By: "src"}, {P: "see_also", O: "fact/b", By: "src"},
 		{P: "see_also", O: "https://x.dev/a", By: "src"}}
 	if err != nil || !slices.Equal(o["rule/a"], want) {
 		t.Fatalf("%+v %v", o["rule/a"], err)

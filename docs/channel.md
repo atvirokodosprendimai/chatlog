@@ -1,4 +1,4 @@
-# chatlog mcp as a Claude Code channel (2026-12-06)
+# chatlog mcp as a Claude Code channel
 Up: index.md
 
 A session started with `claude --dangerously-load-development-channels server:chatlog` starts a turn by itself when
@@ -10,7 +10,7 @@ one line `{project, prefix, seq, key, item, at}` to `<data-dir>/queue-events.jso
 follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel` on its stdout -> Claude Code shows
 `<channel source="chatlog" prefix=.. seq=.. key=.. project=..>prefix seq item</channel>` and, when idle, starts a turn.
 
-## The contract (Claude Code channels reference, read 2026-12-06)
+## The contract (Claude Code channels reference)
 - At initialize the server declares `capabilities.experimental["claude/channel"] = {}` (only with the channel on).
 - An event is `notifications/claude/channel` with `params.content` (the tag's body) and `params.meta` (each entry an attribute;
   keys letters, digits and underscores only). Claude Code acknowledges nothing; events that arrive while it is busy are

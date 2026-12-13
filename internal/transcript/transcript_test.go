@@ -62,7 +62,7 @@ func TestOneExchange(t *testing.T) {
 	}
 }
 
-func TestMachineMessagesAreNotM(t *testing.T) {
+func TestMachineMessagesAreNotTheUser(t *testing.T) {
 	for name, row := range map[string]string{
 		"notification by origin": `{"type":"user","uuid":"m","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>x</task-notification>"}}`,
 		"notification no origin": `{"type":"user","uuid":"m","message":{"content":"<task-notification>x</task-notification>"}}`,
@@ -79,7 +79,7 @@ func TestMachineMessagesAreNotM(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got, _ := all(t, write(t, "a.jsonl", row))
 			if len(got) != 0 {
-				t.Fatalf("became M: %+v", got[0])
+				t.Fatalf("became the user: %+v", got[0])
 			}
 			got, _ = all(t, write(t, "a.jsonl", humanTyped, row, answer))
 			if len(got) != 1 || got[0].Answer != "it is there" {
@@ -98,14 +98,14 @@ func TestReminderStrippedFromWords(t *testing.T) {
 }
 
 func TestSlashCommandKeepsItsArgs(t *testing.T) {
-	row := `{"type":"user","uuid":"u","origin":{"kind":"human"},"message":{"content":"<command-message>am</command-message> <command-name>/am</command-name> <command-args>island_d</command-args>"}}`
+	row := `{"type":"user","uuid":"u","origin":{"kind":"human"},"message":{"content":"<command-message>example-skill</command-message> <command-name>/example-skill</command-name> <command-args>contracts</command-args>"}}`
 	got, _ := all(t, write(t, "a.jsonl", row))
-	if got[0].Words != "/am island_d" {
+	if got[0].Words != "/example-skill contracts" {
 		t.Fatalf("%q", got[0].Words)
 	}
 }
 
-// M typing while a turn runs: a human queued_command closes the exchange and opens its own.
+// The user typing while a turn runs: a human queued_command closes the exchange and opens its own.
 func TestMidTurnHumanOpensOwnExchange(t *testing.T) {
 	q := `{"type":"attachment","uuid":"q1","sessionId":"s1","timestamp":"2026-10-10T10:00:02Z","attachment":{"type":"queued_command","prompt":"wait","origin":{"kind":"human"},"commandMode":"prompt"}}`
 	got, _ := all(t, write(t, "a.jsonl", humanTyped, call, q, answer))
@@ -114,13 +114,13 @@ func TestMidTurnHumanOpensOwnExchange(t *testing.T) {
 	}
 }
 
-// M typing into a subagent's window: his words, marked with the agent.
-func TestSubagentQueuedIsMWithAgent(t *testing.T) {
+// The user typing into a subagent's window: their words, marked with the agent.
+func TestSubagentQueuedIsUserWithAgent(t *testing.T) {
 	brief := `{"type":"user","uuid":"b","isSidechain":true,"agentId":"ag1","message":{"content":"Do the work"}}`
-	q := `{"type":"attachment","uuid":"q1","isSidechain":true,"agentId":"ag1","sessionId":"s1","timestamp":"2026-10-10T10:00:02Z","attachment":{"type":"queued_command","prompt":"paziure?","origin":{"kind":"human"},"isMeta":true}}`
-	work := `{"type":"assistant","uuid":"w","isSidechain":true,"agentId":"ag1","message":{"content":[{"type":"text","text":"ziuriu"}]}}`
+	q := `{"type":"attachment","uuid":"q1","isSidechain":true,"agentId":"ag1","sessionId":"s1","timestamp":"2026-10-10T10:00:02Z","attachment":{"type":"queued_command","prompt":"checking?","origin":{"kind":"human"},"isMeta":true}}`
+	work := `{"type":"assistant","uuid":"w","isSidechain":true,"agentId":"ag1","message":{"content":[{"type":"text","text":"watching"}]}}`
 	got, _ := all(t, write(t, "s1/subagents/agent-ag1.jsonl", brief, work, q, strings.Replace(work, `"uuid":"w"`, `"uuid":"w2"`, 1)))
-	if len(got) != 1 || got[0].Words != "paziure?" || got[0].Agent != "ag1" || got[0].Answer != "ziuriu" {
+	if len(got) != 1 || got[0].Words != "checking?" || got[0].Agent != "ag1" || got[0].Answer != "watching" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -181,14 +181,14 @@ func TestCursorRebuildsOpenExchange(t *testing.T) {
 	p := write(t, "a.jsonl", humanTyped, answer, human2)
 	_, tail := all(t, p)
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
-	f.WriteString(`{"type":"assistant","uuid":"a7","message":{"content":[{"type":"text","text":"veikia"}]}}` + "\n")
+	f.WriteString(`{"type":"assistant","uuid":"a7","message":{"content":[{"type":"text","text":"works"}]}}` + "\n")
 	f.Close()
 	var closed int
 	t2, err := Read(p, tail.Cursor, func(Exchange, int64) error { closed++; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if closed != 0 || t2.Open == nil || t2.Open.UUID != "u2" || t2.Open.Answer != "veikia" {
+	if closed != 0 || t2.Open == nil || t2.Open.UUID != "u2" || t2.Open.Answer != "works" {
 		t.Fatalf("closed %d open %+v", closed, t2.Open)
 	}
 }

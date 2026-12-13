@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// known/hookon-deleted-project-shadows-global-0028: a project's deleted copy of a key, or of a link, must never hide the
+// known/example-shadow-bug: a project's deleted copy of a key, or of a link, must never hide the
 // live global one in a read that merges the project over the global notes (kvshadow_words.md).
 func TestADeletedProjectNoteNeverHidesALiveGlobalOne(t *testing.T) {
 	ctx, s := context.Background(), open(t)

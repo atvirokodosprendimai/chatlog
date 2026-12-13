@@ -31,5 +31,5 @@ LOADED global: files=0/1 lines=0 kv rule=1 | project webshop: files=0/0 lines=0 
 == STEPS:
   run the shop tests
 == ANSWER with (the counts you really read, if they differ): LOADED global: files=0/1 lines=0 kv rule=1 | project webshop: files=0/0 lines=0 kv lesson=1 off=2; skipped: /nowhere/shared.md
-== THEN: kv_write situation/醒/done = "<that LOADED line>"; that ends the reminder
+== THEN: kv_write situation/example/done = "<that LOADED line>"; that ends the reminder
 == FASTER: chatlog wake --dump DIR writes all of the above into pages of at most 24000 bytes: read every page in ONE turn, in parallel

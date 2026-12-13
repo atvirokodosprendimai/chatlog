@@ -63,9 +63,9 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - inc, dec, reset: they acted in the write; each is a row with the count read after it.
 - Every hit that acts is one Fired: event, name, action word, hash, count.
 
-## PermissionDenied (event word `denied`, written before the code, 2026-12-10)
+## PermissionDenied (event word `denied`, written before the code)
 
-What the installed binary says (Claude Code 2.1.309, `strings ~/.local/share/claude/versions/2.1.309`, searched in a file):
+What the installed binary says (Claude Code 2.1.309, `strings` on its binary, searched in a file):
 - The input, built in one function: `hook_event_name:"PermissionDenied",tool_name:e,tool_input:r,tool_use_id:n,reason:s,...lne(e,h)`,
   where `lne` adds `{mcp_server:...}` only for an MCP tool. The help text: `PermissionDenied:{summary:"After auto mode
   classifier denies a tool call",description:"Input to command is JSON with tool_name, tool_input, tool_use_id, and reason.`
@@ -98,7 +98,7 @@ The notes (internal/hookon), event word `denied`:
   that reads the hook notes and finds a `denied` note on prints it once, before that event's own note texts, and clears
   it with an empty `HookOnSay` row (the Check row's way). Stop and SubagentStop do not print it (a Stop's context makes
   the turn go on). A session id that is empty keeps no owed text.
-- Two hooks of one session at once (parallel tool calls; review 2026-12-10): the append (read the owed text, write it
+- Two hooks of one session at once (parallel tool calls; found in review): the append (read the owed text, write it
   with the new one under it) and the take (read it, write the empty row) are each ONE write transaction of the store
   (store.AppendInput, store.TakeInput), so two denials at once lose neither text and of two hooks at once only one
   prints it.
@@ -209,7 +209,7 @@ The hook (internal/hook/hookon.go), only for rag hits that act:
   search and the meaning search, or the words failed and Recall is nil) the name is left out of Found: Act says nothing.
   One part that answered is judged on.
 
-DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, cosine, limit 3 to 5):
+DefaultMinScore = 0.70, measured on a sample of notes (kv_search, cosine, limit 3 to 5):
 
 | query (error words; the keys renamed here) | best true hit | best false hit |
 |---|---|---|
@@ -228,7 +228,7 @@ DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, c
 The largest false score seen is 0.670; 0.70 is above it, so no false hit above passes; two true hits (0.685, 0.611)
 are lost: a miss costs a recall the agent can still make, a false key costs trust in every later line.
 
-## before, when: the solution reminder (Part D of the tunnel PR, written before the code, 2026-12-10)
+## before, when: the solution reminder (the reminder design, written before the code)
 
 The want: when a Bash call SUCCEEDS while the session has pending > 0 and the same command FAILED before in that
 session, say ONCE a reminder (an example note: `fixed? note the fix`). A note is preferred to code; the code below is only
@@ -255,7 +255,7 @@ Options weighed:
   more, read after the write with the other counts. Cost: one parameter, one Hit field, its key in `Keys`, one check in
   Act. Needed only for the "pending > 0" half; drop the `/when` note to drop that gate.
 - Rejected: a "reset after the says" action order (changes what every live reset note does), a second read after the
-  says (a second write), reusing the `fail` counter (posttool/fail is not on in the live notes; the reminder must not
+  says (a second write), reusing the `fail` counter (posttool/fail may be off; the reminder must not
   depend on it, and must not change failsay/failok).
 
 The PROMISE: a note with `before yes` acts on, says and records the count its key held when the event began (before any
@@ -281,15 +281,15 @@ Act and CountIn:
 - A hit with a When key acts only when Counts[When] >= 1 (checked before its threshold; a rag's search is skipped too,
   through Acts).
 
-The reminder as notes (key input default, counter `fixed`, which no live note uses):
+The reminder as notes (key input default, counter `fixed`, which no other note uses):
 ```
-hook/on/posttool/fixinc = on   /tool = Bash  /err = yes  /counter = fixed  /action = inc
-hook/on/posttool/fixsay = on   /tool = Bash  /err = no   /counter = fixed  /count = 1  /before = yes  /when = pending
+hook/on/posttool/solvedinc = on   /tool = Bash  /err = yes  /counter = fixed  /action = inc
+hook/on/posttool/solvedsay = on   /tool = Bash  /err = no   /counter = fixed  /count = 1  /before = yes  /when = pending
                                /action = say fixed? write the solution + solved_by (the problem's known/ key)
-hook/on/posttool/fixok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
+hook/on/posttool/solvedok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
 ```
 
-Known limits (review of 2026-12-10, accepted):
+Known limits (found in review, accepted):
 - The race: the before read and the reset write are two transactions, not one. Two successes of one command at once
   (parallel calls) can both read the count before either resets it, and both say. A failure's inc that lands between
   the read and the reset to 0 is lost. The real fix is a compare-and-reset in the store: DEFERRED.
@@ -297,8 +297,8 @@ Known limits (review of 2026-12-10, accepted):
   with a reset read before the write; now an event with a before note on does too.
 - No session id: a when note passes (it hits nothing). A before note with no count stays a hit with an empty key: its
   count and `{count}` are 0.
-- An older binary marks fixsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
-  keeps fixinc and fixok running: nothing is said, the counters still move.
+- An older binary marks solvedsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
+  keeps solvedinc and solvedok running: nothing is said, the counters still move.
 
 ## push PREFIX (docs/hooks.md, "push PREFIX")
 

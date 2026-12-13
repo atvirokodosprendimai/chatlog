@@ -22,30 +22,30 @@ func seed(t *testing.T, s *Store, set map[string]string) {
 
 func TestKVLinkAddsAndDeletesAndKeepsTheHistory(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	seed(t, s, map[string]string{"waits/m/image": "WAIT M", "now/jur/api": "STATE live"})
+	seed(t, s, map[string]string{"waits/m/x": "WAIT x", "now/x/api": "STATE live"})
 	if err := s.KVLink(ctx, "p", []Link{
-		{S: "waits/m/image", P: "blocked_by", O: "now/jur/api"},
-		{S: "waits/m/image", P: "applies_to", O: "zone/z1"},
+		{S: "waits/m/x", P: "blocked_by", O: "now/x/api"},
+		{S: "waits/m/x", P: "applies_to", O: "zone/z1"},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	between := time.Now()
 	time.Sleep(2 * time.Millisecond)
-	if err := s.KVLink(ctx, "p", nil, []Link{{S: "waits/m/image", P: "applies_to", O: "zone/z1"}}); err != nil {
+	if err := s.KVLink(ctx, "p", nil, []Link{{S: "waits/m/x", P: "applies_to", O: "zone/z1"}}); err != nil {
 		t.Fatal(err)
 	}
-	out, in, err := s.KVEdges(ctx, "p", []string{"waits/m/image", "now/jur/api"}, time.Time{})
+	out, in, err := s.KVEdges(ctx, "p", []string{"waits/m/x", "now/x/api"}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out["waits/m/image"]) != 1 || out["waits/m/image"][0] != (Edge{P: "blocked_by", O: "now/jur/api"}) {
+	if len(out["waits/m/x"]) != 1 || out["waits/m/x"][0] != (Edge{P: "blocked_by", O: "now/x/api"}) {
 		t.Fatalf("out, the deleted edge left out: %+v", out)
 	}
-	if len(in["now/jur/api"]) != 1 || in["now/jur/api"][0] != (Edge{S: "waits/m/image", P: "blocked_by"}) {
+	if len(in["now/x/api"]) != 1 || in["now/x/api"][0] != (Edge{S: "waits/m/x", P: "blocked_by"}) {
 		t.Fatalf("in: %+v", in)
 	}
-	then, _, err := s.KVEdges(ctx, "p", []string{"waits/m/image"}, between)
-	if err != nil || len(then["waits/m/image"]) != 2 {
+	then, _, err := s.KVEdges(ctx, "p", []string{"waits/m/x"}, between)
+	if err != nil || len(then["waits/m/x"]) != 2 {
 		t.Fatalf("before the delete both edges stood: %+v %v", then, err)
 	}
 	var rows int
@@ -58,7 +58,7 @@ func TestKVLinkAddsAndDeletesAndKeepsTheHistory(t *testing.T) {
 func TestKVLinkRefusesTheWholeWriteOnOneBadLink(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	seed(t, s, map[string]string{"fact/a": "v"})
-	ok := Link{S: "fact/a", P: "see_also", O: "chat:6349"}
+	ok := Link{S: "fact/a", P: "see_also", O: "chat:1"}
 	bad := map[string]Link{
 		"a predicate not on the list": {S: "fact/a", P: "causes", O: "x"},
 		"a subject that is no key":    {S: "fact/absent", P: "see_also", O: "x"},
@@ -118,16 +118,16 @@ func TestKVLinkProblemOfAndSolvedBy(t *testing.T) {
 
 func TestKVLinkedToNamesTheSubjectsOfAnObject(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	seed(t, s, map[string]string{"now/jur/api": "x", "waits/m/dns": "y", "fact/other": "z"})
+	seed(t, s, map[string]string{"now/x/api": "x", "waits/m/y": "y", "fact/other": "z"})
 	if err := s.KVLink(ctx, "p", []Link{
-		{S: "now/jur/api", P: "applies_to", O: "zone/z1"},
-		{S: "waits/m/dns", P: "affects", O: "zone/z1"},
+		{S: "now/x/api", P: "applies_to", O: "zone/z1"},
+		{S: "waits/m/y", P: "affects", O: "zone/z1"},
 		{S: "fact/other", P: "applies_to", O: "zone/z2"},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.KVLinkedTo(ctx, "p", "zone/z1", time.Time{})
-	if err != nil || len(got) != 2 || got[0] != "now/jur/api" || got[1] != "waits/m/dns" {
+	if err != nil || len(got) != 2 || got[0] != "now/x/api" || got[1] != "waits/m/y" {
 		t.Fatalf("%v %v", got, err)
 	}
 }
@@ -223,7 +223,7 @@ func TestKVLinkKeepsWhoStatedEachEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	// as an older binary writes it: no by column named
-	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project) VALUES('rule/b', 'affects', 'fact/c', '2026-12-06T10:00:00.000000000Z', 0, 'p')`); err != nil {
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project) VALUES('rule/b', 'affects', 'fact/c', '2026-01-01T10:00:00.000000000Z', 0, 'p')`); err != nil {
 		t.Fatal(err)
 	}
 	out, in, err := s.KVEdges(ctx, "p", []string{"rule/a", "rule/b", "fact/c"}, time.Time{})
@@ -289,7 +289,7 @@ func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err = s.liveLinks(ctx, AllProjects, `s IN (%s)`, []string{"rule/a"}, time.Time{}); err != nil || len(got) != 1 || got[0].By != "src" {
-		t.Fatalf("the owner's row deleted, the source's next: %+v %v", got, err)
+		t.Fatalf("the strongest row deleted, the source's next: %+v %v", got, err)
 	}
 	for _, c := range []struct{ project, want string }{{"p1", "me"}, {"p3", ""}} {
 		if err := s.KVLink(ctx, c.project, nil, []Link{{S: "rule/a", P: "decided_by", O: "chat:5"}}); err != nil {
@@ -302,7 +302,7 @@ func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
 }
 
 // An add that does not say who (an older client, a retry) keeps the by the live edge has: unknown never erases the
-// owner's word; an add that says another by replaces it; after a delete the edge starts over unknown.
+// the known by; an add that says another by replaces it; after a delete the edge starts over unknown.
 func TestKVLinkWithoutByKeepsTheKnownBy(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	seed(t, s, map[string]string{"rule/a": "A"})

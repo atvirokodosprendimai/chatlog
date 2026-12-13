@@ -79,7 +79,7 @@ func sumsEqual(a, b store.KVSumOf) bool {
 }
 
 // N is taken only as plain digits: a form ParseInt reads but JSON does not ("+5", "007", "-0") would reach the client's
-// json.Marshal as a json.Number and fail there, not as a refusal (review of 2026-12-10).
+// json.Marshal as a json.Number and fail there, not as a refusal.
 func TestKVDeltasTakesNOnlyAsPlainDigits(t *testing.T) {
 	for _, n := range []string{"+5", "007", "-0", "1.0", "1e3", " 5", ""} {
 		if _, err := KVDeltas(map[string]json.Number{"c/a": json.Number(n)}, nil); err == nil || !strings.Contains(err.Error(), "whole number") {
