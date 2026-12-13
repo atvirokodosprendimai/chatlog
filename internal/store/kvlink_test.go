@@ -354,3 +354,56 @@ func TestKVLinkWithoutByKeepsAGlobalBy(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+
+// A link whose subject is its own object says nothing (a rewritten key keeps its old value in its history), so the
+// store refuses it whoever writes it: in a project, in the global notes with or without global/ on the object, and the
+// whole call writes nothing. The same name in another project is another key and links; a delete of a self edge
+// written before the guard still works, so it can be cleaned up.
+func TestKVLinkRefusesAKeyLinkedToItself(t *testing.T) {
+	ctx, s := context.Background(), twoProjects(t)
+	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"rule/g": "G"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := Link{S: "rule/a", P: "see_also", O: "chat:7"}
+	for _, c := range []struct {
+		project string
+		self    Link
+		want    string
+	}{
+		{"A", Link{S: "rule/a", P: KVSupersedes, O: "rule/a"}, "link rule/a supersedes rule/a"},
+		{"A", Link{S: "rule/a", P: "see_also", O: "rule/a", OProject: "A"}, "link rule/a see_also rule/a"},
+		{"A", Link{S: "global/rule/g", P: KVSupersedes, O: "global/rule/g"}, "link global/rule/g supersedes global/rule/g"},
+		{"A", Link{S: "global/rule/g", P: KVSupersedes, O: "rule/g"}, "link global/rule/g supersedes rule/g"},
+		{GlobalProject, Link{S: "rule/g", P: KVSupersedes, O: "rule/g"}, "link rule/g supersedes rule/g"},
+	} {
+		err := s.KVLink(ctx, c.project, []Link{ok, c.self}, nil)
+		want := c.want + ": a key never links to itself (its history keeps the old value)"
+		if !errors.Is(err, ErrRefused) || !strings.HasSuffix(err.Error(), want) {
+			t.Fatalf("%+v: got %v, want refused %q", c.self, err, want)
+		}
+	}
+	if out := outOf(t, s, "A", "rule/a"); len(out) != 0 {
+		t.Fatalf("a refused call linked: %+v", out)
+	}
+	if out := outOf(t, s, GlobalProject, "rule/g"); len(out) != 0 {
+		t.Fatalf("a refused call linked in the global notes: %+v", out)
+	}
+	other := []Link{{S: "rule/a", P: "see_also", O: "rule/a", OProject: "B"}, {S: "rule/a", P: "see_also", O: "global/rule/a"}}
+	if err := s.KVLink(ctx, "A", other, nil); err != nil {
+		t.Fatalf("the same name in another scope is another key: %v", err)
+	}
+	col, err := s.writeScope(ctx, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by, o_project) VALUES(?,?,?,?,0,?,'me','')`,
+		"rule/a", KVSupersedes, "rule/a", time.Now().UTC().Format(kvStamp), col); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KVLink(ctx, "A", nil, []Link{{S: "rule/a", P: KVSupersedes, O: "rule/a"}}); err != nil {
+		t.Fatalf("a delete of an old self edge: %v", err)
+	}
+	if out := outOf(t, s, "A", "rule/a"); slices.ContainsFunc(out, func(e Edge) bool { return e.P == KVSupersedes }) {
+		t.Fatalf("the self edge is still live: %+v", out)
+	}
+}
