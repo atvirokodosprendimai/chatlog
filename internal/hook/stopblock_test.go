@@ -24,23 +24,28 @@ func TestABlockNoteRefusesTheStopOnceThroughTheHook(t *testing.T) {
 	stop := func(tp, extra string) string {
 		return r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q%s}`, tp, extra))
 	}
-	plain := r.transcript(ask, call, result, said("I fixed it."))
-	got := stop(plain, "")
+	// r.transcript writes one file: each case writes its own lines right before its stop, never ahead of it
+	plain := []string{ask, call, result, said("I fixed it.")}
+	got := stop(r.transcript(plain...), "")
 	if !strings.Contains(got, `"decision":"block"`) || !strings.Contains(got, `"reason":"chatlog hook/on/stop/intentfilter: intent missing: write need:, spec:, how:"`) {
 		t.Fatalf("not the block Claude Code reads: %s", got)
 	}
-	for _, c := range []struct{ name, tp, extra string }{
+	for _, c := range []struct {
+		name  string
+		lines []string
+		extra string
+	}{
 		{"stop_hook_active: never twice in a row", plain, `,"stop_hook_active":true`},
 		{"the answer Claude Code sends has the lines", plain, `,"last_assistant_message":"Done.\nneed: a fix\nspec: in/out\nhow: a claim"`},
-		{"the transcript's answer has the lines", r.transcript(ask, call, result, said("need: a fix\nspec: x\nhow: y")), ""},
-		{"no tracker call in the turn", r.transcript(ask, editLine, said("I fixed it.")), ""},
-		{"the tracker call was a subagent's, not the turn's", r.transcript(ask,
+		{"the transcript's answer has the lines", []string{ask, call, result, said("need: a fix\nspec: x\nhow: y")}, ""},
+		{"no tracker call in the turn", []string{ask, editLine, said("I fixed it.")}, ""},
+		{"the tracker call was a subagent's, not the turn's", []string{ask,
 			`{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"t9","name":"mcp__tracker__issue_get","input":{}}]}}`,
-			said("I fixed it.")), ""},
-		{"the tracker call was before the person's last prompt", r.transcript(ask, call, result, said("x"), userLine, editLine, said("I fixed it.")), ""},
+			said("I fixed it.")}, ""},
+		{"the tracker call was before the person's last prompt", []string{ask, call, result, said("x"), userLine, editLine, said("I fixed it.")}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := stop(c.tp, c.extra); got != "" {
+			if got := stop(r.transcript(c.lines...), c.extra); got != "" {
 				t.Fatalf("passes: %s", got)
 			}
 		})
