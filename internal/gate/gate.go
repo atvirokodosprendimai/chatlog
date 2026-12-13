@@ -345,6 +345,17 @@ type CallIn struct {
 	UsedPct   int       // percent of the context used; -1 unknown
 	Subagent  bool      // the call is a subagent's: its lookups never reach the main context
 	ToolUseID string    // the call's id: the transcript may hold the call already, and it is not counted twice
+	// Seen marks a text the gates emit with its seen count (the hook's port over the session transcript, read only when a
+	// gate speaks; docs/hooks.md, "The seen count"); nil: the text as it is.
+	Seen func(string) string
+}
+
+// seen is a gate's text marked by the caller's Seen port; nil port or no text: as it is.
+func seen(port func(string) string, s string) string {
+	if port == nil || s == "" {
+		return s
+	}
+	return port(s)
 }
 
 // Decision is what PreToolUse answers: Deny refuses the call with that reason; Context is a reminder beside it. Recall
@@ -381,14 +392,14 @@ func (g Gates) PreToolUse(in CallIn) Decision {
 	var notes []string
 	if g.Wake != nil {
 		if r := g.Wake.check(in); r != "" {
-			return Decision{Deny: r}
+			return Decision{Deny: seen(in.Seen, r)}
 		}
 	}
 	var free *regexp.Regexp // act's recall: the turn's first recall, when it is a lookup, is not counted by look or lookmcp
 	if g.Act != nil {
 		r, q := g.Act.check(in)
 		if r != "" {
-			return Decision{Deny: r}
+			return Decision{Deny: seen(in.Seen, r)}
 		}
 		d.Recall = q
 		if !match(g.Act.Skip, in.Turn.Prompt) { // a skipped prompt: act needs no recall, so none is free
@@ -398,10 +409,10 @@ func (g Gates) PreToolUse(in CallIn) Decision {
 	for _, l := range g.Look {
 		deny, note := l.check(in, free)
 		if deny != "" {
-			return Decision{Deny: deny}
+			return Decision{Deny: seen(in.Seen, deny)}
 		}
 		if note != "" {
-			notes = append(notes, note)
+			notes = append(notes, seen(in.Seen, note))
 		}
 	}
 	d.Context = strings.Join(notes, "\n")
@@ -412,7 +423,8 @@ func (g Gates) PreToolUse(in CallIn) Decision {
 type StopIn struct {
 	Turn           know.Turn
 	HasTurn        bool
-	StopHookActive bool // Claude Code says a Stop hook already blocked this turn: let it end
+	StopHookActive bool                // Claude Code says a Stop hook already blocked this turn: let it end
+	Seen           func(string) string // as CallIn's: marks the refusal with its seen count; nil: as it is
 }
 
 // Stop answers the Stop gates: a reason to block the end of the turn, or "".
@@ -423,7 +435,7 @@ func (g Gates) Stop(in StopIn) string {
 	if !match(g.Recall.Ask, in.Turn.Prompt) || recalled(in.Turn, g.Recall.Recall, g.Recall.Scouts) {
 		return ""
 	}
-	return texts(g.Recall.r, "gate-recall", Recall, g.Recall.Scouts, map[string]string{})
+	return seen(in.Seen, texts(g.Recall.r, "gate-recall", Recall, g.Recall.Scouts, map[string]string{}))
 }
 
 // bashText is the command of a Bash call, "" for any other tool.
