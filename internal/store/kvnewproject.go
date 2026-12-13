@@ -4,9 +4,10 @@
 package store
 
 import (
-	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A caller's own default project may be a plain word no alias, key or path names yet (an agent's CHATLOG_PROJECT): the
@@ -26,18 +27,12 @@ type newProjectOut struct{ Warning string }
 // newProjectWarning warns when a plain word that nothing knew becomes a project by this write: an alias, a sha, a short
 // sha, a path or a path: key never warns (their forms say what they are), nor a write that lands nothing there.
 func newProjectWarning(in newProjectIn) newProjectOut {
-	if in.Name.Form != formWord || in.KnownBefore || !in.Lands {
-		return newProjectOut{}
-	}
-	return newProjectOut{Warning: fmt.Sprintf("new project %s: no alias, key or path knew it; created as this caller's own (chatlog project ls)", in.Name.Name)}
+	return newProjectOut{Warning: domain.KvNewProject(domain.KvNewProjectIn{
+		Name: in.Name.Name, IsWord: in.Name.Form == formWord, KnownBefore: in.KnownBefore, Lands: in.Lands,
+	}).Warning}
 }
 
 // landsIn says whether a write puts a row in the project itself: a set, del or inc key not under global/.
 func landsIn(project string, set, del []string, inc map[string]int64) bool {
-	for _, k := range slices.Concat(set, del, slices.Collect(maps.Keys(inc))) {
-		if col, _ := scoped(project, k); col != "" {
-			return true
-		}
-	}
-	return false
+	return domain.KvLands(domain.KvLandsIn{Project: project, Set: set, Del: del, Inc: slices.Collect(maps.Keys(inc))}).Lands
 }
