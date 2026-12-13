@@ -4,11 +4,10 @@
 package session
 
 import (
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/session/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -36,35 +35,43 @@ type CompactNowOut struct {
 	Message string
 }
 
+// ended is a domain Result as the command's end.
+func ended(r domain.Result) CompactNowOut { return CompactNowOut{r.Code, r.Message} }
+
 // CompactNow leaves the marker MarkerFile(Dir, NAME), which the Stop hook turns into /compact, only when the cursor
 // note CursorKeyOf(Roles, NAME) was written within Settings.Fresh() of Now: a session cleared without a fresh cursor has
 // nothing to wake from. The refusal is the text compact-refused. The error is a marker that could not be written (Code 1).
 func CompactNow(in CompactNowIn) (CompactNowOut, error) {
-	name := in.Name
-	if name == "" {
-		pane := in.Env("TMUX_PANE")
-		if pane == "" {
-			return CompactNowOut{2, "compact-now: not in tmux and no NAME: nothing would type /compact"}, nil
-		}
+	var pane string
+	if in.Name == "" {
+		pane = in.Env("TMUX_PANE")
+	}
+	n := domain.ResolveName(domain.NameIn{Name: in.Name, Pane: pane})
+	if n.Result.Done {
+		return ended(n.Result), nil
+	}
+	name := n.Name
+	if n.AskTmux {
 		var err error
 		if name, err = in.Tmux.SessionOf(pane); err != nil {
-			return CompactNowOut{2, fmt.Sprintf("compact-now: no tmux session name for pane %s (%v): give NAME", pane, err)}, nil
+			return ended(domain.PaneFailed(pane, err.Error())), nil
 		}
 	}
-	if !ValidName(name) {
-		return CompactNowOut{2, fmt.Sprintf("compact-now: bad name '%s': %s", name, NameRule)}, nil
+	if r := domain.CheckName(name); r.Done {
+		return ended(r), nil
 	}
 	fresh := in.Settings.Fresh()
-	refused := in.Roles.Text("compact-refused", map[string]string{"key": CursorKeyOf(in.Roles, name), "fresh": fresh.String()})
 	at, found, err := in.CursorAt(name)
-	switch {
-	case err != nil:
-		return CompactNowOut{1, fmt.Sprintf("%s (the read failed: %v)", refused, err)}, nil
-	case !found || in.Now.Sub(at) > fresh || at.Sub(in.Now) > fresh: // a cursor stamped far ahead is a clock to fix, not fresh
-		return CompactNowOut{1, refused}, nil
+	c := domain.CursorIn{Fresh: fresh, Now: in.Now, At: at, Found: found,
+		Refused: in.Roles.Text("compact-refused", map[string]string{"key": CursorKeyOf(in.Roles, name), "fresh": fresh.String()})}
+	if err != nil {
+		c.ReadFailed, c.ReadErr = true, err.Error()
+	}
+	if r := domain.Cursor(c); r.Done {
+		return ended(r), nil
 	}
 	if err := writeWhole(MarkerFile(in.Dir, name), nil); err != nil {
-		return CompactNowOut{1, fmt.Sprintf("compact-now: the marker of %s is not written: %v", name, err)}, err
+		return ended(domain.MarkerFailed(name, err.Error())), err
 	}
-	return CompactNowOut{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: %s instead)", name, strings.Join(clearCommands(in.Roles, name), " and "))}, nil
+	return ended(domain.Queued(name, clearCommands(in.Roles, name))), nil
 }
