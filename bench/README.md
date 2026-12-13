@@ -1,8 +1,9 @@
 # embed bench: a local bge-m3 + bge-reranker-v2-m3 against TEI
 
 A PoC measurement, nothing more: the numbers decide whether chatlog gets a local embedder (and which one) before any
-architecture is written. `embed/` builds `chatlog-embed` (stdin NDJSON in, stdout NDJSON out) with two backends:
-candle (feature `candle`, `metal` on macOS) and ONNX Runtime (feature `ort`, `coreml` on macOS). The reference is TEI.
+architecture is written. `embed/` builds `chatlog-embed` (stdin NDJSON in, stdout NDJSON out) with three backends:
+candle (feature `candle`, `metal` on macOS), ONNX Runtime (feature `ort`, `coreml` on macOS) and, on macOS arm64 only, MLX
+through mlx-rs (feature `mlx`, `--backend mlx --device gpu`). The reference is TEI.
 
 ## The one command for a Mac (Apple silicon)
 
