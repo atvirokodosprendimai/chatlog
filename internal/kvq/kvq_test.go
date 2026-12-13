@@ -265,6 +265,9 @@ func TestPushEmitsExactlyOneEvent(t *testing.T) {
 
 func TestAFailedNotifyKeepsThePushAndWarns(t *testing.T) {
 	r := newRig(t)
+	if _, err := r.st.KVWrite(r.ctx, "p", map[string]string{"seed": "x"}, nil); err != nil { // "p" exists first: its creating write warns
+		t.Fatal(err)
+	}
 	r.rec.Err = errors.New("port down")
 	if a := r.do(t, Request{Op: "push", Prefix: "ev", Item: "b"}); a.Seq != 1 || len(a.Warnings) != 1 || !strings.Contains(a.Warnings[0], "port down") {
 		t.Fatalf("a failed notify keeps the push and warns: %+v", a)

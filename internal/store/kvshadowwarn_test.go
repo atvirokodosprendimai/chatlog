@@ -36,7 +36,7 @@ func TestKVWriteShadowWarnsOnceWhenAProjectKeyHidesALiveGlobalOne(t *testing.T) 
 		}
 		return out.Warnings
 	}
-	write(KVPlan{Project: "p", Set: map[string]string{"global/tool/x": "shared", "global/tool/gone": "old"}})
+	write(KVPlan{Project: "p", Set: map[string]string{"global/tool/x": "shared", "global/tool/gone": "old", "seed": "x"}}) // seed: "p" exists before the write under test
 	write(KVPlan{Project: "p", Del: []string{"global/tool/gone"}})
 	const want = "tool/x: shadows global/tool/x (live global value); write global/tool/x to change the shared note, or keep this as a project override"
 	if got := write(KVPlan{Project: "p", Set: map[string]string{"tool/x": "mine", "tool/gone": "mine", "tool/new": "mine"}}); !slices.Equal(got, []string{want}) {

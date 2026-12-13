@@ -188,8 +188,13 @@ var KVKeyShape = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
 
 // knownProject says whether key names a project the store has seen: an alias's key, a note's project or an exchange's.
 func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
+	return projectSeen(ctx, s.r, key)
+}
+
+// projectSeen is knownProject through a pool or a transaction: a write asks it inside its own transaction.
+func projectSeen(ctx context.Context, q querier, key string) (bool, error) {
 	var n int
-	err := s.r.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS(SELECT 1 FROM kv WHERE project = ?1)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_alias WHERE key = ?1) OR EXISTS(SELECT 1 FROM kv WHERE project = ?1)
 		OR EXISTS(SELECT 1 FROM exchanges WHERE pkey = ?1)`, key).Scan(&n)
 	return n != 0, err
 }

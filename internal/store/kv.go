@@ -381,6 +381,18 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	if err := s.checkDels(ctx, tx, project, delWrite{del: del, set: set, incs: slices.Collect(maps.Keys(p.Inc))}); err != nil {
 		return nil, err
 	}
+	// A plain word may be the caller's own project that no note has yet: this write creates it, and says so once. The
+	// question is asked after BeginTx (IMMEDIATE: the write lock is held) and before any insert, so the answer is the
+	// committed state no other writer can change until this one commits: two first writes take turns and one warns.
+	born := newProjectIn{Name: classifyProject(p.Project), Lands: landsIn(project, keys, del, p.Inc)}
+	if born.Name.Form == formWord && born.Lands {
+		if born.KnownBefore, err = projectSeen(ctx, tx, project); err != nil {
+			return nil, err
+		}
+	}
+	if w := newProjectWarning(born).Warning; w != "" {
+		warn = append([]string{w}, warn...)
+	}
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
 	// key keeps its live body (liveBody); an entry "" drops it, and the write says so (the history keeps it).
 	now := time.Now().UTC().Format(kvStamp)
