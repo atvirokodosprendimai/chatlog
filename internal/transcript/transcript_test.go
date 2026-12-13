@@ -162,7 +162,7 @@ func TestAPI(t *testing.T) {
 		{"MachinePrefixes", func() string { return fmt.Sprintf("%q", MachinePrefixes("A\n\n B \n")) }, `["A" "B"]`},
 		{"Finish", func() string {
 			e := Finish(Exchange{Parts: []Part{{Kind: Text, Text: "a"}, {Kind: ToolCall, Name: "x"}}})
-			return fmt.Sprint(e.Answer, len(e.Parts))
+			return fmt.Sprintf("%s %d", e.Answer, len(e.Parts))
 		}, "a 1"},
 		{"Seen", func() string { return Seen(SeenLineIn{Line: "m: x", Marker: "m:"}) }, "m: x (" + times + "1 this session)"},
 		{"SeenSuffix", func() string { return SeenSuffix(3) }, " (" + times + "3 this session)"},
