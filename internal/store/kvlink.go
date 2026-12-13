@@ -391,6 +391,96 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 	return out, nil
 }
 
+// refuseLoops feeds linkLoops and refuses the first loop it finds, naming the link as written and the path. Per scope of
+// the added links (a project's, or the global notes) it reads, as a reader there sees them, only the live supersedes
+// edges reachable from the new supersedes objects: one indexed query per hop (subjects in the frontier), at most
+// LoopDepth hops, without the edges this call deletes. Keys are qualified by the scope they live in: global/ on a key of
+// the global notes (an added link's in the global scope, its object too when written without it; a live edge's whose row
+// is global), so global/x and x are one key in the global notes and two keys elsewhere, and a global edge read from a
+// project never stands in for the project's own key of that name (no false cycle). A project chain that reaches a key
+// only through the global notes is not followed there (a missed cycle, never a false one). Reading every live supersedes edge
+// of the scope instead cost 38 ms per call with 5000 edges (measured once, 2026-12-13); a 64-hop chain over them, the
+// worst case, is 64 small queries, measured 14 ms (about 0.2 ms a hop; a usual 1-3 hop chain is under 1 ms). written is
+// add as the caller wrote it, stored the same links with each object's project resolved.
+// The reads run on tx, the write transaction of the call: the writer is one connection, so no other write can close a
+// cycle between this check and the commit.
+func refuseLoops(ctx context.Context, tx *sql.Tx, project string, written, stored, del []Link) error {
+	qualify := func(col string, l Link) Link {
+		if col == "" {
+			l.S, l.O = GlobalPrefix+strings.TrimPrefix(l.S, GlobalPrefix), GlobalPrefix+strings.TrimPrefix(l.O, GlobalPrefix)
+		}
+		return l
+	}
+	var cols []string
+	adds, at := map[string][]Link{}, map[string][]int{}
+	for j, l := range stored {
+		col, st := linkScope(project, l)
+		if _, ok := adds[col]; !ok {
+			cols = append(cols, col)
+		}
+		st.By = ""
+		adds[col], at[col] = append(adds[col], qualify(col, st)), append(at[col], j)
+	}
+	for _, col := range cols {
+		in := LoopsIn{Add: adds[col]}
+		if slices.ContainsFunc(in.Add, func(l Link) bool { return l.P == KVSupersedes && l.OProject == "" && l.S != l.O }) {
+			view := project
+			if col == "" {
+				view = GlobalProject
+			}
+			gone := map[Link]bool{}
+			for _, l := range del {
+				if c, st := linkScope(project, l); c == col {
+					st.By = ""
+					gone[qualify(col, st)] = true
+				}
+			}
+			var frontier []string
+			queried := map[string]bool{}
+			reach := func(k string) {
+				if k = strings.TrimPrefix(k, GlobalPrefix); !queried[k] {
+					queried[k] = true
+					frontier = append(frontier, k)
+				}
+			}
+			for _, l := range in.Add {
+				if l.P == KVSupersedes && l.OProject == "" {
+					reach(l.O)
+				}
+			}
+			for hop := 0; hop < LoopDepth && len(frontier) > 0; hop++ {
+				cur := frontier
+				frontier = nil
+				for part := range slices.Chunk(cur, 400) {
+					live, rowCols, err := liveLinksOn(ctx, tx, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
+					if err != nil {
+						return err
+					}
+					for i, l := range live {
+						l.By = ""
+						if l = qualify(rowCols[i], l); l.OProject != "" || gone[l] {
+							continue
+						}
+						in.Live = append(in.Live, l)
+						reach(l.O)
+					}
+				}
+			}
+		}
+		out := linkLoops(in)
+		if len(out.Refused) == 0 {
+			continue
+		}
+		loop := out.Refused[0]
+		w := written[at[col][loop.Index]]
+		if loop.Link.S == loop.Link.O {
+			return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", w.S, w.P, w.O)
+		}
+		return refuse("link %s %s %s: closes the cycle %s; a key never replaces itself (supersedes chains are checked %d edges deep); delete the edge that leads back first", w.S, w.P, w.O, loop.Text(), LoopDepth)
+	}
+	return nil
+}
+
 func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fresh *[]KVNewLink) error {
 	if len(add)+len(del) == 0 {
 		return refuse("nothing to link")
@@ -426,6 +516,9 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 		return err
 	}
 	defer tx.Rollback()
+	if err := refuseLoops(ctx, tx, project, add, sets[0], sets[1]); err != nil {
+		return err
+	}
 	for _, l := range sets[0] {
 		col, st := linkScope(project, l)
 		if ok, err := liveKey(ctx, tx, col, st.S); err != nil {
@@ -508,6 +601,19 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 // Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
 // read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
+	out, _, err := liveLinksOn(ctx, s.r, project, cond, vals, at)
+	return out, err
+}
+
+// queryer is what liveLinksOn reads through: the reader pool, or the write transaction of a call that checks before it
+// writes.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// liveLinksOn is liveLinks read through q; cols says, for each link, the project column of the row it was read from (""
+// for the global notes), so a caller can tell a project's own edge from a global one shown in its scope.
+func liveLinksOn(ctx context.Context, q queryer, project, cond string, vals []string, at time.Time) ([]Link, []string, error) {
 	args := make([]any, 0, 2*len(vals)+2)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
 	for range strings.Count(cond, "%s") {
@@ -522,29 +628,31 @@ func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []stri
 		pick = `(l.project <> '' OR NOT EXISTS (SELECT 1 FROM last o JOIN kv_link ok ON ok.rid = o.rid
 			WHERE o.s = l.s AND o.p = l.p AND o.o = l.o AND o.o_project = l.o_project AND o.project <> '' AND ok.deleted = 0))`
 	}
-	q := `WITH last AS (SELECT s, p, o, o_project, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
+	query := `WITH last AS (SELECT s, p, o, o_project, project, max(rid) AS rid FROM kv_link WHERE (` + strings.ReplaceAll(cond, "%s", in) + `) AND ` + scope
 	if !at.IsZero() {
-		q += ` AND time <= ?`
+		query += ` AND time <= ?`
 		args = append(args, at.UTC().Format(kvStamp))
 	}
-	rows, err := s.r.QueryContext(ctx, q+` GROUP BY s, p, o, o_project, project)
-		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank, args...)
+	rows, err := q.QueryContext(ctx, query+` GROUP BY s, p, o, o_project, project)
+		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by, k.project FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var out []Link
+	var cols []string
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.S, &l.P, &l.O, &l.OProject, &l.By); err != nil {
-			return nil, err
+		var col string
+		if err := rows.Scan(&l.S, &l.P, &l.O, &l.OProject, &l.By, &col); err != nil {
+			return nil, nil, err
 		}
 		if n := len(out); n > 0 && out[n-1].S == l.S && out[n-1].P == l.P && out[n-1].O == l.O && out[n-1].OProject == l.OProject {
 			continue
 		}
-		out = append(out, l)
+		out, cols = append(out, l), append(cols, col)
 	}
-	return out, rows.Err()
+	return out, cols, rows.Err()
 }
 
 // byRank orders the by of rows of one (s, p, o) strongest first, as a recall weighs them: the owner's word binds, a source

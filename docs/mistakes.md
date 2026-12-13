@@ -4,6 +4,16 @@ Up: index.md
 
 One entry per mistake, newest first: what broke and who felt it, the cause, the rule, where the rule lives.
 
+## 2026-12-13 A tool description grew past its character cap, seen only at the final run (task/noself)
+- Who felt it: nobody; the final package run before hand-over went red on
+  `TestEveryToolsTextAndTheInstructionsFitIn1500Characters`: kv_link's description with its parameters was 1613
+  characters, over 1500, after one sentence about the new loop refusal was added (it was 1483 before).
+- Cause: the description was edited as documentation, with gofmt and vet only; the cap lives in a test, and no test of
+  internal/mcpserver ran while the text changed (the test budget runs packages once, at the end).
+- Rule: before adding words to an MCP tool description, read its size line (`go test -run 'FitIn1500' -v
+  ./internal/mcpserver` logs each tool's count) and keep the addition under the room left; a rule that does not fit goes
+  to the docs and the refusal message. Where it lives: note only (the cap test catches it, late).
+
 ## 2026-12-13 A link plan named the global note without global/, and a sibling test kept the old subject (task/islwake)
 - Who felt it: nobody; found before any plan was applied. `chatlog kv islands` wrote each edge's subject as the key read
   (`lesson/x`); applied from a project session, kv_link files such an edge under that project, where the wake filter
