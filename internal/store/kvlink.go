@@ -391,17 +391,65 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 	return out, nil
 }
 
-// selfLink says whether a link, as stored in the scope col (subject without global/, object project resolved, "" for
-// the subject's own), points from a key to itself: no o_project and the object is the subject; in the global notes
-// (col "") an object written with global/ is the same key as one without. A delete of such an edge is never refused.
-func selfLink(col, s, o, oproject string) bool {
-	if oproject != "" {
-		return false
+// refuseLoops feeds linkLoops and refuses the first loop it finds, naming the link as written and the path. Per scope of
+// the added links (a project's, or the global notes) it reads the live supersedes edges of that scope once, as a reader
+// there sees them, without the edges this call deletes; keys are qualified (global/ on a global key, also on an object
+// of a global link written without it), so global/x and x are one key in the global notes and two keys elsewhere.
+// written is add as the caller wrote it, stored the same links with each object's project resolved.
+func (s *Store) refuseLoops(ctx context.Context, project string, written, stored, del []Link) error {
+	qualify := func(col string, l Link) Link {
+		if col == "" {
+			l.S, l.O = GlobalPrefix+strings.TrimPrefix(l.S, GlobalPrefix), GlobalPrefix+strings.TrimPrefix(l.O, GlobalPrefix)
+		}
+		return l
 	}
-	if col == "" {
-		o = strings.TrimPrefix(o, GlobalPrefix)
+	var cols []string
+	adds, at := map[string][]Link{}, map[string][]int{}
+	for j, l := range stored {
+		col, st := linkScope(project, l)
+		if _, ok := adds[col]; !ok {
+			cols = append(cols, col)
+		}
+		st.By = ""
+		adds[col], at[col] = append(adds[col], qualify(col, st)), append(at[col], j)
 	}
-	return o == s
+	for _, col := range cols {
+		in := LoopsIn{Add: adds[col]}
+		if slices.ContainsFunc(in.Add, func(l Link) bool { return l.P == KVSupersedes && l.OProject == "" && l.S != l.O }) {
+			view := project
+			if col == "" {
+				view = GlobalProject
+			}
+			live, err := s.liveLinks(ctx, view, `p = '`+KVSupersedes+`'`, nil, time.Time{})
+			if err != nil {
+				return err
+			}
+			gone := map[Link]bool{}
+			for _, l := range del {
+				if c, st := linkScope(project, l); c == col {
+					st.By = ""
+					gone[qualify(col, st)] = true
+				}
+			}
+			for _, l := range live {
+				l.By = ""
+				if l = qualify(col, l); !gone[l] {
+					in.Live = append(in.Live, l)
+				}
+			}
+		}
+		out := linkLoops(in)
+		if len(out.Refused) == 0 {
+			continue
+		}
+		loop := out.Refused[0]
+		w := written[at[col][slices.IndexFunc(in.Add, func(l Link) bool { return l == loop.Link })]]
+		if len(loop.Path) == 2 {
+			return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", w.S, w.P, w.O)
+		}
+		return refuse("link %s %s %s: closes the cycle %s; a key never replaces itself (supersedes chains are checked %d hops deep)", w.S, w.P, w.O, loop.Text(), LoopDepth)
+	}
+	return nil
 }
 
 func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fresh *[]KVNewLink) error {
@@ -424,9 +472,6 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
 				return err
 			}
-			if i == 0 && selfLink(col, st.S, st.O, ls[j].OProject) {
-				return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", l.S, l.P, l.O)
-			}
 		}
 	}
 	for j, l := range sets[1] {
@@ -436,6 +481,9 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			}
 			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
 		}
+	}
+	if err := s.refuseLoops(ctx, project, add, sets[0], sets[1]); err != nil {
+		return err
 	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
