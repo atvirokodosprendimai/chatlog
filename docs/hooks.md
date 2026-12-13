@@ -550,7 +550,9 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
     `Agent`, not as the calls inside it.
   - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
     the note acts only when a line matches.
-  - `notanswer`: the same form: the note acts only when NO line of the answer matches.
+  - `notanswer`: the same form: the note acts only when NO line of the answer matches. An empty answer (a turn that
+    ends on a tool call, or a text not yet in the transcript) matches no `answer` and no `notanswer`: a note with only
+    `notanswer` acts on it.
   - The last answer: Claude Code's `last_assistant_message` field of the Stop input when it sends one; else the text
     blocks of the transcript's assistant entries after the turn's last tool call.
   - `in` and `notin` keep their meaning at `stop`: the turn's prompt.
@@ -581,7 +583,7 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   hook/on/stop/intenthow = on    /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*how:
                                  /action = block intent_filter missing: write a how: line (their how is a claim)
   ```
-  A turn's end is refused at most once in a row, by one note: with two words missing, one note's TEXT is given, and the
+  A turn's end is refused at most once in a row, by one note (the first by name when several act): with two words missing, one note's TEXT is given, and the
   stop after it comes with `stop_hook_active`, so no note blocks again; the other word is named only at a later turn's
   end.
 - Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
