@@ -27,9 +27,23 @@ type HookRequest struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 }
 
-// HookAnswer is what the hook prints: Out byte for byte as hook.Run wrote it on the server ("" prints nothing).
+// FirstRun is one tool's first-use help the client runs on its own host (internal/helprun): each argv one help line.
+// NotRun says why a line is not run, "" when it is (a server leaves it "").
+type FirstRun struct {
+	Tool   string     `json:"tool"`
+	Argv   [][]string `json:"argv"`
+	NotRun string     `json:"not_run,omitempty"`
+}
+
+// HookAnswer is what the hook prints: Out byte for byte as hook.RunAnswer made it on the server ("" prints nothing),
+// and FirstRuns, the first-use helps the client runs on its own host with its own PATH and HOME before it prints.
+//
+// Versions, both ways fail-open: an older client ignores first_runs (its JSON decode drops an unknown field, no
+// DisallowUnknownFields in Client.Hook): it shows no help and the call goes on. An older server sends none: its Out
+// already holds the help it ran itself.
 type HookAnswer struct {
-	Out string `json:"out"`
+	Out       string     `json:"out"`
+	FirstRuns []FirstRun `json:"first_runs,omitempty"`
 }
 
 // hookMax bounds the body of one /hook: hook.Run reads at most 64 MiB of input, plus room for the envelope.

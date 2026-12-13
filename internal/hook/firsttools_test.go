@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,22 +16,6 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
-
-// fakeRun is the first-use port of a test: it runs nothing and answers each argv with a made-up help text; it keeps
-// each run's argv and deadline, and calls after (if set) after each run.
-type fakeRun struct {
-	calls     [][]string
-	deadlines []time.Time
-	after     func()
-}
-
-func (f *fakeRun) run(_ context.Context, in RunIn) RunOut {
-	f.calls, f.deadlines = append(f.calls, in.Argv), append(f.deadlines, in.Deadline)
-	if f.after != nil {
-		f.after()
-	}
-	return RunOut{Output: "usage: " + strings.Join(in.Argv, " ") + " [flags]\n"}
-}
 
 // ftStore is the store of the first-use help with one step made to fail; it counts the calls it gets.
 type ftStore struct {
@@ -62,16 +47,21 @@ func (f *ftStore) KVWriteOut(ctx context.Context, p store.KVPlan) (store.KVWrite
 	return f.firstStore.KVWriteOut(ctx, p)
 }
 
-// ftRig is a rig with the made-up registry under tools/ on and a fake port.
-func ftRig(t *testing.T) (*rig, *fakeRun) {
+// ftRig is a rig with the made-up registry under tools/ on.
+func ftRig(t *testing.T) *rig {
 	r := newRig(t)
-	f := &fakeRun{}
-	r.d.FirstTools, r.d.Run = "tools/", f.run
+	r.d.FirstTools = "tools/"
 	if _, err := r.d.Store.KVWritePlan(context.Background(), store.KVPlan{Project: "unknown",
 		Set: map[string]string{"tools/mytool": "mytool"}, Body: map[string]string{"tools/mytool": "mytool instructions\nmytool --help"}}); err != nil {
 		t.Fatal(err)
 	}
-	return r, f
+	return r
+}
+
+// answer sends one event as the hook client does and returns what it prints and the runs it makes.
+func (r *rig) answer(event, js string) (Answer, error) {
+	r.t.Helper()
+	return RunAnswer(context.Background(), event, strings.NewReader(js), r.d)
 }
 
 func ftCall(session, agent, cmd string) string {
@@ -87,129 +77,132 @@ func ftInput(cmd string) Input {
 
 func ftKeyOf(session, agent string) string { return hookon.FirstToolsKey(session, agent, "mytool") }
 
-const ftHelp = "first use of mytool in this session: mytool instructions\nusage: mytool instructions [flags]\n" +
-	"first use of mytool in this session: mytool --help\nusage: mytool --help [flags]"
+// ftRuns is the answer of a first use of mytool: its two help lines, the program argv0.
+func ftRuns(argv0 string) []hookon.Run {
+	return []hookon.Run{{Tool: "mytool", Argv: [][]string{{argv0, "instructions"}, {argv0, "--help"}}}}
+}
 
-func TestFirstToolsRunsOnceASessionAndAgent(t *testing.T) {
-	r, f := ftRig(t)
-	got, err := r.run("PreToolUse", ftCall("s1", "", "mytool run x"))
-	if err != nil || got != ftHelp {
-		t.Fatalf("first call: %q %v, want the help", got, err)
+// The server answers the runs, prints no help text of its own, and counts: once a session and agent.
+func TestFirstToolsAnswersRunsOnceASessionAndAgent(t *testing.T) {
+	r := ftRig(t)
+	a, err := r.answer("PreToolUse", ftCall("s1", "", "mytool run x"))
+	if err != nil || !reflect.DeepEqual(a.Runs, ftRuns("mytool")) || len(a.Out) != 0 {
+		t.Fatalf("first call: runs %v, out %q, %v; want the two help lines and nothing printed", a.Runs, a.Out, err)
 	}
-	if !slices.EqualFunc(f.calls, [][]string{{"mytool", "instructions"}, {"mytool", "--help"}}, slices.Equal) {
-		t.Fatalf("runs %v", f.calls)
-	}
-	if want := r.now.Add(4 * time.Second); !slices.Equal(f.deadlines, []time.Time{want, want}) {
-		t.Fatalf("one shared deadline 4 s after the hook's clock: %v, want %v", f.deadlines, want)
+	if n := r.counter(ftKeyOf("s1", "")); n != 1 {
+		t.Fatalf("first call: count %d, want 1", n)
 	}
 	if rows := r.hookOnRows(); !slices.Equal(rows, []string{"first/mytool | run key=" + sha16("mytool")}) {
 		t.Fatalf("rows %v", rows)
 	}
-	if got, _ := r.run("PreToolUse", ftCall("s1", "", "mytool run y")); got != "" || len(f.calls) != 2 || r.counter(ftKeyOf("s1", "")) != 1 {
-		t.Fatalf("second call: %q, runs %v, count %d", got, f.calls, r.counter(ftKeyOf("s1", "")))
+	if a, _ := r.answer("PreToolUse", ftCall("s1", "", "mytool run y")); len(a.Runs) != 0 || len(a.Out) != 0 || r.counter(ftKeyOf("s1", "")) != 1 {
+		t.Fatalf("second call: runs %v, out %q, count %d", a.Runs, a.Out, r.counter(ftKeyOf("s1", "")))
 	}
-	if got, _ := r.run("PreToolUse", ftCall("s2", "", "mytool run y")); got != ftHelp {
-		t.Fatalf("another session: %q", got)
-	}
-	if got, _ := r.run("PreToolUse", ftCall("s1", "a1", "mytool run y")); got != ftHelp {
-		t.Fatalf("a subagent: %q", got)
-	}
-}
-
-// A line whose turn comes after the shared deadline is not run, never started.
-func TestFirstToolsALinePastTheDeadlineIsNotRun(t *testing.T) {
-	r, f := ftRig(t)
-	f.after = func() { r.now = r.now.Add(11 * time.Second) }
-	got, _ := r.run("PreToolUse", ftCall("s1", "", "mytool run x"))
-	want := "first use of mytool in this session: mytool instructions\nusage: mytool instructions [flags]\n" +
-		"first use of mytool in this session: mytool --help: not run (deadline)"
-	if got != want || len(f.calls) != 1 {
-		t.Fatalf("got %q, runs %v", got, f.calls)
+	for _, c := range []struct{ session, agent string }{{"s2", ""}, {"s1", "a1"}} {
+		if a, _ := r.answer("PreToolUse", ftCall(c.session, c.agent, "mytool run y")); !reflect.DeepEqual(a.Runs, ftRuns("mytool")) {
+			t.Fatalf("session %q, agent %q: runs %v", c.session, c.agent, a.Runs)
+		}
 	}
 }
 
 func TestFirstToolsAHelpCallCountsWithoutRunning(t *testing.T) {
-	r, f := ftRig(t)
-	if got, _ := r.run("PreToolUse", ftCall("s1", "", "mytool --help 2>&1")); got != "" || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 1 {
-		t.Fatalf("help call: %q, runs %v, count %d", got, f.calls, r.counter(ftKeyOf("s1", "")))
+	r := ftRig(t)
+	if a, _ := r.answer("PreToolUse", ftCall("s1", "", "mytool --help 2>&1")); len(a.Runs) != 0 || len(a.Out) != 0 || r.counter(ftKeyOf("s1", "")) != 1 {
+		t.Fatalf("help call: runs %v, out %q, count %d", a.Runs, a.Out, r.counter(ftKeyOf("s1", "")))
 	}
 	if rows := r.hookOnRows(); !slices.Equal(rows, []string{"first/mytool | count key=" + sha16("mytool")}) {
 		t.Fatalf("rows %v", rows)
 	}
-	if got, _ := r.run("PreToolUse", ftCall("s1", "", "mytool run")); got != "" || len(f.calls) != 0 {
-		t.Fatalf("after the help call: %q, runs %v", got, f.calls)
+	if a, _ := r.answer("PreToolUse", ftCall("s1", "", "mytool run")); len(a.Runs) != 0 {
+		t.Fatalf("after the help call: runs %v", a.Runs)
 	}
 }
 
-// A call a note denies never reaches the piece: no registry read, no sum read, nothing run or counted.
+// A call a note denies never reaches the piece: no registry read, no sum read, no run answered, nothing counted.
 func TestFirstToolsACallANoteDeniesReadsNothing(t *testing.T) {
-	r, f := ftRig(t)
+	r := ftRig(t)
 	st := &ftStore{firstStore: r.d.Store}
 	r.d.firstStore = st
 	r.kv("hook/on/pretool/no", "on", "hook/on/pretool/no/tool", "Bash", "hook/on/pretool/no/in", `\bmytool\b`,
 		"hook/on/pretool/no/action", "deny not now", "hook/on/pretool/no/lift", "never")
-	out := r.raw("PreToolUse", ftCall("s1", "", "mytool run"))
-	if !strings.Contains(out, `"permissionDecision":"deny"`) || strings.Contains(out, "first use") || len(st.calls) != 0 || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
-		t.Fatalf("denied: %q, store calls %v, runs %v, count %d", out, st.calls, f.calls, r.counter(ftKeyOf("s1", "")))
+	a, _ := r.answer("PreToolUse", ftCall("s1", "", "mytool run"))
+	if !strings.Contains(string(a.Out), `"permissionDecision":"deny"`) || len(a.Runs) != 0 || len(st.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
+		t.Fatalf("denied: %q, runs %v, store calls %v, count %d", a.Out, a.Runs, st.calls, r.counter(ftKeyOf("s1", "")))
 	}
 }
 
 // A call a gate refuses never reaches the piece either.
 func TestFirstToolsACallAGateRefusesReadsNothing(t *testing.T) {
-	r, f := ftRig(t)
+	r := ftRig(t)
 	st := &ftStore{firstStore: r.d.Store}
 	r.d.firstStore = st
 	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/bash", `\bmytool\b`)
 	in, _ := json.Marshal(map[string]any{"session_id": "s1", "tool_name": "Bash", "tool_use_id": "u1",
 		"tool_input": map[string]string{"command": "mytool run"}, "transcript_path": r.transcript(userLine)})
-	out := r.raw("PreToolUse", string(in))
-	if !strings.Contains(out, `"permissionDecision":"deny"`) || strings.Contains(out, "first use") || len(st.calls) != 0 || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
-		t.Fatalf("refused by a gate: %q, store calls %v, runs %v, count %d", out, st.calls, f.calls, r.counter(ftKeyOf("s1", "")))
+	a, _ := r.answer("PreToolUse", string(in))
+	if !strings.Contains(string(a.Out), `"permissionDecision":"deny"`) || len(a.Runs) != 0 || len(st.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
+		t.Fatalf("refused by a gate: %q, runs %v, store calls %v, count %d", a.Out, a.Runs, st.calls, r.counter(ftKeyOf("s1", "")))
 	}
 }
 
-// No home directory to be found (logged): a ~/ path is not run, said so, and not counted.
-func TestFirstToolsNoHomeIsNotRunNorCounted(t *testing.T) {
-	r, f := ftRig(t)
-	t.Setenv("HOME", "")
-	got, err := r.d.firstToolsWith(context.Background(), r.d.Store, ftInput("~/bin/mytool run"), false)
-	if got != "first use of mytool in this session: ~/bin/mytool instructions: not run (no home directory)\n"+
-		"first use of mytool in this session: ~/bin/mytool --help: not run (no home directory)" ||
-		err == nil || !strings.Contains(err.Error(), "home") || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
-		t.Fatalf("no home: %q %v, runs %v, count %d", got, err, f.calls, r.counter(ftKeyOf("s1", "")))
+// A ~/ use is answered as written: the client makes it its own HOME, so the server needs no home directory of its own
+// and the use runs and counts.
+func TestFirstToolsATildeUseIsAnsweredAsWritten(t *testing.T) {
+	r := ftRig(t)
+	runs, err := r.d.firstToolsWith(context.Background(), r.d.Store, ftInput("~/bin/mytool run"), false)
+	if err != nil || !reflect.DeepEqual(runs, ftRuns("~/bin/mytool")) || r.counter(ftKeyOf("s1", "")) != 1 {
+		t.Fatalf("a ~/ use: runs %v, %v, count %d", runs, err, r.counter(ftKeyOf("s1", "")))
+	}
+}
+
+// Planning a first use never changes what is printed: with a note's context present, Out is the same bytes as with the
+// role off, and the runs go back beside it for the client to make.
+func TestFirstToolsPlanningLeavesOutUnchanged(t *testing.T) {
+	note := []string{"hook/on/pretool/tell", "on", "hook/on/pretool/tell/tool", "Bash", "hook/on/pretool/tell/action", "say careful now"}
+	on, off := ftRig(t), ftRig(t)
+	off.d.FirstTools = ""
+	on.kv(note...)
+	off.kv(note...)
+	a, aerr := on.answer("PreToolUse", ftCall("s1", "", "mytool run x"))
+	b, berr := off.answer("PreToolUse", ftCall("s1", "", "mytool run x"))
+	if aerr != nil || berr != nil || !reflect.DeepEqual(a.Runs, ftRuns("mytool")) || len(b.Runs) != 0 {
+		t.Fatalf("on: runs %v, %v; off: runs %v, %v", a.Runs, aerr, b.Runs, berr)
+	}
+	if !strings.Contains(string(a.Out), "careful now") || string(a.Out) != string(b.Out) {
+		t.Fatalf("on printed %q\noff printed %q\nwant the same bytes, the note's context in them", a.Out, b.Out)
 	}
 }
 
 func TestFirstToolsNoUseRunsNothing(t *testing.T) {
 	for _, cmd := range []string{"echo 'mytool run'", "cat ./mytool", "grep mytool f"} {
-		r, f := ftRig(t)
-		if got, _ := r.run("PreToolUse", ftCall("s1", "", cmd)); got != "" || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
-			t.Fatalf("%q: %q, runs %v", cmd, got, f.calls)
+		r := ftRig(t)
+		if a, _ := r.answer("PreToolUse", ftCall("s1", "", cmd)); len(a.Runs) != 0 || len(a.Out) != 0 || r.counter(ftKeyOf("s1", "")) != 0 {
+			t.Fatalf("%q: runs %v, out %q", cmd, a.Runs, a.Out)
 		}
 	}
 }
 
-// A failed registry read, sum read or counter write runs nothing and is returned for the log.
+// A failed registry read, sum read or counter write answers no run and is returned for the log.
 func TestFirstToolsAFailedStoreStepRunsNothing(t *testing.T) {
 	for _, step := range []string{"read", "sum", "write"} {
-		r, f := ftRig(t)
+		r := ftRig(t)
 		st := &ftStore{firstStore: r.d.Store, fail: step}
-		got, err := r.d.firstToolsWith(context.Background(), st, ftInput("mytool run"), false)
-		if got != "" || !errors.Is(err, errFake) || len(f.calls) != 0 {
-			t.Fatalf("%s fails: %q %v, runs %v", step, got, err, f.calls)
+		runs, err := r.d.firstToolsWith(context.Background(), st, ftInput("mytool run"), false)
+		if runs != nil || !errors.Is(err, errFake) {
+			t.Fatalf("%s fails: runs %v, %v", step, runs, err)
 		}
 	}
 }
 
-// With the role off the answer is the one of before, byte for byte, and the registry is not read.
+// With the role off the answer is the one of before, byte for byte, no run, and the registry is not read.
 func TestFirstToolsRoleOffReadsNothing(t *testing.T) {
-	r, f := ftRig(t)
+	r := ftRig(t)
 	r.d.FirstTools = ""
-	if out := r.raw("PreToolUse", ftCall("s1", "", "mytool run")); out != "" || len(f.calls) != 0 || r.counter(ftKeyOf("s1", "")) != 0 || len(r.hookOnRows()) != 0 {
-		t.Fatalf("role off: %q, runs %v, rows %v", out, f.calls, r.hookOnRows())
+	if a, err := r.answer("PreToolUse", ftCall("s1", "", "mytool run")); len(a.Out) != 0 || len(a.Runs) != 0 || r.counter(ftKeyOf("s1", "")) != 0 || len(r.hookOnRows()) != 0 {
+		t.Fatalf("role off: %q, runs %v, %v, rows %v", a.Out, a.Runs, err, r.hookOnRows())
 	}
 	st := &ftStore{firstStore: r.d.Store}
-	if got, err := r.d.firstToolsWith(context.Background(), st, ftInput("mytool run"), false); got != "" || err != nil || len(st.calls) != 0 {
-		t.Fatalf("role off: %q %v, store calls %v", got, err, st.calls)
+	if runs, err := r.d.firstToolsWith(context.Background(), st, ftInput("mytool run"), false); runs != nil || err != nil || len(st.calls) != 0 {
+		t.Fatalf("role off: runs %v, %v, store calls %v", runs, err, st.calls)
 	}
 }

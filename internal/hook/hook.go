@@ -83,9 +83,9 @@ type Deps struct {
 	// (docs/system.md); the zero value reads the defaults.
 	roles system.Roles
 	// FirstTools is the first-use help registry's prefix (internal/hookon/firsttools_words.md); "": the role first_tools
-	// of the system notes. The piece reads nothing when both are off. Run runs one program for it; nil: RealRun.
+	// of the system notes. The piece reads nothing when both are off. It only plans: its runs go back in Out.Runs for the
+	// caller to make on its own host (internal/helprun); the hook never starts a program.
 	FirstTools string
-	Run        func(ctx context.Context, in RunIn) RunOut
 	firstStore firstStore // the first-use help's store; nil: Store (a test gives one that counts or fails)
 }
 
@@ -169,14 +169,21 @@ func (d Deps) drain(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Run reads one event's JSON from r, handles it, and writes the context to inject to w, as Claude Code reads it.
-// event is the name given on the command line; empty takes the one in the JSON. Context is written even when the
-// recording failed: the returned error is for the log. A gate's refusal (PreToolUse) or block (Stop) is written in the
-// shape Claude Code reads for it; with no gate on, the output is what it always was.
-func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) error {
+// Answer is what one event prints and the first-use runs the caller makes (internal/helprun).
+type Answer struct {
+	Out  []byte
+	Runs []hookon.Run
+}
+
+// RunAnswer reads one event's JSON from r, handles it, and returns what to print, as Claude Code reads it, with the
+// first-use runs (PreToolUse only, and only when nothing refused the call) for the caller to make on its own host.
+// event is the name given on the command line; empty takes the one in the JSON. Out is made even when the recording
+// failed: the returned error is for the log. A gate's refusal (PreToolUse) or block (Stop) is printed in the shape
+// Claude Code reads for it; with no gate on, the output is what it always was.
+func RunAnswer(ctx context.Context, event string, r io.Reader, d Deps) (Answer, error) {
 	var in Input
 	if err := json.NewDecoder(io.LimitReader(r, 64<<20)).Decode(&in); err != nil {
-		return fmt.Errorf("hook input: %w", err)
+		return Answer{}, fmt.Errorf("hook input: %w", err)
 	}
 	if event != "" {
 		in.Event = event
@@ -195,17 +202,36 @@ func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) er
 	case o.Context != "":
 		out = map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": o.Context}}
 	}
+	a := Answer{Runs: o.Runs}
 	if out != nil {
-		if werr := json.NewEncoder(w).Encode(out); werr != nil {
+		var b bytes.Buffer
+		if werr := json.NewEncoder(&b).Encode(out); werr != nil {
+			err = errors.Join(err, werr)
+		} else {
+			a.Out = b.Bytes()
+		}
+	}
+	return a, err
+}
+
+// Run is RunAnswer writing what to print to w; the first-use runs are dropped (a caller that makes them, the hook
+// client on the caller's host, uses RunAnswer). What is printed is written even when the recording failed: the
+// returned error is for the log.
+func Run(ctx context.Context, event string, r io.Reader, w io.Writer, d Deps) error {
+	a, err := RunAnswer(ctx, event, r, d)
+	if len(a.Out) > 0 {
+		if _, werr := w.Write(a.Out); werr != nil {
 			err = errors.Join(err, werr)
 		}
 	}
 	return err
 }
 
-// Out is what one event answers: the context to inject; for PreToolUse a gate's refusal, for Stop a gate's block.
+// Out is what one event answers: the context to inject; for PreToolUse a gate's refusal, for Stop a gate's block; for
+// PreToolUse, when nothing refused the call, the first-use runs the caller makes on its own host (internal/helprun).
 type Out struct {
 	Context, Deny, Block string
+	Runs                 []hookon.Run
 }
 
 // Handle records one event and returns the context to inject, "" for none.
@@ -292,13 +318,11 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 				}
 			}
 			// the first-use help: after the notes, and only for a call nothing refused: a refused call reaches it not at
-			// all, no registry read (firsttools_words.md)
+			// all, no registry read (firsttools_words.md). It only plans: the caller runs the help on its own host
 			if o.Deny == "" {
-				ft, err := d.firstTools(ctx, in, false)
+				runs, err := d.firstTools(ctx, in, false)
 				errs = append(errs, err)
-				if ft != "" {
-					text = strings.TrimPrefix(text+"\n"+ft, "\n")
-				}
+				o.Runs = runs
 			}
 			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {
 				// a refused call never runs, so no PostToolUse closes its row: close it here, saying why

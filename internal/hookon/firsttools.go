@@ -17,7 +17,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
-// The first-use help (firsttools_words.md): three pure steps, Plan, Decide and Say, around the hook's one port.
+// The first-use help (firsttools_words.md): three pure steps, Plan, Decide and Say; the client of the hook runs the help
+// between Decide and Say on its own host (internal/helprun), the server never starts a program.
 
 const (
 	firstCounter = "counter/hook/first-tools/" // + sha16(session + NUL + agent) + "/" + sha16(word)
@@ -122,19 +123,29 @@ func registry(kvs []store.KV, prefix string) ([]tool, []string) {
 	return tools, bad
 }
 
-// helpLine says whether a line's words are in the help shape of word: the first word (or its base name) the word, the
-// second exactly one help word, then at most maxHelpFlags flag words.
+// helpLine says whether a line's words are in the help shape of word: the first word (or its base name) the word, then
+// HelpArgs of the rest.
 func helpLine(words []string, word string) bool {
-	if len(words) < 2 || len(words) > 2+maxHelpFlags || path.Base(words[0]) != word || !slices.Contains(helpWords, words[1]) {
+	return len(words) >= 2 && path.Base(words[0]) == word && HelpArgs(words[1:])
+}
+
+// HelpArgs says whether the words after a program are in the help shape: exactly one help word, then at most
+// maxHelpFlags flag words. The registry is held to it, and a client checks every planned argv with it again before it
+// runs one: a run that comes over the wire is never more than a help call.
+func HelpArgs(args []string) bool {
+	if len(args) < 1 || len(args) > 1+maxHelpFlags || !slices.Contains(helpWords, args[0]) {
 		return false
 	}
-	for _, w := range words[2:] {
+	for _, w := range args[1:] {
 		if !helpFlag.MatchString(w) {
 			return false
 		}
 	}
 	return true
 }
+
+// NotHelp is why a client does not run a planned argv that is not in the help shape (HelpArgs).
+const NotHelp = "not a help line"
 
 // Plan finds the registered tools a call runs (firsttools_words.md, "Plan"): a simple command whose command name
 // (Commands) is a tool's word, or a path whose base name is; a help call when one simple command's words are one of
@@ -173,16 +184,16 @@ func helpCall(words, line []string) bool {
 	return len(words) == len(line) && path.Base(words[0]) == path.Base(line[0]) && slices.Equal(words[1:], line[1:])
 }
 
-// DecideIn is a plan, the counts of its keys read before any write, whether another note or a gate refused the call,
-// and the home directory a leading ~/ stands for ("" none).
+// DecideIn is a plan, the counts of its keys read before any write, and whether another note or a gate refused the
+// call. A leading ~/ is not made a home here: the client that runs the help expands it with its own HOME.
 type DecideIn struct {
 	Plan   PlanOut
 	Counts map[string]int64
 	Denied bool
-	Home   string
 }
 
-// Run is one tool's help to run: each argv is one help line; NotRun says why it is not run, "" when it is.
+// Run is one help of a tool to run: each argv is one help line; NotRun says why it is not run, "" when it is (Decide
+// always leaves it ""; the client that runs the lines sets it, a line past its deadline).
 type Run struct {
 	Tool   string
 	Argv   [][]string
@@ -221,32 +232,25 @@ func Decide(in DecideIn) DecideOut {
 			move(u, "count")
 		case in.Counts[u.Key] > 0 || len(out.Runs) == maxRuns:
 		default:
-			prog, notRun := program(u, in.Home)
-			r := Run{Tool: u.Name, NotRun: notRun}
+			prog := program(u)
+			r := Run{Tool: u.Name}
 			for _, l := range u.Lines {
 				r.Argv = append(r.Argv, append([]string{prog}, l[1:]...))
 			}
 			out.Runs = append(out.Runs, r)
-			if notRun == "" {
-				move(u, "run") // a tool not run (no home directory) is not counted: a later call with a home runs it
-			}
+			move(u, "run")
 		}
 	}
 	return out
 }
 
-// program is the program a use runs: the command name as written when it is absolute, or starts with ~/ (made home;
-// with no home it is not run, and why); else the tool's bare word, found through PATH.
-func program(u Use, home string) (string, string) {
-	switch rest, tilde := strings.CutPrefix(u.Written, "~/"); {
-	case tilde && home == "":
-		return u.Written, "no home directory"
-	case tilde:
-		return strings.TrimSuffix(home, "/") + "/" + rest, ""
-	case strings.HasPrefix(u.Written, "/"):
-		return u.Written, ""
+// program is the program a use runs: the command name as written when it is absolute, or starts with ~/ (the client
+// that runs it makes the ~/ its own HOME); else the bare word of the tool, found through PATH.
+func program(u Use) string {
+	if strings.HasPrefix(u.Written, "/") || strings.HasPrefix(u.Written, "~/") {
+		return u.Written
 	}
-	return u.Word, ""
+	return u.Word
 }
 
 // Result is one help line run: the tool, its argv, and what came of it.

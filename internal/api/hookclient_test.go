@@ -125,3 +125,18 @@ func blockHook(took chan<- struct{}) func(t *testing.T, sock string) {
 		t.Cleanup(func() { close(release) }) // before the server's Close: the handler returns first
 	}
 }
+
+// An older client (a HookAnswer without first_runs) decodes a newer server's answer without error: the field is dropped,
+// Out is kept, and the call goes on with no help shown.
+func TestHookAnswerFirstRunsIgnoredByAnOlderClient(t *testing.T) {
+	b, err := json.Marshal(HookAnswer{Out: "OUT\n", FirstRuns: []FirstRun{{Tool: "mytool", Argv: [][]string{{"mytool", "--help"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct {
+		Out string `json:"out"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil || old.Out != "OUT\n" {
+		t.Fatalf("an older client: %+v, %v (answer %s)", old, err, b)
+	}
+}

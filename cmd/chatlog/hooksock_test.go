@@ -22,7 +22,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
-	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -66,14 +65,29 @@ func hookInput(t *testing.T) (in []byte, root string) {
 	return in, root
 }
 
-// runHook runs `chatlog --data-dir dir --socket sock hook PostToolUseFailure` with in on stdin, and returns stdout.
+// runHook runs `chatlog --data-dir dir --socket sock hook PostToolUseFailure` with in on stdin, and returns stdout; the
+// process's environment and clock, as main gives them.
 func runHook(ctx context.Context, t *testing.T, dir, sock string, in []byte) string {
 	t.Helper()
+	return runHookAs(ctx, t, hookRun{Dir: dir, Sock: sock, Input: in, Event: "PostToolUseFailure",
+		Cmd: hookCmdIn{Env: os.Getenv, Now: time.Now}})
+}
+
+// hookRun is one `chatlog --data-dir Dir --socket Sock hook Event` with Input on stdin, the command made from Cmd.
+type hookRun struct {
+	Dir, Sock, Event string
+	Input            []byte
+	Cmd              hookCmdIn
+}
+
+// runHookAs runs r and returns stdout.
+func runHookAs(ctx context.Context, t *testing.T, r hookRun) string {
+	t.Helper()
 	var out bytes.Buffer
-	root := &cli.Command{Name: "chatlog", Reader: bytes.NewReader(in), Writer: &out, ErrWriter: &out,
+	root := &cli.Command{Name: "chatlog", Reader: bytes.NewReader(r.Input), Writer: &out, ErrWriter: &out,
 		Flags:    []cli.Flag{&cli.StringFlag{Name: "data-dir"}, &cli.StringFlag{Name: "socket"}},
-		Commands: []*cli.Command{hookCmd(config.File{}, nil)}}
-	if err := root.Run(ctx, []string{"chatlog", "--data-dir", dir, "--socket", sock, "hook", "PostToolUseFailure"}); err != nil {
+		Commands: []*cli.Command{hookCmd(r.Cmd)}}
+	if err := root.Run(ctx, []string{"chatlog", "--data-dir", r.Dir, "--socket", r.Sock, "hook", r.Event}); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()

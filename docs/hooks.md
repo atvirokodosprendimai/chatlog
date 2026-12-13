@@ -501,18 +501,25 @@ and a rule in text fades; so the hook shows the help itself at the first call th
   is skipped and logged. No tool name is in the code.
 - At PreToolUse, for a Bash call that is not refused: a tool is used when it is the command name of a simple command of
   the call (internal/shellwords, `Commands`; never an argument, never a lookup such as `command -v`). Its counter is per
-  session and agent (a subagent gets the help too); while it is 0, the hook runs the tool's help lines, puts their output
-  into the call's context and counts the tool; a help call the agent runs itself counts without a run.
-- The run: through a port, no shell, the call's own command word as the program when it is an absolute or `~/` path,
-  else the bare name through PATH; an environment of PATH and HOME only; empty stdin; one shared deadline of 4 s for all
-  runs of a call (Claude Code kills a hook after its hook timeout, 10 s); the process group killed at the end; the output
-  cleaned of control bytes and terminal escapes and cut to the hooks' field cap.
+  session and agent (a subagent gets the help too); while it is 0, the hook plans the tool's help lines, counts the
+  tool, and the help's output is added to the call's context; a help call the agent runs itself counts without a run.
+- Where it runs: on the caller's host, in the `chatlog hook` process, never in the server. The server (or the local
+  handler when no server answers) only plans: it reads the registry, moves the counter and answers which argv to run
+  (`first_runs` in the /hook answer). The hook client runs them with its own PATH and HOME, so the help is that of the
+  binary the session will really run, on its own host: a server whose PATH lacks a tool, or a fleet agent whose hook
+  forwards to another machine's server, still gets the right help.
+- The run: through a port (internal/helprun), no shell, only argv in the help shape (one help word, then flags: the
+  client checks every planned line again), the call's own command word as the program when it is an absolute or `~/`
+  path (`~/` made the client's HOME), else the bare name through the client's PATH; an environment of PATH and HOME
+  only; empty stdin; one shared deadline for all runs of a call, 4 s or 8 s after the hook started when that is sooner
+  (Claude Code kills a hook after its hook timeout, 10 s); the process group killed at the end; the output cleaned of
+  control bytes and terminal escapes and cut to the client's hooks field cap.
+- Versions: an older `chatlog hook` ignores `first_runs` (no help shown, the counter already moved for that session);
+  an older server sends none and its own answer still holds the help it ran itself.
 - Who can write a registry note: anyone who can write notes, the session's own agent included; `chatlog kv lock` does
   not stop a set. So a note never names a program: it only picks help words for the program the call itself runs. What
   is left: the run happens before the call's own permission check, outside its sandbox, with the person's rights. The
-  piece is off until the person sets the role.
-- In this release the server passes no registry (the role lands with the role table): the piece is wired and tested,
-  and inert.
+  piece is off until the person sets the role `first_tools`.
 - The contract: internal/hookon/firsttools_words.md.
 
 ### Rollback and limits of these pieces
