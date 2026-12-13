@@ -472,11 +472,11 @@ func refuseLoops(ctx context.Context, tx *sql.Tx, project string, written, store
 			continue
 		}
 		loop := out.Refused[0]
-		w := written[at[col][slices.IndexFunc(in.Add, func(l Link) bool { return l == loop.Link })]]
-		if len(loop.Path) == 2 {
+		w := written[at[col][loop.Index]]
+		if loop.Link.S == loop.Link.O {
 			return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", w.S, w.P, w.O)
 		}
-		return refuse("link %s %s %s: closes the cycle %s; a key never replaces itself (supersedes chains are checked %d hops deep)", w.S, w.P, w.O, loop.Text(), LoopDepth)
+		return refuse("link %s %s %s: closes the cycle %s; a key never replaces itself (supersedes chains are checked %d edges deep); delete the edge that leads back first", w.S, w.P, w.O, loop.Text(), LoopDepth)
 	}
 	return nil
 }

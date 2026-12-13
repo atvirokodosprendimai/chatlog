@@ -5,8 +5,9 @@ package store
 
 import "strings"
 
-// LoopDepth is how many supersedes edges a cycle check follows from a new link's object before it gives up: a chain
-// longer than this that comes back is not seen (the walk stays bounded however the notes grow).
+// LoopDepth is how many supersedes edges a cycle check follows from a new link's object before it gives up, so it sees
+// a cycle of at most LoopDepth+1 edges counting the new one; a longer chain that comes back is not seen (the walk stays
+// bounded however the notes grow).
 const LoopDepth = 64
 
 // LoopsIn is one call's added links and the live supersedes edges they meet, keys as the store qualifies them (a key of
@@ -16,11 +17,12 @@ type LoopsIn struct {
 	Depth     int
 }
 
-// Loop is a refused added link and the path that makes it a loop, the link's subject first and last (A > B > A); a
-// self edge is the path A > A.
+// Loop is a refused added link, its place in LoopsIn.Add, and the path that makes it a loop, the link's subject first
+// and last (A > B > A); a self edge is the path A > A.
 type Loop struct {
-	Link Link
-	Path []string
+	Link  Link
+	Index int
+	Path  []string
 }
 
 // Text is the path as a refusal names it: the keys joined by " > ".
@@ -51,14 +53,14 @@ func linkLoops(in LoopsIn) LoopsOut {
 		edge(l)
 	}
 	var out LoopsOut
-	for _, l := range in.Add {
+	for i, l := range in.Add {
 		switch {
 		case l.OProject != "":
 		case l.S == l.O:
-			out.Refused = append(out.Refused, Loop{Link: l, Path: []string{l.S, l.S}})
+			out.Refused = append(out.Refused, Loop{Link: l, Index: i, Path: []string{l.S, l.S}})
 		case l.P == KVSupersedes:
 			if back := pathTo(next, l.O, l.S, depth); back != nil {
-				out.Refused = append(out.Refused, Loop{Link: l, Path: append([]string{l.S}, back...)})
+				out.Refused = append(out.Refused, Loop{Link: l, Index: i, Path: append([]string{l.S}, back...)})
 			}
 		}
 		edge(l)
