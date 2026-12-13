@@ -27,7 +27,8 @@ Moved out of kv-cas.md (its section 6) when it grew past 60 lines.
   always names them, on its keys' in-edges and on `via` when the reached key is the link's object.
 - Who stated an edge: an edge and a `via` carry `by` (m, src, me) when the link has one, left
   out when unknown, so follow 1 over old edges stays byte for byte. Design: kv-link-by.md.
-- Another project's note: a link with `o_project` (a path under the workspace, an alias or a key;
+- Another project's note: a link with `o_project` (a path under the workspace or inside a known root, an alias or a key;
+  a name the store does not know is refused, on a read too;
   stored as the key, a subfolder as `<key>/<sub>`) is walked into that project: the object is read in its own and global
   notes and `reached` carries `project` (its path); it is reached, not walked on. An edge's identity is (s, p, o,
   o_project). A `docs` object (a file path, e.g. an island's README) is shown as an object and never read as a note.
