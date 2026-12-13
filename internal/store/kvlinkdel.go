@@ -7,6 +7,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A link delete is a tombstone row, and a tombstone over an edge that was not live ends nothing. So a delete counts only
@@ -39,24 +41,16 @@ type LinkDelOut struct {
 }
 
 // decideLinkDel is the one decision of a delete: live here, ended; else not found, naming the global notes when they hold it.
+// The decision is the domain's (KvLinkDel); this maps the probes to it and the answer back.
 func decideLinkDel(in LinkDelIn) LinkDelOut {
-	var out LinkDelOut
-	seen := map[Link]bool{}
+	probes := make([]domain.KvLinkDelProbe, len(in.Probes))
 	for i, p := range in.Probes {
-		key := p.Link
-		key.By = ""
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		switch {
-		case p.Here:
-			out.Ended = append(out.Ended, i)
-		case p.Global:
-			out.NotFound = append(out.NotFound, KVLinkMiss{Link: p.Link, HeldIn: "global"})
-		default:
-			out.NotFound = append(out.NotFound, KVLinkMiss{Link: p.Link})
-		}
+		probes[i] = domain.KvLinkDelProbe{Link: domain.KvLink(p.Link), Here: p.Here, Global: p.Global}
+	}
+	o := domain.KvLinkDel(domain.KvLinkDelIn{Probes: probes})
+	out := LinkDelOut{Ended: o.Ended}
+	for _, m := range o.NotFound {
+		out.NotFound = append(out.NotFound, KVLinkMiss{Link: Link(m.Link), HeldIn: m.HeldIn})
 	}
 	return out
 }

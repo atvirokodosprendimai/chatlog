@@ -4,11 +4,12 @@
 package store
 
 import (
-	"cmp"
 	"context"
+	"maps"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A walk goes out from the keys a read named, level by level along kv_link, both ways, and returns every key it meets with
@@ -98,7 +99,7 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 	}
 	seen := map[walkEnd]bool{}
 	for _, k := range in.Start {
-		seen[walkEnd{key: k}] = true
+		seen[walkEnd{Key: k}] = true
 	}
 	labels := s.labelsFor(project)
 	frontier := in.Start
@@ -107,79 +108,34 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 		if err != nil {
 			return out, err
 		}
-		near := map[string]bool{}
-		for _, k := range frontier {
-			near[k] = true
-		}
 		// The far ends of the level's links, each with the first link (in s, p, o order) that names it.
-		var cand []walkEnd
-		via := map[walkEnd]Via{}
-		docs := map[walkEnd]bool{} // the object of a docs link: a file path, shown as a pointer, never read as a note
-		for _, l := range links {
-			for _, e := range [2]struct {
-				far    walkEnd
-				near   string
-				object bool
-			}{{walkEnd{l.OProject, l.O}, l.S, true}, {walkEnd{"", l.S}, l.O, false}} {
-				// a link that names its object's project does not touch this scope's key of that name
-				if !near[e.near] || seen[e.far] || !e.object && l.OProject != "" {
-					continue
-				}
-				if _, ok := via[e.far]; ok {
-					continue
-				}
-				v := Via{S: l.S, P: l.P, O: l.O, By: l.By}
-				if e.object {
-					v.Inverse = KVInverse[l.P]
-				}
-				via[e.far] = v
-				docs[e.far] = e.object && l.P == KVDocs
-				cand = append(cand, e.far)
-			}
-		}
+		lvl := domain.KvWalkLevel(domain.KvWalkLevelIn{Links: kvLinksIn(links), Frontier: frontier, Seen: seen, Inverse: KVInverse})
 		// Only the far ends that are keys are returned and walked on, read part by part until the cap.
 		var next []string
-		for part := range slices.Chunk(cand, in.batch) {
+		for part := range slices.Chunk(lvl.Cand, in.batch) {
 			heads, dead, err := s.walkEndHeads(ctx, project, part, in)
 			if err != nil {
 				return out, err
 			}
-			for _, e := range part {
+			got := domain.KvWalkPart(domain.KvWalkPartIn{
+				Part: part, Heads: heads, Dead: dead, Docs: lvl.Docs, Seen: seen,
+				Objects: in.Objects, KeysOnly: in.KeysOnly, Cap: in.Cap, Have: len(out.Reached),
+			})
+			for _, e := range got.Mark {
 				seen[e] = true
-				head, ok := heads[e]
-				if docs[e] {
-					head, ok = "", false // a path, even where a key of that name exists: never read, never walked on
-				}
-				if !ok && (!in.Objects || dead[e] && !docs[e]) { // a docs path is shown even where a deleted key had its name
-					continue
-				}
-				if len(out.Reached) == in.Cap {
-					out.Truncated = true
-					return out, nil
-				}
-				r := Reached{Key: e.key, Depth: depth, Via: via[e]}
-				if r.Project, err = labels.of(ctx, e.project); err != nil {
+			}
+			for _, it := range got.Items {
+				r := Reached{Key: it.End.Key, Depth: depth, Via: Via(lvl.Via[it.End]), Head: it.Head, Object: it.Object}
+				if r.Project, err = labels.of(ctx, it.End.Project); err != nil {
 					return out, err
 				}
-				if !ok { // a pointer: shown where it hangs, never walked on
-					r.Object = true
-					out.Reached = append(out.Reached, r)
-					continue
-				}
-				if !in.KeysOnly {
-					r.Head = head
-				}
 				out.Reached = append(out.Reached, r)
-				if e.project != "" { // another project's key: reached, not walked on
-					continue
-				}
-				next = append(next, e.key)
-				// a global note is linked from as its stored name, without the prefix
-				if g, ok := strings.CutPrefix(e.key, GlobalPrefix); ok && !seen[walkEnd{key: g}] {
-					seen[walkEnd{key: g}] = true
-					next = append(next, g)
-				}
 			}
+			if got.Truncated {
+				out.Truncated = true
+				return out, nil
+			}
+			next = append(next, got.Next...)
 		}
 		frontier = next
 	}
@@ -187,14 +143,14 @@ func (s *Store) KVWalk(ctx context.Context, in KVWalkIn) (KVWalkOut, error) {
 }
 
 // walkEnd is one end a walk meets: a key and the project a link named for it (o_project), "" for the walk's own scope.
-type walkEnd struct{ project, key string }
+type walkEnd = domain.KvEnd
 
 // walkEndHeads is walkHeads for ends: each group of ends is read in its project, the walk's own scope for "".
 func (s *Store) walkEndHeads(ctx context.Context, project string, ends []walkEnd, in KVWalkIn) (map[walkEnd]string, map[walkEnd]bool, error) {
 	heads, dead := map[walkEnd]string{}, map[walkEnd]bool{}
 	byProject := map[string][]string{}
 	for _, e := range ends {
-		byProject[e.project] = append(byProject[e.project], e.key)
+		byProject[e.Project] = append(byProject[e.Project], e.Key)
 	}
 	for p, names := range byProject {
 		scope, _ := splitOProject(p) // a subfolder is a label: the notes are read in the whole project
@@ -206,10 +162,10 @@ func (s *Store) walkEndHeads(ctx context.Context, project string, ends []walkEnd
 			return nil, nil, err
 		}
 		for k, v := range h {
-			heads[walkEnd{p, k}] = v
+			heads[walkEnd{Project: p, Key: k}] = v
 		}
 		for k := range d {
-			dead[walkEnd{p, k}] = true
+			dead[walkEnd{Project: p, Key: k}] = true
 		}
 	}
 	return heads, dead, nil
@@ -227,11 +183,7 @@ func (s *Store) levelLinks(ctx context.Context, project string, frontier []strin
 		}
 		links = append(links, l...)
 	}
-	cmpLink := func(a, b Link) int {
-		return cmp.Or(cmp.Compare(a.S, b.S), cmp.Compare(kvPredRank(a.P), kvPredRank(b.P)), cmp.Compare(a.P, b.P), cmp.Compare(a.O, b.O), cmp.Compare(a.OProject, b.OProject))
-	}
-	slices.SortFunc(links, cmpLink)
-	return slices.CompactFunc(links, func(a, b Link) bool { return cmpLink(a, b) == 0 }), nil
+	return kvLinksOut(domain.KvLinkOrder(domain.KvLinkOrderIn{Links: kvLinksIn(links)}).Links), nil
 }
 
 // walkHeads reads the heads of the names that are keys, by the name as asked: a read of global/x answers x, so the global
@@ -239,18 +191,11 @@ func (s *Store) levelLinks(ctx context.Context, project string, frontier []strin
 // asks for objects (it reads the deleted ones too, to tell a deleted key from a pointer) and not for deleted keys.
 func (s *Store) walkHeads(ctx context.Context, project string, names []string, in KVWalkIn) (heads map[string]string, dead map[string]bool, err error) {
 	heads, dead = map[string]string{}, map[string]bool{}
-	var plain, global []string
-	for _, k := range names {
-		if strings.HasPrefix(k, GlobalPrefix) {
-			global = append(global, k)
-		} else {
-			plain = append(plain, k)
-		}
-	}
+	split := domain.KvSplitGlobal(domain.KvSplitIn{Names: names})
 	for _, q := range []struct {
 		names  []string
 		prefix string
-	}{{plain, ""}, {global, GlobalPrefix}} {
+	}{{split.Plain, ""}, {split.Global, GlobalPrefix}} {
 		if len(q.names) == 0 {
 			continue
 		}
@@ -258,13 +203,13 @@ func (s *Store) walkHeads(ctx context.Context, project string, names []string, i
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, e := range kv {
-			if e.DeletedAt != nil && !in.WithDeleted {
-				dead[q.prefix+e.Key] = true
-				continue
-			}
-			heads[q.prefix+e.Key] = e.Value
+		rows := make([]domain.KvHeadRow, len(kv))
+		for i, e := range kv {
+			rows[i] = domain.KvHeadRow{Key: e.Key, Value: e.Value, Deleted: e.DeletedAt != nil}
 		}
+		got := domain.KvHeads(domain.KvHeadsIn{Prefix: q.prefix, Rows: rows, WithDeleted: in.WithDeleted})
+		maps.Copy(heads, got.Heads)
+		maps.Copy(dead, got.Dead)
 	}
 	return heads, dead, nil
 }

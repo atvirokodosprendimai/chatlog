@@ -3,7 +3,7 @@
 
 package store
 
-import "fmt"
+import "github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 
 // A set without the global/ prefix lands in the caller's project. When the global notes already hold a live value under
 // the same key, the new project note hides it for that project from then on (the project's own wins while it is live).
@@ -26,13 +26,9 @@ type shadowOut struct{ Warnings []string }
 // shadowWarnings names each key whose write starts hiding a live global note: in a project scope, no live value of its
 // own before, a live global one. One line per such key, in the order of In.
 func shadowWarnings(in shadowIn) shadowOut {
-	var out shadowOut
-	for _, k := range in.Keys {
-		if !k.Project || k.OwnLive || !k.GlobalLive {
-			continue
-		}
-		g := GlobalPrefix + k.Stored
-		out.Warnings = append(out.Warnings, fmt.Sprintf("%s: shadows %s (live global value); write %s to change the shared note, or keep this as a project override", k.Key, g, g))
+	keys := make([]domain.KvShadowKey, len(in.Keys))
+	for i, k := range in.Keys {
+		keys[i] = domain.KvShadowKey(k)
 	}
-	return out
+	return shadowOut{Warnings: domain.KvShadow(domain.KvShadowIn{Keys: keys}).Warnings}
 }

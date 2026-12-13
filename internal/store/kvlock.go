@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // ErrHeld marks a write refused because a del it names is held (docs/kv-lock.md): the key heads live keys the write
@@ -82,17 +83,8 @@ func (s *Store) checkDels(ctx context.Context, q kvQuerier, project string, w de
 // caller wrote it, with its fail text.
 func (s *Store) delHeld(ctx context.Context, q kvQuerier, project string, w delWrite) (map[string]string, error) {
 	held := map[string]string{}
-	gone := map[string]bool{} // what the same write deletes, by colOf2
-	for _, k := range w.del {
-		gone[colOf2(project, k)] = true
-	}
-	adds := map[string]string{} // what the same write makes live, by colOf2: its value for a set, "" for a count
-	for _, k := range w.incs {
-		adds[colOf2(project, k)] = ""
-	}
-	for k, v := range w.set {
-		adds[colOf2(project, k)] = v
-	}
+	plan := domain.KvDelPlan(domain.KvDelPlanIn{Project: project, Del: w.del, Set: w.set, Incs: w.incs})
+	gone, adds := plan.Gone, plan.Adds // what the same write deletes and makes live, by colOf2
 	for _, k := range w.del {
 		if _, done := held[k]; done {
 			continue
@@ -199,36 +191,16 @@ func liveChildren(ctx context.Context, q kvQuerier, col, stored string, global b
 		return "", err
 	}
 	defer rows.Close()
-	seen := map[string]bool{}
+	var live []string
 	for rows.Next() {
 		var c string
 		if err := rows.Scan(&c); err != nil {
 			return "", err
 		}
-		if !gone[col+"\x00"+c] {
-			seen[c] = true
-		}
+		live = append(live, c)
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	for a := range adds {
-		if c, ok := strings.CutPrefix(a, col+"\x00"); ok && strings.HasPrefix(c, stored+"/") {
-			seen[c] = true
-		}
-	}
-	if len(seen) == 0 {
-		return "", nil
-	}
-	left := slices.Sorted(maps.Keys(seen))
-	if global {
-		for i := range left {
-			left[i] = GlobalPrefix + left[i]
-		}
-	}
-	names := strings.Join(left[:min(3, len(left))], ", ")
-	if len(left) > 3 {
-		names += fmt.Sprintf(", ... (%d in all)", len(left))
-	}
-	return fmt.Sprintf("it heads %d live key(s) left after this write: %s; delete them in the same write or first, or keep it", len(left), names), nil
+	return domain.KvChildren(domain.KvChildrenIn{Stored: stored, Col: col, Global: global, Rows: live, Gone: gone, Adds: adds}).Why, nil
 }
