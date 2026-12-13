@@ -66,3 +66,48 @@ func TestTheRecallGateWinsOverABlockNote(t *testing.T) {
 		t.Fatalf("no gate: the note blocks: %s", got)
 	}
 }
+
+// The turn's calls come from this hook's own rows (the session's tool rows since its last UserPromptSubmit row), so a
+// transcript that is missing, empty or behind the hook can neither hide this turn's call nor lend an older turn's
+// (the adversary's A1, A2, A3 and the turn-2 lag on 76a8ca8c). Every name below is made up.
+func TestStopReadsTheTurnsCallsFromTheStoreNotOnlyTheTranscript(t *testing.T) {
+	note := []string{"hook/on/stop/intentfilter", "on", "hook/on/stop/intentfilter/tool", "mcp__tracker__.*",
+		"hook/on/stop/intentfilter/notanswer", `^\s*(need|spec|how):`, "hook/on/stop/intentfilter/action", "block intent missing"}
+	ask := `{"type":"user","message":{"role":"user","content":"take issue 7"}}`
+	call := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__tracker__issue_get","input":{"id":7}}]}}`
+	answer := `{"type":"assistant","message":{"content":[{"type":"text","text":"I fixed it."}]}}`
+	blocked := `"reason":"chatlog hook/on/stop/intentfilter: intent missing"`
+	for _, c := range []struct {
+		name  string
+		lines []string // the transcript as the Stop hook finds it; nil: no file at all
+		turn2 bool     // a second prompt (with an Edit) came after the tracker turn
+		block bool
+	}{
+		{"A1 no transcript file: this turn's tracker call still counts", nil, false, true},
+		{"A3 an empty transcript: the call still counts", []string{}, false, true},
+		{"A2 a transcript behind the hook (the prompt only): the call still counts", []string{ask}, false, true},
+		{"turn-2 lag: the transcript holds turn 1's call, not turn 2's prompt: turn 1's call does not count", []string{ask, call, answer}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.kv(note...)
+			tp := r.dir + "/none.jsonl"
+			if c.lines != nil {
+				tp = r.transcript(c.lines...)
+			}
+			hook := func(event, js string) { r.raw(event, js) } // a missing transcript is logged by the hook, never fatal
+			hook("UserPromptSubmit", fmt.Sprintf(`{"session_id":"s1","prompt":"take issue 7","transcript_path":%q}`, tp))
+			hook("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"mcp__tracker__issue_get","tool_use_id":"t1","tool_input":{"id":7},"transcript_path":%q}`, tp))
+			hook("PostToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"mcp__tracker__issue_get","tool_use_id":"t1","tool_input":{"id":7},"tool_response":"x","transcript_path":%q}`, tp))
+			if c.turn2 {
+				hook("UserPromptSubmit", fmt.Sprintf(`{"session_id":"s1","prompt":"thanks, now rename the file","transcript_path":%q}`, tp))
+				hook("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Edit","tool_use_id":"t2","tool_input":{"file_path":"a"},"transcript_path":%q}`, tp))
+				hook("PostToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Edit","tool_use_id":"t2","tool_input":{"file_path":"a"},"tool_response":"ok","transcript_path":%q}`, tp))
+			}
+			got := r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q,"last_assistant_message":"I fixed it."}`, tp))
+			if c.block != strings.Contains(got, blocked) {
+				t.Fatalf("want block %v, got %s", c.block, got)
+			}
+		})
+	}
+}
