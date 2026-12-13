@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Atviro kodo sprendimai
 
 // Package tei is the client of Text Embeddings Inference: /embed and /rerank over HTTP. An empty URL turns that step off.
+// It is the shell: it does the HTTP calls and the waiting between them; what to send, what a reply must satisfy and
+// whether a failed attempt is sent again are the pure T in internal/tei/domain.
 package tei
 
 import (
@@ -14,7 +16,8 @@ import (
 	"net"
 	"net/http"
 	"time"
-	"unicode/utf8"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/tei/domain"
 )
 
 // MaxInputBytes clips what is sent. The model truncates at 8192 tokens anyway (auto_truncate), and TEI refuses a body over 2 MB.
@@ -25,7 +28,7 @@ const MaxInputBytes = 64 << 10
 const RerankInputBytes = 4 << 10
 
 // ErrOff is returned at once when no URL is configured for the call: the step is off, not failing.
-var ErrOff = errors.New("not configured")
+var ErrOff = domain.ErrOff
 
 // Client talks to one embedder and one reranker.
 type Client struct {
@@ -40,15 +43,7 @@ func New(embedURL, rerankURL string) *Client {
 }
 
 // Clip returns s within n bytes, on a rune boundary.
-func Clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
+func Clip(s string, n int) string { return domain.Clip(domain.ClipIn{S: s, N: n}).S }
 
 type statusError struct {
 	code int
@@ -57,31 +52,31 @@ type statusError struct {
 
 func (e statusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.msg) }
 
-func (c *Client) post(ctx context.Context, url string, body, into any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
+func (c *Client) post(ctx context.Context, url string, body []byte, into any) error {
 	var last error
 	for try := 0; try < c.Attempts; try++ {
-		if try > 0 {
+		if wait := domain.Backoff(domain.BackoffIn{Try: try}).Wait; wait > 0 {
 			select {
-			case <-time.After(time.Duration(try) * time.Second):
+			case <-time.After(wait):
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
-		last = c.once(ctx, url, b, into)
+		last = c.once(ctx, url, body, into)
 		if last == nil {
 			return nil
 		}
+		in := domain.VerdictIn{CtxDone: ctx.Err() != nil}
 		if ne := net.Error(nil); errors.As(last, &ne) && ne.Timeout() {
-			return last // the server may still be computing it: a resend doubles the work
+			in.Timeout = true
 		}
-		if se, ok := last.(statusError); ok && se.code < 500 {
-			return last // a refusal: the same request gets the same answer
+		if se, ok := last.(statusError); ok {
+			in.Status = se.code
 		}
-		if ctx.Err() != nil {
+		switch domain.Verdict(in).Verdict {
+		case domain.Return:
+			return last
+		case domain.Cancel:
 			return ctx.Err()
 		}
 	}
@@ -108,48 +103,34 @@ func (c *Client) once(ctx context.Context, url string, body []byte, into any) er
 
 // Embed returns one vector per text, in order.
 func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	if c.EmbedURL == "" {
-		return nil, fmt.Errorf("embedder %w", ErrOff)
-	}
-	in := make([]string, len(texts))
-	for i, t := range texts {
-		in[i] = Clip(t, MaxInputBytes)
-	}
-	var out [][]float32
-	if err := c.post(ctx, c.EmbedURL+"/embed", map[string]any{"inputs": in, "truncate": true}, &out); err != nil {
+	req, err := domain.EmbedRequest(domain.EmbedRequestIn{BaseURL: c.EmbedURL, Texts: texts, MaxBytes: MaxInputBytes})
+	if err != nil {
 		return nil, err
 	}
-	if len(out) != len(in) {
-		return nil, fmt.Errorf("embed: %d vectors for %d texts", len(out), len(in))
+	var out [][]float32
+	if err := c.post(ctx, req.URL, req.Body, &out); err != nil {
+		return nil, err
 	}
-	return out, nil
+	res, err := domain.EmbedResponse(domain.EmbedResponseIn{Vectors: out, Texts: len(texts)})
+	if err != nil {
+		return nil, err
+	}
+	return res.Vectors, nil
 }
 
 // Rerank returns one score per text, by the text's position.
 func (c *Client) Rerank(ctx context.Context, query string, texts []string) ([]float32, error) {
-	if c.RerankURL == "" {
-		return nil, fmt.Errorf("reranker %w", ErrOff)
-	}
-	in := make([]string, len(texts))
-	for i, t := range texts {
-		in[i] = Clip(t, RerankInputBytes)
-	}
-	var out []struct {
-		Index int     `json:"index"`
-		Score float32 `json:"score"`
-	}
-	if err := c.post(ctx, c.RerankURL+"/rerank", map[string]any{"query": query, "texts": in, "truncate": true}, &out); err != nil {
+	req, err := domain.RerankRequest(domain.RerankRequestIn{BaseURL: c.RerankURL, Query: query, Texts: texts, MaxBytes: RerankInputBytes})
+	if err != nil {
 		return nil, err
 	}
-	scores := make([]float32, len(in))
-	if len(out) != len(in) {
-		return nil, fmt.Errorf("rerank: %d scores for %d texts", len(out), len(in))
+	var out []domain.RerankItem
+	if err := c.post(ctx, req.URL, req.Body, &out); err != nil {
+		return nil, err
 	}
-	for _, r := range out {
-		if r.Index < 0 || r.Index >= len(in) {
-			return nil, fmt.Errorf("rerank: index %d of %d", r.Index, len(in))
-		}
-		scores[r.Index] = r.Score
+	res, err := domain.RerankResponse(domain.RerankResponseIn{Items: out, Texts: len(texts)})
+	if err != nil {
+		return nil, err
 	}
-	return scores, nil
+	return res.Scores, nil
 }
