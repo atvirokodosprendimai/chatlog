@@ -3,6 +3,14 @@ internal/attention
 internal/kvlock
 internal/shellwords
 internal/chunk/domain
+internal/config/domain
+internal/eval/domain
+internal/ingest/domain
+internal/project/domain
+internal/tei/domain
+internal/transcript/domain
+internal/vector/domain
+internal/wake/domain
 internal/redact/domain
 internal/rel/domain
 internal/score/domain
