@@ -27,7 +27,7 @@ func FromRows(in RowsIn) RowsOut {
 			if r.Input != "" {
 				out.Events = append(out.Events, Event{Kind: KindSaid, Text: r.Input, Turn: out.Turn})
 			}
-		case strings.HasPrefix(r.Output, "[failed]"):
+		case strings.HasPrefix(r.Output, FailedMark):
 			out.Events = append(out.Events, Event{Kind: KindError, Text: r.Output, Turn: out.Turn})
 		case denyRX.MatchString(r.Output):
 			out.Events = append(out.Events, Event{Kind: KindDeny, Text: r.Output, Turn: out.Turn})

@@ -347,7 +347,11 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		}
 		out := outputField(resp, in.ToolInput, h.Max())
 		if in.Event == "PostToolUseFailure" && !in.IsInterrupt { // marked, so a reader of the rows knows the call failed
-			out = Field(attention.FailedMark+out, h.Max())
+			// the mark goes on before the cap: one cut, and its "+N bytes" count stays true
+			out = attention.FailedMark + redact.DotenvOutput
+			if !touchesEnv(in.ToolInput) {
+				out = Field(attention.FailedMark+text(resp), h.Max())
+			}
 		}
 		var start time.Time
 		ok := false
