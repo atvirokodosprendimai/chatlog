@@ -24,7 +24,7 @@ import (
 // chatlog kv lock|unlock PREFIX [--project P] (docs/kv-lock.md section 3): through the server, as kv inc does; the texts
 // are the contract's.
 func TestKVLockCommands(t *testing.T) {
-	ctx := context.Background()
+	ctx := store.WithOwn(context.Background(), "p") // the test's own project, read before anything is written there
 	dir, st := ownStore(t)
 	defer st.Close()
 	sock := filepath.Join(testenv.SockDir(t), "s.sock")
@@ -76,6 +76,9 @@ func TestKVLockCommands(t *testing.T) {
 	}
 
 	// --project: the project's own note
+	if _, err := st.KVWrite(ctx, "p", map[string]string{"seed/p": "x"}, nil); err != nil { // p is a project the store knows
+		t.Fatal(err)
+	}
 	step("locked island: lock/island = append\n", "lock", "--project", "p", "island")
 	if r := rows("p", "lock/island"); len(r) != 1 || r[0].Value != "append" {
 		t.Fatalf("project lock: %+v", r)

@@ -303,7 +303,7 @@ func TestDoneFinishesOnlyTheWakesTheDumpWasFor(t *testing.T) {
 func TestADigestNoteAddsAPrefixToItsKindOnly(t *testing.T) {
 	ctx, st := context.Background(), openStore(t)
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
-	if _, err := st.KVWrite(ctx, "webshop", map[string]string{"legend/arrow": "-> means a pointer"}, nil); err != nil {
+	if _, err := st.KVWrite(own("webshop"), "webshop", map[string]string{"legend/arrow": "-> means a pointer"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	before, err := Digest(ctx, st, Clear, "webshop", now, 24000)

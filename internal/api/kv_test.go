@@ -41,7 +41,27 @@ func server(t *testing.T) (*httptest.Server, *store.Store) {
 
 func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
 	t.Helper()
-	resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+	return postOwn(t, srv, "", path, body)
+}
+
+// ownCtx marks a test's own seeding as the work of a caller whose own default project is p (store.WithOwn): a made-up
+// project is born by its first write only as its caller's own. testCtx is that of p, the project most tests work in.
+func ownCtx(p string) context.Context { return store.WithOwn(context.Background(), p) }
+
+var testCtx = ownCtx("p")
+
+// postOwn is post from a caller whose own default project is own (OwnProjectHeader; "" sends none).
+func postOwn(t *testing.T, srv *httptest.Server, own, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if own != "" {
+		req.Header.Set(OwnProjectHeader, own)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +71,16 @@ func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
 	return resp.StatusCode, b.String()
 }
 
+// ownClient is a client of sock whose own default project is own.
+func ownClient(sock, own string) *Client {
+	c := NewClient(sock)
+	c.Own = own
+	return c
+}
+
 func TestKVReadFollowsEdgesBothWaysAndByObject(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	st.KVWrite(ctx, "p", map[string]string{"waits/m/image": "WAIT M", "now/legal/api": "STATE live", "fact/x": "x"}, nil)
 	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"waits/m/image","p":"blocked_by","o":"now/legal/api"},{"s":"now/legal/api","p":"applies_to","o":"zone/legal"}]}`); code != 200 || !strings.Contains(body, `"added":2`) {
 		t.Fatalf("link: %d %s", code, body)
@@ -85,7 +112,7 @@ func TestKVReadFollowsEdgesBothWaysAndByObject(t *testing.T) {
 // A walk: a -> b -> c -> a is a cycle, c -> d, e -> d, d -> x (x deleted), a -> chat:1 (a pointer, not a key).
 func walkFixture(t *testing.T, st *store.Store) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"fact/a": "A", "fact/b": "B", "fact/c": "C", "fact/d": "D", "fact/e": "E", "fact/x": "X"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +208,7 @@ func TestKVReadFollowTakesDepths0To10(t *testing.T) {
 // when asked on follow 1 (its bytes stay as they were), always on a walk.
 func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	set := map[string]string{"fact/o": "O"}
 	var links []store.Link
 	for _, p := range store.KVPredicates {
@@ -232,7 +259,7 @@ func TestKVReadInverseNamesEveryInEdge(t *testing.T) {
 // shape the base (chatlog 3954f86) gives: store.Edge and its JSON are not changed here.
 func TestKVReadOldFixedByEdgeReadsAsBefore(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	st.KVWrite(ctx, "p", map[string]string{"known/k": "K", "rule/r": "R"}, nil)
 	if err := st.KVLink(ctx, "p", []store.Link{{S: "known/k", P: "fixed_by", O: "rule/r"}}, nil); err != nil {
 		t.Fatal(err)
@@ -250,7 +277,7 @@ func TestKVReadOldFixedByEdgeReadsAsBefore(t *testing.T) {
 // A hub cannot flood a walk: the answer stops at 500 and says so.
 func TestKVReadWalkStopsAt500(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	set := map[string]string{"hub": "H"}
 	var links []store.Link
 	for i := range store.KVWalkCap + 1 {
@@ -371,7 +398,7 @@ func TestKVReadContextRanksTheWalkAndNoContextAsksNoModel(t *testing.T) {
 
 func TestKVReadWithoutFollowCarriesNoEdges(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	st.KVWrite(ctx, "p", map[string]string{"fact/a": "v", "fact/b": "w"}, nil)
 	st.KVLink(ctx, "p", []store.Link{{S: "fact/a", P: "see_also", O: "fact/b"}}, nil)
 	_, body := post(t, srv, "/kv/read", `{"project":"p","prefixes":["fact/"]}`)
@@ -419,9 +446,10 @@ func TestARequestWithoutAProjectResolvesLikeTheCLI(t *testing.T) {
 
 func TestOneProjectsNotesAreNotAnothersAcrossTheSocket(t *testing.T) {
 	srv, _ := server(t)
-	post(t, srv, "/kv/write", `{"project":"alpha","set":{"now/x":"alpha's","global/rule/r":"everyone's"}}`)
+	postOwn(t, srv, "alpha", "/kv/write", `{"project":"alpha","set":{"now/x":"alpha's","global/rule/r":"everyone's"}}`)
 	read := func(project string) string {
-		_, body := post(t, srv, "/kv/read", `{"project":"`+project+`","prefixes":[""]}`)
+		// each read from a caller in that project's own folder: beta, holding nothing yet, is its caller's own
+		_, body := postOwn(t, srv, project, "/kv/read", `{"project":"`+project+`","prefixes":[""]}`)
 		return body
 	}
 	if b := read("alpha"); !strings.Contains(b, "alpha's") || !strings.Contains(b, "everyone's") {
@@ -430,7 +458,7 @@ func TestOneProjectsNotesAreNotAnothersAcrossTheSocket(t *testing.T) {
 	if b := read("beta"); strings.Contains(b, "alpha's") || !strings.Contains(b, "everyone's") {
 		t.Errorf("beta: %s", b)
 	}
-	if b := read("*"); !strings.Contains(b, "alpha's") {
+	if _, b := post(t, srv, "/kv/read", `{"project":"*","prefixes":[""]}`); !strings.Contains(b, "alpha's") {
 		t.Errorf("every project: %s", b)
 	}
 }
@@ -460,8 +488,8 @@ func TestArchiveFlipAcrossTheSocket(t *testing.T) {
 // stale 1 returns only the notes gone old: here under the made-up stale prefixes the roles name, past stale_after.
 func TestKVReadStaleOneReturnsOnlyTheStaleKeys(t *testing.T) {
 	srv, st := server(t)
-	st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "state/ wait/", "system/stale_after": "2h"}, nil)
-	st.KVWrite(context.Background(), "p", map[string]string{"state/a": "x", "wait/b": "y", "fact/c": "z"}, nil)
+	st.KVWrite(testCtx, store.GlobalProject, map[string]string{"system/stale": "state/ wait/", "system/stale_after": "2h"}, nil)
+	st.KVWrite(testCtx, "p", map[string]string{"state/a": "x", "wait/b": "y", "fact/c": "z"}, nil)
 	later := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339) // read as they stand then: state/ and wait/ went stale
 	read := `{"project":"p","prefixes":["state/","wait/","fact/"],"at":"` + later + `"`
 	code, body := post(t, srv, "/kv/read", read+`,"stale":1}`)
@@ -501,7 +529,7 @@ func TestKVReadStaleListsOnlyTheNotesPastTheirExpiryAndSoftDeleteIsFound(t *test
 
 func TestKVWriteConditionsOverTheSocket(t *testing.T) {
 	srv, _ := server(t)
-	if code, body := post(t, srv, "/kv/write", `{"set":{"task/adr/3":"mine"},"if_absent":["task/adr/3"],"project":"alpha"}`); code != 200 {
+	if code, body := postOwn(t, srv, "alpha", "/kv/write", `{"set":{"task/adr/3":"mine"},"if_absent":["task/adr/3"],"project":"alpha"}`); code != 200 {
 		t.Fatalf("first claim: %d %s", code, body)
 	}
 	code, body := post(t, srv, "/kv/write", `{"set":{"task/adr/3":"yours"},"if_absent":["task/adr/3"],"project":"alpha"}`)
@@ -656,7 +684,7 @@ func TestKVWriteRefusesABodyOfAbsurdSize(t *testing.T) {
 // so a reader never quotes it as current. Without a context the order is the walk's; follow 1 carries no mark.
 func TestKVReadWalkMarksSupersededKeys(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A now", "rule/b": "B was", "rule/c": "C was before"}, nil)
 	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "supersedes", O: "rule/b"}, {S: "rule/b", P: "supersedes", O: "rule/c"}}, nil); err != nil {
 		t.Fatal(err)
@@ -684,7 +712,7 @@ func TestKVReadWalkMarksSupersededKeys(t *testing.T) {
 // Ranked by a context, the current key of a chain comes first though the old ones fit the words better.
 func TestKVReadRankPutsTheCurrentKeyOfAChainFirst(t *testing.T) {
 	srv, st := server(t)
-	ctx := context.Background()
+	ctx := testCtx
 	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A now", "rule/b": "B was", "rule/c": "C was before", "rule/d": "D"}, nil)
 	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "supersedes", O: "rule/b"}, {S: "rule/b", P: "supersedes", O: "rule/c"},
 		{S: "rule/d", P: "see_also", O: "rule/a"}, {S: "rule/d", P: "see_also", O: "rule/b"}, {S: "rule/d", P: "see_also", O: "rule/c"}}, nil); err != nil {
@@ -702,7 +730,7 @@ func TestKVReadRankPutsTheCurrentKeyOfAChainFirst(t *testing.T) {
 // walk (follow 2) return by where it was given and no by field where not.
 func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 	srv, st := server(t)
-	st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "A", "rule/b": "B", "rule/c": "C"}, nil)
+	st.KVWrite(testCtx, "p", map[string]string{"rule/a": "A", "rule/b": "B", "rule/c": "C"}, nil)
 	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"rule/a","p":"see_also","o":"rule/b","by":"src"},{"s":"rule/b","p":"affects","o":"rule/c"}]}`); code != 200 {
 		t.Fatalf("link: %d %s", code, body)
 	}
@@ -728,7 +756,7 @@ func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 // The server says how many links carried a by; a server from before by answers without it, and the client then says the
 // by was dropped (the edges are written): never a silent unknown where the caller sent a word.
 func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	_, st := server(t)
 	st.KVWrite(ctx, "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil)
 	serve := func(h http.Handler) *Client {

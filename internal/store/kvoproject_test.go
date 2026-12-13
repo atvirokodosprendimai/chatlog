@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -15,7 +14,7 @@ import (
 // twoProjects: project A (alias A) holds rule/a; project B (alias B) holds zone/b. A note of one is not a key of the other.
 func twoProjects(t *testing.T) *Store {
 	t.Helper()
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for _, p := range []struct{ key, alias, note, head string }{{keyA, "A", "rule/a", "RULE A"}, {keyB, "B", "zone/b", "ZONE B"}} {
 		if err := s.AddAlias(ctx, p.key, p.alias); err != nil {
 			t.Fatal(err)
@@ -29,7 +28,7 @@ func twoProjects(t *testing.T) *Store {
 
 func outOf(t *testing.T, s *Store, project, key string) []Edge {
 	t.Helper()
-	out, _, err := s.KVEdges(context.Background(), project, []string{key}, time.Time{})
+	out, _, err := s.KVEdges(testCtx, project, []string{key}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +37,7 @@ func outOf(t *testing.T, s *Store, project, key string) []Edge {
 
 func walkFrom(t *testing.T, s *Store, project, key string) []Reached {
 	t.Helper()
-	out, err := s.KVWalk(context.Background(), KVWalkIn{Project: project, Start: []string{key}, Depth: 3})
+	out, err := s.KVWalk(testCtx, KVWalkIn{Project: project, Start: []string{key}, Depth: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +47,7 @@ func walkFrom(t *testing.T, s *Store, project, key string) []Reached {
 // A link of B that names o_project A reaches A's rule/a from B, with its head and A's label; the same link without
 // o_project does not (known/example-cross-link); the two are two edges, and a delete names which one.
 func TestKVLinkOProjectReachesTheObjectInItsProject(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	plain := Link{S: "zone/b", P: "applies_to", O: "rule/a"}
 	cross := Link{S: "zone/b", P: "applies_to", O: "rule/a", OProject: "A"}
 	if err := s.KVLink(ctx, "B", []Link{plain}, nil); err != nil {
@@ -92,7 +91,7 @@ func reachedEq(a, b Reached) bool {
 // B's own rule/a and A's rule/a are two ends: a walk reaches both, each with its own head; B's rule/a has no in-edge from
 // the cross link, and linked_to tells them apart by linked_to_project.
 func TestKVLinkOProjectKeepsTheSameKeyOfTwoProjectsApart(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	if _, err := s.KVWrite(ctx, "B", map[string]string{"rule/a": "RULE B"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +118,7 @@ func TestKVLinkOProjectKeepsTheSameKeyOfTwoProjectsApart(t *testing.T) {
 
 // o_project names one project: "*" and global are refused, and an object under global/ names its scope already.
 func TestKVLinkOProjectRefusesAllAndGlobal(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	for name, l := range map[string]Link{
 		"every project": {S: "zone/b", P: "see_also", O: "rule/a", OProject: AllProjects},
 		"global":        {S: "zone/b", P: "see_also", O: "rule/a", OProject: GlobalProject},
@@ -141,16 +140,20 @@ func TestKVLinkOProjectRefusesAllAndGlobal(t *testing.T) {
 	}
 }
 
-// A name no project has (a typo) is refused on add, named, with the way to list the projects; a delete stays lenient, so a
+// A name no project has (a typo) is refused on add, named, with the way to list the projects, and so is a read of the
+// links into it (linked_to_project): never an empty answer for a typo; a delete stays lenient, so a
 // link written wrong can always be removed.
 func TestKVLinkOProjectRefusesAnUnknownProjectOnAdd(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	typo := Link{S: "zone/b", P: "see_also", O: "rule/a", OProject: "tunel"}
 	if err := s.KVLink(ctx, "B", []Link{typo}, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `"tunel"`) || !strings.Contains(err.Error(), "chatlog project ls") {
 		t.Fatalf("an unknown project on add: %v", err)
 	}
 	if got := outOf(t, s, "B", "zone/b"); len(got) != 0 {
 		t.Fatalf("a refused link was written: %+v", got)
+	}
+	if _, err := s.KVLinked(ctx, KVLinkedIn{Project: "B", O: "rule/a", OProject: "tunel"}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `"tunel"`) || !strings.Contains(err.Error(), "chatlog project ls") {
+		t.Fatalf("linked_to_project naming an unknown project: %v", err)
 	}
 	if err := s.KVLink(ctx, "B", nil, []Link{typo}); err != nil {
 		t.Fatalf("a delete naming an unknown project: %v", err)
@@ -159,7 +162,7 @@ func TestKVLinkOProjectRefusesAnUnknownProjectOnAdd(t *testing.T) {
 
 // The refusal of an edge both added and deleted names its o_project, so the two edges of one (s, p, o) are told apart.
 func TestKVLinkOProjectBothAddedAndDeletedNamesTheProject(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	l := Link{S: "zone/b", P: "see_also", O: "rule/a", OProject: "A"}
 	if err := s.KVLink(ctx, "B", []Link{l}, []Link{l}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "o_project A") {
 		t.Fatalf("both added and deleted: %v", err)
@@ -169,7 +172,7 @@ func TestKVLinkOProjectBothAddedAndDeletedNamesTheProject(t *testing.T) {
 // linked_to with linked_to_project reads every project's links with project "*": the cross link is found by its
 // project, and is no link into a rule/a without one.
 func TestKVLinkOProjectLinkedFromEveryProject(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	if err := s.KVLink(ctx, "B", []Link{{S: "zone/b", P: "applies_to", O: "rule/a", OProject: "A"}}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +187,7 @@ func TestKVLinkOProjectLinkedFromEveryProject(t *testing.T) {
 // A row an older binary wrote names no o_project: the column's default reads it as the edge it always was, its by as
 // stored even when no role names that word now.
 func TestKVLinkOProjectOldRowReadsAsBefore(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by) VALUES('zone/b', 'see_also', 'chat:1', '2026-12-01T00:00:00.000000000Z', 0, ?, 'boss')`, keyB); err != nil {
 		t.Fatal(err)
 	}

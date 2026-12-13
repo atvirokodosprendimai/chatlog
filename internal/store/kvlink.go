@@ -204,11 +204,12 @@ const OProjectMax = 256
 // it is dropped), else the project's key, /<subfolder> after it when the path named one. "*" and global name no one
 // project and are refused; so is an object under global/, which names its scope already, an object that is no key in
 // shape (a pointer has no project), a path that names no known root (the refusal lists the known ones) and a name of
-// two projects. With known (an add) a name the store knows as no project is refused too: ResolveProject takes an unknown
-// word for a project of its own, so a typo would link into an empty one. With lenient (a delete) a name that names no
+// two projects. A name the store knows as no project is refused too, on an add (the caller's own default passes
+// ResolveProject unseen, so a link into it before it holds anything is refused) and on a read (KVLinked: a typo never
+// answers an empty list). With lenient (a delete) a name that names no
 // project now (refused, or a word no project is known by: an alias removed since, a root gone from the cache) finds the
 // live edge instead (liveByLabel). l is the link as stored: its subject without global/.
-func (s *Store) objectProject(ctx context.Context, labels *labelCache, col string, l Link, known, lenient bool) (string, error) {
+func (s *Store) objectProject(ctx context.Context, labels *labelCache, col string, l Link, lenient bool) (string, error) {
 	o, oproject := l.O, l.OProject
 	if oproject == "" {
 		return "", nil
@@ -243,7 +244,7 @@ func (s *Store) objectProject(ctx context.Context, labels *labelCache, col strin
 		return "", nil
 	case sub != "" && !project.IsSha(key):
 		return "", refuse("object %s: o_project %q: a subfolder is kept only in a repository's project (its key a root commit)", o, oproject)
-	case known && !found:
+	case !found: // an add or a read; a delete went to liveByLabel above
 		msg := fmt.Sprintf("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
 		if paths.ws != "" {
 			msg += "; the paths under the workspace " + paths.ws + ": " + paths.known()
@@ -496,7 +497,7 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, out
 			if err := kvLinkShape(st, roles); err != nil {
 				return err
 			}
-			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
+			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 1); err != nil {
 				return err
 			}
 		}
@@ -738,7 +739,7 @@ func (s *Store) KVLinked(ctx context.Context, in KVLinkedIn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), Link{O: in.O, OProject: in.OProject}, false, false)
+	want, err := s.objectProject(ctx, s.labelsFor(project), colOf(project), Link{O: in.O, OProject: in.OProject}, false)
 	if err != nil {
 		return nil, err
 	}

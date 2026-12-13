@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,7 +14,7 @@ import (
 // KVRowsSince: one key's rows in the scope its write lands in, the last before since and every one after, in write
 // order; rows of another scope or another key are not in it. The rows are stamped by hand: no wall clock.
 func TestKVRowsSinceGivesTheLastRowBeforeAndEveryRowAfter(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	p, err := s.ResolveProject(ctx, "p")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +71,7 @@ func TestKVRowsSinceGivesTheLastRowBeforeAndEveryRowAfter(t *testing.T) {
 // written before it: the rows start at the one before the first row stamped at or after since (Sonnet review
 // 2026-12-10: the last row stamped before since dropped the 09:50 row).
 func TestKVRowsSinceAfterAClockStepBackKeepsTheWindowRows(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	p, err := s.ResolveProject(ctx, "p")
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +95,7 @@ func TestKVRowsSinceAfterAClockStepBackKeepsTheWindowRows(t *testing.T) {
 // A hot key's window is read in at most limit+1 rows, the latest: a 720h window of a key moved on every call reads a
 // bounded number of rows (Sonnet review 2026-12-10). Cut, the first row returned is the value the rest rise from.
 func TestKVRowsSinceReadsAtMostLimitRows(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	p, err := s.ResolveProject(ctx, "p")
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +126,7 @@ func TestKVRowsSinceReadsAtMostLimitRows(t *testing.T) {
 // A row whose time does not read is a refusal naming it, never the zero time: Windowed would read a zero time as older
 // than any window and leave an event of the window uncounted, with nothing logged (rv-correctness, 2026-12-10).
 func TestKVRowsSinceRefusesARowTimeThatDoesNotRead(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	p, err := s.ResolveProject(ctx, "p")
 	if err != nil {
 		t.Fatal(err)

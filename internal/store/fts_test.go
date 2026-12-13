@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -34,7 +33,7 @@ func readCalls(t *testing.T) int {
 // A query word found in thousands of exchanges must not read every one of those rows to rank them: on a disk that
 // caches no data, each row read is a disk read, and a search over the whole history took seconds.
 func TestFTSReadsTheRowsOfTheTopMatchesNotOfEveryMatch(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	at := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	const matches = 4000
 	pad := strings.Repeat("filler ", 500) // ~3.5 KB: each row has a page of its own, as the real rows do
@@ -62,7 +61,7 @@ func TestFTSReadsTheRowsOfTheTopMatchesNotOfEveryMatch(t *testing.T) {
 // The ranking is the one the plain join gives: the best bm25 among the rows that pass the filter, even when most of the
 // best matches are filtered out.
 func TestFTSRanksAsTheJoinDoesWhenTheFilterDropsMostMatches(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	at := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	var rows []Row
 	for i := range 600 {

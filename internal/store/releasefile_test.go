@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +14,7 @@ import (
 // rewritten), one deleted, a link and one exchange. This build opens a copy and reads it the same: the same file format,
 // the same triggers and both full-text indexes, whichever driver wrote it.
 func TestAFileWrittenByThePreviousDriverReadsTheSame(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	b, err := os.ReadFile("testdata/modernc-store.db")
 	if err != nil {
 		t.Fatal(err)

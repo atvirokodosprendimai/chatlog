@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"encoding/binary"
 	"math"
 	"math/rand/v2"
@@ -21,7 +20,7 @@ func f32(n int) []byte { return make([]byte, 4*n) }
 // TestCopyChunksCountsOwnParents: a copy writes new rows, keeps a row already there, and Present counts the batch's own
 // parents, never another parent's row.
 func TestCopyChunksCountsOwnParents(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, err := Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +46,7 @@ func TestCopyChunksCountsOwnParents(t *testing.T) {
 
 // TestPutChunksRefuses: each refusal names what is wrong and writes nothing of the batch.
 func TestPutChunksRefuses(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, err := Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +80,7 @@ func TestPutChunksRefuses(t *testing.T) {
 
 // TestVectorsMigratedRow: absent until set; set holds the count.
 func TestVectorsMigratedRow(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, err := Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +132,7 @@ func vecBlob(v []float32) []byte {
 // projects), so only the tie order tells them apart. The nearest chunks come back as the pure scan of the old path
 // (vector.Nearest: cosine high to low, ties by the lower id) orders them, with the same cosine.
 func TestNearChunksAnswersTheNearestParentsInTheOrderOfThePureScan(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)

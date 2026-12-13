@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ func padBlob(t *testing.T, xs ...float32) []byte {
 // older file could hold it) is never a hit and does not fail the search (vec1_cos_distance raises an error on blobs of
 // two lengths, so the statement must keep such a row away from it); a query of another length has no hits.
 func TestHasChunksAndARowOfAnotherLength(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if has, err := s.HasChunks(ctx, ChunkKV); err != nil || has {
 		t.Fatalf("empty: %v %v", has, err)
 	}
@@ -63,7 +62,7 @@ func TestHasChunksAndARowOfAnotherLength(t *testing.T) {
 
 // Chunks outlive a restart: after Close and Open of the same file HasChunks is true and NearChunks answers the same.
 func TestChunksOutliveARestart(t *testing.T) {
-	ctx, path := context.Background(), filepath.Join(t.TempDir(), "c.db")
+	ctx, path := testCtx, filepath.Join(t.TempDir(), "c.db")
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)

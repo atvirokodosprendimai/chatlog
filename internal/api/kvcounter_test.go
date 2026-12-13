@@ -17,7 +17,7 @@ import (
 // each counter's new value, and a write without them answers byte for byte as before.
 func TestKVWriteIncDecAnswersTheNewValues(t *testing.T) {
 	srv, st := server(t)
-	if code, body := post(t, srv, "/kv/write", `{"project":"p","inc":{"c/a":2,"c/b":"3"},"dec":{"c/c":1}}`); code != 200 || body != `{"written":3,"counters":{"c/a":2,"c/b":3,"c/c":-1}}`+"\n" {
+	if code, body := postOwn(t, srv, "p", "/kv/write", `{"project":"p","inc":{"c/a":2,"c/b":"3"},"dec":{"c/c":1}}`); code != 200 || body != `{"written":3,"counters":{"c/a":2,"c/b":3,"c/c":-1}}`+"\n" {
 		t.Fatalf("inc and dec: %d %q", code, body)
 	}
 	if code, body := post(t, srv, "/kv/write", `{"project":"p","set":{"x":"y"}}`); code != 200 || body != `{"written":1}`+"\n" {
@@ -46,7 +46,7 @@ func TestKVWriteIncDecAnswersTheNewValues(t *testing.T) {
 // beside their fields; without it the answer is the plain array as before.
 func TestKVReadSumsIsOptInAndCombines(t *testing.T) {
 	srv, st := server(t)
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"c/s1/a": "2", "c/s1/b": "3", "c/s2/a": "4", "c/w": "word"}, nil); err != nil {
+	if _, err := st.KVWrite(testCtx, "p", map[string]string{"c/s1/a": "2", "c/s1/b": "3", "c/s2/a": "4", "c/w": "word"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := store.KVSumOf{Total: 9, Counters: 3, Skipped: 1, Levels: map[string]int64{"c/": 9, "c/s1/": 5, "c/s2/": 4}}

@@ -59,6 +59,7 @@ func keysOf(evs []kvq.Event) []string {
 func TestKVWriteAndLinkPushNewGlobalKnowledgeOnce(t *testing.T) {
 	ctx := context.Background()
 	c, rec := knowledgeServer(t)
+	c.Own = "p" // the made-up project p is the caller's own: its first write is born there
 	seen := 0
 	step := func(name string, call func() error, want ...string) {
 		t.Helper()

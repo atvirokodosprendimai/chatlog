@@ -5,7 +5,6 @@ package store
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -32,7 +31,7 @@ func pendingOf(t *testing.T, s *Store, texts ...string) []Pending {
 	for i, text := range texts {
 		put(t, s, "p", i+1, text)
 	}
-	pend, err := s.PendingEmbeds(context.Background(), 10, time.Time{})
+	pend, err := s.PendingEmbeds(testCtx, 10, time.Time{})
 	if err != nil || len(pend) != len(texts) {
 		t.Fatalf("pending %v %v", pend, err)
 	}
@@ -43,7 +42,7 @@ func pendingOf(t *testing.T, s *Store, texts ...string) []Pending {
 func chunksOf(t *testing.T, s *Store, kind string) map[int64][]byte {
 	t.Helper()
 	out := map[int64][]byte{}
-	if err := s.EachChunk(context.Background(), kind, func(parent int64, vec []byte) error {
+	if err := s.EachChunk(testCtx, kind, func(parent int64, vec []byte) error {
 		out[parent] = vec
 		return nil
 	}); err != nil {
@@ -54,7 +53,7 @@ func chunksOf(t *testing.T, s *Store, kind string) map[int64][]byte {
 
 // An item without a vector is refused, naming it, and nothing of its batch is written: no chunk, no embedded mark.
 func TestMarkEmbeddedRefusesAnItemWithoutAVector(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	pend := pendingOf(t, s, "one", "two")
 	pend[0].Vec = vecOne
 	_, err := s.MarkEmbedded(ctx, pend)
@@ -72,7 +71,7 @@ func TestMarkEmbeddedRefusesAnItemWithoutAVector(t *testing.T) {
 
 // An exchange whose text changed while its vector was made stays pending and keeps the vector it had.
 func TestMarkEmbeddedSkipsTheChunkOfAChangedExchange(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	pend := pendingOf(t, s, "one")
 	pend[0].Vec = vecOne
 	if _, err := s.MarkEmbedded(ctx, pend); err != nil {
@@ -95,7 +94,7 @@ func TestMarkEmbeddedSkipsTheChunkOfAChangedExchange(t *testing.T) {
 
 // An exchange deleted while its vector was made gets no chunk: it would be an orphan.
 func TestMarkEmbeddedSkipsTheChunkOfADeletedExchange(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	pend := pendingOf(t, s, "one")
 	if _, err := s.w.ExecContext(ctx, `DELETE FROM exchanges WHERE id=?`, pend[0].ID); err != nil {
 		t.Fatal(err)
@@ -111,7 +110,7 @@ func TestMarkEmbeddedSkipsTheChunkOfADeletedExchange(t *testing.T) {
 
 // A note without a vector is refused, naming it; it stays pending and gets no chunk.
 func TestKVMarkEmbeddedRefusesAnItemWithoutAVector(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/a": "A"}, nil); err != nil {
 		t.Fatal(err)
 	}

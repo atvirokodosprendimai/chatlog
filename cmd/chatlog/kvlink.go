@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -28,17 +27,15 @@ func kvLinkCmd() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "by", Usage: "who stated the edge: the owner's word (system/owner_by, default owner: the owner said it), me (the session's claim), src (read from a pointer); left out: unknown"},
 			&cli.BoolFlag{Name: "del", Usage: "delete the edge (a tombstone: kv_read at still sees it as it stood)"},
-			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
+			&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			req, err := kvLinkRequest(cmd.Args().Slice(), cmd.String("by"), cmd.Bool("del"))
 			if err != nil {
 				return err
 			}
-			if req.Project = cmd.String("project"); req.Project == "" {
-				if req.Cwd, err = os.Getwd(); err != nil {
-					return err
-				}
+			if err = cliProject(cmd, &req.Project, &req.Cwd); err != nil {
+				return err
 			}
 			ans, err := api.NewClient(socketPath(cmd)).KVLink(ctx, req)
 			if err != nil {

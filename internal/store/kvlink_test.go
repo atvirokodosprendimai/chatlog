@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,13 +14,13 @@ import (
 
 func seed(t *testing.T, s *Store, set map[string]string) {
 	t.Helper()
-	if _, err := s.KVWrite(context.Background(), "p", set, nil); err != nil {
+	if _, err := s.KVWrite(testCtx, "p", set, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestKVLinkAddsAndDeletesAndKeepsTheHistory(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"waits/m/x": "WAIT x", "now/x/api": "STATE live"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "waits/m/x", P: "blocked_by", O: "now/x/api"},
@@ -56,7 +55,7 @@ func TestKVLinkAddsAndDeletesAndKeepsTheHistory(t *testing.T) {
 }
 
 func TestKVLinkRefusesTheWholeWriteOnOneBadLink(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"fact/a": "v"})
 	ok := Link{S: "fact/a", P: "see_also", O: "chat:1"}
 	bad := map[string]Link{
@@ -85,7 +84,7 @@ func TestKVLinkRefusesTheWholeWriteOnOneBadLink(t *testing.T) {
 // (solved_by), so a recall that meets the problem again is one hop from the fix; from the problem the solution comes
 // first, and each reads backwards by its own name (has_problem, solves). fixed_by stays and keeps its inverse fixes.
 func TestKVLinkProblemOfAndSolvedBy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"lesson/p": "a mistake", "rule/r": "the rule that refuses it", "sit/x": "the situation"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "lesson/p", P: "affects", O: "tool/a"},
@@ -117,7 +116,7 @@ func TestKVLinkProblemOfAndSolvedBy(t *testing.T) {
 }
 
 func TestKVLinkedToNamesTheSubjectsOfAnObject(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"now/x/api": "x", "waits/m/y": "y", "fact/other": "z"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "now/x/api", P: "applies_to", O: "zone/z1"},
@@ -135,7 +134,7 @@ func TestKVLinkedToNamesTheSubjectsOfAnObject(t *testing.T) {
 // A note under a stale prefix of the roles goes old past stale_after, one under a records prefix never, any other only
 // by its expiry.
 func TestKVReadMarksALiveKeyStalePastTheThreshold(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"system/stale": "state/ todo/", "system/records": "todo/done/", "system/stale_after": "12h"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +176,7 @@ func TestKVAgeIsShort(t *testing.T) {
 // A key a live supersedes link points at is marked with the newer keys, sorted; a deleted link marks nothing; a set of names
 // wider than one query (400) is read in parts and the last name is still marked.
 func TestKVSupersededByNamesTheNewerKeys(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	set := map[string]string{"rule/new": "N", "rule/new2": "N2", "rule/gone": "G"}
 	var names []string
 	for i := range 450 {
@@ -212,7 +211,7 @@ func TestKVSupersededByNamesTheNewerKeys(t *testing.T) {
 // empty when the writer gave none (an older client, an older binary's row), refused when it is none of the owner's word
 // (the role owner_by, owner by default), me, src.
 func TestKVLinkKeepsWhoStatedEachEdge(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"rule/a": "A", "rule/b": "B", "fact/c": "C"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "rule/a", P: "decided_by", O: "chat:61644", By: "owner"},
@@ -269,12 +268,12 @@ func TestKVLinkKeepsWhoStatedEachEdge(t *testing.T) {
 // Under "*" several projects can hold one (s, p, o): the edge comes once, with the strongest by (the owner's word as the
 // role owner_by names it, here a made-up one, then src, then me), never by the string order of the words.
 func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"system/owner_by": "boss"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ project, by string }{{"p1", "src"}, {"p2", "boss"}, {"p3", "me"}, {"p4", ""}} {
-		if _, err := s.KVWrite(ctx, c.project, map[string]string{"rule/a": "A"}, nil); err != nil {
+		if _, err := s.KVWrite(as(c.project), c.project, map[string]string{"rule/a": "A"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.KVLink(ctx, c.project, []Link{{S: "rule/a", P: "decided_by", O: "chat:5", By: c.by}}, nil); err != nil {
@@ -304,7 +303,7 @@ func TestKVLinkAllProjectsReadsTheStrongestBy(t *testing.T) {
 // An add that does not say who (an older client, a retry) keeps the by the live edge has: unknown never erases the
 // the known by; an add that says another by replaces it; after a delete the edge starts over unknown.
 func TestKVLinkWithoutByKeepsTheKnownBy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"rule/a": "A"})
 	l := Link{S: "rule/a", P: "decided_by", O: "chat:5"}
 	by := func() string {
@@ -348,7 +347,7 @@ func TestKVLinkWithoutByKeepsTheKnownBy(t *testing.T) {
 
 // A global edge holds the by for every project that has no row of its own: a project's add without by keeps it.
 func TestKVLinkWithoutByKeepsAGlobalBy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"rule/g": "G"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +370,7 @@ func TestKVLinkWithoutByKeepsAGlobalBy(t *testing.T) {
 // cycle through live edges (this is the wiring of the store to linkLoops: TestLinkLoops holds the cases): unless the call
 // also deletes the edge that leads back, and a global edge read from a project is no edge of the project's own keys.
 func TestKVLinkRefusesAKeyLinkedToItself(t *testing.T) {
-	ctx, s := context.Background(), twoProjects(t)
+	ctx, s := testCtx, twoProjects(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"rule/g": "G", "rule/x": "X", "rule/y": "Y"}, nil); err != nil {
 		t.Fatal(err)
 	}

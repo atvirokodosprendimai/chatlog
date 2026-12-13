@@ -18,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/session"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
@@ -45,7 +46,7 @@ func runCompactNow(t *testing.T, dir string, args ...string) (string, int) {
 // N3, N8: a cursor written in another project, read from the local store when no server answers: queued, the marker left.
 func TestCompactNowCommandAnyProjectQueued(t *testing.T) {
 	dir, st := ownStore(t)
-	if _, err := st.KVWrite(context.Background(), "otherproject", map[string]string{"cursor/work": "doing x, next y"}, nil); err != nil { // the cursor role's default
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "otherproject"), "otherproject", map[string]string{"cursor/work": "doing x, next y"}, nil); err != nil { // the cursor role's default, written by that project's own session
 		t.Fatal(err)
 	}
 	st.Close()
@@ -85,11 +86,11 @@ func TestCompactNowStoreCursorAt(t *testing.T) {
 	dir, st := ownStore(t)
 	db := filepath.Join(dir, "chatlog.db")
 	before := time.Now().Add(-time.Second)
-	if _, err := st.KVWrite(ctx, "p", map[string]string{"global/system/cursor": "mark/"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{"global/system/cursor": "mark/"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"p", "q"} {
-		if _, err := st.KVWrite(ctx, p, map[string]string{"mark/work": "state of " + p, "cursor/other": "x"}, nil); err != nil {
+		if _, err := st.KVWrite(store.WithOwn(ctx, p), p, map[string]string{"mark/work": "state of " + p, "cursor/other": "x"}, nil); err != nil { // each its own session's
 			t.Fatal(err)
 		}
 	}

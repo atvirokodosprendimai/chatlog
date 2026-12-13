@@ -22,7 +22,7 @@ import (
 // through fakeVec), and returns a Service whose embedder is the fake.
 func nearFixture(t *testing.T) (*Service, *fakeModels) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func nearKeys(hits []KVNearHit) []string {
 // (global/rule/new beside a project rule/new) is another note and does.
 func TestKVNearByMeaningOneEmbedForAllNotes(t *testing.T) {
 	s, fake := nearFixture(t)
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
 		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}}})
 	if err != nil || out.By != RankedByEmbed || fake.embeds != 1 {
 		t.Fatalf("%v %+v embeds=%d", err, out, fake.embeds)
@@ -79,7 +79,7 @@ func TestKVNearByMeaningOneEmbedForAllNotes(t *testing.T) {
 			t.Fatalf("a nearest note by meaning carries its value and cosine: %+v", h)
 		}
 	}
-	out, err = s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "global/rule/new", Value: "apple cake"}}})
+	out, err = s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "global/rule/new", Value: "apple cake"}}})
 	if got := nearKeys(out.Near["global/rule/new"]); err != nil || !slices.Equal(got, []string{"global/rule/gapple", "rule/apple1", "rule/apple2"}) {
 		t.Fatalf("limit 0 is 3, the global form of the key is dropped too: %v %v", got, err)
 	}
@@ -91,7 +91,7 @@ func TestKVNearFallsBackToWords(t *testing.T) {
 	s, fake := nearFixture(t)
 	fake.embedErr = errors.New("embedder down")
 	in := KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}}
-	out, err := s.KVNear(context.Background(), in)
+	out, err := s.KVNear(testCtx, in)
 	if err != nil || out.By != RankedByFTS || len(out.Why) == 0 || !strings.Contains(out.Why[0], "embedder down") {
 		t.Fatalf("%v %+v", err, out)
 	}
@@ -108,7 +108,7 @@ func TestKVNearFallsBackToWords(t *testing.T) {
 		}
 	}
 	s.KVVec = nil
-	out, err = s.KVNear(context.Background(), in)
+	out, err = s.KVNear(testCtx, in)
 	if err != nil || out.By != RankedByFTS || len(out.Why) == 0 || !strings.Contains(out.Why[0], "no embedder or vector index") {
 		t.Fatalf("no index: %v %+v", err, out)
 	}
@@ -123,7 +123,7 @@ func TestKVNearNoVectorYetFallsBackToWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.KVVec = empty
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err != nil || out.By != RankedByFTS || fake.embeds != 1 || len(out.Why) == 0 || !strings.Contains(out.Why[0], "rule/new") {
 		t.Fatalf("%v %+v embeds=%d", err, out, fake.embeds)
 	}
@@ -137,11 +137,11 @@ func TestKVNearNoVectorYetFallsBackToWords(t *testing.T) {
 func TestKVNearKeepsTheOtherScopesNoteOfTheSameKey(t *testing.T) {
 	s, fake := nearFixture(t)
 	fake.embedErr = errors.New("embedder down") // by words: the fixture's global/rule/new holds "apple"
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
 	if got := nearKeys(out.Near["rule/new"]); err != nil || !slices.Contains(got, "global/rule/new") {
 		t.Fatalf("project rule/new: the global note of the same key is near: %v %v", got, err)
 	}
-	out, err = s.KVNear(context.Background(), KVNearIn{Project: "global", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
+	out, err = s.KVNear(testCtx, KVNearIn{Project: "global", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple old"}}})
 	if got := nearKeys(out.Near["rule/new"]); err != nil || slices.Contains(got, "global/rule/new") {
 		t.Fatalf("written in the global project: rule/new is global/rule/new itself: %v %v", got, err)
 	}
@@ -156,10 +156,10 @@ func TestKVNearByWordsSearchesEachShelf(t *testing.T) {
 		crowd[fmt.Sprintf("now/crowd%02d", i)] = "zebra quartz zebra quartz"
 	}
 	crowd["rule/zq"] = "a zebra rule"
-	if _, err := s.Store.KVWrite(context.Background(), "p", crowd, nil); err != nil {
+	if _, err := s.Store.KVWrite(testCtx, "p", crowd, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "zebra quartz"}}})
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "zebra quartz"}}})
 	if got := nearKeys(out.Near["rule/new"]); err != nil || !slices.Contains(got, "rule/zq") {
 		t.Fatalf("rule/zq is found past 40 better now/ matches: %v %v", got, err)
 	}
@@ -186,7 +186,7 @@ func TestKVNearEmbedEndsBeforeTheBound(t *testing.T) {
 	s.Models = m
 	start := time.Now() // read, never waited on: the share is checked against it with a minute's slack
 	bound := start.Add(4 * time.Hour)
-	ctx, cancel := context.WithDeadline(context.Background(), bound)
+	ctx, cancel := context.WithDeadline(testCtx, bound)
 	defer cancel()
 	out, err := s.KVNear(ctx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err != nil || out.By != RankedByFTS || len(out.Near["rule/new"]) == 0 {
@@ -206,7 +206,7 @@ type fakeBound struct {
 }
 
 func newFakeBound() *fakeBound {
-	return &fakeBound{Context: context.Background(), done: make(chan struct{})}
+	return &fakeBound{Context: testCtx, done: make(chan struct{})}
 }
 
 func (b *fakeBound) Done() <-chan struct{} { return b.done }
@@ -302,7 +302,7 @@ func TestKVNearWordsAnswerWhenMeaningRunsToTheBound(t *testing.T) {
 	for i := range 3000 {
 		big[fmt.Sprintf("%sbig%04d", shelves[i%len(shelves)], i)] = fmt.Sprintf("note %d about thing%d and other%d", i, i%50, i%70)
 	}
-	if _, err := s.Store.KVWrite(context.Background(), "p", big, nil); err != nil {
+	if _, err := s.Store.KVWrite(testCtx, "p", big, nil); err != nil {
 		t.Fatal(err)
 	}
 	reads := &countReads{st: s.Store, findsAt: 4, found: make(chan struct{})}
@@ -344,7 +344,7 @@ func TestKVNearReadsTheLiveNotesOnceForAllNotes(t *testing.T) {
 	s, _ := nearFixture(t)
 	reads := &countReads{st: s.Store}
 	s.NearReads = reads
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Limit: 2, Prefixes: []string{"rule/", "fact/"},
 		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}, {Key: "rule/x", Value: "apple x"}}})
 	if err != nil || out.By != RankedByEmbed || len(out.Near["rule/x"]) == 0 || len(out.Near["fact/car"]) == 0 {
 		t.Fatalf("%v %+v", err, out)
@@ -360,7 +360,7 @@ func TestKVNearStopsAndAwaitsTheWordsWhenMeaningAnswersAll(t *testing.T) {
 	s, _ := nearFixture(t)
 	reads := &countReads{st: s.Store, blockFind: true}
 	s.NearReads = reads
-	out, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/", "fact/"},
+	out, err := s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/", "fact/"},
 		Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}, {Key: "fact/car", Value: "a red car"}}})
 	if err != nil || out.By != RankedByEmbed {
 		t.Fatalf("%v %+v", err, out)
@@ -376,7 +376,7 @@ func TestKVNearWordsPanicIsAnError(t *testing.T) {
 	s, fake := nearFixture(t)
 	fake.embedErr = errors.New("embedder down") // the words are needed
 	s.NearReads = &countReads{st: s.Store, panicFind: true}
-	_, err := s.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	_, err := s.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"rule/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err == nil || !strings.Contains(err.Error(), "panic: a KVFind that panics") {
 		t.Fatalf("want the panic as the error, got %v", err)
 	}

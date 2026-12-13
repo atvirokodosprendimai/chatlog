@@ -16,7 +16,7 @@ import (
 // crossEdge: p holds rule/a and links it to rule/b of project q (o_project); p holds no rule/b of its own.
 func crossEdge(t *testing.T) (context.Context, *store.Store) {
 	t.Helper()
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	if err := s.AddAlias(ctx, "eeee555"+strings.Repeat("0", 33), "q"); err != nil {
 		t.Fatal(err)
 	}

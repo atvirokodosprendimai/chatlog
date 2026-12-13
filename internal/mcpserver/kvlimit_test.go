@@ -41,7 +41,7 @@ func TestKVReadToolLimitWithoutContextCaps(t *testing.T) {
 		set[fmt.Sprintf("now/k%d", i)] = "v"
 	}
 	set["task/open/1"] = "t"
-	if _, err := st.KVWrite(context.Background(), "p", set, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", set, nil); err != nil {
 		t.Fatal(err)
 	}
 	text, isErr := callTool(t, srv, "kv_read", map[string]any{"project": "p", "prefixes": []any{"done/", "todo/", "task/", "now/"}, "keys_only": 1, "limit": 3})

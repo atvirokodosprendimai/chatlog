@@ -4,7 +4,6 @@
 package hook
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,7 +18,7 @@ func (r *rig) sys(pairs ...string) {
 	for i := 0; i < len(pairs); i += 2 {
 		set[store.GlobalPrefix+"system/"+pairs[i]] = pairs[i+1]
 	}
-	if _, err := r.d.Store.KVWrite(context.Background(), "unknown", set, nil); err != nil {
+	if _, err := r.d.Store.KVWrite(own("unknown"), "unknown", set, nil); err != nil {
 		r.t.Fatal(err)
 	}
 }

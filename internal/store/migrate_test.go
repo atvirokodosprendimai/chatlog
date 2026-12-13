@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -75,7 +74,7 @@ func legacyDB(t *testing.T) string {
 
 func TestMigrationKeepsOldRowsAndShowsThemToEveryProject(t *testing.T) {
 	path := legacyDB(t)
-	ctx := context.Background()
+	ctx := testCtx
 	for pass := 1; pass <= 2; pass++ { // the second open must find nothing to do
 		s, err := Open(path)
 		if err != nil {
@@ -83,16 +82,16 @@ func TestMigrationKeepsOldRowsAndShowsThemToEveryProject(t *testing.T) {
 		}
 		// the old notes are global: every project reads them, as before
 		for _, p := range []string{"a-project", "another", GlobalProject} {
-			got, err := s.KVRead(ctx, p, nil, []string{""}, time.Time{})
+			got, err := s.KVRead(as(p), p, nil, []string{""}, time.Time{})
 			if err != nil || len(got) != 2 || got[0].Project != GlobalProject {
 				t.Fatalf("pass %d, project %s: %+v %v", pass, p, got, err)
 			}
 		}
-		if links, _ := s.KVLinkedTo(ctx, "a-project", "sit/x", time.Time{}); len(links) != 1 || links[0] != "rule/a" {
+		if links, _ := s.KVLinkedTo(as("a-project"), "a-project", "sit/x", time.Time{}); len(links) != 1 || links[0] != "rule/a" {
 			t.Fatalf("pass %d: the old link is global too: %v", pass, links)
 		}
 		// the old link has no author: it reads by unknown, and the column the migration added takes new ones
-		if out, _, err := s.KVEdges(ctx, "a-project", []string{"rule/a"}, time.Time{}); err != nil || len(out["rule/a"]) != 1 || out["rule/a"][0] != (Edge{P: "applies_to", O: "sit/x"}) {
+		if out, _, err := s.KVEdges(as("a-project"), "a-project", []string{"rule/a"}, time.Time{}); err != nil || len(out["rule/a"]) != 1 || out["rule/a"][0] != (Edge{P: "applies_to", O: "sit/x"}) {
 			t.Fatalf("pass %d: the old link after the migration: %+v %v", pass, out, err)
 		}
 		// the old exchanges have no key: they are found by their name, and the index came through
@@ -104,12 +103,12 @@ func TestMigrationKeepsOldRowsAndShowsThemToEveryProject(t *testing.T) {
 		}
 		// history is kept: a project that rewrites a key does not change the old row
 		if pass == 1 {
-			if _, err := s.KVWrite(ctx, "a-project", map[string]string{"rule/a": "new rule"}, nil); err != nil {
+			if _, err := s.KVWrite(as("a-project"), "a-project", map[string]string{"rule/a": "new rule"}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
-		got, _ := s.KVRead(ctx, "a-project", []string{"rule/a"}, nil, time.Time{})
-		other, _ := s.KVRead(ctx, "another", []string{"rule/a"}, nil, time.Time{})
+		got, _ := s.KVRead(as("a-project"), "a-project", []string{"rule/a"}, nil, time.Time{})
+		other, _ := s.KVRead(as("another"), "another", []string{"rule/a"}, nil, time.Time{})
 		want := "new rule"
 		if len(got) != 1 || got[0].Value != want || len(other) != 1 || other[0].Value != "old rule" {
 			t.Fatalf("pass %d: %+v %+v", pass, got, other)
@@ -132,7 +131,7 @@ func TestAnUpToDateFileOpensWhileAnotherHoldsTheWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	tx, err := other.BeginTx(context.Background(), nil)
+	tx, err := other.BeginTx(testCtx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

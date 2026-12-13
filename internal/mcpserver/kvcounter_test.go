@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
+	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
@@ -32,7 +33,7 @@ func TestKVWriteToolIncDecAndKVReadToolSums(t *testing.T) {
 	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
-	srv := newServer(api.NewClient(sock), "test")
+	srv := newServerFor(api.NewClient(sock), "test", project.ID{Key: "p", Name: "p"}) // p: the server's own project, new to the store
 	text, isErr := callTool(t, srv, "kv_write", map[string]any{"project": "p", "inc": map[string]any{"c/s1/a": 2, "c/s1/b": "3"}, "dec": map[string]any{"c/s2/a": 1}})
 	if isErr || !strings.Contains(text, `"counters":{"c/s1/a":2,"c/s1/b":3,"c/s2/a":-1}`) {
 		t.Fatalf("inc and dec: %v %s", isErr, text)

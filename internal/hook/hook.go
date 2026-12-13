@@ -242,6 +242,8 @@ func Handle(ctx context.Context, in Input, d Deps) (string, error) {
 
 // handle records one event and returns what it answers.
 func handle(ctx context.Context, in Input, d Deps) (Out, error) {
+	// the key every read and write of this event acts for is the hook's own default: the one project it may meet new
+	ctx = store.WithOwn(ctx, d.project(in))
 
 	now := d.Now()
 	h := d.Config.Hooks

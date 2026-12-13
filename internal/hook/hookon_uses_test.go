@@ -4,7 +4,6 @@
 package hook
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 // project's own key and a global one are said as before.
 func TestRagSaysAKeyOfAUsedProjectWithItsProject(t *testing.T) {
 	r := newRig(t)
-	ctx, st := context.Background(), r.d.Store
+	ctx, st := own(r.d.project(Input{})), r.d.Store
 	project := r.d.project(Input{})
 	deploy := "dddd444" + strings.Repeat("0", 33)
 	if err := st.AddAlias(ctx, deploy, "projd"); err != nil {

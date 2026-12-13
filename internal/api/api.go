@@ -539,7 +539,7 @@ func Serve(in ServeIn) http.Handler {
 		ans, err := in.Hook(r.Context(), req)
 		reply(w, ans, err)
 	})
-	return mux
+	return ownMarked(mux)
 }
 
 // requestProject is the project a request names, and the context to serve it with (store.WithRoot: one request, its
@@ -547,8 +547,12 @@ func Serve(in ServeIn) http.Handler {
 // global notes. A named project is read by store.ProjectFor: a path or an old name gives its key, so the label a used
 // project's row shows reads back as that project. A request with a cwd (the MCP server sends its root) has the cwd's
 // project named by fromCwd with the root cache for reading only; the api records the root itself, and only when the
-// cwd's project is the project the request names (by an old name) or it names none: a caller in one folder naming
+// cwd's project is the project the request names (by an old name or a path, read from the cwd's root) or it names none: a caller in one folder naming
 // another project never teaches the cache that folder (store/projectpath_words.md).
+// A request that names no project and sends a cwd works in the cwd's project by default: its context is marked with
+// that key as the caller's own (store.WithOwn), in place of the header's own (ownMarked): one own project per request.
+// A request that names a project and sends a cwd but no own header (the CLI) has the cwd's key as its own too, so a
+// caller naming its own new literal is not refused as an unknown word.
 func requestProject(ctx context.Context, fromCwd func(string, project.Cache) project.ID, st *store.Store, name, cwd string) (context.Context, string) {
 	named := strings.TrimSpace(name) != ""
 	if cwd == "" {
@@ -559,10 +563,14 @@ func requestProject(ctx context.Context, fromCwd func(string, project.Cache) pro
 		return ctx, projectFor(ctx, st, "", name)
 	}
 	id := fromCwd(cwd, readOnlyRoots{st})
+	if named && !sentOwn(ctx) {
+		ctx = store.WithOwn(ctx, id.Key)
+	}
 	own := !named
 	if named {
-		key, err := st.ResolveProject(ctx, name)
-		own = err == nil && key == id.Key
+		// the name read as the cwd's project reads it, from the cwd's root: a path relative to the cwd (../P) names the
+		// project the request will act in, so a caller naming its own project by such a path is its own
+		own = projectFor(store.WithRoot(ctx, id.Root), st, id.Key, name) == id.Key
 	}
 	root := ""
 	if own && id.Root != "" {
@@ -572,8 +580,8 @@ func requestProject(ctx context.Context, fromCwd func(string, project.Cache) pro
 		}
 	}
 	ctx = store.WithRoot(ctx, root)
-	if !named {
-		return ctx, id.Key
+	if !named { // the cwd's project is the caller's own default: the one an unknown word may be born as
+		return store.WithOwn(ctx, id.Key), id.Key
 	}
 	return ctx, projectFor(ctx, st, id.Key, name)
 }
@@ -938,6 +946,9 @@ type Client struct {
 	// Revive, when set, is called once when nothing answers on the socket (the server exited idle, or never ran);
 	// the request is then tried again after the socket answers, within reviveWait.
 	Revive func()
+	// Own is the caller's own default project (its CHATLOG_PROJECT, or its directory's key), sent on every request as
+	// OwnProjectHeader: the one project the store may take as new; "" sends none.
+	Own string
 }
 
 const reviveWait = 5 * time.Second
@@ -975,6 +986,7 @@ func (c *Client) doHead(ctx context.Context, method, path string, body, into any
 		if err != nil {
 			return nil, err
 		}
+		c.markOwn(req)
 		return c.http.Do(req)
 	}
 	resp, err := send()

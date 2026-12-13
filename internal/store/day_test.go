@@ -4,14 +4,13 @@
 package store
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"time"
 )
 
 func TestWindowReadsTheExchangesOfASpanOldestFirstWithTheirText(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 	for _, r := range []Row{
 		{UUID: "late", Time: day.Add(24*time.Hour - time.Second), Project: "webshop", PKey: keyA},

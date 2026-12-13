@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -16,7 +15,7 @@ import (
 // Sums (docs/kv-counter.md, part 2): a path ending in "/" is a prefix, summed over the keys a read of it returns (the
 // project's own over global) with a sum per folder below it; any other path is one key.
 func TestKVSumOfAKeyAndOfAPrefixAsATree(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "global", map[string]string{"counter/fail/s1/a": "100", "counter/fail/s3/x": "1"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,7 @@ func TestKVSumOfAKeyAndOfAPrefixAsATree(t *testing.T) {
 }
 
 func TestKVSumRefusesAndNamesWhy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"c/word": "abc", "big/a": "9223372036854775807", "big/b": "1"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestKVSumRefusesAndNamesWhy(t *testing.T) {
 
 // At most 500 levels per prefix, the deepest cut first; the total still counts every key.
 func TestKVSumCutsTheDeepestLevelsPast500(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	set := map[string]string{"lv/f000/d/x": "1", "lv/f001/d/x": "1"}
 	for i := range 499 {
 		set[fmt.Sprintf("lv/f%03d/x", i)] = "1"

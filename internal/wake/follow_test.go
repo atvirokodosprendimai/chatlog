@@ -18,7 +18,7 @@ import (
 // affects rule/r again (a cycle) and sees fact/f a hop further.
 func followGraph(t *testing.T) *store.Store {
 	t.Helper()
-	ctx, st := context.Background(), openStore(t)
+	ctx, st := own("p"), openStore(t)
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"now/a": "A", "known/k": "K", "rule/r": "R", "lesson/l": "L", "fact/f": "F",
 		"known/gone": "G", "fact/behind": "B", "fact/past": "P"}, nil); err != nil {
 		t.Fatal(err)

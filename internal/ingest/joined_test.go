@@ -4,7 +4,6 @@
 package ingest
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -23,7 +22,7 @@ import (
 // the note at cosine 1, which only the chunk gives.
 func TestAnEmbeddedVectorLandsOnceInChunksAndTheSearchReadsIt(t *testing.T) {
 	_, p, in := setup(t)
-	ctx := context.Background()
+	ctx := own("p")
 	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)

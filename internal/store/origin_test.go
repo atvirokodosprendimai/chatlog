@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 
 // An exchange typed into a subagent's window carries an agent id; the user's own has none. Every read defaults to the latter.
 func TestOriginFilterReachesSearchTailAndRecent(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for i, agent := range []string{"", "a1"} {
 		at := time.Date(2026, 11, 2, 10, i, 0, 0, time.UTC)
 		r := Row{UUID: "u" + agent, Session: "s", Agent: agent, Source: "f", Time: at, End: at, Project: "webshop", Words: "w", Answer: "a", Sha: agent, Text: "needle " + agent}

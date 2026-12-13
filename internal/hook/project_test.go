@@ -15,7 +15,7 @@ import (
 // kvIn writes notes the way the MCP server of a session in cwd would: for that directory's project.
 func (r *rig) kvIn(project string, set map[string]string) {
 	r.t.Helper()
-	if _, err := r.d.Store.KVWrite(context.Background(), project, set, nil); err != nil {
+	if _, err := r.d.Store.KVWrite(own(project), project, set, nil); err != nil {
 		r.t.Fatal(err)
 	}
 }

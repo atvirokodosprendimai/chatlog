@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -149,20 +148,28 @@ func bestRoot(roots []ProjectRoot, key, dir string) (ProjectRoot, bool) {
 	return best, found
 }
 
-// resolve turns a path into a project key and the subfolder in it: abs is the workspace joined with the name (one leading
-// ../ dropped: it is relative to the reader's root, whose parent the workspace is); the longest known root inside the
-// workspace equal to abs or holding it gives the key, the rest is the subfolder. ok is false when nothing does.
+// resolve turns a path into a project key and the subfolder in it. An absolute name is taken as it is (cleaned) and any
+// known root may hold it, with or without a workspace; a relative one is joined to the workspace (one leading ../
+// dropped: it is relative to the reader's root, whose parent the workspace is) and only the roots inside the workspace
+// may hold it. The longest such root equal to the path or holding it gives the key, the rest is the subfolder. ok is
+// false when nothing does.
 func (p projectPaths) resolve(name string) (key, sub string, ok bool) {
-	if p.ws == "" || name == "" {
+	if name == "" {
 		return "", "", false
 	}
-	abs := filepath.Join(p.ws, strings.TrimPrefix(name, "../"))
-	if !inside(p.ws, abs) {
-		return "", "", false
+	abs, within := filepath.Clean(name), ""
+	if !filepath.IsAbs(name) {
+		if p.ws == "" {
+			return "", "", false
+		}
+		abs, within = filepath.Join(p.ws, strings.TrimPrefix(name, "../")), p.ws
+		if !inside(p.ws, abs) {
+			return "", "", false
+		}
 	}
 	var best ProjectRoot
 	for _, r := range p.roots {
-		if inside(p.ws, r.Root) && (abs == r.Root || inside(r.Root, abs)) && len(r.Root) > len(best.Root) {
+		if (within == "" || inside(within, r.Root)) && (abs == r.Root || inside(r.Root, abs)) && len(r.Root) > len(best.Root) {
 			best = r
 		}
 	}
@@ -176,7 +183,7 @@ func (p projectPaths) resolve(name string) (key, sub string, ok bool) {
 	return best.Key, sub, true
 }
 
-// knownPathsMax is how many known paths a refusal lists.
+// knownPathsMax is how many known paths (or aliases) a refusal lists.
 const knownPathsMax = 20
 
 // known is the paths of the roots inside the workspace, sorted, each once, at most knownPathsMax and a count of the rest.
@@ -188,25 +195,34 @@ func (p projectPaths) known() string {
 		}
 	}
 	slices.Sort(out)
-	out = slices.Compact(out)
-	if len(out) > knownPathsMax {
-		return strings.Join(out[:knownPathsMax], ", ") + fmt.Sprintf(" and %d more", len(out)-knownPathsMax)
-	}
-	return strings.Join(out, ", ")
+	return listCapped(slices.Compact(out))
 }
 
-// projectNamed resolves a project as a caller named it (projectpath_words.md): `../P` as a path only; any other name both
-// as a path and as an old name (the part before its first '/' an alias, a short sha or a key the store knows, the rest
-// the subfolder). One hit wins; two on one project agree; two on two projects are refused, naming both. No hit: a name
-// holding '/' is refused, listing the known paths; a bare word is what ResolveProject makes of it, with found false (an
-// add refuses it, a uses note skips it). found says the key is one the store knows.
+// allRoots is every known root as it is stored, sorted, each once, at most knownPathsMax and a count of the rest.
+func (p projectPaths) allRoots() string {
+	var out []string
+	for _, r := range p.roots {
+		out = append(out, r.Root)
+	}
+	slices.Sort(out)
+	if out = slices.Compact(out); len(out) == 0 {
+		return "none"
+	}
+	return listCapped(out)
+}
+
+// projectNamed resolves a project as a caller named it (projectpath_words.md): `../P` and an absolute path as a path
+// only; any other name both as a path and as an old name (the part before its first '/' an alias, a short sha or a key
+// the store knows, the rest the subfolder). One hit wins; two on one project agree; two on two projects are refused,
+// naming both. No hit: a name holding '/' is refused, listing the known paths; a bare word comes back as typed (its
+// Word), with found false (an add refuses it, a uses note skips it). found says the key is one the store knows.
 func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (key, sub string, found bool, err error) {
 	name = strings.TrimSpace(name)
 	if name == AllProjects || name == GlobalProject {
 		return name, "", false, nil
 	}
 	pkey, psub, byPath := p.resolve(name)
-	if strings.HasPrefix(name, "../") {
+	if strings.HasPrefix(name, "../") || filepath.IsAbs(name) {
 		if byPath {
 			return pkey, psub, true, nil
 		}
@@ -217,14 +233,17 @@ func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (
 		head, rest = name, "" // a key that is a path holds '/' of its own
 	}
 	okey, err := s.ResolveProject(ctx, head)
+	unknownHead := errors.Is(err, ErrUnknownProject)
 	switch {
 	case err != nil && byPath && errors.Is(err, ErrRefused):
-		return pkey, psub, true, nil // an ambiguous short sha names no one project: the folder is the one
+		return pkey, psub, true, nil // an unknown head, or an ambiguous short sha, names no one project: the folder is the one
+	case unknownHead:
+		okey, err = classifyProject(head).Word, nil // no project by that name: no hit by name
 	case err != nil:
 		return "", "", false, err // an ambiguous short sha, refused as before
 	}
 	byName := false
-	if okey != AllProjects && okey != GlobalProject {
+	if !unknownHead && okey != AllProjects && okey != GlobalProject {
 		if byName, err = s.knownProject(ctx, okey); err != nil {
 			return "", "", false, err
 		}
@@ -243,12 +262,16 @@ func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (
 	return okey, "", false, nil
 }
 
-// unknown is the refusal of a path that names no known project: the known paths, or why there are none.
+// unknown is the refusal of a path that names no known project (ErrUnknownProject): every known root for an absolute
+// path; else the known paths under the workspace, or why there are none.
 func (p projectPaths) unknown(name string) error {
-	if p.ws == "" {
-		return refuse("%q is a path, and no workspace is known: the reading project's root is not in the root cache (a hook, a chatlog command or its MCP server run in it records it); name the project by alias or sha", name)
+	switch {
+	case filepath.IsAbs(name):
+		return unknownProject("%q is a path no known repository root is or holds; the known roots: %s", name, p.allRoots())
+	case p.ws == "":
+		return unknownProject("%q is a path, and no workspace is known: the reading project's root is not in the root cache (a hook, a chatlog command or its MCP server run in it records it); name the project by alias or sha", name)
 	}
-	return refuse("%q names no project under the workspace %s; known: %s", name, p.ws, p.known())
+	return unknownProject("%q names no project under the workspace %s; known: %s", name, p.ws, p.known())
 }
 
 // joinOProject is the o_project column for a key and a subfolder in it: <key>/<sub>, or the key alone.
@@ -301,8 +324,8 @@ type ProjectForOut struct{ Key string }
 // ProjectFor is the project a request names, as the project Reader reads it (projectpath_words.md): a known path or
 // old name (projectNamed: old names and paths both tried; the subfolder dropped, a request reads a whole project) gives
 // its key; any other name, or one projectNamed refuses, is returned as given, for the read's own resolver
-// (ResolveProject: "*", global, a new project's word, or its own refusal of an ambiguous short sha). So the label a
-// used project's row shows reads back as that project.
+// (ResolveProject: "*", global, the caller's own project, or its own refusal of an unknown name or an ambiguous short
+// sha). So the label a used project's row shows reads back as that project.
 func (s *Store) ProjectFor(ctx context.Context, in ProjectForIn) (ProjectForOut, error) {
 	paths, err := s.pathsFor(ctx, in.Reader)
 	if err != nil {

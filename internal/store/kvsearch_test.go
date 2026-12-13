@@ -4,12 +4,11 @@
 package store
 
 import (
-	"context"
 	"testing"
 )
 
 func TestKVPendingIsTheLastValueOfEachLiveKeyNotYetEmbedded(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"fact/kv/frame": "RULE old", "fact/jur/api": "STATE live", "now/x": "gone soon"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +38,7 @@ func TestKVPendingIsTheLastValueOfEachLiveKeyNotYetEmbedded(t *testing.T) {
 }
 
 func TestKVLatestDropsOldVersionsDeletedKeysAndOtherPrefixes(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWrite(ctx, "p", map[string]string{"fact/kv/frame": "RULE old", "fact/jur/api": "STATE live", "now/x": "x"}, nil)
 	old, _ := s.KVPending(ctx, 10)
 	s.KVWrite(ctx, "p", map[string]string{"fact/kv/frame": "RULE frame"}, []string{"now/x"})

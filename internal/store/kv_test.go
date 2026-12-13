@@ -12,6 +12,13 @@ import (
 	"time"
 )
 
+// testCtx is the context every test of the package works in: its own default project is "p", the made-up literal most
+// tests write under first (a project a caller does not name as its own must be one the store knows: projectown.go).
+var testCtx = WithOwn(context.Background(), "p")
+
+// as is testCtx for a test that works in another made-up project first: name is the caller's own default there.
+func as(name string) context.Context { return WithOwn(testCtx, name) }
+
 func open(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(filepath.Join(t.TempDir(), "chatlog.db"))
@@ -31,7 +38,7 @@ func values(kv []KV) map[string]string {
 }
 
 func TestKVReadsTheLastValueOfEachKeyAndItsPrefixes(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/x/api": "STATE live", "now/x/next": "WAIT x", "rule/md": "RULE md is y's"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +62,7 @@ func TestKVReadsTheLastValueOfEachKeyAndItsPrefixes(t *testing.T) {
 }
 
 func TestKVReadsTheNotesAsTheyStoodAtATime(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"now": "before"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +78,7 @@ func TestKVReadsTheNotesAsTheyStoodAtATime(t *testing.T) {
 }
 
 func TestKVWriteRefusesTheWholePlanOnOneBadEntry(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	bad := map[string]map[string]string{
 		"over the hard limit": {"a": strings.Repeat("x", KVHard+1)},
 		"two lines":           {"a": "one\ntwo"},
@@ -95,7 +102,7 @@ func TestKVWriteRefusesTheWholePlanOnOneBadEntry(t *testing.T) {
 }
 
 func TestKVWriteWarnsPastTheSoftLimitAndKeepsTheValue(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	long := strings.Repeat("x", KVSoft+1)
 	warn, err := s.KVWrite(ctx, "p", map[string]string{"a/b/c/d/e": long, "short": "v"}, nil)
 	if err != nil || len(warn) != 1 || !strings.HasPrefix(warn[0], "a/b/c/d/e:") {
@@ -111,7 +118,7 @@ func TestKVWriteWarnsPastTheSoftLimitAndKeepsTheValue(t *testing.T) {
 
 func TestKVHasCountsADeletedKey(t *testing.T) {
 	s := open(t)
-	ctx := context.Background()
+	ctx := testCtx
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"a": "1", "b": "2"}, nil); err != nil {
 		t.Fatal(err)
 	}

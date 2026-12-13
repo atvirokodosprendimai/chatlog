@@ -24,14 +24,14 @@ func (r *rig) kv(pairs ...string) {
 	for i := 0; i < len(pairs); i += 2 {
 		set[pairs[i]] = pairs[i+1]
 	}
-	if _, err := r.d.Store.KVWrite(context.Background(), "unknown", set, nil); err != nil {
+	if _, err := r.d.Store.KVWrite(own("unknown"), "unknown", set, nil); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
 func (r *rig) link(s, o string) {
 	r.t.Helper()
-	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{{S: s, P: "applies_to", O: o}}, nil); err != nil {
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{{S: s, P: "applies_to", O: o}}, nil); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -387,7 +387,7 @@ func BenchmarkKarmaNoMatch(b *testing.B) {
 	for i := 0; i < 3000; i++ {
 		set[fmt.Sprintf("note/n%d", i)] = "a note"
 	}
-	if _, err := st.KVWrite(context.Background(), "unknown", set, nil); err != nil {
+	if _, err := st.KVWrite(own("unknown"), "unknown", set, nil); err != nil {
 		b.Fatal(err)
 	}
 	d := Deps{Store: st}
@@ -441,7 +441,7 @@ func TestKarmaPrintsALinkedNoteWholeOncePerSessionAndValue(t *testing.T) {
 	r := newRig(t)
 	r.sys("knowledge", "lesson/")
 	r.kv("situation/push", "a push | ask first", "situation/push/sig/1", `Bash :: git +push`, "other/x", "never printed whole")
-	if _, err := r.d.Store.KVWritePlan(context.Background(), store.KVPlan{Project: "unknown", Set: map[string]string{"lesson/main": "never push to main"}, Body: map[string]string{"lesson/main": "it broke the release twice"}}); err != nil {
+	if _, err := r.d.Store.KVWritePlan(own("unknown"), store.KVPlan{Project: "unknown", Set: map[string]string{"lesson/main": "never push to main"}, Body: map[string]string{"lesson/main": "it broke the release twice"}}); err != nil {
 		t.Fatal(err)
 	}
 	r.link("lesson/main", "situation/push")

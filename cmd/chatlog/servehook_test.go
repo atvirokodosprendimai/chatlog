@@ -27,7 +27,7 @@ func TestServeHookRunsTheHookOnTheServersStore(t *testing.T) {
 	ctx := context.Background()
 	dir, st := ownStore(t)
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.KVWrite(ctx, "p1", map[string]string{"hook/on/posttool/fail": "on", "hook/on/posttool/fail/tool": "Bash",
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p1"), "p1", map[string]string{"hook/on/posttool/fail": "on", "hook/on/posttool/fail/tool": "Bash",
 		"hook/on/posttool/fail/err": "yes", "hook/on/posttool/fail/action": "inc"}, nil); err != nil {
 		t.Fatal(err)
 	}

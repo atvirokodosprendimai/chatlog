@@ -41,7 +41,7 @@ func TestKVReadAndSearchToolsNameTheUsedProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	for p, set := range map[string]map[string]string{"A": {"rule/a": "quokka of A"}, "b": {"rule/b": "quokka of b"}, "c": {"rule/c": "quokka of c"}} {
-		if _, err := st.KVWrite(ctx, p, set, nil); err != nil {
+		if _, err := st.KVWrite(store.WithOwn(ctx, p), p, set, nil); err != nil { // each its writer's own project
 			t.Fatal(err)
 		}
 	}

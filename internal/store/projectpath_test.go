@@ -27,7 +27,7 @@ var (
 // /ws/chatlog, so the workspace is /ws.
 func pathFixture(t *testing.T) (context.Context, *Store) {
 	t.Helper()
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for alias, key := range map[string]string{"chatlog": pathKeyC, "dep": pathKeyD} {
 		if err := s.AddAlias(ctx, key, alias); err != nil {
 			t.Fatal(err)
@@ -129,7 +129,7 @@ func TestKVLinkOProjectUnknownPathRefusedOldNamesWork(t *testing.T) {
 		t.Fatalf("old names and an old row: %+v", got)
 	}
 	// a reader whose root the cache does not hold has no workspace: a path is refused, saying why
-	if _, err := s.KVWrite(ctx, "other", map[string]string{"zone/o": "O"}, nil); err != nil {
+	if _, err := s.KVWrite(as("other"), "other", map[string]string{"zone/o": "O"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.KVLink(ctx, "other", []Link{{S: "zone/o", P: "see_also", O: "rule/d", OProject: "app/web"}}, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "workspace") {

@@ -86,7 +86,7 @@ func sameHits(a, b []KVHit) bool {
 // first page of 2 holds no note of B's scope and the search must widen; the answers from chunks (page 2 and the default
 // page) and from the chromem path equal the old search's on the same notes and vectors.
 func TestKVSearchFromChunksAnswersAsTheOldPath(t *testing.T) {
-	ctx := store.WithUses(context.Background())
+	ctx := store.WithUses(testCtx)
 	path := filepath.Join(t.TempDir(), "c.db")
 	st, err := store.Open(path)
 	if err != nil {
@@ -195,7 +195,7 @@ func swapVec(text string) []float32 {
 
 func putSwapped(t *testing.T, s *Service) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	pending, err := s.Store.KVPending(ctx, 100)
 	if err != nil || len(pending) == 0 {
 		t.Fatalf("%d pending: %v", len(pending), err)
@@ -220,7 +220,7 @@ func TestKVRankAndNearTakeTheChunksVectors(t *testing.T) {
 
 	n, _ := nearFixture(t)
 	putSwapped(t, n)
-	out, err := n.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	out, err := n.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err != nil || out.By != RankedByEmbed {
 		t.Fatalf("near: %+v %v", out, err)
 	}
@@ -248,7 +248,7 @@ func TestSearchByMeaningTakesExchangeChunks(t *testing.T) {
 	}))
 	defer fake.Close()
 	svc.TEI = tei.New(fake.URL, fake.URL)
-	ctx := context.Background()
+	ctx := testCtx
 	seedChunks(t, svc.Store, store.ChunkExchange, map[int64][]float32{1: dim(1, 0), 2: dim(1, 0.1), 3: dim(1, 0.2)})
 	got, err := svc.Search(ctx, Request{Query: "zebra", Mode: ModeVector})
 	if err != nil || uuids(got) != "a,b,m" || len(got.Degraded) != 0 {
@@ -281,7 +281,7 @@ func kvStore(t *testing.T, n int, proj func(i int) string, vf func(i int) []floa
 // kvStoreAt is kvStore on the store file at path.
 func kvStoreAt(t *testing.T, path string, n int, proj func(i int) string, vf func(i int) []float32, chunkIf func(i int) bool) (*Service, context.Context) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func kvStoreAt(t *testing.T, path string, n int, proj func(i int) string, vf fun
 		t.Fatal(err)
 	}
 	for i := 0; i < n; i++ {
-		if _, err := st.KVWrite(ctx, proj(i), map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
+		if _, err := st.KVWrite(store.WithOwn(ctx, proj(i)), proj(i), map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil { // a made-up project, its writer's own
 			t.Fatal(err)
 		}
 	}
@@ -342,7 +342,7 @@ func seedChunks(t *testing.T, st *store.Store, kind string, vecs map[int64][]flo
 		}
 		items = append(items, store.Chunk{Parent: id, Vec: b})
 	}
-	if _, err := st.CopyChunks(context.Background(), store.CopyIn{Kind: kind, Items: items}); err != nil {
+	if _, err := st.CopyChunks(testCtx, store.CopyIn{Kind: kind, Items: items}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -434,7 +434,7 @@ func TestKVRankAndNearAnswerFromChunksWithoutAChromemIndex(t *testing.T) {
 	n, _ := nearFixture(t)
 	putSwapped(t, n)
 	n.KVVec = nil
-	out, err := n.KVNear(context.Background(), KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
+	out, err := n.KVNear(testCtx, KVNearIn{Project: "p", Prefixes: []string{"fact/"}, Notes: []KVNearNote{{Key: "rule/new", Value: "apple cake"}}})
 	if err != nil || out.By != RankedByEmbed {
 		t.Fatalf("near from chunks: %+v %v", out, err)
 	}
@@ -523,7 +523,7 @@ func TestKVSearchTakesChromemWhenChunksHoldAnotherLength(t *testing.T) {
 // length, as an older binary could have left them: with a chromem index open, chromem answers (it holds what that
 // model made), never an empty success from chunks; with none open, the search is refused, naming the length.
 func TestKVSearchOfAnotherLengthNeverAnswersEmptyFromChunks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	path := filepath.Join(t.TempDir(), "c.db")
 	st, err := store.Open(path)
 	if err != nil {
@@ -535,7 +535,7 @@ func TestKVSearchOfAnotherLengthNeverAnswersEmptyFromChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := st.KVWrite(ctx, "P", map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
+		if _, err := st.KVWrite(store.WithOwn(ctx, "P"), "P", map[string]string{fmt.Sprintf("k%03d", i): "v"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

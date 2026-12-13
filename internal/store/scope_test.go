@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,7 @@ import (
 
 func valuesIn(t *testing.T, s *Store, project string, prefixes ...string) string {
 	t.Helper()
-	got, err := s.KVRead(context.Background(), project, nil, prefixes, time.Time{})
+	got, err := s.KVRead(as(project), project, nil, prefixes, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +26,10 @@ func valuesIn(t *testing.T, s *Store, project string, prefixes ...string) string
 }
 
 func TestNotesBelongToTheirProjectAndGlobalOnesToAll(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	must := func(project string, set map[string]string, del ...string) {
 		t.Helper()
-		if _, err := s.KVWrite(ctx, project, set, del); err != nil {
+		if _, err := s.KVWrite(as(project), project, set, del); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,7 +59,7 @@ func TestNotesBelongToTheirProjectAndGlobalOnesToAll(t *testing.T) {
 }
 
 func TestAProjectsOwnNoteWinsOverAGlobalOneAndItsDeletionShowsTheGlobalAgain(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{"global/rule/gate": "global gate"}, nil)
 	if got := valuesIn(t, s, "alpha", "rule/"); got != "rule/gate=global gate@global" {
 		t.Fatal(got)
@@ -93,7 +92,7 @@ func TestAProjectsOwnNoteWinsOverAGlobalOneAndItsDeletionShowsTheGlobalAgain(t *
 }
 
 func TestAWriteNamesOneProjectAndAReadNamesOne(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for _, p := range []string{AllProjects, "", "  "} {
 		if _, err := s.KVWrite(ctx, p, map[string]string{"a": "b"}, nil); !errors.Is(err, ErrRefused) {
 			t.Errorf("write for %q: %v", p, err)
@@ -110,28 +109,28 @@ func TestAWriteNamesOneProjectAndAReadNamesOne(t *testing.T) {
 }
 
 func TestLinksFollowTheScopeOfTheirSubject(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{"rule/a": "alpha", "global/rule/g": "global"}, nil)
 	if err := s.KVLink(ctx, "alpha", []Link{{S: "rule/a", P: "applies_to", O: "sit/x"}, {S: "global/rule/g", P: "applies_to", O: "sit/x"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for project, want := range map[string]string{"alpha": "rule/a rule/g", "beta": "rule/g"} {
-		got, err := s.KVLinkedTo(ctx, project, "sit/x", time.Time{})
+		got, err := s.KVLinkedTo(as(project), project, "sit/x", time.Time{})
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("project %s: linked %v %v, want %s", project, got, err, want)
 		}
 	}
-	if err := s.KVLink(ctx, "beta", []Link{{S: "rule/a", P: "applies_to", O: "sit/y"}}, nil); !errors.Is(err, ErrRefused) {
+	if err := s.KVLink(as("beta"), "beta", []Link{{S: "rule/a", P: "applies_to", O: "sit/y"}}, nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("beta cannot link a note that is alpha's: %v", err)
 	}
-	if err := s.KVLink(ctx, "beta", []Link{{S: "rule/g", P: "applies_to", O: "sit/y"}}, nil); err != nil {
+	if err := s.KVLink(as("beta"), "beta", []Link{{S: "rule/g", P: "applies_to", O: "sit/y"}}, nil); err != nil {
 		t.Errorf("but it can link a global one: %v", err)
 	}
 	// a project's deletion of a global link, written without global/, has no copy of its own to delete: the link stands
 	if err := s.KVLink(ctx, "alpha", nil, []Link{{S: "rule/g", P: "applies_to", O: "sit/x"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.KVLinkedTo(ctx, "beta", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/g" {
+	if got, _ := s.KVLinkedTo(as("beta"), "beta", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/g" {
 		t.Errorf("beta keeps the global link: %v", got)
 	}
 	if got, _ := s.KVLinkedTo(ctx, "alpha", "sit/x", time.Time{}); strings.Join(got, " ") != "rule/a rule/g" {
@@ -141,15 +140,15 @@ func TestLinksFollowTheScopeOfTheirSubject(t *testing.T) {
 	if err := s.KVLink(ctx, "alpha", nil, []Link{{S: "global/rule/g", P: "applies_to", O: "sit/x"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.KVLinkedTo(ctx, "beta", "sit/x", time.Time{}); len(got) != 0 {
+	if got, _ := s.KVLinkedTo(as("beta"), "beta", "sit/x", time.Time{}); len(got) != 0 {
 		t.Errorf("deleted globally: %v", got)
 	}
 }
 
 func TestNotesFoundByMeaningAreOnlyThoseOfTheProject(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{"fact/a": "alpha fact", "global/fact/g": "global fact"}, nil)
-	s.KVWrite(ctx, "beta", map[string]string{"fact/b": "beta fact"}, nil)
+	s.KVWrite(as("beta"), "beta", map[string]string{"fact/b": "beta fact"}, nil)
 	pend, _ := s.KVPending(ctx, 10)
 	if len(pend) != 3 {
 		t.Fatalf("every project's notes get a vector: %+v", pend)
@@ -160,7 +159,7 @@ func TestNotesFoundByMeaningAreOnlyThoseOfTheProject(t *testing.T) {
 	}
 	keys := func(project, prefix string) []string {
 		t.Helper()
-		got, err := s.KVLatest(ctx, project, rids, prefix)
+		got, err := s.KVLatest(as(project), project, rids, prefix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +196,7 @@ func TestNotesFoundByMeaningAreOnlyThoseOfTheProject(t *testing.T) {
 }
 
 func TestKVHasLooksInExactlyOneScope(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, GlobalProject, map[string]string{"rule/seed": "starter"}, nil)
 	for project, want := range map[string]bool{GlobalProject: true, "alpha": false} {
 		got, err := s.KVHas(ctx, project, []string{"rule/seed"})
@@ -211,7 +210,7 @@ func TestKVHasLooksInExactlyOneScope(t *testing.T) {
 }
 
 func TestEveryReadAndWriteFormOfAProjectName(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	key := "526abcd" + strings.Repeat("0", 33)
 	if err := s.AddAlias(ctx, key, "gateway"); err != nil {
 		t.Fatal(err)
@@ -225,14 +224,14 @@ func TestEveryReadAndWriteFormOfAProjectName(t *testing.T) {
 }
 
 func TestSetAndDeleteOfOneGlobalKeyUnderTwoSpellingsIsRefused(t *testing.T) {
-	_, s := context.Background(), open(t)
-	if _, err := s.KVWrite(context.Background(), GlobalProject, map[string]string{"x": "v"}, []string{"global/x"}); !errors.Is(err, ErrRefused) {
+	_, s := testCtx, open(t)
+	if _, err := s.KVWrite(testCtx, GlobalProject, map[string]string{"x": "v"}, []string{"global/x"}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("%v", err)
 	}
 }
 
 func TestKVLatestTakesMoreRidsThanOneStatementBinds(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := as("alpha"), open(t)
 	s.KVWrite(ctx, "alpha", map[string]string{"a": "b"}, nil)
 	rids := make([]int64, 40000)
 	for i := range rids {
@@ -252,7 +251,7 @@ func TestOpeningAnUpToDateFileDoesNotWaitForTheWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	tx, err := s.w.BeginTx(context.Background(), nil) // the lock, as the server holds it while it writes
+	tx, err := s.w.BeginTx(testCtx, nil) // the lock, as the server holds it while it writes
 	if err != nil {
 		t.Fatal(err)
 	}

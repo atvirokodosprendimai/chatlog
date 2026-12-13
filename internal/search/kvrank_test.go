@@ -74,7 +74,7 @@ func (f *fakeModels) Rerank(_ context.Context, _ string, texts []string) ([]floa
 // rankFixture writes four notes and gives each its vector as the ingest would ("key: head" through the embedder).
 func rankFixture(t *testing.T) (*Service, *fakeModels, []store.Reached) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testCtx
 	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func rankFixture(t *testing.T) (*Service, *fakeModels, []store.Reached) {
 func rank(t *testing.T, s *Service, in KVRankIn) ([]string, KVRankOut) {
 	t.Helper()
 	in.Project = "p"
-	out, err := s.KVRank(context.Background(), in)
+	out, err := s.KVRank(testCtx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestKVRankRerankThatIsNotANumberKeepsTheOrder(t *testing.T) {
 // A project's own note wins its key over a global note of the same key: its score is the project note's.
 func TestKVRankScoresAProjectsOwnNoteOverAGlobalOne(t *testing.T) {
 	s, _, _ := rankFixture(t)
-	ctx := context.Background()
+	ctx := testCtx
 	if _, err := s.Store.KVWrite(ctx, "p", map[string]string{"fact/x": "car", "global/fact/x": "apple"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -324,11 +324,11 @@ func TestKVRankFreshnessDemotesByAge(t *testing.T) {
 // to age and nothing said.
 func TestKVRankFreshnessIsNamedAndNeedsTheClock(t *testing.T) {
 	s, _, reached := rankFixture(t)
-	if _, err := s.Store.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/lasting": "fact/"}, nil); err != nil {
+	if _, err := s.Store.KVWrite(testCtx, store.GlobalProject, map[string]string{"system/lasting": "fact/"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	kvFreshWhy := kvFreshWhy(system.Resolve(system.ResolveIn{Notes: []system.Note{{Key: "system/lasting", Value: "fact/"}}}).Roles)
-	kv, err := s.Store.KVRead(context.Background(), "p", []string{"fact/fruit"}, nil, time.Time{})
+	kv, err := s.Store.KVRead(testCtx, "p", []string{"fact/fruit"}, nil, time.Time{})
 	if err != nil || len(kv) != 1 {
 		t.Fatal(kv, err)
 	}

@@ -62,7 +62,7 @@ func TestKVLinkToolCarriesByBothWays(t *testing.T) {
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
 	srv := newServer(api.NewClient(sock), "test")
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "p", "add": []any{

@@ -38,7 +38,8 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	}
 	hooks := storeRoles(ctx, st, cmd.Root().ErrWriter).Prefix("hooks")
 	gatePrefix, onPrefix := hooks+"gate/", hooks+"on/"
-	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gatePrefix, onPrefix}, time.Time{})
+	key := project.Resolve(cwd, st).Key
+	kvs, err := st.KVRead(store.WithOwn(ctx, key), key, nil, []string{gatePrefix, onPrefix}, time.Time{})
 	if err != nil {
 		return "", err
 	}

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -17,7 +16,7 @@ import (
 // inc and dec (docs/kv-counter.md, part 1): a counter is a note whose value is an integer; an inc writes the new value as a
 // new row, counting from 0 when the key is absent or deleted, in the scope the key is written to.
 func TestKVIncCountsFromZeroInTheKeysScopeAndKeepsTheHistory(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "global", map[string]string{"c/only-global": "40"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +81,7 @@ func slicesHasKey(ch []KVChanged, k string) bool {
 // A refusal writes nothing and names why: a value that is not a number with its time and project, a result past 64 bits,
 // a delta of 0, a key both counted and set or deleted, a body or an expiry on a counted key.
 func TestKVIncRefusesWholeAndNamesWhy(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"c/word": "abc", "c/max": "9223372036854775807", "c/min": "-9223372036854775808", "c/ok": "1"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +144,7 @@ func TestKVIncFromTwoStoresOnOneFileLosesNoStep(t *testing.T) {
 			if i%2 == 1 {
 				s = b
 			}
-			if _, err := s.KVWriteOut(context.Background(), KVPlan{Project: "p", Inc: map[string]int64{"c/n": 1}}); err != nil {
+			if _, err := s.KVWriteOut(testCtx, KVPlan{Project: "p", Inc: map[string]int64{"c/n": 1}}); err != nil {
 				errs <- err
 			}
 		}()
@@ -155,7 +154,7 @@ func TestKVIncFromTwoStoresOnOneFileLosesNoStep(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	got, _ := a.KVRead(context.Background(), "p", []string{"c/n"}, nil, time.Time{})
+	got, _ := a.KVRead(testCtx, "p", []string{"c/n"}, nil, time.Time{})
 	if len(got) != 1 || got[0].Value != "100" {
 		t.Fatalf("100 incs from two handles: %v", values(got))
 	}

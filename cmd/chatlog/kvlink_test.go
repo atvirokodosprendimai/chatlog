@@ -27,7 +27,7 @@ import (
 func TestKVLinkCommandCarriesBy(t *testing.T) {
 	dir, st := ownStore(t)
 	defer st.Close()
-	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil); err != nil {
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"rule/a": "A", "rule/b": "B"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(testenv.SockDir(t), "s.sock")

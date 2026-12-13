@@ -23,7 +23,7 @@ func kvIncCmd(name string) *cli.Command {
 		Name: name, ArgsUsage: "KEY [N]",
 		Usage: fmt.Sprintf(verb+" KEY's integer value in one transaction, an absent key counting from 0; prints the new value",
 			api.KVDeltaMax),
-		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"}},
+		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()
 			if len(args) < 1 || len(args) > 2 {
@@ -64,7 +64,7 @@ func kvGetCmd() *cli.Command {
 	return &cli.Command{
 		Name: "get", ArgsUsage: "PATH...",
 		Usage: "print a counter: a key's integer value (0 when absent), or a prefix ending in / as the sum under it; several paths: PATH<TAB>N lines",
-		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"}},
+		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			paths := cmd.Args().Slice()
 			if len(paths) == 0 {
@@ -96,12 +96,17 @@ func kvGetCmd() *cli.Command {
 	}
 }
 
-// cliProject fills a request's project from --project, else its cwd from the current directory, as kv link does.
+// cliProject fills a request's project from --project (projectFlag) and its cwd from the current directory, always:
+// with no --project the cwd names the project; with one, the cwd is where a workspace-relative path in it is read from
+// (the server records the cwd's root only when the named project is the cwd's own). A directory that cannot be read
+// fails a request that names no project; one that names a project goes without a cwd (an absolute path, an alias or a
+// key still resolves).
 func cliProject(cmd *cli.Command, project, cwd *string) error {
-	if *project = cmd.String("project"); *project != "" {
-		return nil
+	*project = projectFlag(cmd)
+	wd, err := os.Getwd()
+	if err != nil && *project == "" {
+		return err
 	}
-	var err error
-	*cwd, err = os.Getwd()
-	return err
+	*cwd = wd
+	return nil
 }

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -13,7 +12,7 @@ import (
 // in a project, the zone's README.md) are predicates with their own inverse names; docs' object is a path, never walked
 // into: a walk shows it as an object.
 func TestKVLinkTakesUsesAndDocsWithTheirInverses(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"zone/b": "B", "zone/a": "A"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "zone/b", P: "uses", O: "zone/a"},
@@ -49,7 +48,7 @@ func TestKVLinkTakesUsesAndDocsWithTheirInverses(t *testing.T) {
 // A docs object is a file path, never a note: even when a key of that name exists, a walk shows it as an object (no head)
 // and never walks into it; without objects it is not reached at all.
 func TestKVWalkNeverReadsADocsObjectAsAKey(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	seed(t, s, map[string]string{"zone/b": "B", "alpha/README.md": "a note that happens to share the path", "rule/r": "R"})
 	if err := s.KVLink(ctx, "p", []Link{
 		{S: "zone/b", P: "docs", O: "alpha/README.md"},

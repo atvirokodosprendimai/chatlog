@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -18,7 +17,7 @@ func byKey(kv []KV) map[string]KV {
 
 // now/ is a stale prefix of the roles here, so the last step proves an expiry outranks it.
 func TestKVExpiryMarksAnyKeyStaleOnceItHasPassed(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +56,7 @@ func TestKVExpiryMarksAnyKeyStaleOnceItHasPassed(t *testing.T) {
 }
 
 func TestKVExpiryRefusesWhatIsNotAFutureTimeOrKeyOfSet(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	for _, c := range []struct {
 		name string
 		exp  map[string]string
@@ -77,7 +76,7 @@ func TestKVExpiryRefusesWhatIsNotAFutureTimeOrKeyOfSet(t *testing.T) {
 }
 
 func TestKVReadWithDeletedReturnsTheLastValueAndWhenItWasDeleted(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWrite(ctx, "p", map[string]string{"now/a": "first", "fact/b": "keep"}, nil)
 	s.KVWrite(ctx, "p", map[string]string{"now/a": "second"}, nil)
 	s.KVWrite(ctx, "p", nil, []string{"now/a", "never/had"})
@@ -99,7 +98,7 @@ func TestKVReadWithDeletedReturnsTheLastValueAndWhenItWasDeleted(t *testing.T) {
 }
 
 func TestKVLatestWithDeletedFindsADeletedNoteByItsLastValue(t *testing.T) {
-	ctx, s := context.Background(), open(t)
+	ctx, s := testCtx, open(t)
 	s.KVWrite(ctx, "p", map[string]string{"fact/gone": "was true", "fact/here": "is true"}, nil)
 	p, _ := s.KVPending(ctx, 10)
 	s.KVWrite(ctx, "p", nil, []string{"fact/gone"})
@@ -147,7 +146,7 @@ func TestOpenAddsTheExpiresColumnToAnOldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	got, err := s.KVRead(context.Background(), "p", []string{"fact/old"}, nil, time.Time{})
+	got, err := s.KVRead(testCtx, "p", []string{"fact/old"}, nil, time.Time{})
 	if err != nil || len(got) != 1 || got[0].ExpiresAt != nil {
 		t.Fatalf("old row after migration: %+v, %v", got, err)
 	}

@@ -33,7 +33,7 @@ func listStore(t *testing.T) *store.Store {
 
 func put(t *testing.T, st *store.Store, project string, set map[string]string, body map[string]string) {
 	t.Helper()
-	if _, err := st.KVWritePlan(context.Background(), store.KVPlan{Project: project, Set: set, Body: body}); err != nil {
+	if _, err := st.KVWritePlan(own(project), store.KVPlan{Project: project, Set: set, Body: body}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -71,7 +71,7 @@ func TestTheListIsTheGlobalNotesByKindAndKey(t *testing.T) {
 	if err != nil || strings.Join(layers.Project.Files, "|") != "/not/global" || strings.Join(layers.Global.Files, "|") != "~/a.md|~/b.md" {
 		t.Fatalf("%v %+v", err, layers)
 	}
-	if e, err := ReadList(context.Background(), ReadListIn{Store: listStore(t), Project: "webshop"}); err != nil || !e.Empty() {
+	if e, err := ReadList(own("webshop"), ReadListIn{Store: listStore(t), Project: "webshop"}); err != nil || !e.Empty() {
 		t.Fatal("a store with no list has an empty one", err)
 	}
 }

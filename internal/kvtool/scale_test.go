@@ -58,7 +58,7 @@ const scaleKeys = 3000
 // and an 8-d vector for each.
 func scaleFixture(t *testing.T) (*store.Store, fakeVectors) {
 	t.Helper()
-	ctx, s := context.Background(), openStore(t)
+	ctx, s := testCtx, openStore(t)
 	prefixes := []string{"rule/", "known/", "lesson/", "fact/", "tool/", "lib/", "task/"}
 	key := func(i int) string { return fmt.Sprintf("%sk%04d", prefixes[i%len(prefixes)], i) }
 	notes := map[string]string{}
@@ -94,7 +94,7 @@ func scaleFixture(t *testing.T) (*store.Store, fakeVectors) {
 // the aliases and one edge read per 400 notes; --similar one read of the heads and one edge read per 400 notes. Its
 // progress goes to its own writer.
 func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	s, vecs := scaleFixture(t)
 	c := &countingNotes{Store: s, calls: map[string]int{}}
 	var out, prog bytes.Buffer

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,7 +33,7 @@ func TestFinishToolUsesTheIndex(t *testing.T) {
 
 func TestLastInputAndHasEventAreOfOneSession(t *testing.T) {
 	s := open(t)
-	ctx := context.Background()
+	ctx := testCtx
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	for i, e := range []Event{
 		{Event: "Check", Session: "a", Input: "first"}, {Event: "Check", Session: "a", Input: ""},
@@ -68,7 +67,7 @@ func TestLastInputAndHasEventAreOfOneSession(t *testing.T) {
 // gets the text.
 func TestAppendAndTakeInputAreOneWriteEach(t *testing.T) {
 	s := open(t)
-	ctx := context.Background()
+	ctx := testCtx
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	const n = 8
 	errs := make(chan error, n)

@@ -4,7 +4,6 @@
 package store
 
 import (
-	"context"
 	"reflect"
 	"testing"
 )
@@ -12,7 +11,7 @@ import (
 // A write says which set keys it changed: a new key, another value, a key written again after a delete; never a key
 // rewritten with the value it holds. The scope is reported: a global/ key, or any key of the global project, is global.
 func TestKVWriteOutReportsTheKeysItChanged(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	st := open(t)
 	step := func(name, project string, set map[string]string, del []string, want []KVChanged) {
 		t.Helper()
@@ -38,7 +37,7 @@ func TestKVWriteOutReportsTheKeysItChanged(t *testing.T) {
 
 // A link call says which added links are new: never one that is live, again one added after its delete.
 func TestKVLinkOutReportsTheNewLinks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCtx
 	st := open(t)
 	if _, err := st.KVWrite(ctx, "p", map[string]string{"known/a": "A", "global/known/g": "G"}, nil); err != nil {
 		t.Fatal(err)

@@ -57,57 +57,71 @@ func (s *Store) putRootKey(root, key string) error {
 	return err
 }
 
-// ResolveProject turns a project as a caller named it into its key: an alias, a short sha, a key, "global" or "*" (kept
-// as they are). A name that is none of these is a project of its own, under that name (an agent's CHATLOG_PROJECT).
+// ResolveProject turns a project as a caller named it into its key, strictly (projectresolve_words.md): "*" and global
+// as given; an alias, a short sha, a whole sha or a "path:" key; a path (absolute, or under the caller's workspace) to
+// the project that holds it; a word the store has seen as a project, or the caller's own default (WithOwn). Anything
+// else is refused with ErrUnknownProject: an unknown word never becomes a project. The store reads what the name's
+// form needs; decideProject decides.
 func (s *Store) ResolveProject(ctx context.Context, name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if n, ok := strings.CutPrefix(name, "["); ok {
-		name = strings.TrimSuffix(n, "]")
+	in := resolveIn{Name: classifyProject(name), Own: ownOf(ctx)}
+	n := in.Name
+	if n.Form == formEmpty || n.Form == formScope {
+		out, err := decideProject(in)
+		return out.Key, err
 	}
-	switch name {
-	case "":
-		return "", refuse("a project name is empty: the MCP server sends its own, so restart a session that began before projects existed")
-	case AllProjects, GlobalProject:
-		return name, nil
-	}
-	var key string
-	switch err := s.r.QueryRowContext(ctx, `SELECT key FROM project_alias WHERE alias = ?`, name).Scan(&key); {
+	switch err := s.r.QueryRowContext(ctx, `SELECT key FROM project_alias WHERE alias = ?`, n.Name).Scan(&in.AliasKey); {
 	case err == nil:
-		return key, nil
+		out, err := decideProject(in)
+		return out.Key, err
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
-	if l := strings.ToLower(name); l != name && hexRE.MatchString(l) {
-		name = l // a short sha typed in capitals, when no alias is spelled so
+	var err error
+	switch n.Form {
+	case formPath:
+		paths, err := s.pathsFor(ctx, in.Own)
+		if err != nil {
+			return "", err
+		}
+		in.PathKey, _, in.PathFound, in.PathErr = s.projectNamed(ctx, paths, n.Name)
+	case formHex:
+		if in.Prefix, err = s.shaPrefix(ctx, n.Word); err != nil {
+			return "", err
+		}
 	}
-	if project.IsSha(name) || strings.HasPrefix(name, "path:") || !hexRE.MatchString(name) {
-		return name, nil
+	if n.Form == formWord || n.Form == formHex || n.Form == formPath || n.Form == formKey && strings.HasPrefix(n.Word, "path:") {
+		if in.Known, err = s.knownProject(ctx, n.Word); err != nil {
+			return "", err
+		}
+		if !in.Known && n.Word != in.Own && n.Name != in.Own {
+			if in.Aliases, err = s.AllAliases(ctx); err != nil {
+				return "", err
+			}
+		}
 	}
+	out, err := decideProject(in)
+	return out.Key, err
+}
+
+// shaPrefix is every whole-sha key the store knows (an alias's, a note's project, an exchange's) that starts with hex.
+func (s *Store) shaPrefix(ctx context.Context, hex string) ([]string, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT key FROM project_alias WHERE key LIKE ?1 UNION SELECT project FROM kv WHERE project LIKE ?1
-		UNION SELECT pkey FROM exchanges WHERE pkey LIKE ?1`, name+"%")
+		UNION SELECT pkey FROM exchanges WHERE pkey LIKE ?1`, hex+"%")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer rows.Close()
 	var keys []string
 	for rows.Next() {
 		var k string
 		if err := rows.Scan(&k); err != nil {
-			return "", err
+			return nil, err
 		}
 		if project.IsSha(k) {
 			keys = append(keys, k)
 		}
 	}
-	switch {
-	case rows.Err() != nil:
-		return "", rows.Err()
-	case len(keys) == 1:
-		return keys[0], nil
-	case len(keys) > 1:
-		return "", refuse("%s is the start of %d projects: give more of the sha, or an alias", name, len(keys))
-	}
-	return name, nil
+	return keys, rows.Err()
 }
 
 // AllAliases lists every project's aliases in one read: what a reader of the notes needs to know an alias@<sha> by,
@@ -149,9 +163,13 @@ func (s *Store) Aliases(ctx context.Context, key string) ([]string, error) {
 
 // FindProject resolves a name as ResolveProject does and adds the names the project's rows may carry: its aliases and the
 // name as given, since an exchange stored before projects had keys has a name and no key. found is false when the name is
-// no alias and no key: a plain word, which a search then reads as part of a path.
+// no alias and no key: a plain word (ResolveProject refuses it as an unknown project), which a search then reads as part
+// of a path.
 func (s *Store) FindProject(ctx context.Context, name string) (key string, names []string, found bool, err error) {
-	if key, err = s.ResolveProject(ctx, name); err != nil {
+	switch key, err = s.ResolveProject(ctx, name); {
+	case errors.Is(err, ErrUnknownProject):
+		return classifyProject(name).Word, []string{strings.TrimSpace(name)}, false, nil
+	case err != nil:
 		return "", nil, false, err
 	}
 	if names, err = s.Aliases(ctx, key); err != nil {

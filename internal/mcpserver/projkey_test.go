@@ -78,6 +78,21 @@ func TestProjkeyMCPDefaultIsTheKeyTheHooksAndCLIUse(t *testing.T) {
 	}
 }
 
+// A server built for a given project (newServerFor, as a test or the channel builds it) works in that project by
+// default: its requests mark it as the caller's own, so a first write there is taken even when the store has never seen
+// the project, as a server started in that directory (hereOf) takes it.
+func TestNewServerForMarksItsProjectOwn(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := newServerFor(serveStore(t, st), "test", project.ID{Key: "p", Name: "p"})
+	if text, isErr := callTool(t, srv, "kv_write", map[string]any{"set": map[string]any{"a/b": "v"}}); isErr {
+		t.Fatalf("a first write in the server's own project: %s", text)
+	}
+}
+
 // rolesOf says on its log, in one line, that a failed read of the roles falls back to the defaults; a read that
 // answers, or no client, says nothing.
 func TestRolesOfLogsAFailedRead(t *testing.T) {
@@ -95,7 +110,9 @@ func TestRolesOfLogsAFailedRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { st.Close() })
-			return serveStore(t, st)
+			c := serveStore(t, st)
+			c.Own = "p" // the roles of the server's own project, as newServerFor marks it
+			return c
 		}, 0},
 		{"no client", func(*testing.T) *api.Client { return nil }, 0},
 	} {
