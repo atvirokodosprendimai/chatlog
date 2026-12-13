@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // The events table is what the hooks record as it happens: each prompt, each tool call with its start and duration, and
@@ -76,7 +78,7 @@ func (s *Store) FinishTool(ctx context.Context, toolUseID string, end time.Time,
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	ms := max(end.Sub(start).Milliseconds(), 0)
+	ms := domain.EventDuration(domain.EventDurationIn{Start: start, End: end}).Ms
 	if _, err := tx.ExecContext(ctx, `UPDATE events SET duration_ms=?, output=? WHERE id=?`, ms, output, id); err != nil {
 		return time.Time{}, false, err
 	}
@@ -97,7 +99,7 @@ func (s *Store) AdoptPre(ctx context.Context, e Event) (adopted bool, err error)
 			if perr != nil {
 				return false, perr
 			}
-			ms := max(end.Sub(e.Time).Milliseconds(), 0)
+			ms := domain.EventDuration(domain.EventDurationIn{Start: e.Time, End: end}).Ms
 			_, err = s.w.ExecContext(ctx, `UPDATE events SET event='PreToolUse', time=?, input=?, duration_ms=? WHERE id=?`,
 				e.Time.UTC().Format(eventStamp), e.Input, ms, id)
 			return err == nil, err

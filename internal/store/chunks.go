@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
@@ -44,23 +45,19 @@ func putChunks(ctx context.Context, tx *sql.Tx, kind string, items []Chunk, repl
 	if len(items) == 0 {
 		return 0, nil
 	}
-	if kind != ChunkExchange && kind != ChunkKV {
-		return 0, fmt.Errorf("chunks kind %q: only %q and %q exist", kind, ChunkExchange, ChunkKV)
+	cs := make([]domain.ChunkItem, len(items))
+	for i, c := range items {
+		cs[i] = domain.ChunkItem{Parent: c.Parent, VecLen: len(c.Vec)}
+	}
+	if out := domain.ChunkCheck(domain.ChunkCheckIn{Kind: kind, KindA: ChunkExchange, KindB: ChunkKV, Items: cs, BlobLen: vector.BlobLen, Dim: vector.Dim}); out.Err != "" {
+		return 0, errors.New(out.Err)
 	}
 	q := `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO NOTHING`
 	if replace {
 		q = `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, ?, ?) ON CONFLICT(kind, parent_id) DO UPDATE SET vec = excluded.vec`
 	}
-	seen := make(map[int64]bool, len(items))
 	var n int64
 	for _, c := range items {
-		if seen[c.Parent] {
-			return 0, fmt.Errorf("vector of %s %d given twice in one write", kind, c.Parent)
-		}
-		seen[c.Parent] = true
-		if len(c.Vec) != vector.BlobLen {
-			return 0, fmt.Errorf("vector of %s %d: %d bytes, chatlog keeps %d (%d float32, bge-m3)", kind, c.Parent, len(c.Vec), vector.BlobLen, vector.Dim)
-		}
 		res, err := tx.ExecContext(ctx, q, c.Parent, kind, c.Vec)
 		if err != nil {
 			return 0, err
