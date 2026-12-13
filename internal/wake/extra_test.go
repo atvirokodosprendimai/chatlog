@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -274,9 +276,24 @@ func TestDumpWithManifestReplacesTheOldManifestFirst(t *testing.T) {
 }
 
 func TestDoneFinishesOnlyTheWakesTheDumpWasFor(t *testing.T) {
-	m := Manifest{Groups: []string{"a"}}
-	if got := Finishes([]string{"a", "b"}, m); len(got) != 1 || got[0] != "a" {
-		t.Fatalf("b was armed after the dump: %v", got)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	m := Manifest{Time: at, Groups: []string{"a"}}
+	arm := func(g string, since time.Duration) know.Arm { return know.Arm{Group: g, Since: at.Add(since)} }
+	for _, c := range []struct {
+		name string
+		owed []know.Arm
+		want []string
+	}{
+		{"owed when the dump was made", []know.Arm{arm("a", -time.Hour)}, []string{"a"}},
+		{"armed 3 s after the dump", []know.Arm{arm("a", -time.Hour), arm("b", 3*time.Second)}, []string{"a", "b"}},
+		{"armed exactly at the window edge", []know.Arm{arm("b", ArmGrace)}, []string{"b"}},
+		{"armed just past the window", []know.Arm{arm("b", ArmGrace+time.Nanosecond)}, nil},
+		{"armed 1 h after the dump", []know.Arm{arm("b", time.Hour)}, nil},
+		{"armed before the dump but not in it", []know.Arm{arm("b", -time.Second)}, nil},
+	} {
+		if got := Finishes(FinishIn{Owed: c.owed, Dump: m}); !slices.Equal(got, c.want) {
+			t.Errorf("%s: finishes %v, want %v", c.name, got, c.want)
+		}
 	}
 	if set := DoneSet([]string{"b", "a", "b"}, "L"); len(set) != 2 || set["situation/a/done"] != "L" || set["situation/b/done"] != "L" {
 		t.Fatalf("one done key a group: %v", set)
