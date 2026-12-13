@@ -28,6 +28,7 @@ import (
 // global, and its stored key drops that prefix. A read for a project sees its own notes and the global ones; where both
 // hold a key the project's own wins while its last row is live. A deletion in a project means it has no note of its own
 // there, so the global note shows again; to mute a global note a project writes its own live value (a hook note "off").
+// A set without that prefix that starts hiding a live global note is kept too, with a warning (kvshadowwarn.go).
 // "*" reads every project.
 
 const (
