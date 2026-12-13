@@ -228,9 +228,10 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	}
 	found, solved, ferrs := d.ragFind(ctx, project, hits.Hits, counts, windowed, before)
 	act.Found, act.Solved, errs = found, solved, append(errs, ferrs...)
-	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return speaks(h.Note.Action) && h.Acts(counts, windowed, before) }) {
-		tr, err := d.seenTranscript(in) // each line Act says ends with its seen count (docs/hooks.md, "The seen count")
-		act.Transcript, errs = tr, append(errs, err)
+	act.Transcript = func() []byte { // each line Act says ends with its seen count (docs/hooks.md, "The seen count")
+		tr, err := d.seenTranscript(in)
+		errs = append(errs, err)
+		return tr
 	}
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
@@ -249,12 +250,6 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
 	return out, errors.Join(errs...)
-}
-
-// speaks says whether a note's action writes a line to the model (say, deny, block, rag): only then is the transcript
-// read for its seen count.
-func speaks(action string) bool {
-	return action == "say" || action == "deny" || action == "block" || action == "rag"
 }
 
 // turnTools are the names of the turn's tool calls for a stop note's tool: the session's own hook rows since its last

@@ -12,7 +12,7 @@ import (
 )
 
 // The seen count (docs/hooks.md, "The seen count"): a message a hook or a gate writes to the model ends with
-// " (×N this session)", N counted each time from the session's own transcript, so the number stands next to the message.
+// " (\u00d7N this session)", N counted each time from the session's own transcript, so the number stands next to the message.
 
 // SeenHeadMax is the most of a text SeenHead keeps as a marker when the text has no ": " in it.
 const SeenHeadMax = 120
@@ -42,10 +42,12 @@ type seenEntry struct {
 
 // CountSeen counts the transcript's entries (one JSONL line each, a last line with no newline too) that hold the marker,
 // as typed or as JSON writes it, and that the harness delivered to the model: a user or system entry (a deny lands as a
-// tool_result, a block as a user text) or an attachment (a hook's context) but not a hook_success one, which only echoes
-// the hook's stdout. The model's own words (assistant), the api-request copies and every other type are not counted, so a
-// message is counted once, not two or three times. An entry is counted once however often the marker occurs in it; a
-// subagent's entry (isSidechain) counts like any other. An empty marker counts nothing; a line that is no JSON is skipped.
+// tool_result, a block as a user text) or a hook's attachment (hook_additional_context and the other hook_ types) but not
+// hook_success, which only echoes the hook's stdout. The model's own words (assistant), the api-request copies and every
+// other type are not counted, so a message is counted once, not two or three times. A tool's result that quotes the
+// message (a grep of the code that writes it) is a user entry too, and counts. An entry is counted once however often the
+// marker occurs in it; a subagent's entry (isSidechain) counts like any other. An empty marker counts nothing; a line that
+// is no JSON is skipped.
 func CountSeen(in SeenIn) SeenOut {
 	if in.Marker == "" {
 		return SeenOut{}
@@ -77,7 +79,7 @@ func delivered(e seenEntry) bool {
 	case "user", "system":
 		return true
 	case "attachment":
-		return e.Attachment != nil && e.Attachment.Type != "hook_success"
+		return e.Attachment != nil && strings.HasPrefix(e.Attachment.Type, "hook_") && e.Attachment.Type != "hook_success"
 	}
 	return false
 }
@@ -92,7 +94,7 @@ func jsonEscaped(s string) []byte {
 	return bytes.TrimSuffix(bytes.TrimPrefix(out, []byte(`"`)), []byte(`"`))
 }
 
-// SeenSuffix is the text appended to a message seen n times in this session, this one included: " (×n this session)".
+// SeenSuffix is the text appended to a message seen n times in this session, this one included: " (\u00d7n this session)".
 func SeenSuffix(n int) string {
 	return " (" + string(timesSign) + strconv.Itoa(n) + " this session)"
 }
