@@ -383,3 +383,18 @@ Known limits (found in review, accepted):
   for the session, the tools piece is off, or the read fails. Not the union: a lagging transcript would add an older
   turn's call. The rows carry no agent: a subagent's calls count there.
 - DEFERRED: block at substop; a check that all of several lines exist in one note (one note per line instead).
+
+## attention (docs/hooks.md, "attention (action), mode log|block")
+
+- Parse: `action = attention` with no text reads at `prompt` and `stop` only; at stop its Mode is `log` unless `mode`
+  says `block`. `mode` is taken at stop only and only on an attention note (any other word or note: bad). An attention
+  note with `count`, `window`, `before = yes` or `when` is bad: it reads no counter.
+- Match: an attention note matches as any note (in, notin, tool, answer at stop) and gets no counter key.
+- Act: with ActIn.Attention nil (the hook did not read the rows or the notes) the note does nothing and is no row. At
+  prompt it says Attention, a new line, Neglected; its row's count is len(Top). At stop, when StopHookActive, nothing;
+  else attention.Check of ActIn.Answer: nothing missing is a row `attention` count 0; something missing in mode block,
+  with no earlier block by name, gives ActOut.Block (`chatlog <hooks>on/stop/<name>: attention lines missing or wrong:
+  <missing joined by ", ">. Expected:` the two lines) and a row `block`; else a row `attention-miss`; count = len(missing).
+- The hook (internal/hook/attention.go): reads `attention/` notes (ParseNotes, bad keys named at the prompt), the
+  session's rows (store.AttentionRows with attention.Marks; none for an empty session id), adds the running event's row
+  (a prompt's text; a stop's answer), then FromRows, Score, Lines. A read that fails: nil and the error for the log.
