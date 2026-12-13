@@ -17,6 +17,10 @@ const (
 	KindSaid  = "said"  // an answer of the assistant: a point whose name it holds is attended at its turn
 )
 
+// FailedMark begins the stored output of a tool call that failed (the hook writes it, FromRows reads it), as
+// "[denied: ...]" begins a refused one's.
+const FailedMark = "[failed] "
+
 // Event is one thing that happened in the session, oldest first: its kind, its text and the turn it belongs to (the
 // number of prompts so far, the first prompt's turn is 1).
 type Event struct {

@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/attention"
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
@@ -345,6 +346,9 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			resp, _ = json.Marshal(in.Error)
 		}
 		out := outputField(resp, in.ToolInput, h.Max())
+		if in.Event == "PostToolUseFailure" && !in.IsInterrupt { // marked, so a reader of the rows knows the call failed
+			out = Field(attention.FailedMark+out, h.Max())
+		}
 		var start time.Time
 		ok := false
 		if h.On(config.PieceTools) {
@@ -408,6 +412,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	case "SessionEnd":
 		ev.Input = in.Reason
 	case "Stop":
+		ev.Input = Field(in.LastAssistantMessage, h.Max()) // the turn's answer: the attention T reads the points it names
 		if h.On(config.PieceCheck) {
 			errs = append(errs, d.check(ctx, in))
 		}
