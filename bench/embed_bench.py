@@ -589,7 +589,7 @@ def cmd_run(a):
     data = {size: _read_lines(os.path.join(a.data, "texts-%d.ndjson" % size)) for size in SIZES}
     with open(os.path.join(a.data, "rerank.json"), encoding="utf-8") as f:
         rr = json.load(f)
-    run = {"kind": "run", "backend": a.backend, "device": a.device, "batch": a.batch,
+    run = {"kind": "run", "backend": a.backend, "device": a.label or a.device, "batch": a.batch,
            "os": platform.system().lower(), "machine": platform.machine(),
            "cold_s": None, "load_s": None, "bin_bytes": None, "rss_mb": None, "rss_src": None}
     if a.backend == "tei":
@@ -623,7 +623,7 @@ def cmd_run(a):
                 print("run %s %s batch %d size %d FAILED: %s" % (a.backend, a.device, a.batch, size, e), file=sys.stderr)
                 continue
             s = summarize(req_ms, items)
-            records.append({"kind": "embed", "backend": a.backend, "device": a.device, "batch": a.batch,
+            records.append({"kind": "embed", "backend": a.backend, "device": a.label or a.device, "batch": a.batch,
                             "size": size, "n": len(texts), "dim": len(vecs[0]),
                             "req_ms": [round(x, 3) for x in req_ms], "items_per_s": s["items_per_s"],
                             "p50": s["p50"], "p95": s["p95"], "total_s": s["total_s"],
@@ -631,15 +631,21 @@ def cmd_run(a):
             print("run %s %s batch %d size %d: %.1f items/s, p50 %.2f p95 %.2f ms/item" % (
                 a.backend, a.device, a.batch, size, s["items_per_s"], s["p50"], s["p95"]), file=sys.stderr)
         if only != "embed":
-            client.rerank(rr["query"], rr["docs"])  # warm-up
-            times, scores = [], None
-            for _ in range(3):
-                t = time.perf_counter()
-                scores = client.rerank(rr["query"], rr["docs"])
-                times.append((time.perf_counter() - t) * 1000.0)
-            records.append({"kind": "rerank", "backend": a.backend, "device": a.device, "batch": a.batch,
-                            "docs": len(rr["docs"]), "ms": times, "median_ms": statistics.median(times),
-                            "scores": scores})
+            try:
+                client.rerank(rr["query"], rr["docs"])  # warm-up
+                times, scores = [], None
+                for _ in range(3):
+                    t = time.perf_counter()
+                    scores = client.rerank(rr["query"], rr["docs"])
+                    times.append((time.perf_counter() - t) * 1000.0)
+            except RuntimeError as e:  # said out loud: a rerank step that prints nothing reads as a run that never happened
+                print("run %s %s batch %d rerank FAILED: %s" % (a.backend, a.device, a.batch, e), file=sys.stderr)
+            else:
+                records.append({"kind": "rerank", "backend": a.backend, "device": a.label or a.device, "batch": a.batch,
+                                "docs": len(rr["docs"]), "ms": times, "median_ms": statistics.median(times),
+                                "scores": scores})
+                print("run %s %s batch %d rerank %d docs: median %.1f ms" % (
+                    a.backend, a.device, a.batch, len(rr["docs"]), statistics.median(times)), file=sys.stderr)
     finally:
         run.update(client.close())
         # Written on a failure too: a later size that times out must not erase the sizes already measured.
@@ -681,9 +687,10 @@ def main(argv):
     g.add_argument("--tei", metavar="URL", help="TEI embed URL: count tokens with its /tokenize and calibrate")
     g.add_argument("--seed", type=int, default=1)
     r = sub.add_parser("run", help="one backend x one batch over the fixtures -> results NDJSON")
-    r.add_argument("--backend", required=True, choices=("candle", "ort", "tei"))
+    r.add_argument("--backend", required=True, choices=("candle", "ort", "mlx", "tei"))
     r.add_argument("--bin", metavar="PATH", help="the chatlog-embed binary (candle, ort)")
     r.add_argument("--device", default="cpu", help="cpu|metal|coreml for the binary; a label for tei")
+    r.add_argument("--label", default="", help="name shown in the table's device column instead of --device (e.g. metal+sdpa)")
     r.add_argument("--batch", type=int, required=True)
     r.add_argument("--data", required=True, metavar="DIR")
     r.add_argument("--out", required=True, metavar="FILE")

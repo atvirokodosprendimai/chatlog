@@ -22,6 +22,9 @@ coreml = ["ort", "ort/coreml"]
 cuda = ["candle", "candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
 ort-cuda = ["ort", "ort/cuda"]
 flash-attn = ["cuda", "dep:candle-flash-attn"]
+# macOS arm64 only: Apple's MLX through mlx-rs (builds MLX from source with cmake and the Metal toolchain).
+# candle-core is only the file reader for the weights here (cpu, no candle feature of its own).
+mlx = ["dep:mlx-rs", "dep:candle-core", "dep:hf-hub", "dep:tokenizers", "dep:half"]
 
 [dependencies]
 anyhow = "1"
@@ -36,6 +39,8 @@ tokenizers = { version = "0.22", optional = true, default-features = false, feat
 # Default features minus tls-native: its build-time download of the ONNX Runtime library needs system OpenSSL.
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-31"] }
 ndarray = { version = "0.17", optional = true }
+mlx-rs = { version = "0.34", optional = true }
+half = { version = "2", optional = true }
 
 [profile.release]
 lto = "thin"

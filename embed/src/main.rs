@@ -4,6 +4,8 @@
 mod backend;
 #[cfg(feature = "candle")]
 mod candle_backend;
+#[cfg(feature = "mlx")]
+mod mlx_backend;
 #[cfg(feature = "ort")]
 mod ort_backend;
 mod proto;
@@ -15,10 +17,10 @@ use std::time::Instant;
 use backend::{Backend, Opts};
 use proto::{Request, Response};
 
-const USAGE: &str = r#"usage: chatlog-embed --backend candle|ort [--device cpu|metal|coreml|cuda] [--max-tokens N] [--batch-tokens N]
+const USAGE: &str = r#"usage: chatlog-embed --backend candle|ort|mlx [--device cpu|metal|coreml|cuda|gpu] [--max-tokens N] [--batch-tokens N]
                      [--embed-model REPO] [--rerank-model REPO]
-  --backend       candle or ort (required; each is a cargo feature: cargo build --features candle|ort)
-  --device        cpu (default), metal (candle), coreml (ort), cuda (candle: feature cuda; ort: feature ort-cuda)
+  --backend       candle, ort or mlx (required; each is a cargo feature: cargo build --features candle|ort|mlx)
+  --device        cpu (default), metal (candle), coreml (ort), cuda (candle: feature cuda; ort: feature ort-cuda), gpu (mlx, the only one it has)
   --max-tokens    tokens kept per text or per query+doc pair, longer input truncated (default 8192)
   --batch-tokens  a request is cut into sub-batches with batch_len * longest_len <= N (default 8192)
   --embed-model, --rerank-model  Hugging Face repo; empty (default) = the backend's own default
@@ -62,13 +64,13 @@ fn parse_flags(args: &[String]) -> Result<Option<Flags>, String> {
         }
     }
     match backend.as_str() {
-        "candle" | "ort" => {}
+        "candle" | "ort" | "mlx" => {}
         "" => return Err("--backend is required".to_string()),
-        other => return Err(format!("--backend {other}: want candle or ort")),
+        other => return Err(format!("--backend {other}: want candle, ort or mlx")),
     }
     match opts.device.as_str() {
-        "cpu" | "metal" | "coreml" | "cuda" => {}
-        other => return Err(format!("--device {other}: want cpu, metal, coreml or cuda")),
+        "cpu" | "metal" | "coreml" | "cuda" | "gpu" => {}
+        other => return Err(format!("--device {other}: want cpu, metal, coreml, cuda or gpu")),
     }
     Ok(Some(Flags { backend, opts }))
 }
@@ -89,6 +91,8 @@ fn load(name: &str, o: &Opts) -> Option<anyhow::Result<Box<dyn Backend>>> {
         "candle" => Some(candle_backend::load(o)),
         #[cfg(feature = "ort")]
         "ort" => Some(ort_backend::load(o)),
+        #[cfg(feature = "mlx")]
+        "mlx" => Some(mlx_backend::load(o)),
         _ => None,
     }
 }

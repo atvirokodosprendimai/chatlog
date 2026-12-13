@@ -13,7 +13,7 @@ pub trait Backend {
 /// Opts is what main passes to a backend's load.
 #[derive(Debug, Clone)]
 pub struct Opts {
-    /// cpu | metal (candle) | coreml (ort)
+    /// cpu | metal (candle) | coreml (ort) | gpu (mlx)
     pub device: String,
     /// Tokens kept per text (and per query+doc pair); longer input is truncated, as TEI does.
     pub max_tokens: usize,

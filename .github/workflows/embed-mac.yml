@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Builds chatlog-embed with candle on Metal for Apple silicon and uploads it as an artifact.
+# Builds chatlog-embed for Apple silicon, candle on Metal and MLX (mlx-rs), and uploads each as an artifact.
 name: embed-mac
 on:
   push:
@@ -23,5 +23,32 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: chatlog-embed-darwin-arm64
+          path: embed/target/release/chatlog-embed
+          if-no-files-found: error
+  build-mlx:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: toolchain
+        run: |
+          cmake --version
+          xcrun --find metal
+          xcrun --find metallib
+          rustc --version
+      - name: cargo build --release --features mlx
+        working-directory: embed
+        run: |
+          start=$(date +%s)
+          cargo build --release --features mlx
+          echo "mlx build seconds: $(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: binary
+        run: |
+          file embed/target/release/chatlog-embed
+          shasum -a 256 embed/target/release/chatlog-embed
+          ./embed/target/release/chatlog-embed --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chatlog-embed-mlx-darwin-arm64
           path: embed/target/release/chatlog-embed
           if-no-files-found: error
