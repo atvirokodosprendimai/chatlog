@@ -34,6 +34,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/eval"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/mcpserver"
@@ -264,13 +265,14 @@ type serveHookIn struct {
 	Sources []string // the server's --source list: the only transcripts a forwarded event may have read
 }
 
-// serveHook is POST /hook on the server: the one hook handler (hook.Run) on the server's store, its deps made by
+// serveHook is POST /hook on the server: the one hook handler (hook.RunAnswer) on the server's store, its deps made by
 // hookDeps as the local path makes them, the notes' recall the search /kv/search runs. Within hookServeBudget, so a
 // stuck event never holds a server goroutine. A transcript path the server's sources do not cover is blanked first
 // (withinSources): anyone on the socket can send an event, and none makes the server read a file of its host. What
-// hook.Run wrote is the answer; its error goes to the server's hooks.log, never to the client, which prints the answer
-// as it is (cmd/chatlog/hooksock_words.md). A panic is logged and returned as an error: the client is answered 500,
-// logs it, and does not handle the event again (the server may have done part of it).
+// hook.RunAnswer made to print is the answer, with the first-use runs the client makes on its own host (FirstRuns: the
+// server never starts a program); its error goes to the server's hooks.log, never to the client, which prints the
+// answer as it is (cmd/chatlog/hooksock_words.md). A panic is logged and returned as an error: the client is answered
+// 500, logs it, and does not handle the event again (the server may have done part of it).
 func serveHook(ctx context.Context, in serveHookIn, req api.HookRequest) (out api.HookAnswer, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -295,11 +297,20 @@ func serveHook(ctx context.Context, in serveHookIn, req api.HookRequest) (out ap
 	}
 	d := hookDeps(hookDepsIn{Dir: in.Dir, Store: in.Svc.Store, Config: in.Cfg, Recall: recall,
 		Project: req.Project, KnowHook: req.KnowHook, Entrypoint: req.Entrypoint})
-	var buf bytes.Buffer
-	if err := hook.Run(ctx, req.Event, bytes.NewReader(input), &buf, d); err != nil {
+	a, err := hook.RunAnswer(ctx, req.Event, bytes.NewReader(input), d)
+	if err != nil {
 		hook.Log(in.Dir, time.Now(), "hook %s (forwarded): %v", req.Event, err)
 	}
-	return api.HookAnswer{Out: buf.String()}, nil
+	return api.HookAnswer{Out: string(a.Out), FirstRuns: firstRunsOf(a.Runs)}, nil
+}
+
+// firstRunsOf is the first-use runs of the hook as the wire carries them; none is nil, so first_runs is left out.
+func firstRunsOf(runs []hookon.Run) []api.FirstRun {
+	var out []api.FirstRun
+	for _, r := range runs {
+		out = append(out, api.FirstRun{Tool: r.Tool, Argv: r.Argv, NotRun: r.NotRun})
+	}
+	return out
 }
 
 // transcriptFields are the input's fields hook.Run opens a file by (hook.Input's TranscriptPath and AgentTranscriptPath).
