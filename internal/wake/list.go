@@ -20,11 +20,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/redact"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake/domain"
 )
 
 // The wake list (docs/wake.md) has two layers, under the wake role (<wake> below). The global notes' list comes first:
@@ -228,43 +228,7 @@ func (l Layered) FollowPrefixes() []string {
 // directory. Nothing else is expanded (a note must not read the environment): another $NAME stays as written and so is
 // MISSING; with no home a ~ and $HOME stay too.
 func Expand(p, home, pwd string) string {
-	if home != "" && (p == "~" || strings.HasPrefix(p, "~/")) {
-		p = home + p[1:]
-	}
-	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		if p[i] != '$' {
-			b.WriteByte(p[i])
-			continue
-		}
-		name, n := varAt(p[i+1:])
-		switch {
-		case name == "HOME" && home != "":
-			b.WriteString(home)
-		case name == "PWD":
-			b.WriteString(pwd)
-		default:
-			b.WriteByte('$')
-			continue
-		}
-		i += n
-	}
-	return b.String()
-}
-
-// varAt reads a variable name at the start of s, NAME or {NAME}, and the bytes it takes; "" when there is none.
-func varAt(s string) (string, int) {
-	if strings.HasPrefix(s, "{") {
-		if end := strings.IndexByte(s, '}'); end > 0 {
-			return s[1:end], end + 1
-		}
-		return "", 0
-	}
-	n := 0
-	for n < len(s) && (s[n] == '_' || s[n] >= '0' && s[n] <= '9' || s[n] >= 'a' && s[n] <= 'z' || s[n] >= 'A' && s[n] <= 'Z') {
-		n++
-	}
-	return s[:n], n
+	return domain.Expand(domain.ExpandIn{Path: p, Home: home, Pwd: pwd}).Path
 }
 
 // File is one listed file as read. A Shared one is a file the global layer listed too: read once, there, and only named
@@ -855,26 +819,7 @@ func (r Report) contentBody() string {
 // Paginate cuts s into pages of at most max bytes, at line ends; a line longer than a page is cut on a rune boundary.
 // The pages joined are s.
 func Paginate(s string, max int) []string {
-	var pages []string
-	for len(s) > 0 {
-		if len(s) <= max {
-			pages = append(pages, s)
-			break
-		}
-		cut := strings.LastIndexByte(s[:max], '\n') + 1
-		if cut == 0 {
-			cut = max
-			for cut > 0 && !utf8.RuneStart(s[cut]) {
-				cut--
-			}
-			if cut == 0 {
-				cut = max
-			}
-		}
-		pages = append(pages, s[:cut])
-		s = s[cut:]
-	}
-	return pages
+	return domain.Paginate(domain.PaginateIn{Text: s, Max: max}).Pages
 }
 
 // Page is one written page.

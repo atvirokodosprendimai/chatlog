@@ -18,12 +18,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake/domain"
 )
 
 // The parts a dump adds beside the wake list when wake.json asks for them (all off at their zero value):
@@ -103,14 +103,7 @@ func ReadExtras(ctx context.Context, in ExtrasIn) Extras {
 
 // cutAtLine is the first max bytes of s (which is longer), ended at the last line end in them, else at a rune's start.
 func cutAtLine(s string, max int) string {
-	if i := strings.LastIndexByte(s[:max], '\n'); i >= 0 {
-		return s[:i+1]
-	}
-	k := max
-	for k > 0 && !utf8.RuneStart(s[k]) {
-		k--
-	}
-	return s[:k]
+	return domain.CutAtLine(domain.CutAtLineIn{Text: s, Max: max}).Text
 }
 
 // DumpIn is a dump's whole content: the list read, the recent keys, the parts beside it, and the cap of the whole.
