@@ -361,3 +361,22 @@ Known limits (found in review, accepted):
 - `lift never` still obeys the note's count, window and when (they decide whether the hit acts; lift only decides
   whether an acting deny can pass).
 - DEFERRED: `lift read PATTERN`, a deny lifted only by reading one named note.
+
+## block (docs/hooks.md, "block at stop")
+
+- Parse: `action = block TEXT` reads at `stop` only, with a TEXT; at any other event, or with no TEXT, the action is bad.
+  `answer` and `notanswer` are stop's only (compiled as `in`: case-insensitive, per line); `tool` is taken at stop too.
+  At `substop` all three are bad. `match`, `lift`, `intent`, `deny` stay what they were (a call's own).
+- Match: at stop, `tool` holds when ANY name in MatchIn.Tools (the turn's main-thread calls since the person's last
+  prompt; a subagent's calls are in its own transcript, not there) matches the whole-name pattern; no call, no match.
+  At every other event `tool` reads the call's own name as before and Tools is never read. Then `answer` must match
+  MatchIn.Answer (a line of it), `notanswer` must not; then `in`/`notin` over the turn's prompt as before. An empty
+  answer matches no `answer` and no `notanswer`: a note with only `notanswer` acts on it.
+- Act: a block hit that acts (count, when, as any reading note) gives ActOut.Block = `chatlog <hooks>on/stop/<name>:
+  TEXT` (TEXT filled as say's), unless ActIn.StopHookActive or an earlier block (by name) already gave it: then it is
+  skipped and is no row. A block that gives the reason is one Fired row (action block).
+- The hook: the gates first; a gate's block makes the stop one already blocked for the notes (StopHookActive), so one
+  reason goes out; else the note's Block goes out in the gate's `decision: block` shape. The answer is Claude Code's
+  `last_assistant_message` when it sends one, else know.TurnOf's TurnOut.Answer (the text blocks after the turn's last
+  tool call).
+- DEFERRED: block at substop; a check that all of several lines exist in one note (one note per line instead).

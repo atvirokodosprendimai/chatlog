@@ -115,3 +115,46 @@ func TestNoStopNoteLeavesTheStopAsItWas(t *testing.T) {
 		t.Fatalf("no note: %+v", got)
 	}
 }
+
+// The stop fields reach no other event: a call's tool is its own name, whatever Tools holds; and at stop the call's own
+// name (empty there) is never what tool reads (review of the block commit).
+func TestTheStopFieldsLeaveOtherEventsAsTheyWere(t *testing.T) {
+	for _, event := range []string{"pretool", "posttool"} {
+		n := notes(t, "hook/on/"+event+"/b", "on", "hook/on/"+event+"/b/tool", "Bash", "hook/on/"+event+"/b/action", "say hi")
+		if got := Match(MatchIn{Event: event, Tool: "Bash", Input: bash("ls"), Tools: []string{"Edit"}, Answer: "x", Session: "s1", Notes: n}); len(got.Hits) != 1 {
+			t.Fatalf("%s: the call's own name decides: %+v", event, got.Hits)
+		}
+		if got := Match(MatchIn{Event: event, Tool: "Edit", Input: bash("ls"), Tools: []string{"Bash"}, Session: "s1", Notes: n}); len(got.Hits) != 0 {
+			t.Fatalf("%s: the turn's tools are not the call's: %+v", event, got.Hits)
+		}
+	}
+	n := notes(t, "hook/on/stop/b", "on", "hook/on/stop/b/tool", "Bash", "hook/on/stop/b/action", "block x")
+	if got := Match(MatchIn{Event: "stop", Tool: "Bash", Prompt: "p", Session: "s1", Notes: n}); len(got.Hits) != 0 {
+		t.Fatalf("stop: no call in the turn, no hit: %+v", got.Hits)
+	}
+}
+
+// A block note counts as any reading note does: its count is read from its counter, and with no session it passes.
+func TestABlockNoteObeysItsCountAndNeedsASessionForIt(t *testing.T) {
+	n := notes(t, "hook/on/stop/b", "on", "hook/on/stop/b/counter", "c", "hook/on/stop/b/count", "2", "hook/on/stop/b/action", "block x{count}")
+	m := Match(MatchIn{Event: "stop", Prompt: "p", Session: "s1", Notes: n})
+	key := "counter/hook/c/s1/" + sha16("p")
+	if got := Act(ActIn{Hits: m.Hits, Counts: map[string]int64{key: 1}}).Block; got != "" {
+		t.Fatalf("below the count: %q", got)
+	}
+	if got := Act(ActIn{Hits: m.Hits, Counts: map[string]int64{key: 2}}).Block; got != "chatlog hook/on/stop/b: x2" {
+		t.Fatalf("at the count: %q", got)
+	}
+	if got := Match(MatchIn{Event: "stop", Prompt: "p", Notes: n}); len(got.Hits) != 0 {
+		t.Fatalf("no session, no counter: it passes: %+v", got.Hits)
+	}
+}
+
+// notanswer alone acts on an empty answer (a turn that ends on a tool call, or one whose text is not flushed yet):
+// pinned, and said in docs/hooks.md.
+func TestNotanswerAloneActsOnAnEmptyAnswer(t *testing.T) {
+	n := []string{"hook/on/stop/b", "on", "hook/on/stop/b/notanswer", "proof", "hook/on/stop/b/action", "block x"}
+	if got := stop(t, n, stopIn{prompt: "p"}); got.Block != "chatlog hook/on/stop/b: x" {
+		t.Fatalf("%+v", got)
+	}
+}
