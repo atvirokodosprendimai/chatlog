@@ -58,7 +58,7 @@ func varAt(s string) (string, int) {
 	return s[:n], n
 }
 
-// PaginateIn is the text and the most bytes of a page (above zero).
+// PaginateIn is the text and the most bytes of a page; zero or below keeps the whole text as one page.
 type PaginateIn struct {
 	Text string
 	Max  int
@@ -73,7 +73,7 @@ func Paginate(in PaginateIn) PaginateOut {
 	var pages []string
 	s, max := in.Text, in.Max
 	for len(s) > 0 {
-		if len(s) <= max {
+		if max <= 0 || len(s) <= max {
 			pages = append(pages, s)
 			break
 		}
@@ -93,7 +93,7 @@ func Paginate(in PaginateIn) PaginateOut {
 	return PaginateOut{Pages: pages}
 }
 
-// CutAtLineIn is a text longer than Max, and Max (the bytes kept at most).
+// CutAtLineIn is a text and Max (the bytes kept at most); a text not longer than Max is kept whole, Max below zero keeps none.
 type CutAtLineIn struct {
 	Text string
 	Max  int
@@ -106,6 +106,12 @@ type CutAtLineOut struct{ Text string }
 // start.
 func CutAtLine(in CutAtLineIn) CutAtLineOut {
 	s, max := in.Text, in.Max
+	if max < 0 {
+		return CutAtLineOut{}
+	}
+	if len(s) <= max {
+		return CutAtLineOut{Text: s}
+	}
 	if i := strings.LastIndexByte(s[:max], '\n'); i >= 0 {
 		return CutAtLineOut{Text: s[:i+1]}
 	}
