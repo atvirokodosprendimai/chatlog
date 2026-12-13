@@ -12,11 +12,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -38,14 +38,11 @@ type rolesOut struct {
 // readRoles is a read's roles: a failed read gives every role and text its default and says so; a note the resolver
 // could not use is said as a warning.
 func readRoles(in rolesIn) rolesOut {
-	if in.Failed != "" {
-		return rolesOut{Roles: system.Defaults(), Said: "chatlog: the system/ notes were not read (" + in.Failed + "): every role and text reads its default"}
+	s := domain.RolesSaid(domain.RolesSaidIn{Failed: in.Failed, Warnings: in.Read.Warnings})
+	if s.Defaults {
+		return rolesOut{Roles: system.Defaults(), Said: s.Said}
 	}
-	out := rolesOut{Roles: in.Read.Roles}
-	if len(in.Read.Warnings) > 0 {
-		out.Said = "chatlog: warning: " + strings.Join(in.Read.Warnings, "; ")
-	}
-	return out
+	return rolesOut{Roles: in.Read.Roles, Said: s.Said}
 }
 
 // say writes a rolesOut's line, when it has one, and gives its roles.

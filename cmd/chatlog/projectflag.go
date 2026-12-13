@@ -6,11 +6,10 @@ package main
 import (
 	"context"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -38,8 +37,5 @@ func cwdOwn(ctx context.Context, st *store.Store, cwd string) (context.Context, 
 
 // expandHome is word with a leading ~/ replaced by home; any other word, or an unknown home (""), is returned as given.
 func expandHome(word, home string) string {
-	if home == "" || !strings.HasPrefix(word, "~/") {
-		return word
-	}
-	return filepath.Join(home, word[2:])
+	return domain.ExpandHome(domain.ExpandHomeIn{Word: word, Home: home}).Word
 }

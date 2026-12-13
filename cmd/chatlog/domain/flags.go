@@ -18,7 +18,7 @@ type WakeFlagsIn struct {
 	DumpSet     bool
 	Dump        string
 	FollowSet   bool
-	Follow      int64
+	Follow      int
 	MaxHops     int
 }
 
@@ -34,7 +34,7 @@ func WakeFlags(in WakeFlagsIn) WakeFlagsOut {
 	if in.DumpSet && (in.DigestAsked || in.Dump == "") {
 		return WakeFlagsOut{Err: "--dump DIR writes the wake list into DIR; it cannot go with --digest, --kind or --bytes, and DIR is required"}
 	}
-	if in.FollowSet && (in.DigestAsked || in.Follow < 0 || in.Follow > int64(in.MaxHops)) {
+	if in.FollowSet && (in.DigestAsked || in.Follow < 0 || in.Follow > int(in.MaxHops)) {
 		return WakeFlagsOut{Err: fmt.Sprintf("--follow N walks the wake list's follow lines N hops (0..%d, 0 turns them off), and only the list's: drop --digest, --kind and --bytes to see the list with it", in.MaxHops)}
 	}
 	return WakeFlagsOut{}
@@ -49,7 +49,7 @@ type AutolinkFlagsIn struct {
 	Args                                  []string
 	MinLinksSet, KSet, MinScoreSet        bool
 	ClustersSet                           bool
-	MinLinks, K                           int64
+	MinLinks, K                           int
 	MinScore                              float64
 }
 
@@ -114,7 +114,7 @@ func AutolinkFlags(in AutolinkFlagsIn) AutolinkFlagsOut {
 // SweepFlagsIn is the arguments and --min-age of `chatlog kv sweep`.
 type SweepFlagsIn struct {
 	Args   []string
-	MinAge int64
+	MinAge int
 }
 
 // SweepFlagsOut is why the line is refused ("" when it is not). RangeErr is the refusal of a --min-age past 36500

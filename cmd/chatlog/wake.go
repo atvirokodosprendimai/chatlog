@@ -18,6 +18,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
@@ -48,15 +49,10 @@ func wakeCmd(cfg config.File) *cli.Command {
 		},
 		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg)},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if !slices.Contains(wake.Kinds, cmd.String("kind")) {
-				return fmt.Errorf("--kind: one of %s", strings.Join(wake.Kinds, ", "))
-			}
 			digestAsked := cmd.Bool("digest") || cmd.IsSet("kind") || cmd.IsSet("bytes")
-			if cmd.IsSet("dump") && (digestAsked || cmd.String("dump") == "") {
-				return fmt.Errorf("--dump DIR writes the wake list into DIR; it cannot go with --digest, --kind or --bytes, and DIR is required")
-			}
-			if n := cmd.Int("follow"); cmd.IsSet("follow") && (digestAsked || n < 0 || n > wake.FollowMaxHops) {
-				return fmt.Errorf("--follow N walks the wake list's follow lines N hops (0..%d, 0 turns them off), and only the list's: drop --digest, --kind and --bytes to see the list with it", wake.FollowMaxHops)
+			if f := domain.WakeFlags(domain.WakeFlagsIn{Kind: cmd.String("kind"), Kinds: wake.Kinds, DigestAsked: digestAsked, DumpSet: cmd.IsSet("dump"), Dump: cmd.String("dump"),
+				FollowSet: cmd.IsSet("follow"), Follow: cmd.Int("follow"), MaxHops: wake.FollowMaxHops}); f.Err != "" {
+				return errors.New(f.Err)
 			}
 			st, err := openStore(cmd, 5*time.Second)
 			if err != nil {
@@ -361,16 +357,9 @@ func wakeLoadCmd() *cli.Command {
 // loadLayer is the layer a wake load writes: the --layer flag's, else the file's layer line's, else global. A flag and a
 // line that name different layers refuse the load: a file written for one layer is not loaded into the other by mistake.
 func loadLayer(flag, line string) (string, error) {
-	if flag != "" && flag != wake.LayerGlobal && flag != wake.LayerProject {
-		return "", fmt.Errorf("--layer: %s or %s, not %q", wake.LayerGlobal, wake.LayerProject, flag)
+	o := domain.LoadLayer(domain.LoadLayerIn{Flag: flag, Line: line, Global: wake.LayerGlobal, Project: wake.LayerProject})
+	if o.Err != "" {
+		return "", errors.New(o.Err)
 	}
-	switch {
-	case flag != "" && line != "" && flag != line:
-		return "", fmt.Errorf("--layer %s, but the file's layer line says %s: the file is the other layer's", flag, line)
-	case flag != "":
-		return flag, nil
-	case line != "":
-		return line, nil
-	}
-	return wake.LayerGlobal, nil
+	return o.Layer, nil
 }

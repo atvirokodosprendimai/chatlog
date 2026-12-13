@@ -11,9 +11,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
@@ -99,22 +99,19 @@ func vecFix(ctx context.Context, in vecFixIn) (vecFixOut, error) {
 	for _, k := range vecKinds {
 		r, cerr := copyKind(ctx, st, in, k.kind, filepath.Join(in.DataDir, k.dir))
 		out.Kinds = append(out.Kinds, r)
-		if _, err := fmt.Fprintf(in.Out, "%s: chromem %d, chunks %d, copied %d, missing %d\n", r.Kind, r.Chromem, r.Chunks, r.Copied, r.Missing); err != nil {
+		if _, err := fmt.Fprint(in.Out, domain.FixLine(domain.FixLineIn{Kind: r.Kind, Chromem: r.Chromem, Chunks: r.Chunks, Copied: r.Copied, Missing: r.Missing}).Line); err != nil {
 			return out, err
 		}
-		switch {
-		case cerr != nil:
-			failed = append(failed, fmt.Sprintf("%s: %v", r.Kind, cerr))
-		case r.Missing > 0:
-			failed = append(failed, fmt.Sprintf("%s: %d chromem vectors without a row after the copy", r.Kind, r.Missing))
-		default:
+		if v := domain.FixVerdict(domain.FixVerdictIn{Kind: r.Kind, CopyErr: errText(cerr), HasErr: cerr != nil, Missing: r.Missing}); v.Failed != "" {
+			failed = append(failed, v.Failed)
+		} else if v.Record {
 			if err := st.SetVectorsMigrated(ctx, r.Kind, r.Chromem); err != nil {
-				failed = append(failed, fmt.Sprintf("%s: recording the copy: %v", r.Kind, err))
+				failed = append(failed, domain.FixRecordFailed(domain.FixRecordFailedIn{Kind: r.Kind, Err: err.Error()}).Failed)
 			}
 		}
 	}
-	if len(failed) > 0 {
-		return out, fmt.Errorf("not recorded as copied, the server keeps reading their chromem directory: %s", strings.Join(failed, "; "))
+	if s := domain.FixSummary(domain.FixSummaryIn{Failed: failed}); s.Err != "" {
+		return out, errors.New(s.Err)
 	}
 	return out, nil
 }
@@ -166,7 +163,7 @@ func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 		return "", err
 	}
 	defer st.Close()
-	var unmoved, counts []string
+	var kinds []domain.VecKind
 	for _, k := range vecKinds {
 		have, err := vector.LegacyCount(filepath.Join(dataDir, k.dir))
 		if err != nil { // the server and doctor --fix read the same files: neither can start on them until this is fixed
@@ -176,20 +173,15 @@ func vectorsCheck(ctx context.Context, dataDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		switch {
-		case have > 0 && !ok:
-			unmoved = append(unmoved, k.kind)
-		case ok && int64(have) > copied:
-			unmoved = append(unmoved, fmt.Sprintf("%s: %d in its chromem directory, %d at the copy", k.kind, have, copied))
-		}
 		n, err := st.ChunkCount(ctx, k.kind)
 		if err != nil {
 			return "", err
 		}
-		counts = append(counts, fmt.Sprintf("%s %d", k.kind, n))
+		kinds = append(kinds, domain.VecKind{Kind: k.kind, Have: have, Copied: copied, Migrated: ok, Chunks: n})
 	}
-	if len(unmoved) > 0 {
-		return "", doctorWarn{fmt.Errorf("vectors not in SQLite: run chatlog doctor --fix (%s)", strings.Join(unmoved, "; "))}
+	v := domain.VectorsVerdict(domain.VectorsVerdictIn{Kinds: kinds})
+	if v.Warn != "" {
+		return "", doctorWarn{errors.New(v.Warn)}
 	}
-	return strings.Join(counts, ", ") + " in chunks", nil
+	return v.Detail, nil
 }
