@@ -41,6 +41,7 @@ Why: parallel agents claim a shared number (an ADR task id) by read-then-write, 
   `key: body dropped (N bytes) ...` when there was one. An `inc`/`dec` keeps the body too. One note named twice in one set (from the global scope `g`
   and `global/g`) is refused. The old row, body included, stays in the history (`kv_read at`). One place: `store.kvWrite` and `kvIncTx` through
   `liveBody` (internal/store/kvbody_words.md); every set path (MCP kv_write, CLI over the socket, kv_queue push/claim/done, hooks, wake) reaches it.
+- A set without the `global/` prefix that lands in a project with no live note of its own under the key, while the global notes hold a live one, is kept and the write warns `key: shadows global/key (live global value); write global/key to change the shared note, or keep this as a project override` (a project override is legal). No warning for a `global/` write, a write in project global, an existing own override, a deleted global note, or `inc`/`dec` (internal/store/kvshadowwarn.go).
 - Compatibility: no client is known to rely on the drop. A client that wants a body gone now says `body {key: ""}`; an older server refuses that
   ("empty; leave it out"), loud, nothing written. While an older and a newer binary write one database, a plain set on the older one still drops
   the body: send `body {key: ""}` only once every writer runs this version.

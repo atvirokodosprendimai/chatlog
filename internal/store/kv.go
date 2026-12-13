@@ -28,6 +28,7 @@ import (
 // global, and its stored key drops that prefix. A read for a project sees its own notes and the global ones; where both
 // hold a key the project's own wins while its last row is live. A deletion in a project means it has no note of its own
 // there, so the global note shows again; to mute a global note a project writes its own live value (a hook note "off").
+// A set without that prefix that starts hiding a live global note is kept too, with a warning (kvshadowwarn.go).
 // "*" reads every project.
 
 const (
@@ -383,6 +384,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	// A set changes what it names: the head always, the body only through a body entry for that key. Without one the
 	// key keeps its live body (liveBody); an entry "" drops it, and the write says so (the history keeps it).
 	now := time.Now().UTC().Format(kvStamp)
+	var shadow []shadowKey // the project-scope set keys, with what the transaction holds for them, for shadowWarnings
 	for _, k := range keys {
 		col, stored := scoped(project, k)
 		var old string
@@ -393,6 +395,13 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 			res.Changed = append(res.Changed, KVChanged{Key: k, Stored: stored, Global: col == ""})
 		case err != nil:
 			return nil, err
+		}
+		if ownLive := err == nil && gone == 0; col != "" {
+			glive, err := globalLive(ctx, tx, stored)
+			if err != nil {
+				return nil, err
+			}
+			shadow = append(shadow, shadowKey{Key: k, Stored: stored, Project: true, OwnLive: ownLive, GlobalLive: glive})
 		}
 		body, named := p.Body[k]
 		if !named || body == "" {
@@ -410,6 +419,7 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 			return nil, err
 		}
 	}
+	warn = append(warn, shadowWarnings(shadowIn{Keys: shadow}).Warnings...)
 	for _, k := range del {
 		col, stored := scoped(project, k)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value, time, deleted, project) VALUES(?,'',?,1,?)`, stored, now, col); err != nil {
@@ -432,6 +442,16 @@ func liveBody(ctx context.Context, tx *sql.Tx, col, stored string) (string, erro
 		return "", nil
 	}
 	return b, err
+}
+
+// globalLive says whether the global notes hold a live value under stored: their last row there is not a delete.
+func globalLive(ctx context.Context, tx *sql.Tx, stored string) (bool, error) {
+	var gone int
+	err := tx.QueryRowContext(ctx, `SELECT deleted FROM kv WHERE key = ? AND project = '' ORDER BY rid DESC LIMIT 1`, stored).Scan(&gone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && gone == 0, err
 }
 
 // kvHeld is a key's last row in one scope as a refusal names it.

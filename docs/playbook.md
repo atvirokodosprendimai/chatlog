@@ -52,6 +52,8 @@ they are checked against the code or the running system before a session acts on
 
 - **One line, at most 200 bytes** (kept with a warning up to 500; past 500 the whole write is refused). A note is a
   pointer, not the payload.
+- **A shared note is written as `global/<key>`**: a set without the prefix over a live global note makes a project copy
+  that hides it in that project; the write keeps it and warns, naming the `global/` key to write instead.
 - **Shape**: `GIST | pointer | date`, for example `STATE release build green | repo@3f2a1c9 | 2026-11-08`.
 - **Pointers**: `chat:<id>` (an exchange), `chat:<id>@<from>-<to>` (a byte range of it), `file:path:line`,
   `repo@sha:path:A-B`, a URL.
