@@ -4,7 +4,9 @@
 package hermes
 
 import (
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,89 +18,118 @@ import (
 
 func at(s int) time.Time { return time.Unix(int64(1_800_000_000+s), 0).UTC() }
 
-func TestBuildCutsAtEachUserMessageAndLeavesTheLastOpen(t *testing.T) {
-	out := Build(BuildIn{Source: "src", Session: Session{ID: "s1", Cwd: "/w"}, Messages: []Message{
-		{ID: 3, Role: "assistant", Content: "a greeting before any user message", Time: at(0)},
-		{ID: 4, Role: "user", Content: "list the files", UID: "u4", Time: at(1)},
-		{ID: 5, Role: "assistant", ToolCalls: `[{"id":"c1","type":"function","function":{"name":"terminal","arguments":"{\"command\":\"ls -la\"}"}}]`, Time: at(2)},
-		{ID: 6, Role: "tool", ToolCallID: "c1", Content: "a.txt", Time: at(5)},
-		{ID: 7, Role: "assistant", Content: "one file: a.txt", Time: at(6)},
-		{ID: 8, Role: "user", Content: "thanks", Time: at(7)},
-	}})
-	if len(out.Closed) != 1 || out.Open == nil {
-		t.Fatalf("closed %d open %v", len(out.Closed), out.Open)
-	}
-	e := out.Closed[0]
-	if e.UUID != "hermes:u4" || e.Words != "list the files" || e.Answer != "one file: a.txt" || !e.Closed || e.Offset != 4 || e.Cwd != "/w" {
-		t.Fatalf("%+v", e)
-	}
-	if len(e.Parts) != 2 || e.Parts[0].Kind != transcript.ToolCall || e.Parts[0].Text != "ls -la" || e.Parts[0].Name != "terminal" ||
-		e.Parts[0].Took != 3*time.Second || e.Parts[1].Kind != transcript.ToolOutput || e.Parts[1].Text != "a.txt" {
-		t.Fatalf("parts %+v", e.Parts)
-	}
-	if !e.End.Equal(at(6)) {
-		t.Fatalf("end %v", e.End)
-	}
-	if out.Open.UUID != "hermes:s1:8" || out.Open.Closed || out.Next != 8 {
-		t.Fatalf("open %+v next %d", out.Open, out.Next)
-	}
-}
-
-func TestBuildClosesTheLastExchangeOfAnEndedSessionAndKeepsTheCursorAtIt(t *testing.T) {
-	out := Build(BuildIn{Session: Session{ID: "s", Ended: true}, From: 10, Messages: []Message{
-		{ID: 10, Role: "user", Content: "q", Time: at(1)}, {ID: 11, Role: "assistant", Content: "a", Time: at(2)},
-	}})
-	// closed, and still where the next read starts: a row Hermes writes into it after ended_at rebuilds it whole
-	if out.Open == nil || !out.Open.Closed || len(out.Closed) != 0 || out.Next != 10 {
-		t.Fatalf("%+v", out)
-	}
-	if none := Build(BuildIn{From: 42}); none.Next != 42 || none.Open != nil {
-		t.Fatalf("no messages: %+v", none)
-	}
-}
-
-func TestBuildRedactsAndKeepsOnlyTheNameOfADotenvFile(t *testing.T) {
-	out := Build(BuildIn{Session: Session{ID: "s"}, Messages: []Message{
-		{ID: 1, Role: "user", Content: "use password=hunter2secret please", Time: at(1)},
-		{ID: 2, Role: "assistant", ToolCalls: `[{"id":"c","name":"read_file","arguments":{"path":"app/.env"}}]`, Time: at(2)},
-		{ID: 3, Role: "tool", ToolCallID: "c", Content: "DB_URL=postgres://x", Time: at(3)},
-		{ID: 4, Role: "user", Content: "[summary of earlier turns]", Summary: true, Time: at(4)},
-		{ID: 5, Role: "assistant", Content: "set api_key=sk-livesecret0 in the vault", Time: at(5)},
-	}})
-	e := out.Open
-	if strings.Contains(e.Words, "hunter2secret") {
-		t.Fatalf("words not redacted: %q", e.Words)
-	}
-	if e.Answer == "" || strings.Contains(e.Answer, "sk-livesecret0") {
-		t.Fatalf("answer not redacted: %q", e.Answer)
-	}
-	if len(e.Parts) != 3 || e.Parts[0].Text != "[touches .env: content not recorded]" || e.Parts[1].Text != "[a dotenv file: content not recorded]" ||
-		e.Parts[2].Kind != transcript.Machine {
-		t.Fatalf("parts %+v", e.Parts)
-	}
-}
-
-func TestBuildACallWithoutAnIDDropsNoOtherOutput(t *testing.T) {
-	out := Build(BuildIn{Session: Session{ID: "s"}, Messages: []Message{
-		{ID: 1, Role: "user", Content: "q", Time: at(1)},
-		{ID: 2, Role: "assistant", ToolCalls: `[{"name":"read_file","arguments":{"path":".env"}}]`, Time: at(2)},
-		{ID: 3, Role: "tool", Content: "the build log", Time: at(3)},
-	}})
-	if p := out.Open.Parts; len(p) != 2 || p[1].Text != "the build log" {
-		t.Fatalf("%+v", p)
-	}
-}
-
-func TestBuildReadsContentGivenAsAListOfParts(t *testing.T) {
-	out := Build(BuildIn{Session: Session{ID: "s"}, Messages: []Message{
-		{ID: 1, Role: "user", Content: `[{"type":"text","text":"what is "},{"type":"image_url"},{"type":"input_text","text":"this"}]`, Time: at(1)},
-	}})
-	if out.Open.Words != "what is [image]this" {
-		t.Fatalf("%q", out.Open.Words)
+// TestBuild is the shell's one table: the redaction, the dotenv marking and the answer the domain does not know; the
+// rows of the domain itself are in domain/domain_test.go.
+func TestBuild(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		in      BuildIn
+		secrets []string // texts that must not survive anywhere in the exchange
+		parts   []string // "kind:text" of each step left after the answer is taken
+		answer  bool
+	}{
+		{
+			name: "words and the answer are redacted",
+			in: BuildIn{Session: Session{ID: "s"}, Messages: []Message{
+				{ID: 1, Role: "user", Content: "use password=hunter2secret please", Time: at(1)},
+				{ID: 2, Role: "assistant", Content: "set api_key=sk-livesecret0 in the vault", Time: at(2)},
+			}},
+			secrets: []string{"hunter2secret", "sk-livesecret0"},
+			answer:  true,
+		},
+		{
+			name: "a dotenv call and its output keep no content, the summary is a machine step",
+			in: BuildIn{Session: Session{ID: "s"}, Messages: []Message{
+				{ID: 1, Role: "user", Content: "q", Time: at(1)},
+				{ID: 2, Role: "assistant", ToolCalls: `[{"id":"c","name":"read_file","arguments":{"path":"app/.env"}}]`, Time: at(2)},
+				{ID: 3, Role: "tool", ToolCallID: "c", Content: "DB_URL=postgres://x", Time: at(3)},
+				{ID: 4, Role: "user", Content: "[summary of earlier turns]", Summary: true, Time: at(4)},
+				{ID: 5, Role: "assistant", Content: "done", Time: at(5)},
+			}},
+			secrets: []string{"postgres://x"},
+			parts: []string{fmt.Sprintf("%d:[touches .env: content not recorded]", transcript.ToolCall),
+				fmt.Sprintf("%d:[a dotenv file: content not recorded]", transcript.ToolOutput),
+				fmt.Sprintf("%d:[summary of earlier turns]", transcript.Machine)},
+			answer: true,
+		},
+		{
+			name: "a dotenv call without an id drops no other output",
+			in: BuildIn{Session: Session{ID: "s"}, Messages: []Message{
+				{ID: 1, Role: "user", Content: "q", Time: at(1)},
+				{ID: 2, Role: "assistant", ToolCalls: `[{"name":"read_file","arguments":{"path":".env"}}]`, Time: at(2)},
+				{ID: 3, Role: "tool", Content: "the build log", Time: at(3)},
+			}},
+			parts: []string{fmt.Sprintf("%d:[touches .env: content not recorded]", transcript.ToolCall), fmt.Sprintf("%d:the build log", transcript.ToolOutput)},
+		},
+		{
+			name: "an OpenAI shaped call is shown as its command and its duration is kept",
+			in: BuildIn{Source: "src", Session: Session{ID: "s1", Cwd: "/w"}, Messages: []Message{
+				{ID: 4, Role: "user", Content: "list the files", UID: "u4", Time: at(1)},
+				{ID: 5, Role: "assistant", ToolCalls: `[{"id":"c1","type":"function","function":{"name":"terminal","arguments":"{\"command\":\"ls -la\"}"}}]`, Time: at(2)},
+				{ID: 6, Role: "tool", ToolCallID: "c1", Content: "a.txt", Time: at(5)},
+				{ID: 7, Role: "assistant", Content: "one file: a.txt", Time: at(6)},
+			}},
+			parts:  []string{fmt.Sprintf("%d:ls -la", transcript.ToolCall), fmt.Sprintf("%d:a.txt", transcript.ToolOutput)},
+			answer: true,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := Build(c.in)
+			e := out.Open
+			if e == nil {
+				t.Fatalf("no open exchange: %+v", out)
+			}
+			var parts []string
+			for _, p := range e.Parts {
+				parts = append(parts, fmt.Sprintf("%d:%s", p.Kind, p.Text))
+			}
+			if !reflect.DeepEqual(parts, c.parts) || (e.Answer != "") != c.answer {
+				t.Errorf("parts %q answer %q, want parts %q answer %v", parts, e.Answer, c.parts, c.answer)
+			}
+			all := e.Words + e.Answer + strings.Join(parts, "")
+			for _, s := range c.secrets {
+				if strings.Contains(all, s) {
+					t.Errorf("%q survived in %q", s, all)
+				}
+			}
+		})
 	}
 }
 
-func TestFindListsTheHomeAndEachProfile(t *testing.T) {
+func TestBuildMapsTheDomainsExchange(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   BuildIn
+		want transcript.Exchange
+		next int64
+	}{
+		{
+			name: "the ids, the times, the duration and the answer of a closed exchange",
+			in: BuildIn{Source: "src", Session: Session{ID: "s1", Cwd: "/w"}, Messages: []Message{
+				{ID: 4, Role: "user", Content: "list the files", UID: "u4", Time: at(1)},
+				{ID: 5, Role: "assistant", ToolCalls: `[{"id":"c1","type":"function","function":{"name":"terminal","arguments":"{\"command\":\"ls -la\"}"}}]`, Time: at(2)},
+				{ID: 6, Role: "tool", ToolCallID: "c1", Content: "a.txt", Time: at(5)},
+				{ID: 7, Role: "assistant", Content: "one file: a.txt", Time: at(6)},
+				{ID: 8, Role: "user", Content: "thanks", Time: at(7)},
+			}},
+			want: transcript.Exchange{UUID: "hermes:u4", Session: "s1", Cwd: "/w", Source: "src", Offset: 4, Time: at(1), End: at(6),
+				Words: "list the files", Answer: "one file: a.txt", Closed: true, Parts: []transcript.Part{
+					{Kind: transcript.ToolCall, Name: "terminal", Text: "ls -la", ID: "c1", Time: at(2), Took: 3 * time.Second},
+					{Kind: transcript.ToolOutput, Text: "a.txt", ID: "c1"},
+				}},
+			next: 8,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := Build(c.in)
+			if len(out.Closed) != 1 || out.Open == nil || out.Next != c.next || !reflect.DeepEqual(out.Closed[0], c.want) {
+				t.Errorf("got %+v\nwant %+v next %d", out, c.want, c.next)
+			}
+		})
+	}
+}
+
+func TestFind(t *testing.T) {
 	fsys := fstest.MapFS{ // rooted at /
 		"h/.hermes/state.db":                   {},
 		"h/.hermes/profiles/work/state.db":     {},
@@ -108,26 +139,29 @@ func TestFindListsTheHomeAndEachProfile(t *testing.T) {
 		"h/agent/chatlog.json":                 {Data: []byte(`{"other":1}`)},
 		"srv/x/hermes.sqlite":                  {},
 	}
-	got := Find(FindIn{Home: "/h/.hermes", FS: fsys})
-	if len(got) != 2 || got[0].Path != "/h/.hermes/state.db" || got[0].Project != "hermes" ||
-		got[1].Path != "/h/.hermes/profiles/work/state.db" || got[1].Home != "/h/.hermes/profiles/work" || got[1].Project != "ops" {
-		t.Fatalf("%+v", got)
-	}
-	if got := Find(FindIn{Home: "/h/agent", FS: fsys}); len(got) != 1 || got[0].Project != "agent" {
-		t.Fatalf("a chatlog.json without a project: %+v", got)
-	}
-	if got := Find(FindIn{Home: "/srv/x/hermes.sqlite", FS: fsys}); len(got) != 1 || got[0].Path != "/srv/x/hermes.sqlite" || got[0].Home != "/srv/x" || got[0].Project != "x" {
-		t.Fatalf("a file named directly: %+v", got)
-	}
-	for _, c := range []struct{ home, want string }{{"/h/agent", "agent-made"}, {"/h/.hermes", "hermes-made"}} { // a made-up suffix
-		if got := Find(FindIn{Home: c.home, FS: fsys, Suffix: "-made"}); len(got) == 0 || got[0].Project != c.want {
-			t.Fatalf("suffix on %s: %+v", c.home, got)
-		}
-	}
-	for _, home := range []string{"/h/none", ""} { // "" is never the current directory
-		if got := Find(FindIn{Home: home, FS: fsys}); len(got) != 0 {
-			t.Fatalf("%q: %+v", home, got)
-		}
+	for _, c := range []struct {
+		name string
+		in   FindIn
+		want []DB
+	}{
+		{"the home and each profile", FindIn{Home: "/h/.hermes"}, []DB{
+			{Path: "/h/.hermes/state.db", Home: "/h/.hermes", Project: "hermes"},
+			{Path: "/h/.hermes/profiles/work/state.db", Home: "/h/.hermes/profiles/work", Project: "ops"}}},
+		{"a chatlog.json without a project", FindIn{Home: "/h/agent"}, []DB{{Path: "/h/agent/state.db", Home: "/h/agent", Project: "agent"}}},
+		{"a file named directly", FindIn{Home: "/srv/x/hermes.sqlite"}, []DB{{Path: "/srv/x/hermes.sqlite", Home: "/srv/x", Project: "x"}}},
+		{"a made-up suffix on a profile", FindIn{Home: "/h/agent", Suffix: "-made"}, []DB{{Path: "/h/agent/state.db", Home: "/h/agent", Project: "agent-made"}}},
+		{"a made-up suffix on the default home", FindIn{Home: "/h/.hermes", Suffix: "-made"}, []DB{
+			{Path: "/h/.hermes/state.db", Home: "/h/.hermes", Project: "hermes-made"},
+			{Path: "/h/.hermes/profiles/work/state.db", Home: "/h/.hermes/profiles/work", Project: "ops"}}},
+		{"a home that is not there", FindIn{Home: "/h/none"}, nil},
+		{"an empty home is never the current directory", FindIn{Home: ""}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.in.FS = fsys
+			if got := Find(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %+v want %+v", got, c.want)
+			}
+		})
 	}
 }
 
