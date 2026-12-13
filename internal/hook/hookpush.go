@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/redact"
-	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
 // pushIn is one event as a push note queues it (docs/hooks.md, "push PREFIX"): the hook's clock, the call, its error
@@ -32,84 +32,25 @@ type pushIn struct {
 }
 
 // pushOut is one queue item: the list it goes to (PREFIX/<session8>), its one-line head and its body.
-type pushOut struct{ Prefix, Item, Body string }
+type pushOut = domain.PushOut
 
-// The cuts of a pushed call: enough to know what happened and to which call; the whole call is in its tool row and the
-// transcript, found by tool_use_id.
-const (
-	pushResultMax = 300
-	pushRuleMax   = 100
-	pushInputMax  = 120
-)
-
-// pushItem builds the item a push note queues. Each field is made one line, then redacted and cut (Field: a secret is
-// never stored half); the head carries no " | " (kvq keeps it to separate an item from its state) and fits kvq.ItemMax.
+// pushItem builds the item a push note queues: the pure T in internal/hook/domain over the call's values, with this
+// package's redact-then-cut (Field) and the queue's item cap handed in.
 func pushItem(in pushIn) pushOut {
-	at := in.Now.UTC()
-	if touchesEnv(in.Input) {
-		in.Result = redact.DotenvOutput // as the call's tool row (outputField): a result or an error may quote the dotenv values
-	}
-	head := in.Tool + " at " + at.Format("15:04:05Z")
-	var lines []string // the body lines between tool and input
-	switch {
-	case in.Denied:
-		rule, reason := denial(in.Reason)
-		if touchesEnv(in.Input) {
-			reason = redact.DotenvOutput // as the denied call's row: a reason may quote the dotenv values
-		}
-		rule, reason = Field(oneLine(rule), pushRuleMax), Field(oneLine(reason), pushResultMax)
-		head = in.Tool + " denied at " + at.Format("15:04:05Z")
-		if rule != "" {
-			head += " [" + rule + "]"
-			lines = append(lines, "rule: "+rule)
-		}
-		head += ": " + reason
-		lines = append(lines, "reason: "+reason)
-	case in.Failed:
-		e := Field(oneLine(in.Result), pushResultMax)
-		head = in.Tool + " failed at " + at.Format("15:04:05Z") + ": " + e
-		lines = append(lines, "error: "+e)
-	default:
-		r := Field(oneLine(in.Result), pushResultMax)
-		head += ": " + r
-		lines = append(lines, "result: "+r)
-	}
-	item := oneLine(head)
-	for strings.Contains(item, " | ") { // one pass leaves one in a run ("a | | b"); each pass takes a "|" away, so it ends
-		item = strings.ReplaceAll(item, " | ", " / ")
-	}
-	item = tei.Clip(item, kvq.ItemMax)
-	body := append([]string{"time: " + at.Format(time.RFC3339), "tool: " + oneLine(in.Tool)}, lines...)
-	body = append(body, "input: "+pushInput(in.Tool, in.Input), "session: "+in.Session)
-	if in.ToolUseID != "" {
-		body = append(body, "tool_use_id: "+in.ToolUseID)
-	}
-	return pushOut{Prefix: in.Prefix + "/" + in.Session[:min(len(in.Session), 8)], Item: item, Body: strings.Join(body, "\n")}
-}
-
-// denial splits a classifier's reason into the rule in its leading brackets and the rest; a reason that does not open
-// with "[" or never closes it has no rule and is all reason.
-func denial(reason string) (rule, rest string) {
-	if strings.HasPrefix(reason, "[") {
-		if i := strings.Index(reason, "]"); i > 0 {
-			return reason[1:i], strings.TrimSpace(reason[i+1:])
-		}
-	}
-	return "", reason
+	return domain.Push(domain.PushIn{Now: in.Now, Tool: in.Tool, Failed: in.Failed, Result: in.Result, Denied: in.Denied, Reason: in.Reason,
+		InputText: pushInput(in.Tool, in.Input), TouchesEnv: touchesEnv(in.Input), DotenvOutput: redact.DotenvOutput,
+		Session: in.Session, ToolUseID: in.ToolUseID, Prefix: in.Prefix, ItemMax: kvq.ItemMax, Field: Field})
 }
 
 // pushInput is the call as a push keeps it: the text the notes match (the command for Bash, else the input's JSON),
-// one line, cut to pushInputMax; a call that names a dotenv file keeps only the file names, as the tool row does.
+// one line, cut to domain.PushInputMax; a call that names a dotenv file keeps only the file names, as the tool row does.
 func pushInput(tool string, input json.RawMessage) string {
 	text := know.ToolText(tool, input)
 	if touchesEnv(input) {
 		text = envNames(input)
 	}
-	return Field(oneLine(text), pushInputMax)
+	return Field(domain.OneLine(text), domain.PushInputMax)
 }
-
-// oneLine makes every whitespace run, newlines among them, one space, and trims the ends.
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // pushNote queues one push hit's item through kvq's push: the store's one kv writer, and the push event to the events
 // file when the hook has one. What fails is returned for the log; the call passes.
