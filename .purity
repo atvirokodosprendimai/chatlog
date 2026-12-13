@@ -11,6 +11,12 @@ internal/tei/domain
 internal/transcript/domain
 internal/vector/domain
 internal/wake/domain
+cmd/chatlog/domain
+internal/hermes/domain
+internal/repocheck/domain
+internal/sqldb/domain
+internal/store/domain
+internal/testenv/domain
 internal/redact/domain
 internal/rel/domain
 internal/score/domain

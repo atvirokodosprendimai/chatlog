@@ -4,22 +4,20 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
-	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A project is also named by a readable path under the workspace root (app, app/web, ../lib):
 // projectpath_words.md has the words, the promise and what is deferred.
 
 // ProjectRoot is one repository root the store knows (its root cache), the project key there and the key's first alias.
-type ProjectRoot struct{ Root, Key, Alias string }
+type ProjectRoot = domain.ProjectRoot
 
 // ProjectRoots is the port a path is resolved through: the Store reads its root cache; a test states a fake.
 type ProjectRoots interface {
@@ -110,105 +108,19 @@ func (s *Store) pathsFor(ctx context.Context, reader string) (projectPaths, erro
 	if err != nil {
 		return projectPaths{}, err
 	}
-	p := projectPaths{roots: roots}
-	// the root the request came from gives the workspace when the cache says it is the reader's; else the cache's best
-	if r := rootOf(ctx); r != "" && slices.ContainsFunc(roots, func(x ProjectRoot) bool { return x.Root == r && x.Key == reader }) {
-		p.ws = filepath.Dir(r)
-	} else if r, ok := bestRoot(roots, reader, ""); ok {
-		p.ws = filepath.Dir(r.Root)
-	}
-	return p, nil
+	ws := domain.ProjectWorkspace(domain.ProjectWorkspaceIn{Roots: roots, Reader: reader, ReqRoot: rootOf(ctx)}).Ws
+	return projectPaths{roots: roots, ws: ws}, nil
 }
 
-// inside says whether path p lies under dir (dir itself is not inside it).
-func inside(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// bestRoot is the root that names key among its roots inside dir ("": all of them): the one whose folder is the key's
-// first alias, else the shortest path, else the first by name (clones and worktrees share a key).
-func bestRoot(roots []ProjectRoot, key, dir string) (ProjectRoot, bool) {
-	rank := func(r ProjectRoot) int {
-		if r.Alias != "" && filepath.Base(r.Root) == r.Alias {
-			return 0
-		}
-		return 1
-	}
-	var best ProjectRoot
-	found := false
-	for _, r := range roots {
-		if r.Key != key || dir != "" && !inside(dir, r.Root) {
-			continue
-		}
-		if !found || cmp.Or(cmp.Compare(rank(r), rank(best)), cmp.Compare(len(r.Root), len(best.Root)), cmp.Compare(r.Root, best.Root)) < 0 {
-			best, found = r, true
-		}
-	}
-	return best, found
-}
-
-// resolve turns a path into a project key and the subfolder in it. An absolute name is taken as it is (cleaned) and any
-// known root may hold it, with or without a workspace; a relative one is joined to the workspace (one leading ../
-// dropped: it is relative to the reader's root, whose parent the workspace is) and only the roots inside the workspace
-// may hold it. The longest such root equal to the path or holding it gives the key, the rest is the subfolder. ok is
-// false when nothing does.
+// resolve turns a path into a project key and the subfolder in it (domain.ProjectPath); ok is false when nothing holds it.
 func (p projectPaths) resolve(name string) (key, sub string, ok bool) {
-	if name == "" {
-		return "", "", false
-	}
-	abs, within := filepath.Clean(name), ""
-	if !filepath.IsAbs(name) {
-		if p.ws == "" {
-			return "", "", false
-		}
-		abs, within = filepath.Join(p.ws, strings.TrimPrefix(name, "../")), p.ws
-		if !inside(p.ws, abs) {
-			return "", "", false
-		}
-	}
-	var best ProjectRoot
-	for _, r := range p.roots {
-		if (within == "" || inside(within, r.Root)) && (abs == r.Root || inside(r.Root, abs)) && len(r.Root) > len(best.Root) {
-			best = r
-		}
-	}
-	if best.Root == "" {
-		return "", "", false
-	}
-	if abs != best.Root {
-		rel, _ := filepath.Rel(best.Root, abs) // inside: Rel cannot fail
-		sub = filepath.ToSlash(rel)
-	}
-	return best.Key, sub, true
+	o := domain.ProjectPath(domain.ProjectPathIn{Ws: p.ws, Roots: p.roots, Name: name})
+	return o.Key, o.Sub, o.Found
 }
 
-// knownPathsMax is how many known paths (or aliases) a refusal lists.
-const knownPathsMax = 20
-
-// known is the paths of the roots inside the workspace, sorted, each once, at most knownPathsMax and a count of the rest.
+// known is the paths of the roots inside the workspace, sorted, each once, a count of the rest past the cap.
 func (p projectPaths) known() string {
-	var out []string
-	for _, r := range p.roots {
-		if rel, err := filepath.Rel(p.ws, r.Root); err == nil && inside(p.ws, r.Root) {
-			out = append(out, filepath.ToSlash(rel))
-		}
-	}
-	slices.Sort(out)
-	return listCapped(slices.Compact(out))
-}
-
-// allRoots is every known root as it is stored, sorted, each once, at most knownPathsMax and a count of the rest.
-func (p projectPaths) allRoots() string {
-	var out []string
-	for _, r := range p.roots {
-		out = append(out, r.Root)
-	}
-	slices.Sort(out)
-	if out = slices.Compact(out); len(out) == 0 {
-		return "none"
-	}
-	return listCapped(out)
+	return domain.ProjectKnown(domain.ProjectPathIn{Ws: p.ws, Roots: p.roots}).List
 }
 
 // projectNamed resolves a project as a caller named it (projectpath_words.md): `../P` and an absolute path as a path
@@ -248,71 +160,45 @@ func (s *Store) projectNamed(ctx context.Context, p projectPaths, name string) (
 			return "", "", false, err
 		}
 	}
-	switch {
-	case byPath && byName && pkey != okey:
-		return "", "", false, refuse("%q names two projects: %s by its name, %s by the folder under the workspace %s; say ../%s for the folder, or the other's sha",
-			name, shortKey(okey), shortKey(pkey), p.ws, name)
-	case byPath:
+	pick := domain.ProjectPick(domain.ProjectPickIn{Name: name, Ws: p.ws, ByPath: byPath, ByName: byName, PathKey: pkey, OldKey: okey,
+		PathShort: shortKey(pkey), OldShort: shortKey(okey), Rest: rest})
+	switch pick.Kind {
+	case domain.ProjectPickTwo:
+		return "", "", false, refuse("%s", pick.Msg)
+	case domain.ProjectPickPath:
 		return pkey, psub, true, nil
-	case byName:
+	case domain.ProjectPickName:
 		return okey, rest, true, nil
-	case rest != "":
+	case domain.ProjectPickUnknown:
 		return "", "", false, p.unknown(name)
 	}
 	return okey, "", false, nil
 }
 
-// unknown is the refusal of a path that names no known project (ErrUnknownProject): every known root for an absolute
-// path; else the known paths under the workspace, or why there are none.
+// unknown is the refusal of a path that names no known project (ErrUnknownProject): the words are domain.ProjectNoPath's.
 func (p projectPaths) unknown(name string) error {
-	switch {
-	case filepath.IsAbs(name):
-		return unknownProject("%q is a path no known repository root is or holds; the known roots: %s", name, p.allRoots())
-	case p.ws == "":
-		return unknownProject("%q is a path, and no workspace is known: the reading project's root is not in the root cache (a hook, a chatlog command or its MCP server run in it records it); name the project by alias or sha", name)
-	}
-	return unknownProject("%q names no project under the workspace %s; known: %s", name, p.ws, p.known())
+	return unknownProject("%s", domain.ProjectNoPath(domain.ProjectPathIn{Ws: p.ws, Roots: p.roots, Name: name}).Msg)
 }
 
 // joinOProject is the o_project column for a key and a subfolder in it: <key>/<sub>, or the key alone.
-func joinOProject(key, sub string) string {
-	if sub == "" {
-		return key
-	}
-	return key + "/" + sub
-}
+func joinOProject(key, sub string) string { return domain.ProjectJoinO(key, sub) }
 
 // splitOProject reads the o_project column back: a whole sha, a / and the subfolder; any other value (every row written
 // before subfolders, a "path:" key) is a key alone.
-func splitOProject(v string) (key, sub string) {
-	if k, rest, ok := strings.Cut(v, "/"); ok && project.IsSha(k) {
-		return k, rest
-	}
-	return v, ""
-}
+func splitOProject(v string) (key, sub string) { return domain.ProjectSplitO(v) }
 
 // projectLabel is how a reader is told another project (a stored o_project or a uses key): its root's path inside the
 // reader's workspace, else its first alias, else its short key, then /<subfolder> when there is one.
 func (s *Store) projectLabel(ctx context.Context, p projectPaths, stored string) (string, error) {
 	key, sub := splitOProject(stored)
-	var l string
-	if r, ok := bestRoot(p.roots, key, p.ws); ok && p.ws != "" {
-		rel, _ := filepath.Rel(p.ws, r.Root) // inside: Rel cannot fail
-		l = filepath.ToSlash(rel)
-	} else {
-		names, err := s.Aliases(ctx, key)
-		if err != nil {
-			return "", err
-		}
-		l = shortKey(key)
-		if len(names) > 0 {
-			l = names[0]
-		}
+	if l := domain.ProjectRootLabel(domain.ProjectRootLabelIn{Ws: p.ws, Roots: p.roots, Key: key, Sub: sub}); l.Found {
+		return l.Label, nil
 	}
-	if sub != "" {
-		l += "/" + sub
+	names, err := s.Aliases(ctx, key)
+	if err != nil {
+		return "", err
 	}
-	return l, nil
+	return domain.ProjectAliasLabel(domain.ProjectAliasLabelIn{Short: shortKey(key), Aliases: names, Sub: sub}).Label, nil
 }
 
 // ProjectForIn names a project as a request does (Name), read by the project Reader (a resolved key; "" none).

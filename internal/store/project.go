@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A project is named by a key (package project: the root commit's sha, "path:<root>" without a repository, or a literal
@@ -21,16 +21,11 @@ import (
 // alias when an exchange of that project is first stored; `chatlog project alias` adds and removes the others. Wherever a
 // project is named, an alias, a short sha ([526abcd] or 526abcd) or a key is accepted.
 
-var (
-	aliasRE = regexp.MustCompile(`^[^\s\[\]*/:]{1,64}$`)
-	hexRE   = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
-)
-
 func shortKey(key string) string { return project.Short(key) }
 
 // validAlias refuses a name that could be taken for something else: a short sha, a key, a scope.
 func validAlias(name string) error {
-	if !aliasRE.MatchString(name) || hexRE.MatchString(name) || name == GlobalProject || strings.HasPrefix(name, "path:") {
+	if !domain.ProjectAlias(domain.ProjectAliasIn{Name: name}).Valid {
 		return refuse("alias %q: 1 to 64 characters, no spaces, brackets, / : or *, not global, and not a string of hex digits (a short sha)", name)
 	}
 	return nil
@@ -221,7 +216,7 @@ func (s *Store) AddAlias(ctx context.Context, name, alias string) error {
 	if err != nil {
 		return err
 	}
-	if key == AllProjects || key == GlobalProject || hexRE.MatchString(key) && !project.IsSha(key) {
+	if key == AllProjects || key == GlobalProject || domain.ProjectIsHex(key) && !project.IsSha(key) {
 		return refuse("%q names no project: give an alias, the whole sha or a short one that exists (chatlog project ls)", name)
 	}
 	tx, err := s.w.BeginTx(ctx, nil)

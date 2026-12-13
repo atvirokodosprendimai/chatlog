@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
@@ -76,53 +78,13 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			similar, undo, dangling, apply := cmd.Bool("similar"), cmd.IsSet("undo"), cmd.Bool("dangling"), cmd.IsSet("apply")
-			for _, f := range []string{"min-links", "k", "min-score", "clusters"} {
-				if cmd.IsSet(f) && !similar {
-					return fmt.Errorf("--%s goes with --similar", f)
-				}
-			}
-			modes := 0
-			for _, on := range []bool{similar, undo, dangling, apply} {
-				if on {
-					modes++
-				}
-			}
-			switch {
-			case modes > 1:
-				return fmt.Errorf("--similar, --undo, --dangling and --apply are four runs: one at a time")
-			case cmd.Bool("all") && !cmd.Bool("dry"):
-				return fmt.Errorf("--all goes with --dry")
-			case cmd.IsSet("undo-file") && modes > 0:
-				return fmt.Errorf("--undo-file goes with the plain autolink run")
-			case cmd.IsSet("undo-file") && cmd.Bool("dry"):
-				return fmt.Errorf("--undo-file goes with a run that writes; --dry writes nothing")
-			case apply && cmd.Bool("dry"):
-				return fmt.Errorf("--apply writes; --dry writes nothing: print the plan with --dangling instead")
-			case (undo || apply) && cmd.String("undo")+cmd.String("apply") == "":
-				return fmt.Errorf("--undo and --apply name a file")
-			case cmd.IsSet("undo-file") && cmd.String("undo-file") == "":
-				return fmt.Errorf("--undo-file names a file")
-			case (undo || dangling || apply) && cmd.NArg() > 0:
-				return fmt.Errorf("--undo, --dangling and --apply take no prefixes, got %v", cmd.Args().Slice())
-			}
-			if similar {
-				switch {
-				case cmd.Int("min-links") < 1:
-					return fmt.Errorf("--min-links: 1 or more")
-				case cmd.Int("k") < 1:
-					return fmt.Errorf("--k: 1 or more")
-				case cmd.Bool("clusters") && !cmd.Bool("dry"):
-					return fmt.Errorf("--clusters goes with --dry: it prints, it writes nothing")
-				case !(cmd.Float("min-score") >= -1 && cmd.Float("min-score") <= 1): // NaN too
-					return fmt.Errorf("--min-score is a cosine, -1 to 1")
-				case !cmd.IsSet("min-score") && !cmd.Bool("dry"):
-					return fmt.Errorf("--similar writes only with --min-score: run it with --dry first and pick the score from what it prints")
-				}
+			if f := domain.AutolinkFlags(domain.AutolinkFlagsIn{Similar: similar, Dangling: dangling, Dry: cmd.Bool("dry"), All: cmd.Bool("all"), Clusters: cmd.Bool("clusters"),
+				Undo: undo, Apply: apply, UndoFileSet: cmd.IsSet("undo-file"), UndoFile: cmd.String("undo-file"), UndoName: cmd.String("undo"), ApplyName: cmd.String("apply"), From: cmd.String("from"),
+				Args: cmd.Args().Slice(), MinLinksSet: cmd.IsSet("min-links"), KSet: cmd.IsSet("k"), MinScoreSet: cmd.IsSet("min-score"), ClustersSet: cmd.IsSet("clusters"),
+				MinLinks: cmd.Int("min-links"), K: cmd.Int("k"), MinScore: cmd.Float("min-score")}); f.Err != "" {
+				return errors.New(f.Err)
 			}
 			if from := cmd.String("from"); from != "" {
-				if similar || undo || apply || cmd.IsSet("undo-file") || !(cmd.Bool("dry") || dangling) {
-					return fmt.Errorf("--from reads an export and writes nothing: with --dry or --dangling")
-				}
 				f, err := os.Open(from)
 				if err != nil {
 					return err
@@ -266,10 +228,7 @@ func hint(w io.Writer, line string) {
 // autolinkHint is the stderr line of an autolink run that reads no note because no prefix was given and the autolink
 // role holds none; "" otherwise.
 func autolinkHint(given []string, roles system.Roles) string {
-	if len(given) > 0 || len(kvtool.AutolinkPrefixes(roles)) > 0 {
-		return ""
-	}
-	return "no autolink prefixes: set the role system/autolink (docs/system.md) or pass prefixes"
+	return domain.AutolinkHint(domain.AutolinkHintIn{Given: len(given), Role: len(kvtool.AutolinkPrefixes(roles))}).Line
 }
 
 func kvSweepCmd(now func() time.Time) *cli.Command {
@@ -282,11 +241,9 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 			&cli.StringFlag{Name: "project", Value: store.AllProjects, Usage: "one project (" + projectUsage + `), or "*" for every project`},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() > 0 {
-				return fmt.Errorf("sweep takes no arguments, got %v", cmd.Args().Slice())
-			}
-			if cmd.Int("min-age") < 0 {
-				return fmt.Errorf("--min-age: days, 0 or more")
+			sw := domain.SweepFlags(domain.SweepFlagsIn{Args: cmd.Args().Slice(), MinAge: cmd.Int("min-age")})
+			if sw.Err != "" {
+				return errors.New(sw.Err)
 			}
 			st, err := openStore(cmd, 10*time.Second)
 			if err != nil {
@@ -294,8 +251,8 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 			}
 			defer st.Close()
 			days := cmd.Int("min-age")
-			if days < 0 || days > 36500 {
-				return fmt.Errorf("--min-age is days, 0 to 36500")
+			if sw.RangeErr != "" {
+				return errors.New(sw.RangeErr)
 			}
 			cwd, _ := os.Getwd()
 			ctx, _ = cwdOwn(ctx, st, cwd) // a relative --project is read from the cwd's root, as through the server
@@ -316,8 +273,5 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 // sweepHint is the stderr line of a sweep that found nothing while the stale role holds no prefix, so only a note past
 // its expiry could ever go; "" otherwise.
 func sweepHint(out kvtool.SweepOut, roles system.Roles) string {
-	if out.N > 0 || out.Skipped > 0 || len(roles.List("stale")) > 0 {
-		return ""
-	}
-	return "no stale prefixes and nothing past an expiry to sweep: set the role system/stale (docs/system.md) to sweep old notes"
+	return domain.SweepHint(domain.SweepHintIn{N: out.N, Skipped: out.Skipped, Stale: len(roles.List("stale"))}).Line
 }

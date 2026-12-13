@@ -9,28 +9,6 @@ import (
 	"time"
 )
 
-// decideLinkDel: live in the scope ends the edge; live nowhere, or only in the global notes while called in a project,
-// ends nothing and says so; a repeat of an edge in one call counts once.
-func TestDecideLinkDel(t *testing.T) {
-	a := Link{S: "rule/a", P: "see_also", O: "rule/b"}
-	b := Link{S: "rule/a", P: "see_also", O: "rule/c"}
-	for _, c := range []struct {
-		name string
-		in   []LinkDelProbe
-		want LinkDelOut
-	}{
-		{"live in scope", []LinkDelProbe{{Link: a, Here: true}}, LinkDelOut{Ended: []int{0}}},
-		{"live nowhere", []LinkDelProbe{{Link: a}}, LinkDelOut{NotFound: []KVLinkMiss{{Link: a}}}},
-		{"live only in global", []LinkDelProbe{{Link: a, Global: true}}, LinkDelOut{NotFound: []KVLinkMiss{{Link: a, HeldIn: "global"}}}},
-		{"mixed", []LinkDelProbe{{Link: a, Here: true}, {Link: b}}, LinkDelOut{Ended: []int{0}, NotFound: []KVLinkMiss{{Link: b}}}},
-		{"repeat counts once", []LinkDelProbe{{Link: a, Here: true}, {Link: a, Here: true}}, LinkDelOut{Ended: []int{0}}},
-	} {
-		if got := decideLinkDel(LinkDelIn{Probes: c.in}); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
-		}
-	}
-}
-
 // Through the store: a delete of a live edge ends it and counts 1; of one that is not live writes no row and is named;
 // of a global edge from a project says global holds it, and the edge stays.
 func TestKVLinkDelCountsOnlyLiveEdges(t *testing.T) {
