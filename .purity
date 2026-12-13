@@ -4,10 +4,11 @@ internal/kvlock
 internal/shellwords
 internal/chunk/domain
 internal/redact/domain
+internal/gate/domain
 internal/helprun/domain
 internal/install/domain
 internal/playbook/domain
+internal/session/domain
 internal/system/domain
 internal/rel/domain
 internal/score/domain
-internal/session/domain
