@@ -2,3 +2,4 @@
 internal/attention
 internal/kvlock
 internal/shellwords
+internal/score/domain
