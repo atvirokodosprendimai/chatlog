@@ -20,7 +20,9 @@ missing source edges (~3000 keys under 5 links) come from a generator, never by 
   and reads as before.
 - The edge's identity stays (s, p, o): an add with another `by` appends a row, and the last row decides. An add that says
   no `by` (an older client, a retry) keeps the `by` of the live edge: unknown never erases the owner's word. After a delete
-  the edge starts over. An add and a del of one (s, p, o) in one call is refused whatever their `by`.
+  the edge starts over. An add and a del of one (s, p, o) in one call is refused whatever their `by`. An add from a key to
+  itself (the same key in the same scope; global/x and x are one key in the global notes) is refused: a rewritten key keeps
+  its old value in its history, so the edge says nothing; a delete of such an edge is taken, so old ones can be removed.
 - Read back where edges are read: kv_read follow 1 (out `{p,o,by}`, in `{s,p,by}`), the walk's `via` (follow 2+), the
   offline export (`--from`). Empty `by` is left out of the JSON, so an answer about old edges is byte-for-byte as before.
   Under `"*"` (every project) one (s, p, o) held by several projects reads the strongest `by`: m, then src, then me.

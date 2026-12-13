@@ -257,7 +257,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (projd, projd/island_a, ../billing) or an alias, short sha or key; absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
-		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
+		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; an edge from a key to itself is refused (its history keeps the old value); append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("add", mcp.Description("edges to add"), mcp.Items(link)),
 		mcp.WithArray("del", mcp.Description("edges to delete"), mcp.Items(link)),
