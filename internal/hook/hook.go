@@ -7,7 +7,6 @@
 package hook
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +23,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
@@ -33,7 +33,6 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
-	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -194,29 +193,11 @@ func RunAnswer(ctx context.Context, event string, r io.Reader, d Deps) (Answer, 
 		in.Event = event
 	}
 	o, err := handle(ctx, in, d)
-	var out any
-	switch {
-	case o.Block != "":
-		out = map[string]string{"decision": "block", "reason": o.Block}
-	case o.Deny != "":
-		h := map[string]string{"hookEventName": in.Event, "permissionDecision": "deny", "permissionDecisionReason": o.Deny}
-		if o.Context != "" {
-			h["additionalContext"] = o.Context
-		}
-		out = map[string]any{"hookSpecificOutput": h}
-	case o.Context != "":
-		out = map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": o.Context}}
+	rend, rerr := domain.Render(domain.RenderIn{Event: in.Event, Block: o.Block, Deny: o.Deny, Context: o.Context})
+	if rerr != nil {
+		err = errors.Join(err, rerr)
 	}
-	a := Answer{Runs: o.Runs}
-	if out != nil {
-		var b bytes.Buffer
-		if werr := json.NewEncoder(&b).Encode(out); werr != nil {
-			err = errors.Join(err, werr)
-		} else {
-			a.Out = b.Bytes()
-		}
-	}
-	return a, err
+	return Answer{Out: rend.Out, Runs: o.Runs}, err
 }
 
 // Run is RunAnswer writing what to print to w; the first-use runs are dropped (a caller that makes them, the hook
@@ -273,7 +254,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		errs = append(errs, err)
 		var parts []string
 		if h.On(config.PieceTime) {
-			parts = append(parts, clock(now, d.Config.Location(), prev, ok)+" | "+playbook.FirstLine)
+			parts = append(parts, domain.Clock(domain.ClockIn{Now: now, Loc: d.Config.Location(), Prev: prev, HasPrev: ok}).Text+" | "+playbook.FirstLine)
 		}
 		on, err := d.hookOn(ctx, in, nil, false) // first: its bad notes are named with the others'
 		errs = append(errs, err)
@@ -334,7 +315,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			}
 			if o.Deny != "" && h.On(config.PieceTools) && in.ToolUseID != "" {
 				// a refused call never runs, so no PostToolUse closes its row: close it here, saying why
-				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field(attention.RefusedMark+strings.SplitN(o.Deny, ":", 2)[0]+"]", h.Max()))
+				_, _, err := d.Store.FinishTool(ctx, in.ToolUseID, now, Field(domain.Refused(domain.RefusedIn{Mark: attention.RefusedMark, Deny: o.Deny}).Text, h.Max()))
 				errs = append(errs, err)
 			}
 		}
@@ -365,11 +346,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			}
 		}
 		if h.On(config.PieceTime) {
-			text = "now " + now.UTC().Format(time.RFC3339) + " UTC"
-			if ok {
-				loc := d.Config.Location()
-				text += fmt.Sprintf(" | call started %s %s, took %.3f s", start.In(loc).Format("15:04:05"), zone(start, loc), now.Sub(start).Seconds())
-			}
+			text = domain.PostTime(domain.PostTimeIn{Now: now, Loc: d.Config.Location(), Start: start, Started: ok}).Text
 		}
 		on, err := d.hookOn(ctx, in, nil, false)
 		errs = append(errs, err)
@@ -384,11 +361,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if touchesEnv(in.ToolInput) {
 			reason = redact.DotenvOutput
 		}
-		out := attention.DeniedMark + "]"
-		if reason != "" {
-			out = attention.DeniedMark + ": " + reason + "]"
-		}
-		out = Field(out, h.Max())
+		out := Field(domain.Denied(domain.DeniedIn{Mark: attention.DeniedMark, Reason: reason}).Text, h.Max())
 		if h.On(config.PieceTools) {
 			_, ok, err := d.Store.FinishTool(ctx, in.ToolUseID, now, out)
 			errs = append(errs, err)
@@ -402,11 +375,13 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		}
 		on, err := d.hookOn(ctx, in, nil, false)
 		owed := on.Context
-		if kt := tei.Clip(strings.Join(strings.Fields(know.ToolText(in.ToolName, in.ToolInput)), " "), 200); kt != "" && touchesEnv(in.ToolInput) {
-			// the owed text is stored: a say's {key} (the command, cut as {key} expands it) names a dotenv file, so it
-			// keeps only the file names, as the call's own row does
-			owed = strings.ReplaceAll(owed, kt, envNames(in.ToolInput))
+		// the owed text is stored: a say's {key} (the command, cut as {key} expands it) names a dotenv file, so it
+		// keeps only the file names, as the call's own row does
+		env, names := touchesEnv(in.ToolInput), ""
+		if env {
+			names = envNames(in.ToolInput)
 		}
+		owed = domain.OwedScrub(domain.OwedScrubIn{Owed: owed, ToolText: know.ToolText(in.ToolName, in.ToolInput), Names: names, TouchesEnv: env}).Text
 		errs = append(errs, err, d.owe(ctx, in, owed))
 		return Out{}, errors.Join(errs...)
 	case "SessionStart":
@@ -497,44 +472,10 @@ func push(ctx context.Context, st *store.Store, since time.Time, path string) er
 	return fmt.Errorf("ingest %s: %w", path, err)
 }
 
-// clock is the prompt's timestamp: UTC, the local time with its zone, and the time since the session's previous prompt.
-func clock(now time.Time, loc *time.Location, prev time.Time, hasPrev bool) string {
-	s := fmt.Sprintf("now %s UTC | %s %s", now.UTC().Format(time.RFC3339), now.In(loc).Format("2006-01-02T15:04:05-07:00"), zone(now, loc))
-	if hasPrev {
-		return s + " | previous prompt " + age(now.Sub(prev)) + " ago"
-	}
-	return s + " | first prompt of this session"
-}
-
-// zone names a location for a reader: its IANA name when it has one, else its abbreviation.
-func zone(t time.Time, loc *time.Location) string {
-	if n := loc.String(); n != "Local" && n != "" {
-		return n
-	}
-	abbr, _ := t.In(loc).Zone()
-	return abbr
-}
-
-// age rounds a duration to what a person reads: seconds under an hour, minutes above.
-func age(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	if d < time.Hour {
-		return d.Round(time.Second).String()
-	}
-	return d.Round(time.Minute).String()
-}
-
 // Field is a stored text: secrets redacted by shape first, then capped at max bytes on a rune boundary, with a marker
 // saying how much was left out. Redacting before the cut means a secret is never stored half, past the redactor's reach.
 func Field(s string, max int) string {
-	s = redact.String(s)
-	if len(s) <= max {
-		return s
-	}
-	kept := tei.Clip(s, max)
-	return kept + fmt.Sprintf("…[+%d bytes]", len(s)-len(kept))
+	return domain.Cut(domain.CutIn{Text: redact.String(s), Max: max}).Text
 }
 
 // inputField is a tool's input as stored. When the call touches a dotenv file only the file names are kept, not even
@@ -556,64 +497,25 @@ func outputField(output, input json.RawMessage, max int) string {
 
 // touchesEnv says whether any string in a tool's input names a dotenv file.
 func touchesEnv(input json.RawMessage) bool {
-	found := false
-	walkStrings(input, func(s string) {
+	for _, s := range domain.Strings(domain.StringsIn{Raw: input}).Strings {
 		if len(redact.DotenvNames(s)) > 0 {
-			found = true
+			return true
 		}
-	})
-	return found
+	}
+	return false
 }
 
 // envNames is the dotenv file names in the input, so the call stays findable by its file.
 func envNames(input json.RawMessage) string {
 	var keep []string
-	walkStrings(input, func(s string) {
-		for _, m := range redact.DotenvNames(s) {
-			keep = append(keep, m)
-		}
-	})
+	for _, s := range domain.Strings(domain.StringsIn{Raw: input}).Strings {
+		keep = append(keep, redact.DotenvNames(s)...)
+	}
 	return redact.DotenvCall(keep)
 }
 
-func walkStrings(raw json.RawMessage, f func(string)) {
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return
-	}
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case string:
-			f(x)
-		case []any:
-			for _, e := range x {
-				walk(e)
-			}
-		case map[string]any:
-			for _, e := range x {
-				walk(e)
-			}
-		}
-	}
-	walk(v)
-}
-
 // text is a JSON value as a person reads it: a string's own text, anything else compact JSON.
-func text(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
-	}
-	var b bytes.Buffer
-	if err := json.Compact(&b, raw); err != nil {
-		return string(raw)
-	}
-	return b.String()
-}
+func text(raw json.RawMessage) string { return domain.Text(domain.TextIn{Raw: raw}).Text }
 
 // LogPath is the file a failing hook writes to, in the data dir.
 func LogPath(dataDir string) string { return filepath.Join(dataDir, "hooks.log") }
