@@ -1,0 +1,5 @@
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"PreToolUse:Write hook error: chatlog gate act: recall first in this turn, then this action."}]}}
+{"type":"api-request-blob","message":{"role":"user","content":[{"type":"tool_result","content":"PreToolUse:Write hook error: chatlog gate act: recall first in this turn, then this action."}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the chatlog gate act: refusal again"}]}}
+{"type":"user","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"PreToolUse:Edit hook error: chatlog gate act: recall first in this turn, then this action."}]}}
+{"type":"attachment","attachment":{"type":"hook_success","stdout":"chatlog gate act: echo"}}

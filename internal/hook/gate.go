@@ -228,13 +228,41 @@ func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
 	return block, errors.Join(errs...)
 }
 
-// seenTranscript is the session's transcript for the seen counts (tscript.Seen): nil when the event names none or it is
-// not there; an error for the log when it cannot be read, and the counts then start at 1: a message is never dropped.
+// seenTranscript is the session's transcript for the seen counts (tscript.Seen), from the event's one reader (seenReader)
+// when handle made one, else read here: nil when the event names none or it is not there; an error for the log when it
+// cannot be read, and the counts then start at 1: a message is never dropped.
 func (d Deps) seenTranscript(in Input) ([]byte, error) {
-	if in.TranscriptPath == "" {
+	if d.seen != nil {
+		return d.seen.bytes()
+	}
+	return readTranscript(in.TranscriptPath)
+}
+
+// seenReader is the one reader of an event's transcript for the seen counts (the Q in of tscript.Seen): it reads the
+// file at the first ask and gives every later ask the same bytes, so the gates and the notes of one event read it once,
+// and an event where nothing speaks reads it never. One event runs on one goroutine: no lock.
+type seenReader struct {
+	path string
+	read bool
+	b    []byte
+}
+
+func (r *seenReader) bytes() ([]byte, error) {
+	if r.read {
+		return r.b, nil // its error, if any, went to the log with the first ask
+	}
+	r.read = true
+	b, err := readTranscript(r.path)
+	r.b = b
+	return b, err
+}
+
+// readTranscript reads a transcript whole: nil for no path or no file, an error when it cannot be read.
+func readTranscript(path string) ([]byte, error) {
+	if path == "" {
 		return nil, nil
 	}
-	b, err := os.ReadFile(in.TranscriptPath)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
