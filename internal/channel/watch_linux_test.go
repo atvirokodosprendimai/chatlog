@@ -57,6 +57,28 @@ func TestInotifyWaitEndsWithItsOwnContext(t *testing.T) {
 	}
 }
 
+// The watcher's own context closes its file from another goroutine (Watch's AfterFunc), so a Wait may meet the file
+// already closed. Closing it here plays that goroutine winning the race, with no clock: a Wait whose context has ended
+// still says the context ended, and a Wait with a live context on a closed watcher returns an error, never nil or a hang.
+func TestInotifyWaitOnAClosedWatcher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue-events.jsonl")
+	ctx, cancel := context.WithCancel(t.Context())
+	w, err := Watch(WatchIn{Ctx: ctx, Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.(*inotifyWatcher).f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := w.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a Wait after the context ended, its file closed first: %v", err)
+	}
+	if err := w.Wait(t.Context()); err == nil || errors.Is(err, context.Canceled) {
+		t.Fatalf("a Wait with a live context on a closed watcher: %v, want the closed-file error", err)
+	}
+}
+
 // names reads the kernel's event records: only one naming the file (NULs padding the name dropped) or an overflow wakes.
 func TestNamesReadsInotifyRecords(t *testing.T) {
 	rec := func(mask uint32, name string, pad int) []byte {
