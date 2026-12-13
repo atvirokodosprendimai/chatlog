@@ -1,0 +1,42 @@
+[package]
+name = "chatlog-embed"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+description = "PoC: bge-m3 embeddings and bge-reranker-v2-m3 scores over stdin/stdout NDJSON, measured before any architecture."
+
+# A workspace of its own: this crate is not part of any other build in the repository.
+[workspace]
+
+[[bin]]
+name = "chatlog-embed"
+path = "src/main.rs"
+
+[features]
+default = []
+candle = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:hf-hub", "dep:tokenizers"]
+metal = ["candle", "candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
+ort = ["dep:ort", "dep:ndarray", "dep:hf-hub", "dep:tokenizers"]
+coreml = ["ort", "ort/coreml"]
+cuda = ["candle", "candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
+ort-cuda = ["ort", "ort/cuda"]
+flash-attn = ["cuda", "dep:candle-flash-attn"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+candle-core = { version = "0.11", optional = true }
+candle-nn = { version = "0.11", optional = true }
+candle-transformers = { version = "0.11", optional = true }
+candle-flash-attn = { version = "0.11", optional = true }
+hf-hub = { version = "1", optional = true, features = ["blocking"] }
+tokenizers = { version = "0.22", optional = true, default-features = false, features = ["onig"] }
+# Default features minus tls-native: its build-time download of the ONNX Runtime library needs system OpenSSL.
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-31"] }
+ndarray = { version = "0.17", optional = true }
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
