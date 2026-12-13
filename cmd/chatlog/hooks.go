@@ -19,7 +19,9 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/helprun"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
+	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/session"
@@ -38,24 +40,36 @@ func openStore(cmd *cli.Command, busy time.Duration) (*store.Store, error) {
 	return store.OpenWith(filepath.Join(dataDir(cmd), "chatlog.db"), busy)
 }
 
-func hookCmd(cfg config.File, cfgErr error) *cli.Command {
+// hookCmdIn is what the hook command is made with: the config (and why it was not read) and the outside it reads, as
+// arguments so a test passes its own: the environment, the port that runs a first-use help (nil: helprun.Real with
+// Env's PATH and HOME, this host's own) and the clock.
+type hookCmdIn struct {
+	Cfg    config.File
+	CfgErr error
+	Env    func(string) string
+	Exec   helprun.Exec
+	Now    func() time.Time
+}
+
+func hookCmd(hc hookCmdIn) *cli.Command {
+	cfg, now := hc.Cfg, hc.Now
 	return &cli.Command{
 		Name: "hook", ArgsUsage: "EVENT",
-		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; exits 0 (but PreCompact with hooks.compact clear inside tmux: 2, the reason on stderr), failures go to hooks.log (the server's for a forwarded event)",
+		Usage: "handle one Claude Code hook event, its JSON on stdin: sent to the server on the socket when one takes it (POST /hook, its store), else handled on this data dir's store; the first-use help it plans is run here, on this host with its own PATH and HOME; exits 0 (but PreCompact with hooks.compact clear inside tmux: 2, the reason on stderr), failures go to hooks.log (the server's for a forwarded event)",
 		Action: func(ctx context.Context, cmd *cli.Command) (retErr error) {
 			dir, event := dataDir(cmd), cmd.Args().First()
 			defer func() {
 				if r := recover(); r != nil {
-					hook.Log(dir, time.Now(), "hook %s: panic: %v", event, r)
+					hook.Log(dir, now(), "hook %s: panic: %v", event, r)
 				}
 			}()
-			if cfgErr != nil {
-				hook.Log(dir, time.Now(), "config ignored, defaults used: %v", cfgErr)
+			if hc.CfgErr != nil {
+				hook.Log(dir, now(), "config ignored, defaults used: %v", hc.CfgErr)
 			}
 			// read whole, as hook.Run reads it, so the same bytes go to the server or to the local store
 			in, rerr := io.ReadAll(io.LimitReader(cmd.Root().Reader, 64<<20))
 			if rerr != nil {
-				hook.Log(dir, time.Now(), "hook %s: stdin: %v", event, rerr)
+				hook.Log(dir, now(), "hook %s: stdin: %v", event, rerr)
 			}
 			// the named-session part runs here, in the hook process, after the event is handled (forwarded or local):
 			// only this process has the session's $TMUX_PANE (docs/session.md). It never changes what was printed;
@@ -63,9 +77,9 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			defer func() {
 				out, err := session.Hook(session.HookIn{Event: event, Input: in, Env: session.RealEnv, Tmux: session.Real{},
 					Dir: session.Dir(dir), Compact: cfg.Hooks.Compact, Settings: cfg.Session,
-					Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT"), Now: time.Now()})
+					Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT"), Now: now()})
 				if err != nil {
-					hook.Log(dir, time.Now(), "hook %s: session: %v", event, err)
+					hook.Log(dir, now(), "hook %s: session: %v", event, err)
 				}
 				if out.Block {
 					retErr = cli.Exit(out.Reason, 2)
@@ -90,25 +104,42 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			ctx, cancel := context.WithTimeout(ctx, hookBudget)
 			defer cancel()
 			out := cmd.Root().Writer
+			exec := hc.Exec
+			if exec == nil {
+				exec = helprun.Real(helprun.Env{Path: hc.Env("PATH"), Home: hc.Env("HOME")})
+			}
+			// both paths print through the one client step: the first-use runs planned for the event are made here, on
+			// the caller's host with its PATH and HOME, and merged into the answer (cmd/chatlog/hooksock_words.md)
+			answer := func(ans []byte, runs []hookon.Run) {
+				h, err := clientHelp(ctx, clientHelpIn{Out: ans, Runs: runs, Event: event, Exec: exec, Now: now,
+					Home: hc.Env("HOME"), Dir: head.Cwd, Cap: cfg.Hooks.Max()})
+				if err != nil {
+					hook.Log(dir, now(), "hook %s: %v", event, err)
+				}
+				if len(h.Out) == 0 {
+					return
+				}
+				if _, err := out.Write(h.Out); err != nil {
+					hook.Log(dir, now(), "hook %s: %v", event, err)
+				}
+			}
 			// the server that answers handles the event on its store; an input that is not a JSON object is left to the
-			// local path, whose hook.Run logs it
+			// local path, whose hook.RunAnswer logs it
 			if forward {
 				ans, err := client.Hook(ctx, api.HookRequest{Event: event, Input: in, Project: id.Key,
-					KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
+					KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT")})
 				switch {
 				case err == nil:
-					if _, err := io.WriteString(out, ans.Out); err != nil {
-						hook.Log(dir, time.Now(), "hook %s: %v", event, err)
-					}
+					answer([]byte(ans.Out), runsOf(ans.FirstRuns))
 					return nil
 				case !errors.Is(err, api.ErrNoHookServer): // the server may have it: never a second record here
-					hook.Log(dir, time.Now(), "hook %s: forwarded, no answer: %v", event, err)
+					hook.Log(dir, now(), "hook %s: forwarded, no answer: %v", event, err)
 					return nil
 				}
 			}
 			st, err := openStore(cmd, hookBusy)
 			if err != nil {
-				hook.Log(dir, time.Now(), "hook %s: %v", event, err)
+				hook.Log(dir, now(), "hook %s: %v", event, err)
 				return nil
 			}
 			defer st.Close()
@@ -118,10 +149,12 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			}
 			// the pushed notes: a session without a channel (claude -p) hears new global notes at its next prompt
 			d := hookDeps(hookDepsIn{Dir: dir, Store: st, Config: cfg, Recall: recall,
-				KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
-			if err := hook.Run(ctx, event, bytes.NewReader(in), out, d); err != nil {
-				hook.Log(dir, time.Now(), "hook %s: %v", event, err)
+				KnowHook: hc.Env("CHATLOG_KNOW_HOOK"), Entrypoint: hc.Env("CLAUDE_CODE_ENTRYPOINT")})
+			a, err := hook.RunAnswer(ctx, event, bytes.NewReader(in), d)
+			if err != nil {
+				hook.Log(dir, now(), "hook %s: %v", event, err)
 			}
+			answer(a.Out, a.Runs)
 			return nil
 		},
 	}
