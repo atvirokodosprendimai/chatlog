@@ -268,3 +268,62 @@ func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 		t.Fatalf("the default wake prefix holds no such line: %q %v", got, err)
 	}
 }
+
+// The knowledge mode note is read in the session's project first, then in a project it uses, then the global one; no
+// note anywhere is "" (the channel's default, all).
+func TestModeNoteReadsOwnThenUsedThenGlobal(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	c := api.NewClient(sock)
+	c.Own = "p"
+	ctx := t.Context()
+	roles := channelRoles(map[string]string{"hooks": "ctl/"})
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{"rule/p": "a note of p"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, "p", roles); v != "" || err != nil {
+		t.Fatalf("no note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{"global/ctl/channel/knowledge/mode": "all global"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, "p", roles); v != "all global" || err != nil {
+		t.Fatalf("the global note: %q %v", v, err)
+	}
+	keyLib := "bbbb222" + strings.Repeat("0", 33)
+	if err := st.AddAlias(ctx, keyLib, "lib"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "lib"), "lib", map[string]string{"ctl/channel/knowledge/mode": "scoped lib"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, "p", roles); v != "all global" || err != nil {
+		t.Fatalf("a project p does not use is not read: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{store.UsesKey: "lib"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, "p", roles); v != "scoped lib" || err != nil {
+		t.Fatalf("the used project's note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{"ctl/channel/knowledge/mode": "all own"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, "p", roles); v != "all own" || err != nil {
+		t.Fatalf("the own note: %q %v", v, err)
+	}
+	if v, err := modeNote(ctx, c, "p", system.Roles{}); v != "" || err != nil {
+		t.Fatalf("the default hooks prefix holds no note: %q %v", v, err)
+	}
+}

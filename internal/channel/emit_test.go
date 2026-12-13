@@ -161,3 +161,43 @@ func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedScopesKnowledge(t *testing
 	default:
 	}
 }
+
+// The knowledge mode note is asked for like the follow lines: until it answers the mode is all; once it says scoped,
+// only the own node's line is sent (not an unscoped one, not another node's).
+func TestRunAsksForTheModeAndInScopedModeSendsOnlyTheOwnNodesKnowledge(t *testing.T) {
+	file := newMemFile("")
+	wake := make(chan struct{})
+	logs := make(chan string, 10)
+	calls := make(chan Notification, 10)
+	asked := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	know := func(key, scopes string) string {
+		return `{"project":"global","prefix":"knowledge","key":"` + key + `","item":"knowledge: ` + key + ` - h","kind":"memo","islands":[` + scopes + `]}` + "\n"
+	}
+	go func() {
+		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
+			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned, Follows: []string{"zone/north"}},
+			Mode: func(context.Context) (string, error) {
+				if asked++; asked == 1 {
+					return "", errors.New("server down")
+				}
+				return "scoped", nil
+			},
+			Send: func(n Notification) error { calls <- n; return nil }})
+	}()
+	<-file.sized
+	if l := <-logs; !strings.Contains(l, "server down") || !strings.Contains(l, "mode") {
+		t.Fatalf("the unknown mode is logged: %q", l)
+	}
+	file.append(know("memo/a", "") + know("memo/b", `"common"`) + know("memo/c", `"north"`))
+	wake <- struct{}{}
+	if n := <-calls; n.Meta["key"] != "memo/c" {
+		t.Fatalf("only the own node's line: %+v", n)
+	}
+	select {
+	case n := <-calls:
+		t.Fatalf("one line only, got another: %+v", n)
+	default:
+	}
+}
