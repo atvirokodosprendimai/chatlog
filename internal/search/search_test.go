@@ -16,34 +16,24 @@ import (
 // tests write under first (a project a caller does not name as its own must be one the store knows).
 var testCtx = store.WithOwn(context.Background(), "p")
 
-func TestFuse(t *testing.T) {
-	if got := Fuse([]int64{1, 2, 3}, []int64{3, 4}); !reflect.DeepEqual(got, []int64{3, 1, 2, 4}) {
-		t.Fatalf("%v", got)
+// Fuse and Window keep their API over the domain (the logic is tested in internal/search/domain).
+func TestFuseAndWindowKeepTheirAPI(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lists [][]int64
+		want  []int64
+	}{
+		{"both lists", [][]int64{{1, 2, 3}, {3, 4}}, []int64{3, 1, 2, 4}},
+		{"one list keeps its order", [][]int64{{5, 6}, nil}, []int64{5, 6}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Fuse(c.lists...); !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("%v, want %v", got, c.want)
+			}
+		})
 	}
-	if !reflect.DeepEqual(Fuse([]int64{5, 6}, nil), []int64{5, 6}) {
-		t.Fatal("one list keeps its order")
-	}
-	// 8 scores 2/(k+2); 7 and 9 score 1/(k+1)+1/(k+3), larger by convexity; their tie breaks by id.
-	if got := Fuse([]int64{7, 8, 9}, []int64{9, 8, 7}); !reflect.DeepEqual(got, []int64{7, 9, 8}) {
-		t.Fatalf("%v", got)
-	}
-}
-
-func TestFuseBothListsBeatOne(t *testing.T) {
-	got := Fuse([]int64{10, 20}, []int64{30, 20})
-	if got[0] != 20 {
-		t.Fatalf("%v", got)
-	}
-}
-
-func TestWindowFindsTheDensestPlace(t *testing.T) {
-	text := strings.Repeat("noise ", 5000) + "the cmdtest guard failed here because cmdtest " + strings.Repeat("noise ", 5000) + "guard"
-	got := Window(text, []string{"cmdtest", "guard"}, 200)
-	if !strings.Contains(got, "cmdtest guard failed") || len(got) > 200 {
+	if got := Window("xxxxxxxxxx cmd cmd yyyyyyyyyy", []string{"cmd"}, 12); got != " cmd cmd yyy" {
 		t.Fatalf("%q", got)
-	}
-	if Window("short", []string{"absent"}, 200) != "" {
-		t.Fatal("no term, no window")
 	}
 }
 

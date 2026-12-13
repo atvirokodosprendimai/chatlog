@@ -2,6 +2,10 @@
 
 Up: candidates_words.md (how one kv search pages the ranking). The design, its promise and what waits: docs/kv-cas.md section 6.
 
+Shape. The phrasings' cleaning and the join are the T in internal/search/domain (Queries, Join: one In, one Out each,
+table tests). internal/search keeps the embed, the paged searches and the side by side run; translate.go maps the hits
+into the domain by place and back, and kvjoin.go gives the domain's too-many error the store.ErrRefused prefix.
+
 ## Intent
 
 A kv search may carry several phrasings of one question. Each phrasing is searched as one search is; the answers are joined

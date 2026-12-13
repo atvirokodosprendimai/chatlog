@@ -4,15 +4,13 @@
 package search
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
@@ -34,10 +32,7 @@ type KVNearNote struct {
 
 // KVNearHit is one nearest note: its key (global/ for a global note), its value and its nearness, 0 to 1 by words, the
 // cosine by meaning.
-type KVNearHit struct {
-	Key, Value string
-	Score      float64
-}
+type KVNearHit = domain.NearHit
 
 // KVNearOut is each written key's nearest notes, best first, and what found them (RankedByEmbed, RankedByFTS or
 // RankedByNone for no note); Why names why the embedder was passed over.
@@ -127,14 +122,8 @@ type nearPart struct {
 	err  error
 }
 
-// meaningWhy is why the meaning search was passed over, as the answer says it: its time running out is said plainly
-// (the words answered: no "deadline exceeded"), any other failure by its error.
-func meaningWhy(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "by meaning: no answer within its share of the bound"
-	}
-	return "embed: " + err.Error()
-}
+// meaningWhy is why the meaning search was passed over, as the answer says it (internal/search/domain.Why).
+func meaningWhy(err error) string { return domain.Why(domain.WhyIn{Err: err}).Text }
 
 func (s *Service) kvNearByMeaning(ctx context.Context, in KVNearIn) (map[string][]KVNearHit, error) {
 	// ctx is the meaning search's own share of the bound (meaningCtx): the embed, the vector query and the live read.
@@ -234,30 +223,10 @@ func nearKey(e store.KV) string {
 	return e.Key
 }
 
-// nearCut drops the written note itself and keys outside the prefixes, then keeps the best Limit (a tie by key). The
-// written note is its key in its own scope, named as nearKey names it: global/<key> when the key is written under
-// global/ or into the global project, else <key>; the same bare key in the other scope is another note (a project
-// rule/x beside global/rule/x may contradict it).
+// nearCut drops the written note itself and keys outside the prefixes, then keeps the best Limit (a tie by key); the
+// cut is the pure T's (internal/search/domain.NearCut).
 func nearCut(written string, cand []KVNearHit, in KVNearIn) []KVNearHit {
-	self := written
-	if in.global && !strings.HasPrefix(written, store.GlobalPrefix) {
-		self = store.GlobalPrefix + written
-	}
-	var keep []KVNearHit
-	for _, c := range cand {
-		bare := strings.TrimPrefix(c.Key, store.GlobalPrefix)
-		if c.Key == self || !slices.ContainsFunc(in.Prefixes, func(p string) bool { return strings.HasPrefix(bare, p) }) {
-			continue
-		}
-		keep = append(keep, c)
-	}
-	slices.SortStableFunc(keep, func(a, b KVNearHit) int {
-		if c := cmp.Compare(b.Score, a.Score); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Key, b.Key)
-	})
-	return keep[:min(len(keep), in.Limit)]
+	return domain.NearCut(nearCutIn(written, cand, in)).Hits
 }
 
 // embedShare is the part of the caller's remaining time the meaning search (the embed call, the vector query and the
