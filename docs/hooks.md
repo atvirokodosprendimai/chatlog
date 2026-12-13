@@ -599,6 +599,32 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
   and names it at the next prompt.
 
+### The seen count: (×N this session)
+
+Why: the model sees how often this exact message already fired in this session, next to the message, without
+counting itself.
+
+- Every line the hook notes give the model (deny, block, say, a rag's lines with its `SOLVED:` lines and its miss text,
+  a rag's deny) and every gate text (gate-act, gate-look-deny, gate-look-note, gate-recall, gate-wake, docs/gates.md)
+  ends with ` (×N this session)` (the sign is U+00D7). The text before it is unchanged.
+- N = 1 + the number of entries of this session's transcript that hold the message's marker. The transcript is the
+  hook input's `transcript_path`, Claude Code's own JSONL journal: no kv counter, no extra file. One JSONL line is one
+  entry, counted once even when the marker occurs twice in it.
+- Only entries the harness delivered count: type `user`, `system` and `attachment`. The model's own words
+  (`assistant` entries), `api-request` and `api-request-blob` copies and the attachments that echo the hook's stdout do
+  not, else one message would count two or three times.
+- The marker of each message:
+  - deny, block and a rag's deny: `chatlog <hooks-prefix>on/<event>/<name>:`, the head before the note's text;
+  - say and miss: the note text's fixed part before its first `{` variable, cut after its first `: ` (no `: `: that
+    part; no fixed part: the whole line);
+  - a rag's keys line: `: ` and the keys; a solution line: `SOLVED: <problem> -> <solution>`;
+  - a gate: its text up to its first `: ` (e.g. `chatlog gate act:`).
+- A missing, empty or unreadable transcript gives N 1: the message is never dropped. The transcript can lag the hook
+  (the harness writes it after), so N is at worst one short; the store's hook rows are not read for this.
+- A subagent's entries in the main transcript (`isSidechain`) count too: the count is the session's, not one agent's.
+- `chatlog hook seen --transcript PATH --marker TEXT` prints N (the count + 1, one number) and exits 0; a missing or
+  bad argument exits 2. It uses the same function, so a shell guard calls it instead of grepping the transcript.
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
@@ -611,6 +637,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - An older chatlog says a rag's keys without their solutions (`memory x{count}: ...`), the same notes and links.
 - Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
   lookup slower; "temp" is the window of the read, not a delete.
+- An older chatlog adds no ` (×N this session)` and has no `chatlog hook seen`: a shell guard that calls it gets an
+  error, not a number, and should print its message without the count.
 
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a key from a pattern's group,
 a compaction of old counter rows.
