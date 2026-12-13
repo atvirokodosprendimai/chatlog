@@ -103,6 +103,9 @@ func TestKVWriteRefusesTheWholePlanOnOneBadEntry(t *testing.T) {
 
 func TestKVWriteWarnsPastTheSoftLimitAndKeepsTheValue(t *testing.T) {
 	ctx, s := testCtx, open(t)
+	if _, err := s.KVWrite(ctx, "p", map[string]string{"seed": "x"}, nil); err != nil { // "p" exists first: its creating write warns
+		t.Fatal(err)
+	}
 	long := strings.Repeat("x", KVSoft+1)
 	warn, err := s.KVWrite(ctx, "p", map[string]string{"a/b/c/d/e": long, "short": "v"}, nil)
 	if err != nil || len(warn) != 1 || !strings.HasPrefix(warn[0], "a/b/c/d/e:") {

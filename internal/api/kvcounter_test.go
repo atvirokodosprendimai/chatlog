@@ -17,6 +17,9 @@ import (
 // each counter's new value, and a write without them answers byte for byte as before.
 func TestKVWriteIncDecAnswersTheNewValues(t *testing.T) {
 	srv, st := server(t)
+	if _, err := st.KVWrite(store.WithOwn(context.Background(), "p"), "p", map[string]string{"seed": "x"}, nil); err != nil { // "p" exists first: its creating write warns
+		t.Fatal(err)
+	}
 	if code, body := postOwn(t, srv, "p", "/kv/write", `{"project":"p","inc":{"c/a":2,"c/b":"3"},"dec":{"c/c":1}}`); code != 200 || body != `{"written":3,"counters":{"c/a":2,"c/b":3,"c/c":-1}}`+"\n" {
 		t.Fatalf("inc and dec: %d %q", code, body)
 	}
