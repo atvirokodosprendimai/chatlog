@@ -7,11 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/kvtool/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -26,10 +25,7 @@ type SweepIn struct {
 }
 
 // ProjectKeys is the keys swept in one project, named as a read labels it (global, or the project's short key).
-type ProjectKeys struct {
-	Project string
-	Keys    []string
-}
+type ProjectKeys = domain.ProjectKeys
 
 // SweepOut is what a sweep found; Dry is true when nothing was deleted, because it was asked or there was nothing.
 // N and Projects count only the keys a write takes; Skipped counts the stale keys left out because the store would
@@ -44,19 +40,7 @@ type SweepOut struct {
 // String is the line the sweep prints: "swept N project: n ..." or "dry N project: n ...", then
 // " skipped M held (a lock or live children)" only when M > 0.
 func (o SweepOut) String() string {
-	verb := "swept"
-	if o.Dry {
-		verb = "dry"
-	}
-	counts := make([]string, len(o.Projects))
-	for i, p := range o.Projects {
-		counts[i] = fmt.Sprintf("%s: %d", p.Project, len(p.Keys))
-	}
-	line := fmt.Sprintf("%s %d %s", verb, o.N, strings.Join(counts, " "))
-	if o.Skipped > 0 {
-		line = strings.TrimSuffix(line, " ") + fmt.Sprintf(" skipped %d held (a lock or live children)", o.Skipped)
-	}
-	return line
+	return domain.SweepLine(domain.SweepLineIn{Dry: o.Dry, N: o.N, Projects: o.Projects, Skipped: o.Skipped}).Line
 }
 
 // Sweep soft-deletes the stale notes older than MinAge, one write per project: kv_read with deleted still finds them.
@@ -67,20 +51,15 @@ func Sweep(ctx context.Context, in SweepIn) (SweepOut, error) {
 	if err != nil {
 		return out, err
 	}
-	by := map[string][]string{}
-	for _, e := range notes {
-		if e.Stale && in.Now.Sub(e.Time) >= in.MinAge {
-			by[e.Project] = append(by[e.Project], e.Key)
-		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(by)) {
-		keys, skipped, err := unheld(ctx, in.Store, p, by[p])
+	picked := domain.SweepSelect(domain.SweepSelectIn{Notes: sweepNotesIn(notes), Now: in.Now, MinAge: in.MinAge}).Projects
+	for _, pk := range picked {
+		keys, skipped, err := unheld(ctx, in.Store, pk.Project, pk.Keys)
 		if err != nil {
-			return out, fmt.Errorf("sweep %s: %w", p, err)
+			return out, fmt.Errorf("sweep %s: %w", pk.Project, err)
 		}
 		out.Skipped += skipped
 		if len(keys) > 0 {
-			out.Projects = append(out.Projects, ProjectKeys{Project: p, Keys: keys})
+			out.Projects = append(out.Projects, ProjectKeys{Project: pk.Project, Keys: keys})
 			out.N += len(keys)
 		}
 	}

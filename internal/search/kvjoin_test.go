@@ -40,58 +40,58 @@ func scoresText(hits []KVHit) string {
 	return strings.Join(parts, " ")
 }
 
-// The join of several phrasings' hits: each note once at its best score, a note found by one phrasing only kept, the
-// limit cut after the join, own notes before used ones, ties by key; one list is the answer as it came.
-func TestJoinKVHits(t *testing.T) {
+// The shell maps hits to the domain and the joined refs back: the answer holds the very notes (value and all) the
+// phrasings found, never nil; the order and the cuts are tested in internal/search/domain.
+func TestJoinKVHitsMapsTheNotesBack(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		lists [][]KVHit
 		limit int
 		want  string
 	}{
-		{"found only by the second phrasing", [][]KVHit{{kh("a", 0.9, false)}, {kh("c", 0.7, false)}}, 10, "a=0.9 c=0.7"},
-		{"a note found twice once at its best score", [][]KVHit{{kh("a", 0.9, false), kh("b", 0.5, false)}, {kh("b", 0.8, false), kh("a", 0.6, false)}}, 10, "a=0.9 b=0.8"},
-		{"best score of the later list wins", [][]KVHit{{kh("b", 0.5, false)}, {kh("a", 0.6, false), kh("b", 0.95, false)}}, 10, "b=0.95 a=0.6"},
-		{"limit after the union", [][]KVHit{{kh("a", 0.9, false), kh("b", 0.5, false)}, {kh("c", 0.8, false), kh("d", 0.7, false)}}, 2, "a=0.9 c=0.8"},
-		{"own before used", [][]KVHit{{kh("u", 0.99, true), kh("a", 0.5, false)}, {kh("b", 0.6, false)}}, 3, "b=0.6 a=0.5 u=0.99"},
-		{"used fill only what own leaves", [][]KVHit{{kh("u", 0.99, true), kh("a", 0.5, false)}, {kh("b", 0.6, false)}}, 2, "b=0.6 a=0.5"},
-		{"ties by key", [][]KVHit{{kh("b", 0.5, false)}, {kh("a", 0.5, false)}}, 10, "a=0.5 b=0.5"},
-		{"one key in two projects is two notes", [][]KVHit{{khp("g", "a", 0.9, false)}, {kh("a", 0.8, false)}}, 10, "a@g=0.9 a=0.8"},
-		{"ties by key, then project", [][]KVHit{{khp("q", "a", 0.5, false)}, {kh("a", 0.5, false)}}, 10, "a=0.5 a@q=0.5"},
-		{"limit 0 joins to nothing", [][]KVHit{{kh("a", 0.9, false)}, {kh("u", 0.8, true)}}, 0, ""},
 		{"one list as it came", [][]KVHit{{kh("b", 0.2, false), kh("u", 0.9, true), kh("a", 0.8, false)}}, 1, "b=0.2 u=0.9 a=0.8"},
+		{"a note found twice once at its best score, own before used", [][]KVHit{{kh("a", 0.9, false), kh("b", 0.5, false), kh("u", 0.99, true)}, {kh("b", 0.8, false)}}, 3, "a=0.9 b=0.8 u=0.99"},
+		{"one key in two projects is two notes", [][]KVHit{{khp("g", "a", 0.9, false)}, {kh("a", 0.8, false)}}, 10, "a@g=0.9 a=0.8"},
+		{"two empty lists", [][]KVHit{{}, {}}, 5, ""},
 	} {
-		got := joinKVHits(c.lists, c.limit)
-		if s := scoresText(got); s != c.want {
-			t.Errorf("%s: %q, want %q", c.name, s, c.want)
-		}
-		if got == nil {
-			t.Errorf("%s: nil answer", c.name)
-		}
-	}
-	if got := joinKVHits([][]KVHit{{}, {}}, 5); got == nil || len(got) != 0 {
-		t.Errorf("two empty lists: %v, want an empty, non-nil answer", got)
+		t.Run(c.name, func(t *testing.T) {
+			got := joinKVHits(c.lists, c.limit)
+			if got == nil {
+				t.Fatal("nil answer")
+			}
+			if s := scoresText(got); s != c.want {
+				t.Errorf("%q, want %q", s, c.want)
+			}
+			for _, h := range got {
+				if h.Value != h.Key {
+					t.Errorf("note %s lost its value: %q", h.Key, h.Value)
+				}
+			}
+		})
 	}
 }
 
-// The phrasings: blank ones dropped, an exact repeat once, the order kept; more than maxKVQueries refused.
-func TestKVQueries(t *testing.T) {
-	got, err := kvQueries([]string{"one", " ", "", "two", "one", "three"})
-	if err != nil || strings.Join(got, "|") != "one|two|three" {
-		t.Fatalf("%q %v, want one|two|three", got, err)
-	}
-	if got, err := kvQueries([]string{"", "  "}); err != nil || len(got) != 0 {
-		t.Fatalf("blank only: %q %v, want none", got, err)
-	}
-	many := make([]string, maxKVQueries+1)
+// The phrasings reach the refusal as store.ErrRefused, with the domain's text after it (the rule is tested in
+// internal/search/domain).
+func TestKVQueriesRefusalIsErrRefused(t *testing.T) {
+	many := make([]string, 9)
 	for i := range many {
 		many[i] = string(rune('a' + i))
 	}
-	if _, err := kvQueries(many[:maxKVQueries]); err != nil {
-		t.Fatalf("%d phrasings: %v, want accepted", maxKVQueries, err)
-	}
-	if _, err := kvQueries(many); !errors.Is(err, store.ErrRefused) {
-		t.Fatalf("%d phrasings: %v, want refused", len(many), err)
+	for _, c := range []struct {
+		name    string
+		in      []string
+		wantErr bool
+	}{
+		{"the most phrasings", many[:8], false},
+		{"one phrasing too many", many, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := kvQueries(c.in)
+			if errors.Is(err, store.ErrRefused) != c.wantErr || (err != nil) != c.wantErr {
+				t.Fatalf("error %v, want refused %v", err, c.wantErr)
+			}
+		})
 	}
 }
 

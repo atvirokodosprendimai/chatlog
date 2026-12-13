@@ -4,13 +4,11 @@
 package kvtool
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 
-	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/kvtool/domain"
 )
 
 // undoLineMax is the longest line an undo file may hold: a link's three parts are bounded by the store (key and object).
@@ -21,13 +19,12 @@ func writeUndo(w io.Writer, fs []Found) error {
 	if w == nil {
 		return nil
 	}
-	enc := json.NewEncoder(w)
-	for _, f := range fs {
-		if err := enc.Encode(f); err != nil {
-			return err
-		}
+	enc, err := domain.EncodeUndo(domain.EncodeUndoIn{Found: foundIn(fs)})
+	if err != nil {
+		return err
 	}
-	return nil
+	_, err = w.Write(enc.Data)
+	return err
 }
 
 // UndoIn takes back the edges one run wrote: From is that run's undo file, one JSON line {s, p, o, rule} per edge (blank
@@ -49,23 +46,11 @@ type UndoOut struct {
 // time still sees them). A line that is not such an edge refuses the whole undo, naming its line.
 func Undo(ctx context.Context, in UndoIn) (UndoOut, error) {
 	var out UndoOut
-	var del []store.Link
-	sc := bufio.NewScanner(in.From)
-	sc.Buffer(make([]byte, 0, 4096), undoLineMax)
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		var f Found
-		if err := json.Unmarshal(line, &f); err != nil || f.S == "" || f.P == "" || f.O == "" {
-			return out, fmt.Errorf("undo line %d is not an edge {s, p, o}: %q", n, line)
-		}
-		del = append(del, f.Link)
-	}
-	if err := sc.Err(); err != nil {
+	parsed, err := domain.ParseUndo(domain.ParseUndoIn{From: in.From, LineMax: undoLineMax})
+	if err != nil {
 		return out, err
 	}
+	del := linksOut(parsed.Del)
 	out.Edges = len(del)
 	if len(del) == 0 {
 		fmt.Fprintln(in.Out, "nothing to undo")

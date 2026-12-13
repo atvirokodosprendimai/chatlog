@@ -4,19 +4,14 @@
 package search
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"sync"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
-
-// maxKVQueries bounds the phrasings of one kv search, the query included (docs/kv-cas.md section 6).
-const maxKVQueries = 8
 
 // KVSearchManyIn is one kv search with several phrasings of the same question: each is searched as KVSearch searches
 // one, and the hits are joined by note at the best score, then cut to Limit (default 10). FTS searches by words
@@ -30,66 +25,24 @@ type KVSearchManyIn struct {
 	FTS         bool
 }
 
-// kvQueries is qs without blank strings and without exact repeats, in their order; more than maxKVQueries is refused.
+// kvQueries is qs without blank strings and without exact repeats, in their order; more than domain.MaxQueries is
+// refused (store.ErrRefused).
 func kvQueries(qs []string) ([]string, error) {
-	out := []string{}
-	seen := map[string]bool{}
-	for _, q := range qs {
-		if strings.TrimSpace(q) == "" || seen[q] {
-			continue
-		}
-		seen[q] = true
-		out = append(out, q)
+	out, err := domain.Queries(domain.QueriesIn{Queries: qs})
+	var many *domain.TooManyError
+	if errors.As(err, &many) {
+		return nil, fmt.Errorf("%w: %s", store.ErrRefused, err)
 	}
-	if len(out) > maxKVQueries {
-		return nil, fmt.Errorf("%w: %d phrasings of the question (query and queries, blank and repeated ones not counted), at most %d: send fewer queries", store.ErrRefused, len(out), maxKVQueries)
-	}
-	return out, nil
+	return out.Queries, err
 }
 
 // joinKVHits joins the answers of several phrasings (kvjoin_words.md): one list is returned as it came (each search
 // already cut it to limit, own then used); more are joined by (project, key) at the best score, the own and global
 // notes by score (ties by key, then project) cut to limit, then the used projects' notes the same way in what is left.
-// Never nil when more than one list.
+// Never nil. The order is the pure T's (internal/search/domain); the hits are mapped in and back by place.
 func joinKVHits(lists [][]KVHit, limit int) []KVHit {
-	if len(lists) == 1 {
-		return lists[0]
-	}
-	at := map[[2]string]int{}
-	var all []KVHit
-	for _, l := range lists {
-		for _, h := range l {
-			id := [2]string{h.Project, h.Key}
-			i, ok := at[id]
-			if !ok {
-				at[id] = len(all)
-				all = append(all, h)
-			} else if h.Score > all[i].Score {
-				all[i] = h
-			}
-		}
-	}
-	var own, used []KVHit
-	for _, h := range all {
-		if h.Used {
-			used = append(used, h)
-		} else {
-			own = append(own, h)
-		}
-	}
-	best := func(a, b KVHit) int {
-		if a.Score != b.Score {
-			return cmp.Compare(b.Score, a.Score)
-		}
-		if a.Key != b.Key {
-			return strings.Compare(a.Key, b.Key)
-		}
-		return strings.Compare(a.Project, b.Project)
-	}
-	slices.SortFunc(own, best)
-	slices.SortFunc(used, best)
-	out := append([]KVHit{}, own[:max(0, min(len(own), limit))]...)
-	return append(out, used[:max(0, min(len(used), limit-len(out)))]...)
+	in, flat := joinIn(lists, limit)
+	return hitsAt(flat, domain.Join(in).Refs)
 }
 
 // KVSearchMany is KVSearch, or with FTS a search by words, over several phrasings of one question (KVSearchManyIn). No

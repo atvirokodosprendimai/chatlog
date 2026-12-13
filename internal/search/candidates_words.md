@@ -2,6 +2,12 @@
 
 Up: ../../docs/storage.md (the intent, PROMISE and DEFERRED of the storage task; this file is the vector-search part).
 
+Shape. The pure parts (the page sizes, which hits of a page are new, which notes are taken and when the loop ends) are
+the T in internal/search/domain (FirstPage, Widen, AskSize, Unseen, Take, Answer, Done). internal/search is the shell:
+it asks the source, reads the live notes and keeps them in a list the domain cites by place; translate.go maps the
+store and index types into the domain's In and back. Where this file says kvTake, kvFirstPage or widen, read the
+domain func of that name.
+
 ## Intent
 A vector search asks SQLite's `chunks` table for its nearest vectors (vec1's `vec1_cos_distance` over `chunks.vec`) when
 chunks covers the kind asked, for a query of that many floats: no chromem index is open and chunks holds the kind at that

@@ -7,14 +7,11 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -23,6 +20,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
+	"github.com/atvirokodosprendimai/chatlog/internal/mcpserver/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
@@ -53,11 +51,7 @@ func usesResult(uses, unknown []string, v any, err error) (*mcp.CallToolResult, 
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	line := "uses: [" + strings.Join(uses, ", ") + "]"
-	if len(unknown) > 0 {
-		line += " unknown: [" + strings.Join(unknown, ", ") + "]"
-	}
-	return mcp.NewToolResultText(line + "\n" + string(b)), nil
+	return mcp.NewToolResultText(domain.UsesLine(domain.UsesLineIn{Uses: uses, Unknown: unknown}).Line + "\n" + string(b)), nil
 }
 
 // Core is the rules of use with no text note (the default of mcp-instructions): printed by `chatlog instructions
@@ -89,28 +83,13 @@ func rolesOf(c *api.Client, project string, log io.Writer) system.Roles {
 
 // staleRule says when kv_read marks a key stale, from the roles stale, records and stale_after.
 func staleRule(roles system.Roles) string {
-	stale := roles.List("stale")
-	if len(stale) == 0 {
-		return "a past expires_at (a note goes stale only when it carries an expiry)"
-	}
-	s := "a past expires_at, or a key under " + strings.Join(stale, ", ") + " over " + roles.Value("stale_after")
-	if records := roles.List("records"); len(records) > 0 {
-		s += " (" + strings.Join(records, ", ") + " never)"
-	}
-	return s
+	return domain.StaleRule(domain.StaleRuleIn{Stale: roles.List("stale"), StaleAfter: roles.Value("stale_after"), Records: roles.List("records")}).Text
 }
 
 // byMeaning says what each value of a link's by means, in store.KVByOf's order (the owner, the session, a source), so
 // the words follow the list the store accepts with these roles.
 func byMeaning(roles system.Roles, sep string, meanings ...string) string {
-	by := store.KVByOf(roles)
-	parts := make([]string, 0, len(meanings))
-	for i, m := range meanings {
-		if i < len(by) {
-			parts = append(parts, by[i]+" "+m)
-		}
-	}
-	return strings.Join(parts, sep)
+	return domain.ByMeaning(domain.ByMeaningIn{By: store.KVByOf(roles), Sep: sep, Meanings: meanings}).Text
 }
 
 // newServer is the server with its tools, for the project of the directory it was started in (Claude Code starts the
@@ -352,9 +331,6 @@ func newServerWith(c *api.Client, version string, here project.ID, roles system.
 	return s
 }
 
-// kvWriteArgs are the arguments kv_write knows; any other is named in the refusal.
-var kvWriteArgs = []string{"project", "set", "del", "expires", "if_absent", "if_value", "body", "inc", "dec"}
-
 // kvqOps are the op names of kv_queue, from the one table in kvq.
 func kvqOps() []string {
 	out := make([]string, len(kvq.Ops))
@@ -364,71 +340,11 @@ func kvqOps() []string {
 	return out
 }
 
-// kvQueueArgs are the arguments kv_queue knows; any other is refused, so a misspelt force or order never runs as its default.
-var kvQueueArgs = []string{"op", "project", "prefix", "item", "body", "order", "who", "seq", "note", "cursor", "limit", "force"}
-
-// kvQueueRequest reads kv_queue's arguments strictly: a wrong type or an unknown argument is a refusal.
+// kvQueueRequest reads kv_queue's arguments strictly: a wrong type or an unknown argument is a refusal, so a misspelt
+// force or order never runs as its default.
 func kvQueueRequest(r mcp.CallToolRequest, here string) (kvq.Request, error) {
-	req := kvq.Request{Project: here}
-	for k, v := range r.GetArguments() {
-		if !slices.Contains(kvQueueArgs, k) {
-			return req, errors.New("kv_queue: unknown argument " + k + ": one of " + strings.Join(kvQueueArgs, ", "))
-		}
-		if v == nil {
-			continue
-		}
-		var ok bool
-		switch k {
-		case "seq", "limit":
-			var n int
-			n, ok = whole(v)
-			if k == "seq" {
-				req.Seq = n
-			} else {
-				req.Limit = n
-			}
-		case "force":
-			req.Force, ok = v.(bool)
-		default:
-			var s string
-			s, ok = v.(string)
-			switch k {
-			case "op":
-				req.Op = s
-			case "project":
-				req.Project = s
-			case "prefix":
-				req.Prefix = s
-			case "item":
-				req.Item = s
-			case "body":
-				req.Body = s
-			case "order":
-				req.Order = s
-			case "who":
-				req.Who = s
-			case "note":
-				req.Note = s
-			case "cursor":
-				req.Cursor = s
-			}
-		}
-		if !ok {
-			return req, fmt.Errorf("kv_queue: %s %v: seq and limit are whole numbers, force true or false, the rest strings", k, v)
-		}
-	}
-	return req, nil
-}
-
-// whole reads a JSON number (a float64 from a client, an int from a Go caller) that holds a whole value.
-func whole(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case float64:
-		return int(n), n == float64(int(n))
-	}
-	return 0, false
+	out, err := domain.QueueArgs(domain.QueueArgsIn{Args: r.GetArguments(), Project: here})
+	return queueRequest(out), err
 }
 
 // kvReadRequest reads kv_read's arguments; a follow that is not a whole depth in range is refused here, before it is
@@ -440,14 +356,8 @@ func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error
 	}
 	// the rank's arguments are new: a wrong type is refused, never read as "no context" (a plain walk) or the default limit
 	args := r.GetArguments()
-	for name, ok := range map[string]func(any) bool{
-		"context": func(v any) bool { _, s := v.(string); return s },
-		"rerank":  func(v any) bool { _, b := v.(bool); n, w := whole(v); return b || (w && (n == 0 || n == 1)) },
-		"limit":   func(v any) bool { _, w := whole(v); return w },
-	} {
-		if v, has := args[name]; has && !ok(v) {
-			return api.KVReadRequest{}, fmt.Errorf("kv_read: %s %v: context is a string, rerank true or false, limit a whole number", name, v)
-		}
+	if err := domain.ReadArgs(domain.ReadArgsIn{Args: args}); err != nil {
+		return api.KVReadRequest{}, err
 	}
 	return api.KVReadRequest{Project: r.GetString("project", here), Keys: r.GetStringSlice("keys", nil), Prefixes: r.GetStringSlice("prefixes", nil), At: r.GetString("at", ""), LinkedTo: r.GetString("linked_to", ""), LinkedToProject: r.GetString("linked_to_project", ""), Follow: int(follow), WithDeleted: r.GetInt("with_deleted", 0) == 1, Stale: r.GetInt("stale", 0),
 		KeysOnly: r.GetInt("keys_only", 0) == 1, Full: r.GetInt("full", 0) == 1, ChangedSince: r.GetString("changed_since", ""), Inverse: r.GetInt("inverse", 0) == 1,
@@ -457,35 +367,9 @@ func kvReadRequest(r mcp.CallToolRequest, here string) (api.KVReadRequest, error
 // kvWriteRequest reads kv_write's arguments strictly: an argument of the wrong type is a refusal, never dropped. A condition
 // that is not understood would otherwise turn a claim into an unconditional write.
 func kvWriteRequest(r mcp.CallToolRequest, here string) (api.KVWriteRequest, error) {
-	var req api.KVWriteRequest
-	for k := range r.GetArguments() {
-		if !slices.Contains(kvWriteArgs, k) {
-			return req, errors.New("kv_write: unknown argument " + k + `: write set: {"<key>": "<value>"} (and del: [keys], expires, if_absent, if_value)`)
-		}
-	}
-	var err error
-	if req.Set, err = stringMap(r, "set"); err != nil {
-		return req, err
-	}
-	if req.Expires, err = stringMap(r, "expires"); err != nil {
-		return req, err
-	}
-	if req.Body, err = stringMap(r, "body"); err != nil {
-		return req, err
-	}
-	if req.IfValue, err = stringMap(r, "if_value"); err != nil {
-		return req, err
-	}
-	if req.Del, err = stringList(r, "del"); err != nil {
-		return req, err
-	}
-	if req.IfAbsent, err = stringList(r, "if_absent"); err != nil {
-		return req, err
-	}
-	if req.Inc, err = deltaMap(r, "inc"); err != nil {
-		return req, err
-	}
-	if req.Dec, err = deltaMap(r, "dec"); err != nil {
+	w, err := domain.WriteArgs(domain.WriteArgsIn{Args: r.GetArguments()})
+	req := writeRequest(w)
+	if err != nil {
 		return req, err
 	}
 	if _, err := api.KVDeltas(req.Inc, req.Dec); err != nil {
@@ -524,82 +408,14 @@ func lockRefusal(req api.KVWriteRequest, project string) error {
 	return nil
 }
 
-// deltaMap reads an inc or dec argument: an object of key: N, N a JSON number (a float64 from a client, an int from a Go
-// caller) or a string; absent is nil, any other type an error. api.KVDeltas judges the numbers.
-func deltaMap(r mcp.CallToolRequest, name string) (map[string]json.Number, error) {
-	v, present := r.GetArguments()[name]
-	if !present || v == nil {
-		return nil, nil
-	}
-	raw, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New(name + ": an object of key: N")
-	}
-	out := make(map[string]json.Number, len(raw))
-	for k, v := range raw {
-		switch n := v.(type) {
-		case float64:
-			out[k] = json.Number(strconv.FormatFloat(n, 'f', -1, 64))
-		case int:
-			out[k] = json.Number(strconv.Itoa(n))
-		case string:
-			out[k] = json.Number(n)
-		default:
-			return nil, errors.New(name + "." + k + ": N, a number or a numeric string")
-		}
-	}
-	return out, nil
-}
-
-// stringMap reads an object argument whose values are all strings; absent is empty, any other type an error.
-func stringMap(r mcp.CallToolRequest, name string) (map[string]string, error) {
-	out := map[string]string{}
-	v, present := r.GetArguments()[name]
-	if !present || v == nil { // a null is an absent argument
-		return out, nil
-	}
-	raw, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New(name + ": an object of key: string")
-	}
-	for k, v := range raw {
-		s, ok := v.(string)
-		if !ok {
-			return nil, errors.New(name + "." + k + ": a string")
-		}
-		out[k] = s
-	}
-	return out, nil
-}
-
 // stringList reads an array argument of strings; absent is nil, any other type an error.
 func stringList(r mcp.CallToolRequest, name string) ([]string, error) {
-	v, present := r.GetArguments()[name]
-	if !present || v == nil { // a null is an absent argument
-		return nil, nil
-	}
-	raw, ok := v.([]any)
-	if !ok {
-		return nil, errors.New(name + ": an array of strings")
-	}
-	out := make([]string, len(raw))
-	for i, e := range raw {
-		if out[i], ok = e.(string); !ok {
-			return nil, errors.New(name + ": an array of strings")
-		}
-	}
-	return out, nil
+	out, err := domain.StringList(domain.StringListIn{Args: r.GetArguments(), Name: name})
+	return out.List, err
 }
 
 // links reads an array of {s, p, o, by, o_project} objects, as the client sent them; by and o_project may be left out (an older client).
 func links(v any) ([]store.Link, error) {
-	if v == nil {
-		return nil, nil
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var out []store.Link
-	return out, json.Unmarshal(b, &out)
+	out, err := domain.Links(domain.LinksIn{V: v})
+	return linksOf(out.Links), err
 }

@@ -283,38 +283,35 @@ func keysOf(list []store.Reached) []string {
 	return keys
 }
 
-// Freshness: equal scores go newer first; a key under a lasting prefix of the roles (here rule/ and fact/) ages six times
-// slower than the rest, so an old rule/ with a clearly higher score still beats a fresh weak now/, where a known/ of the
-// same age and score does not; a negative score is demoted by age too.
-func TestKVRankFreshnessDemotesByAge(t *testing.T) {
+// The shell hands the reached keys to the domain and puts them back in its order, each with the score it gave; the
+// freshness rule itself is tested in internal/search/domain.
+func TestFreshenReordersTheReachedKeys(t *testing.T) {
 	now := time.Date(2026, 12, 4, 23, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	roles := system.Resolve(system.ResolveIn{Notes: []system.Note{{Key: "system/lasting", Value: "rule/ fact/"}}}).Roles
-	list := []store.Reached{scored("fact/old", 0.5), scored("fact/new", 0.5)}
-	freshen(list, map[string]time.Time{"fact/old": now.Add(-60 * day), "fact/new": now.Add(-day)}, now, roles)
-	if !slices.Equal(keysOf(list), []string{"fact/new", "fact/old"}) {
-		t.Fatalf("equal scores: %q", keysOf(list))
-	}
-	times := map[string]time.Time{"rule/x": now.Add(-90 * day), "known/x": now.Add(-90 * day), "now/y": now}
-	list = []store.Reached{scored("now/y", 0.3), scored("rule/x", 0.8)}
-	freshen(list, times, now, roles)
-	if !slices.Equal(keysOf(list), []string{"rule/x", "now/y"}) || math.Abs(*list[0].Score-0.8/1.5) > 1e-9 || *list[1].Score != 0.3 {
-		t.Fatalf("old rule/ 0.8 vs fresh now/ 0.3: %q %v %v", keysOf(list), *list[0].Score, *list[1].Score)
-	}
-	list = []store.Reached{scored("now/y", 0.3), scored("known/x", 0.8)}
-	freshen(list, times, now, roles)
-	if !slices.Equal(keysOf(list), []string{"now/y", "known/x"}) || math.Abs(*list[1].Score-0.8/4) > 1e-9 {
-		t.Fatalf("old known/ 0.8 (ages at 30 days) vs fresh now/ 0.3: %q %v", keysOf(list), *list[1].Score)
-	}
-	list = []store.Reached{scored("fact/old", -0.2), scored("fact/new", -0.2)}
-	freshen(list, map[string]time.Time{"fact/old": now.Add(-60 * day), "fact/new": now}, now, roles)
-	if !slices.Equal(keysOf(list), []string{"fact/new", "fact/old"}) || math.Abs(*list[1].Score+0.2*(1+60.0/180)) > 1e-9 {
-		t.Fatalf("negative scores: %q %v", keysOf(list), *list[1].Score)
-	}
-	list = []store.Reached{scored("fact/a", 0.1), scored("fact/b", 0.9)}
-	freshen(list, nil, now, roles)
-	if !slices.Equal(keysOf(list), []string{"fact/a", "fact/b"}) {
-		t.Fatalf("no times, no change: %q", keysOf(list))
+	for _, c := range []struct {
+		name  string
+		list  []store.Reached
+		times map[string]time.Time
+		want  []string
+	}{
+		{"equal scores: the newer key first", []store.Reached{scored("fact/old", 0.5), scored("fact/new", 0.5)},
+			map[string]time.Time{"fact/old": now.Add(-60 * day), "fact/new": now.Add(-day)}, []string{"fact/new", "fact/old"}},
+		{"an old rule/ still beats a fresh weak now/", []store.Reached{scored("now/y", 0.3), scored("rule/x", 0.8)},
+			map[string]time.Time{"rule/x": now.Add(-90 * day), "now/y": now}, []string{"rule/x", "now/y"}},
+		{"no times, no change", []store.Reached{scored("fact/a", 0.1), scored("fact/b", 0.9)}, nil, []string{"fact/a", "fact/b"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			freshen(c.list, c.times, now, roles)
+			if !slices.Equal(keysOf(c.list), c.want) {
+				t.Fatalf("%q, want %q", keysOf(c.list), c.want)
+			}
+			for _, r := range c.list {
+				if r.Score == nil {
+					t.Fatalf("%s lost its score", r.Key)
+				}
+			}
+		})
 	}
 }
 

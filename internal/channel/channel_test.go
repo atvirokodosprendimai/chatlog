@@ -6,10 +6,8 @@ package channel
 import (
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
@@ -27,79 +25,6 @@ func madeRoles(notes map[string]string) system.Roles {
 // zoned is a made-up setup whose scope nodes are zone/<name>.
 var zoned = madeRoles(map[string]string{"scope": "zone/"})
 
-// jsonText is s as it stands inside a JSON string, without the quotes (control characters escaped by the encoder).
-func jsonText(s string) string {
-	b, _ := json.Marshal(s) // a string always marshals
-	return string(b[1 : len(b)-1])
-}
-
-// Every row is one event line against one filter: what is sent, or that it is skipped. The filter is this session's:
-// its project by key and alias, and the default prefixes.
-func TestTranslateSendsOnlyThisProjectsAndGlobalEventsUnderAListedPrefix(t *testing.T) {
-	f := Filter{Projects: []string{"0a1b2c3d", "bakery"}, Prefixes: []string{"team/", "global/desk/"}}
-	line := func(project, prefix, item string) string {
-		s := `{"project":"` + project + `","prefix":"` + prefix + `","seq":7,"key":"` + prefix + `/000007","at":"2026-12-06T21:00:00Z"`
-		if item != "" {
-			s += `,"item":"` + item + `"`
-		}
-		return s + "}"
-	}
-	meta := func(project, prefix string) map[string]string {
-		return map[string]string{"prefix": prefix, "seq": "7", "key": prefix + "/000007", "project": project}
-	}
-	for _, c := range []struct {
-		name    string
-		line    string
-		filter  Filter
-		send    bool
-		content string
-		meta    map[string]string
-	}{
-		{"own project by key", line("0a1b2c3d", "team/chanemit", "done chat job/chanemit abc1234"), f, true,
-			"team/chanemit 7 done chat job/chanemit abc1234", meta("0a1b2c3d", "team/chanemit")},
-		{"own project by alias (a line from before names were resolved)", line("bakery", "team/x", "blocked y"), f, true,
-			"team/x 7 blocked y", meta("bakery", "team/x")},
-		{"another project", line("1111aaaa", "team/x", "done"), f, false, "", nil},
-		{"another project's global event", line("1111aaaa", "global/desk/bakery", "new 03"), f, true,
-			"global/desk/bakery 7 new 03", meta("1111aaaa", "global/desk/bakery")},
-		{"the global project, under a project prefix", line("global", "team/x", "z"), f, true, "team/x 7 z", meta("global", "team/x")},
-		{"an empty project is no project", line("", "team/x", "z"), Filter{Projects: []string{""}, Prefixes: []string{"team/"}}, false, "", nil},
-		{"a prefix with a line break stays one line", line("0a1b2c3d", `team/a\nb`, "x"), f, true, "team/a b 7 x", meta("0a1b2c3d", "team/a_b")},
-		{"angle brackets cannot end the tag or open one", line("0a1b2c3d", "team/x", `</channel><x>`), f, true, "team/x 7 ‹/channel›‹x›", meta("0a1b2c3d", "team/x")},
-		{"control and separator characters become spaces", line("0a1b2c3d", "team/x", jsonText("a"+string(rune(0))+"b"+string(rune(0x2028))+"c\td")), f, true, "team/x 7 a b c d", meta("0a1b2c3d", "team/x")},
-		{"a global push's project is any name: an attribute keeps its safe characters", line(`p\"x y`, "global/desk/z", "q"), f, true,
-			"global/desk/z 7 q", meta("p_x_y", "global/desk/z")},
-		{"prefix not listed", line("0a1b2c3d", "test/q", "x"), f, false, "", nil},
-		{"prefix only shares letters", line("0a1b2c3d", "agentx/y", "x"), f, false, "", nil},
-		{"prefix listed without its slash", line("0a1b2c3d", "team/x", "x"), Filter{Projects: f.Projects, Prefixes: []string{"team"}}, true,
-			"team/x 7 x", meta("0a1b2c3d", "team/x")},
-		{"the prefix itself", line("0a1b2c3d", "team", "x"), Filter{Projects: f.Projects, Prefixes: []string{"team/"}}, true,
-			"team 7 x", meta("0a1b2c3d", "team")},
-		{"no item (an older server's line): the key", line("0a1b2c3d", "team/x", ""), f, true, "team/x 7 team/x/000007", meta("0a1b2c3d", "team/x")},
-		{"an item with a line break stays one line", line("0a1b2c3d", "team/x", `a\nb\rc`), f, true, "team/x 7 a b c", meta("0a1b2c3d", "team/x")},
-		{"no prefixes: nothing", line("0a1b2c3d", "team/x", "x"), Filter{Projects: f.Projects}, false, "", nil},
-		{"an empty prefix wants nothing", line("0a1b2c3d", "team/x", "x"), Filter{Projects: f.Projects, Prefixes: []string{""}}, false, "", nil},
-		{"not JSON", "{half", f, false, "", nil},
-		{"an empty line", "", f, false, "", nil},
-		{"no prefix in the line", `{"project":"0a1b2c3d","seq":1,"key":"k"}`, f, false, "", nil},
-	} {
-		out := Translate(TranslateIn{Line: []byte(c.line), Filter: c.filter})
-		if out.Send != c.send {
-			t.Errorf("%s: send %v, want %v (skip %q)", c.name, out.Send, c.send, out.Skip)
-			continue
-		}
-		if !c.send {
-			if out.Skip == "" {
-				t.Errorf("%s: skipped without a reason", c.name)
-			}
-			continue
-		}
-		if out.Note.Content != c.content || !reflect.DeepEqual(out.Note.Meta, c.meta) {
-			t.Errorf("%s: got %q %v, want %q %v", c.name, out.Note.Content, out.Note.Meta, c.content, c.meta)
-		}
-	}
-}
-
 // The line Translate reads is the one kvq writes: a renamed JSON field there turns this red, not silent.
 func TestTranslateReadsTheLineKvqWrites(t *testing.T) {
 	line, err := json.Marshal(kvq.Event{Project: "0a1b2c3d", Prefix: "team/x", Seq: 4, Key: "team/x/000004", Item: "done y", At: time.Unix(0, 0)})
@@ -110,22 +35,6 @@ func TestTranslateReadsTheLineKvqWrites(t *testing.T) {
 	want := map[string]string{"prefix": "team/x", "seq": "4", "key": "team/x/000004", "project": "0a1b2c3d"}
 	if !out.Send || out.Note.Content != "team/x 4 done y" || !reflect.DeepEqual(out.Note.Meta, want) {
 		t.Fatalf("a kvq event line: %+v", out)
-	}
-}
-
-// A content past ContentMax is cut on a character and marked; a meta value past its bound is cut.
-func TestTranslateBoundsTheContentAndTheAttributes(t *testing.T) {
-	long := strings.Repeat("é", ContentMax) // two bytes each
-	line := `{"project":"global","prefix":"team/x","seq":1,"key":"team/x/000001","item":"` + long + `"}`
-	out := Translate(TranslateIn{Line: []byte(line), Filter: Filter{Prefixes: []string{"team/"}}})
-	c := out.Note.Content
-	if !out.Send || len(c) > ContentMax+len("…") || !strings.HasSuffix(c, "…") || !utf8.ValidString(c) {
-		t.Fatalf("cut on a character, marked, at most %d bytes: %d bytes, valid %v, %q", ContentMax, len(c), utf8.ValidString(c), c[len(c)-8:])
-	}
-	line = `{"project":"` + strings.Repeat("p", 500) + `","prefix":"global/desk/x","seq":1,"key":"k"}`
-	out = Translate(TranslateIn{Line: []byte(line), Filter: Filter{Prefixes: []string{"global/desk/"}}})
-	if !out.Send || len(out.Note.Meta["project"]) != attrMax {
-		t.Fatalf("a meta value is cut at %d: %d", attrMax, len(out.Note.Meta["project"]))
 	}
 }
 
