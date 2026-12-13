@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package hook
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// attentionNotes are made-up points and weights as the person keeps them (global notes under attention/), and the two
+// hook notes that turn the action on, the stop one in mode.
+func (r *rig) attentionNotes(mode string) {
+	r.t.Helper()
+	r.kv("global/attention/p/cut-out", `30 :: \bcutx\b`, "global/attention/p/quiet", "20 :: never seen here",
+		"global/attention/src/his", "40", "global/attention/src/deny", "25", "global/attention/src/error", "15",
+		"hook/on/prompt/attention", "on", "hook/on/prompt/attention/action", "attention",
+		"hook/on/stop/attention", "on", "hook/on/stop/attention/action", "attention", "hook/on/stop/attention/mode", mode)
+}
+
+// turnOne is one turn of a made-up session: a prompt naming the point, a call that fails naming it, an answer that
+// does not.
+func (r *rig) turnOne() {
+	r.t.Helper()
+	r.raw("UserPromptSubmit", `{"session_id":"s1","prompt":"please keep cutx away. thanks"}`)
+	r.raw("PreToolUse", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"ls | cutx"}}`)
+	r.raw("PostToolUseFailure", `{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"ls | cutx"},"error":"cutx: exit 1"}`)
+	r.raw("Stop", `{"session_id":"s1","last_assistant_message":"done"}`)
+}
+
+func rowsOf(r *rig, tool string) []string {
+	var out []string
+	for _, row := range r.hookOnRows() {
+		if strings.HasPrefix(row, tool+" | ") {
+			out = append(out, strings.TrimPrefix(row, tool+" | "))
+		}
+	}
+	return out
+}
+
+// The prompt's context carries the two lines scored from the session's own rows: two prompts (his, 40) and one failed
+// call (error, 15) hit cut-out: 40 + 3*3 + 30 = 79, never named, at turn 2; the point with no hit is not listed.
+func TestAttentionLinesAtThePromptComeFromTheSessionsRows(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	r.turnOne()
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"attention: 79 cut-out\nneglected: 79 cut-out (2)"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the prompt's context lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "quiet") {
+		t.Fatalf("a point with no hit is listed:\n%s", got)
+	}
+}
+
+// With no hit the lines say so, never a made-up list.
+func TestAttentionLinesWithNoHitSayNone(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	got, _ := r.run("UserPromptSubmit", `{"session_id":"s2","prompt":"hello there"}`)
+	if !strings.Contains(got, "attention: none from hook\nneglected: none") {
+		t.Fatalf("no hit: %q", got)
+	}
+}
+
+// At stop in mode log an answer without the lines passes and the verdict is the HookOn row (what it missed, counted);
+// an answer with them is a row with count 0.
+func TestAttentionAtStopInModeLogRecordsAndPasses(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	r.turnOne()
+	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	if got := r.raw("Stop", `{"session_id":"s1","last_assistant_message":"no lines here"}`); strings.Contains(got, "block") {
+		t.Fatalf("mode log blocked: %s", got)
+	}
+	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"once more"}`)
+	r.raw("Stop", `{"session_id":"s1","last_assistant_message":"attention: 79 cut-out\nneglected: 79 cut-out (1)"}`)
+	rows := rowsOf(r, "stop/attention")
+	if len(rows) != 3 || !strings.HasPrefix(rows[1], "attention-miss key=") || !strings.HasSuffix(rows[1], "count=2") ||
+		!strings.HasPrefix(rows[2], "attention key=") || !strings.HasSuffix(rows[2], "count=0") {
+		t.Fatalf("stop rows: %q", rows)
+	}
+}
+
+// In mode block an answer without the lines is refused with the expected lines, once: a stop a hook already blocked
+// passes.
+func TestAttentionAtStopInModeBlockRefusesOnce(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("block")
+	r.turnOne()
+	r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	got := r.raw("Stop", `{"session_id":"s1","last_assistant_message":"attention: none"}`)
+	for _, want := range []string{`"decision":"block"`, "attention lines missing or wrong: cut-out", `attention: 79 cut-out\nneglected: 79 cut-out (2)`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("block lacks %q: %s", want, got)
+		}
+	}
+	if got := r.raw("Stop", `{"session_id":"s1","last_assistant_message":"attention: none","stop_hook_active":true}`); strings.Contains(got, "block") {
+		t.Fatalf("blocked twice: %s", got)
+	}
+	if rows := rowsOf(r, "stop/attention"); !slices.ContainsFunc(rows, func(s string) bool { return strings.HasPrefix(s, "block key=") }) {
+		t.Fatalf("no block row: %q", rows)
+	}
+}

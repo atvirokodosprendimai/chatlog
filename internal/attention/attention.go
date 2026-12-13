@@ -21,6 +21,10 @@ const (
 // "[denied: ...]" begins a refused one's.
 const FailedMark = "[failed] "
 
+// Prefix is where the attention notes live in kv (global ones under global/ too): p/<name> = "<cons> :: <regex>",
+// src/<kind> = a weight; 00 is their index.
+const Prefix = "attention/"
+
 // Event is one thing that happened in the session, oldest first: its kind, its text and the turn it belongs to (the
 // number of prompts so far, the first prompt's turn is 1).
 type Event struct {

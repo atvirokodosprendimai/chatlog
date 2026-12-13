@@ -350,7 +350,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 			// the mark goes on before the cap: one cut, and its "+N bytes" count stays true
 			out = attention.FailedMark + redact.DotenvOutput
 			if !touchesEnv(in.ToolInput) {
-				out = Field(attention.FailedMark+text(resp), h.Max())
+				out = Field(attention.FailedMark+in.Error, h.Max())
 			}
 		}
 		var start time.Time

@@ -233,6 +233,11 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, err)
 		return tr
 	}
+	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "attention" }) {
+		lines, err := d.attention(ctx, in, m.Answer)
+		errs = append(errs, err)
+		act.Attention, act.Answer = lines, m.Answer
+	}
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
 		input := fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)
