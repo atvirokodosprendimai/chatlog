@@ -155,55 +155,19 @@ func deepCopy(runs []hookon.Run) []hookon.Run {
 // nl is the newline json.Encoder ends a line with.
 const nl = string(rune(10))
 
-// Lines the hook prints, for TestMerge.
-const (
-	ctxLine    = `{"hookSpecificOutput":{"additionalContext":"memory","hookEventName":"PreToolUse"}}` + nl
-	denyLine   = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + nl
-	helpLine   = `{"hookSpecificOutput":{"additionalContext":"help","hookEventName":"PreToolUse"}}` + nl
-	blockLine  = `{"decision":"block","reason":"recall first"}` + nl
-	bothLine   = `{"hookSpecificOutput":{"additionalContext":"memory\nhelp","hookEventName":"PreToolUse"}}` + nl
-	emptyLine  = `{"hookSpecificOutput":{"additionalContext":"","hookEventName":"PreToolUse"}}` + nl
-	denyHelp   = `{"hookSpecificOutput":{"additionalContext":"help","hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + nl
-	noHSOLine  = `{"x":1}`
-	notStrLine = `{"hookSpecificOutput":{"additionalContext":7}}`
-	notJSON    = `{oops`
-	arrayLine  = `[1]`
-)
-
-// mergeCases are the cases of TestMerge: what the hook printed, the context, what is printed instead, and a part of
-// the error (empty for none).
-var mergeCases = []struct {
-	name, out, ctx, want, err string
-}{
-	{name: `no context: the output unchanged, even one that is no JSON`, out: notJSON, want: notJSON},
-	{name: `no context, empty output: still empty`},
-	{name: `empty output: one line of the context`, ctx: `help`, want: helpLine},
-	{name: `white space only is empty`, out: nl, ctx: `help`, want: helpLine},
-	{name: `a context there: the help after it on a new line`, out: ctxLine, ctx: `help`, want: bothLine},
-	{name: `an empty context there: the help alone`, out: emptyLine, ctx: `help`, want: helpLine},
-	{name: `a deny keeps its decision and reason`, out: denyLine, ctx: `help`, want: denyHelp},
-	{name: `not JSON: unchanged, an error`, out: notJSON, ctx: `help`, want: notJSON, err: `not one JSON object`},
-	{name: `a JSON array: unchanged, an error`, out: arrayLine, ctx: `help`, want: arrayLine, err: `not one JSON object`},
-	{name: `JSON null: unchanged, an error`, out: `null`, ctx: `help`, want: `null`, err: `not one JSON object`},
-	{name: `a block: unchanged, an error`, out: blockLine, ctx: `help`, want: blockLine, err: `decision`},
-	{name: `no hookSpecificOutput: unchanged, an error`, out: noHSOLine, ctx: `help`, want: noHSOLine, err: `no hookSpecificOutput`},
-	{name: `a context that is no string: unchanged, an error`, out: notStrLine, ctx: `help`, want: notStrLine, err: `not a string`},
-}
-
-func TestMerge(t *testing.T) {
-	for _, c := range mergeCases {
+// Merge is the domain's, tested there as a table; the shell proves its aliases carry the call through.
+func TestMergeIsTheDomainsMerge(t *testing.T) {
+	for _, c := range []struct {
+		name, out, ctx, want, err string
+	}{
+		{name: `empty output: one line of the context`, ctx: `help`,
+			want: `{"hookSpecificOutput":{"additionalContext":"help","hookEventName":"PreToolUse"}}` + nl},
+		{name: `a block: unchanged, an error`, out: `{"decision":"block"}`, ctx: `help`, want: `{"decision":"block"}`, err: `decision`},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := Merge(MergeIn{Out: []byte(c.out), Event: `PreToolUse`, Context: c.ctx})
-			if string(got.Out) != c.want {
-				t.Errorf(`out: got %q, want %q`, got.Out, c.want)
-			}
-			switch {
-			case len(c.err) == 0 && err != nil:
-				t.Errorf(`error: %v`, err)
-			case len(c.err) > 0 && err == nil:
-				t.Errorf(`no error, want one saying %q`, c.err)
-			case len(c.err) > 0 && !strings.Contains(err.Error(), c.err):
-				t.Errorf(`error: got %v, want one saying %q`, err, c.err)
+			if string(got.Out) != c.want || (err != nil) != (c.err != "") || err != nil && !strings.Contains(err.Error(), c.err) {
+				t.Errorf(`got %q, %v, want %q, an error saying %q`, got.Out, err, c.want, c.err)
 			}
 		})
 	}
