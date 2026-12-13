@@ -67,6 +67,7 @@ const (
 		"  key      at most 5 segments split by /, no spaces\n" +
 		"  value    ONE line, an instruction and where its payload lies; over 200 bytes kept with a warning,\n" +
 		"           over 500 the whole write is refused\n" +
+		"  shadow   a set without global/ over a live global note hides it in this project: kept, with a warning\n" +
 		"  history  a write never changes an old row: kv_read at=<RFC3339> shows the notes as they stood then\n" +
 		"  stale    a key past its expires_at, or without one under the stale prefixes ({stale}) older than {stale_after},\n" +
 		"           is marked stale: read the source again before saying it. kv_read stale=1 lists them\n" +
