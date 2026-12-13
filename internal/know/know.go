@@ -5,9 +5,10 @@
 // notes, prompt, karma, check and context. It knows key shapes, never content: a new rule is a kv_write, not a code
 // change. Everything here is pure over notes, a tool call or a transcript file; the hook package does the I/O.
 //
-// A situation is a cause and its consequence, a program in the plain sense: sit/<g> holds "what | move"; sit/<g>/sig/<n>
-// = "TOOLRX :: INRX" fires it when a tool call looks like that, sit/<g>/words/<n> = a regex fires it when a prompt does;
-// the keys linked to sit/<g> (kv_link ... applies_to sit/<g>) are the rules that come with it.
+// A situation is a cause and its consequence, a program in the plain sense: <situations><g> holds "what | move";
+// <situations><g>/sig/<n> = "TOOLRX :: INRX" fires it when a tool call looks like that, <situations><g>/words/<n> = a
+// regex fires it when a prompt does; the keys linked to <situations><g> are the rules that come with it. The prefixes
+// (<situations>, <hooks>, the library shelves) are roles (internal/system): Shelves asks a system.Roles for them.
 package know
 
 import (
@@ -19,21 +20,30 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// The key shapes.
-const (
-	PromptPrefix = "hook/prompt/" // every value printed with each prompt
-	SitPrefix    = "sit/"         // sit/<g>, sit/<g>/sig/<n>, sit/<g>/words/<n>
-	CheckPrefix  = "hook/check/"  // skip/<n>, change/<n>, bare, rule/<n>
-	LibLegend    = "legend/lib/"  // legend/lib/<n> linked to a situation: every lib/<n>/* arrives with it, once a session
-	LibPrefix    = "lib/"
-)
+// Shelves are the key shapes know reads, from the roles (a zero Shelves reads every default).
+type Shelves struct{ Roles system.Roles }
 
-// RecallKey is the note that names an object whose linked notes come, values and all, when sit/<g> fires by a prompt's
-// words: sit/<g>/recall = island/webshop prints every note linked to island/webshop. Without it a situation prints the keys
-// of its own links only, as before.
-func RecallKey(group string) string { return SitPrefix + group + "/recall" }
+// Prompt is the shelf whose every value is printed with each prompt: <hooks>prompt/.
+func (s Shelves) Prompt() string { return s.Roles.Prefix("hooks") + "prompt/" }
+
+// Sit is the situations prefix: <situations><g>, <g>/sig/<n>, <g>/words/<n>, <g>/on/<n>, <g>/armed, <g>/done, <g>/recall.
+func (s Shelves) Sit() string { return s.Roles.Prefix("situations") }
+
+// Check is the shelf of the check notes: <hooks>check/ holds skip/<n>, change/<n>, bare, rule/<n>.
+func (s Shelves) Check() string { return s.Roles.Prefix("hooks") + "check/" }
+
+// RecallKey is the note that names an object whose linked notes come, values and all, when <situations><g> fires by a
+// prompt's words: <situations><g>/recall = <obj> prints every note linked to <obj>. Without it a situation prints the
+// keys of its own links only.
+func (s Shelves) RecallKey(group string) string { return s.Sit() + group + "/recall" }
+
+// groupKey matches <situations><g>/<rest> and captures <g>; rest is a pattern of the code's own layout.
+func (s Shelves) groupKey(rest string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(s.Sit()) + `([^/]+)/` + rest + `$`)
+}
 
 // Linked is the notes linked to obj as a prompt prints them: one line each, a stale one marked.
 func Linked(obj string, rows []store.KV) string {
@@ -54,11 +64,6 @@ const (
 	MinScore = 0.42
 	Top      = 3
 	MinWords = 3
-)
-
-var (
-	sigKey   = regexp.MustCompile(`^sit/([^/]+)/sig/[^/]+$`)
-	wordsKey = regexp.MustCompile(`^sit/([^/]+)/words/[^/]+$`)
 )
 
 // Sig is one signature of a situation: the tool (a full match on its name) and a pattern for its input.
@@ -84,9 +89,11 @@ func inRX(s string) (*regexp.Regexp, error) { return regexp.Compile(`(?im)` + s)
 func ToolPattern(s string) (*regexp.Regexp, error)  { return toolRX(s) }
 func InputPattern(s string) (*regexp.Regexp, error) { return inRX(s) }
 
-// ParseSigs reads the signatures out of notes (any keys; others are ignored), in key order. bad names the keys whose
-// value does not read as "TOOLRX :: INRX" with two patterns Go's RE2 accepts (no lookahead or backreference).
-func ParseSigs(kvs []store.KV) (sigs []Sig, bad []string) {
+// ParseSigs reads the signatures out of notes (<situations><g>/sig/<n>; other keys are ignored), in key order. bad names
+// the keys whose value does not read as "TOOLRX :: INRX" with two patterns Go's RE2 accepts (no lookahead or
+// backreference).
+func (s Shelves) ParseSigs(kvs []store.KV) (sigs []Sig, bad []string) {
+	sigKey := s.groupKey(`sig/[^/]+`)
 	for _, e := range kvs {
 		m := sigKey.FindStringSubmatch(e.Key)
 		if m == nil {
@@ -119,8 +126,9 @@ func MatchSigs(sigs []Sig, tool, text string) []string {
 	return hit
 }
 
-// ParseWords reads the prompt patterns out of notes, case-insensitive; bad as in ParseSigs.
-func ParseWords(kvs []store.KV) (words []Word, bad []string) {
+// ParseWords reads the prompt patterns (<situations><g>/words/<n>) out of notes, case-insensitive; bad as in ParseSigs.
+func (s Shelves) ParseWords(kvs []store.KV) (words []Word, bad []string) {
+	wordsKey := s.groupKey(`words/[^/]+`)
 	for _, e := range kvs {
 		m := wordsKey.FindStringSubmatch(e.Key)
 		if m == nil {
@@ -174,42 +182,70 @@ func compact(raw json.RawMessage) string {
 }
 
 // Situation is the line of one recognised situation: its note (what | move) and the keys of the rules linked to it.
-func Situation(group, what string, linked []string) string {
-	s := SitPrefix + group
+func (s Shelves) Situation(group, what string, linked []string) string {
+	line := s.Sit() + group
 	if what != "" {
-		s += " " + what
+		line += " " + what
 	}
 	if len(linked) > 0 {
-		s += " | rules: " + strings.Join(linked, " ")
+		line += " | rules: " + strings.Join(linked, " ")
 	}
-	return s
+	return line
 }
 
-// Lib names the libraries among the linked keys (legend/lib/<n>).
-func Lib(linked []string) []string {
-	var out []string
+// SituationCall is the block of the situations a tool call fits, one Situation line each, in the roles' own words.
+func (s Shelves) SituationCall(lines []string) string {
+	return s.Roles.Text("situation-call", map[string]string{"situations": strings.Join(lines, " || ")})
+}
+
+// Lib is a library a situation brings: its name and the prefix its lines are read under (ending in "/").
+type Lib struct{ Name, Under string }
+
+// Libs names the libraries among the linked keys, each once, in key order. With a legend (the library_legend role) a
+// key <legend><n> brings <library><n>/ of every library shelf; without one a key <library><n> brings <library><n>/. A
+// name is not empty and holds no "/". No library shelf (the default): no library.
+func (s Shelves) Libs(linked []string) []Lib {
+	libraries, legend := s.Roles.List("library"), s.Roles.Prefix("library_legend")
+	var out []Lib
+	add := func(l Lib) {
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
 	for _, k := range linked {
-		if n, ok := strings.CutPrefix(k, LibLegend); ok && n != "" && !strings.Contains(n, "/") {
-			out = append(out, n)
+		if legend != "" {
+			if n, ok := strings.CutPrefix(k, legend); ok && libName(n) {
+				for _, l := range libraries {
+					add(Lib{n, l + n + "/"})
+				}
+			}
+			continue
+		}
+		for _, l := range libraries {
+			if n, ok := strings.CutPrefix(k, l); ok && libName(n) {
+				add(Lib{n, l + n + "/"})
+			}
 		}
 	}
 	return out
 }
 
-// LibText is a library printed whole: every lib/<n>/* note, one line.
-func LibText(name string, kvs []store.KV) string {
+func libName(n string) bool { return n != "" && !strings.Contains(n, "/") }
+
+// LibText is a library printed whole: every note under lib.Under, one line.
+func (s Shelves) LibText(lib Lib, kvs []store.KV) string {
 	parts := make([]string, len(kvs))
 	for i, e := range kvs {
 		parts[i] = e.Key + ": " + e.Value
 	}
-	return LibPrefix + name + " (loaded once this session): " + strings.Join(parts, " ;; ")
+	return strings.TrimSuffix(lib.Under, "/") + " (loaded once this session): " + strings.Join(parts, " ;; ")
 }
 
-// Notes is the always-on lines: every value under hook/prompt/, in key order.
-func Notes(kvs []store.KV) string {
+// Notes is the always-on lines: every value under <hooks>prompt/, in key order.
+func (s Shelves) Notes(kvs []store.KV) string {
 	var lines []string
 	for _, e := range kvs {
-		if strings.HasPrefix(e.Key, PromptPrefix) {
+		if strings.HasPrefix(e.Key, s.Prompt()) {
 			lines = append(lines, e.Key+": "+e.Value)
 		}
 	}
@@ -219,12 +255,12 @@ func Notes(kvs []store.KV) string {
 // WantRecall says whether a prompt carries enough words to search the notes with.
 func WantRecall(prompt string) bool { return len(strings.Fields(prompt)) >= MinWords }
 
-// PickRecall keeps the hits worth printing: not the code map and not the always-on notes (already printed), at or over
-// MinScore, the first Top.
-func PickRecall(hits []search.KVHit) []search.KVHit {
+// PickRecall keeps the hits worth printing: not under a recall_skip shelf and not the always-on notes (already
+// printed), at or over MinScore, the first Top.
+func (s Shelves) PickRecall(hits []search.KVHit) []search.KVHit {
 	var out []search.KVHit
 	for _, h := range hits {
-		if strings.HasPrefix(h.Key, "map/") || strings.HasPrefix(h.Key, PromptPrefix) || h.Score < MinScore {
+		if s.Roles.HasPrefix("recall_skip", h.Key) || strings.HasPrefix(h.Key, s.Prompt()) || h.Score < MinScore {
 			continue
 		}
 		if out = append(out, h); len(out) == Top {

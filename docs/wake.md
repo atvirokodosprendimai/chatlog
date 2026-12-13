@@ -60,24 +60,23 @@ pages are read in parallel, so the load is fast.
   deleted key is never shown or walked on, nor what stands only behind it. The walk is `store.KVWalk`, the one `kv_read
   follow` takes (`follow DEPTH+1` there: the outline prints that call); its cap, 500, ends the section with a `CUT` line and
   the call. `chatlog wake --follow N` (dump and plain) walks every follow line N hops for that run; `--follow 0`, or a line
-  of depth 0, walks nothing and prints no section (it still counts as following its prefix for island notes, below). The LOADED line gains `follow=K`, the keys the sections printed (objects not
+  of depth 0, walks nothing and prints no section (it still counts as following its prefix for scope notes, below). The LOADED line gains `follow=K`, the keys the sections printed (objects not
   counted; a key two lines reach counts twice), only while a follow line is on; with none the dump and the LOADED line are
   byte for byte as before. A line that does not parse is refused by `chatlog wake load`; written by hand, it is a `REFUSED KV
   follow` line, named `follow PREFIX` among the skipped. Owner's decision 2026-12-06 (two hops, related without direction,
   configurable, with a flag).
-- **island notes**: a global note that `applies_to` an island node (`island/<name>`, `global/island/<name>`, `island/common`
-  too) is that island's knowledge, not every project's. The dump leaves such a note out of every listed prefix (both
-  layers, `heads` or whole) and out of the recent keys, unless at least one of its islands is followed: a follow line of
-  either layer whose prefix starts the node brings it back (`follow island/webshop 1`; `follow island/ 1` for every
-  island; the match is by prefix, so `island/web` also follows `island/webadmin`; depth 0 follows the island without
-  walking its links and adds no `follow=K`). The test is the channel's own (`knowpush.Islands` and `knowpush.Followed`),
-  so the dump and the pushed lines agree on what a session follows. A note with no island edge, and a project's own
-  note, load as before. A prefix that left notes out counts them after its count, `lesson=262 heads island-skipped=169`,
-  and its header says which islands and the follow line that brings them; the recent part says `recent=K
-  island-skipped=N`, again only when N is above 0. With no island note in a prefix or in the recent keys the dump and the
-  LOADED line are byte for byte as before. **Promise**: a wake loads no global note linked to an island its follow lines
-  do not follow, and says how many it left out. Island notes reach a session by its follow lines (`/wakeup <island>`, an
-  island's project layer), never by default.
+- **scope notes**: with the `scope` role set (docs/system.md; none by default, and then nothing below applies), a global
+  note that links by the `scope_edge` word to a scope node (`<scope><name>`, or `global/<scope><name>`) is that scope's
+  knowledge, not every project's. The dump leaves such a note out of every listed prefix (both layers, `heads` or whole)
+  and out of the recent keys, unless at least one of its nodes is followed: a follow line of either layer whose prefix
+  starts the node brings it back (`follow <scope><name> 1`; `follow <scope> 1` for every node; the match is by prefix;
+  depth 0 follows the node without walking its links and adds no `follow=K`). A note with no scope edge, and a
+  project's own note, load as before. A prefix that left notes out counts them after its count, `memo=262 heads
+  scope-skipped=169`, and its header names the nodes and says a follow line that starts the node brings them; the
+  recent part says `recent=K scope-skipped=N`, again only when N is above 0. With no scope note in a prefix or in the
+  recent keys the dump and the LOADED line are byte for byte as before. **Promise**: with the scope role set, a wake
+  loads no global note linked to a scope node its follow lines do not follow, and says how many it left out. Scope
+  notes reach a session by its follow lines, never by default.
 - **dump**: `chatlog wake --dump DIR` writes the files and every listed prefix, whole with bodies (a `heads` one without),
   and the follow sections, into `DIR/page-NN.txt`, each at most 24000 bytes, cut at line ends, and prints the pages and the
   LOADED counts. The session reads every page in one turn, in parallel: that is the speed.
@@ -85,9 +84,9 @@ pages are read in parallel, so the load is fast.
 ## Why
 
 A session that loads only what a search finds loses its rules after a compaction. A reminder that only a typed word
-(`wakeup`) can start does not start from a cron tick or a new window. And a script outside chatlog (`wakeup.sh`,
-`wake-gate.sh`) is not on a new machine. The state is two keys and a list in the notes, so the notes (already shared,
-searchable, versioned) are the only place a new machine needs.
+can start does not start from a cron tick or a new window. And a script outside chatlog is not on a new machine. The
+state is two keys and a list in the notes, so the notes (already shared, searchable, versioned) are the only place a
+new machine needs.
 
 ## Invariants
 
@@ -127,7 +126,7 @@ searchable, versioned) are the only place a new machine needs.
    entries also number, is refused. A file with no `file`, `prefix`, `follow`, `step` or `off` line is refused unless
    `--clear`; the keys it deletes are the layer's own list keys (never a global key from a project load, never a key of
    another kind such as `wake/core`), each on the condition that it still holds what the load read, so a key written
-   meanwhile refuses the whole write; `note` lines may write only `sit/` and `global/sit/` keys. A chatlog from before the
+  meanwhile refuses the whole write; `note` lines may write only keys under the `situations` role and its `global/` form. A chatlog from before the
    layers refuses a `layer` or `off` line and writes nothing; it ignores a project's own wake/ keys (and says so).
 
 ## The parts beside the list, and done
@@ -171,7 +170,7 @@ than 1 h (or dated ahead of the clock), a page missing, changed (its sum) or not
 now that the dump does not hold where the manifest says, a dump of another project, an empty or multi-line LOADED line.
 The LOADED line itself is not parsed: one with or without `recent=` (the form before it) is taken as it is. The recent part
 is not one a done asks for, so a dump of the release before it still finishes a wake within its hour.
-Else it writes `sit/<g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
+Else it writes `<situations><g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
 was not in its pages: it says so). `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
 
 ## A new machine
@@ -199,11 +198,10 @@ paths first). Nothing else lives outside the notes.
 - An older chatlog ignores `global/wake/follow/<n>` (its list reader has no such kind): it loads the rest, and a list made
   of follow lines only is no list to it (the digest). Its `wake load` replaces the whole list, follow keys included, as
   any load does. Install the binary before writing follow lines.
-- **Island notes are told apart only by their edge.** A global note about one island that carries no `applies_to
-  island/<name>` edge still loads in every project, as before: the dump does not guess an island from the words of a
-  head. `chatlog kv` proposes those edges from a head's words as a plan to review (docs/kv-autolink.md); writing them is
-  a separate, reviewed step. The follow sections (`=== KV follow`) are not filtered: a follow line is asked for on
-  purpose. The digest (`chatlog wake --digest`, no list) is not filtered either.
+- **Scope notes are told apart only by their edge.** A global note about one scope that carries no `scope_edge` link to
+  its node still loads in every project, as before: the dump does not guess a scope from the words of a head. Writing
+  those edges (kv_link) is a separate, reviewed step. The follow sections (`=== KV follow`) are not filtered: a follow
+  line is asked for on purpose. The digest (`chatlog wake --digest`, no list) is not filtered either.
 - A directory is now keyed, and its repository found, by its path **with links resolved** (`internal/project`). Before, a hook
   given a cwd that goes through a link and the CLI that reads its own working directory named two projects, so a wake armed
   by the hook was not seen by `chatlog wake` (macOS CI: `/var/folders` is `/private/var/folders`). The price is stated, not

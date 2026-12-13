@@ -41,8 +41,8 @@ func (r *rig) promptIn(cwd, prompt string) string {
 // One project's karma, its always-on lines and its recall are not another project's.
 func TestOneProjectsRulesDoNotFireInAnother(t *testing.T) {
 	r := newRig(t)
-	r.kvIn("path:/u/alpha", map[string]string{"sit/rel": "release | alpha gate first", "sit/rel/sig/1": "Bash :: git push", "hook/prompt/1": "alpha always-on line"})
-	r.kvIn("path:/u/beta", map[string]string{"sit/rel": "release | beta gate first", "sit/rel/sig/1": "Bash :: git push"})
+	r.kvIn("path:/u/alpha", map[string]string{"situation/rel": "release | alpha gate first", "situation/rel/sig/1": "Bash :: git push", "hook/prompt/1": "alpha always-on line"})
+	r.kvIn("path:/u/beta", map[string]string{"situation/rel": "release | beta gate first", "situation/rel/sig/1": "Bash :: git push"})
 	r.kvIn("global", map[string]string{"hook/prompt/9": "line for every project"})
 	if got := r.preIn("/u/alpha", "Bash", `{"command":"git push"}`); !strings.Contains(got, "alpha gate first") || strings.Contains(got, "beta") {
 		t.Errorf("alpha's own karma: %q", got)
@@ -77,12 +77,12 @@ func TestRecallAsksForTheProjectOfTheSession(t *testing.T) {
 // An agent working in one directory for another project says so with CHATLOG_PROJECT; hooks and tail agree on it.
 func TestTheProjectVariableOverridesTheDirectory(t *testing.T) {
 	r := newRig(t)
-	r.kvIn("alpha-fleet", map[string]string{"sit/rel": "release | fleet gate", "sit/rel/sig/1": "Bash :: git push"})
+	r.kvIn("alpha-team", map[string]string{"situation/rel": "release | team gate", "situation/rel/sig/1": "Bash :: git push"})
 	if got := r.preIn("/u/beta", "Bash", `{"command":"git push"}`); got != "" {
 		t.Fatalf("without the variable the directory decides: %q", got)
 	}
-	t.Setenv("CHATLOG_PROJECT", "alpha-fleet")
-	if got := r.preIn("/u/beta", "Bash", `{"command":"git push"}`); !strings.Contains(got, "fleet gate") {
+	t.Setenv("CHATLOG_PROJECT", "alpha-team")
+	if got := r.preIn("/u/beta", "Bash", `{"command":"git push"}`); !strings.Contains(got, "team gate") {
 		t.Fatalf("with it the named project does: %q", got)
 	}
 }

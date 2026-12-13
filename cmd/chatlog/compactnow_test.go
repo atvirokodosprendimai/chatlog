@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,12 +45,12 @@ func runCompactNow(t *testing.T, dir string, args ...string) (string, int) {
 // N3, N8: a cursor written in another project, read from the local store when no server answers: queued, the marker left.
 func TestCompactNowCommandAnyProjectQueued(t *testing.T) {
 	dir, st := ownStore(t)
-	if _, err := st.KVWrite(context.Background(), "otherproject", map[string]string{"now/cursor/work": "doing x, next y"}, nil); err != nil {
+	if _, err := st.KVWrite(context.Background(), "otherproject", map[string]string{"cursor/work": "doing x, next y"}, nil); err != nil { // the cursor role's default
 		t.Fatal(err)
 	}
 	st.Close()
 	out, code := runCompactNow(t, dir, "work")
-	if code != 0 || out != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup work instead)\n" {
+	if code != 0 || out != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear instead)\n" {
 		t.Fatalf("exit %d: %q", code, out)
 	}
 	if _, err := os.Stat(session.MarkerFile(session.Dir(dir), "work")); err != nil {
@@ -62,7 +63,7 @@ func TestCompactNowCommandNoCursorRefused(t *testing.T) {
 	dir, st := ownStore(t)
 	st.Close()
 	out, code := runCompactNow(t, dir, "work")
-	if code != 1 || !strings.Contains(out, "refused: now/cursor/work") {
+	if code != 1 || !strings.Contains(out, "refused: cursor/work") {
 		t.Fatalf("exit %d: %q", code, out)
 	}
 	if _, err := os.Stat(session.MarkerFile(session.Dir(dir), "work")); !errors.Is(err, os.ErrNotExist) {
@@ -77,36 +78,43 @@ func TestCompactNowCommandBadName(t *testing.T) {
 	}
 }
 
-// N7, N8: the store read: the newest live write of any project counts; a deleted cursor does not.
+// N7, N8: the store read: the newest live write of any project counts; a deleted cursor does not; the key is the
+// store's cursor role (a made-up prefix here) + the name.
 func TestCompactNowStoreCursorAt(t *testing.T) {
 	ctx := context.Background()
 	dir, st := ownStore(t)
 	db := filepath.Join(dir, "chatlog.db")
 	before := time.Now().Add(-time.Second)
+	if _, err := st.KVWrite(ctx, "p", map[string]string{"global/system/cursor": "mark/"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []string{"p", "q"} {
-		if _, err := st.KVWrite(ctx, p, map[string]string{"now/cursor/work": "state of " + p}, nil); err != nil {
+		if _, err := st.KVWrite(ctx, p, map[string]string{"mark/work": "state of " + p, "cursor/other": "x"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.KVWrite(ctx, "p", map[string]string{"now/cursor/gone": "x"}, nil); err != nil {
+	if _, err := st.KVWrite(ctx, "p", map[string]string{"mark/gone": "x"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.KVWrite(ctx, "p", nil, []string{"now/cursor/gone"}); err != nil {
+	if _, err := st.KVWrite(ctx, "p", nil, []string{"mark/gone"}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
-	if at, found, err := storeCursorAt(ctx, db, "now/cursor/work"); err != nil || !found || at.Before(before) {
-		t.Fatalf("work: %v %v %v", at, found, err)
-	}
-	if at, found, err := storeCursorAt(ctx, db, "now/cursor/gone"); err != nil || found {
-		t.Fatalf("a deleted cursor counted: %v %v %v", at, found, err)
+	for _, c := range []struct {
+		name  string
+		found bool
+	}{{"work", true}, {"gone", false}, {"other", false}} {
+		at, found, err := storeCursorAt(ctx, db, c.name, io.Discard)
+		if err != nil || found != c.found || found && at.Before(before) {
+			t.Errorf("%s: %v %v %v, want found %v", c.name, at, found, err, c.found)
+		}
 	}
 }
 
 // N2: no store file: not found, and no store file is made.
 func TestCompactNowStoreMissingNotCreated(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "chatlog.db")
-	if _, found, err := storeCursorAt(context.Background(), db, "now/cursor/work"); err != nil || found {
+	if _, found, err := storeCursorAt(context.Background(), db, "work", io.Discard); err != nil || found {
 		t.Fatalf("found %v, %v", found, err)
 	}
 	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {

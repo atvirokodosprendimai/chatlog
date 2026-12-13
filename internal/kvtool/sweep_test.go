@@ -27,8 +27,17 @@ func live(t *testing.T, s *store.Store, project string) map[string]bool {
 	return m
 }
 
+// staleNow makes now/ the stale prefix of the store's roles (none goes old by default), so its notes go old after 12h.
+func staleNow(t *testing.T, s *store.Store) {
+	t.Helper()
+	if _, err := s.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSweepDeletesStaleNotesOlderThanTheBoundInEachProject(t *testing.T) {
 	ctx, s := context.Background(), openStore(t)
+	staleNow(t, s)
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"now/old": "STATE x", "rule/x": "RULE kept", "global/now/g": "STATE global"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +87,7 @@ func TestSweepDeletesStaleNotesOlderThanTheBoundInEachProject(t *testing.T) {
 
 func TestSweepSkipsTheKeysAWriteWouldHoldAndCountsThem(t *testing.T) {
 	ctx, s := context.Background(), openStore(t)
+	staleNow(t, s)
 	if _, err := s.KVWritePlan(ctx, store.KVPlan{Project: "p", Set: map[string]string{
 		"now/a": "stale parent", "now/a/keep": "a live child, not stale",
 		"now/b": "stale parent", "now/b/c": "stale child",

@@ -49,9 +49,13 @@ type Hooks struct {
 	Off           []string `json:"off,omitempty"`             // pieces turned off, of Pieces
 	MaxFieldBytes int      `json:"max_field_bytes,omitempty"` // cap of a stored prompt, tool input or tool output; default DefaultMaxField
 	WakeBytes     int      `json:"wake_bytes,omitempty"`      // cap of the digest injected at session start; default DefaultWakeBytes
-	KarmaBytes    int      `json:"karma_bytes,omitempty"`     // cap of the linked notes a matched situation prints whole; default DefaultKarmaBytes
-	ContextWindow int      `json:"context_window,omitempty"`  // tokens of the model's context, for the meter; default DefaultContextWindow
-	Sleep         float64  `json:"sleep,omitempty"`           // share of the window at which the meter says to sleep (0..1); default DefaultSleep
+	LinkedBytes   int      `json:"linked_bytes,omitempty"`    // cap of the linked notes a matched situation prints whole; default DefaultLinkedBytes
+	// KarmaBytes is linked_bytes' old name, read for two releases with a warning (Load moves it to LinkedBytes).
+	//
+	// Deprecated: use LinkedBytes.
+	KarmaBytes    int     `json:"karma_bytes,omitempty"`
+	ContextWindow int     `json:"context_window,omitempty"` // tokens of the model's context, for the meter; default DefaultContextWindow
+	Sleep         float64 `json:"sleep,omitempty"`          // share of the window at which the meter says to checkpoint (0..1); default DefaultSleep
 	// Compact is what PreCompact does inside tmux: "" (nothing new: the compaction runs) or CompactClear.
 	Compact string `json:"compact,omitempty"`
 }
@@ -142,18 +146,26 @@ const (
 	PieceCheck     = "check"     // the last turn audited at its end, what it missed printed at the next prompt
 	PieceContext   = "context"   // the context meter at each prompt
 	PiecePrompt    = "prompt"    // notes found by the prompt's words, and the situations they name
-	PieceKarma     = "karma"     // a tool call that fits a situation's signature brings the situation, before the call
+	PieceSituation = "situation" // a tool call that fits a situation's signature brings the situation, before the call
 	PieceKnowledge = "knowledge" // new global knowledge since the session's start, at each prompt (sessions without a channel)
 )
+
+// PieceKarma is PieceSituation's old name.
+//
+// Deprecated: use PieceSituation.
+const PieceKarma = PieceSituation
+
+// oldPieces are the names a piece had before, read for two releases with a warning.
+var oldPieces = map[string]string{"karma": PieceSituation}
 
 // Pieces lists them, for validation and messages.
 // Pieces lists them, for validation and messages. A new piece would make an older chatlog refuse a config.json that names
 // it, so a new mechanism is turned off by its own notes instead (the gates: hook/gate/<name> = off). knowledge is a piece
 // all the same: CHATLOG_KNOW_HOOK=off turns it off without config.json, so a rollback need not refuse the file.
-var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceKarma, PieceCheck, PieceContext, PieceKnowledge}
+var Pieces = []string{PieceTime, PieceTools, PieceIngest, PieceRecall, PieceNotes, PiecePrompt, PieceSituation, PieceCheck, PieceContext, PieceKnowledge}
 
 // keys is what config.json may hold, for the message that refuses another key.
-const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, karma_bytes, context_window, sleep, compact} (wake: wake.json; Hermes: hermes.json; named sessions: session.json)`
+const keys = `sources, since, tei, reranker, timezone, hooks {off, max_field_bytes, wake_bytes, linked_bytes, context_window, sleep, compact} (wake: wake.json; Hermes: hermes.json; named sessions: session.json)`
 
 const (
 	// DefaultMaxField is the default cap of a stored field, in bytes.
@@ -162,13 +174,17 @@ const (
 	// 40 notes and a dozen turns with their tool calls, small against a 200k-token window; the digest says how to fetch
 	// the rest.
 	DefaultWakeBytes = 24000
-	// DefaultKarmaBytes is the default cap of the notes a matched situation prints whole: a few lessons with their bodies,
-	// about 2k tokens; the ones past it are named with the kv_read that gets them.
-	DefaultKarmaBytes = 8192
+	// DefaultLinkedBytes is the default cap of the notes a matched situation prints whole: a few lessons with their
+	// bodies, about 2k tokens; the ones past it are named with the kv_read that gets them.
+	DefaultLinkedBytes = 8192
+	// DefaultKarmaBytes is DefaultLinkedBytes' old name.
+	//
+	// Deprecated: use DefaultLinkedBytes.
+	DefaultKarmaBytes = DefaultLinkedBytes
 	// DefaultContextWindow is the standard Claude Code context, in tokens; a larger model's is set in hooks.context_window.
 	DefaultContextWindow = 200_000
-	// DefaultSleep is the share of the window at which the meter says to write the pointers down and sleep: early enough
-	// that there is room to do it well, before an automatic compaction decides for the session.
+	// DefaultSleep is the share of the window at which the meter says to checkpoint (write the state down): early
+	// enough that there is room to do it well, before an automatic compaction decides for the session.
 	DefaultSleep = 0.60
 )
 
@@ -191,12 +207,58 @@ func (h Hooks) Wake() int {
 	return DefaultWakeBytes
 }
 
-// Karma is the cap in force of the linked notes a matched situation prints whole.
-func (h Hooks) Karma() int {
-	if h.KarmaBytes > 0 {
+// Linked is the cap in force of the linked notes a matched situation prints whole: linked_bytes, else the old
+// karma_bytes, else DefaultLinkedBytes.
+func (h Hooks) Linked() int {
+	switch {
+	case h.LinkedBytes > 0:
+		return h.LinkedBytes
+	case h.KarmaBytes > 0:
 		return h.KarmaBytes
 	}
-	return DefaultKarmaBytes
+	return DefaultLinkedBytes
+}
+
+// Karma is Linked's old name.
+//
+// Deprecated: use Linked.
+func (h Hooks) Karma() int { return h.Linked() }
+
+// migrateIn is the hooks section as read; migrateOut the same with every old name moved to its new one, and a warning
+// for each old name met.
+type migrateIn struct{ Hooks Hooks }
+
+type migrateOut struct {
+	Hooks    Hooks
+	Warnings []string
+}
+
+// migrateHooks moves the old names of the hooks section to their new ones: an old piece in off becomes its new name
+// (once), karma_bytes becomes linked_bytes unless that is set too; each with a warning.
+func migrateHooks(in migrateIn) migrateOut {
+	h := in.Hooks
+	var warns []string
+	var off []string
+	for _, p := range h.Off {
+		if n, ok := oldPieces[p]; ok {
+			warns = append(warns, fmt.Sprintf("hooks.off names %q, the old name of %q: write %q (the old name is read for two releases)", p, n, n))
+			p = n
+		}
+		if !slices.Contains(off, p) {
+			off = append(off, p)
+		}
+	}
+	h.Off = off
+	if h.KarmaBytes != 0 {
+		if h.LinkedBytes == 0 {
+			h.LinkedBytes = h.KarmaBytes
+			warns = append(warns, "hooks.karma_bytes is the old name of hooks.linked_bytes: write linked_bytes (the old name is read for two releases)")
+		} else {
+			warns = append(warns, "hooks.karma_bytes and hooks.linked_bytes are both set: linked_bytes holds; drop karma_bytes")
+		}
+		h.KarmaBytes = 0
+	}
+	return migrateOut{Hooks: h, Warnings: warns}
 }
 
 // Window is the context size the meter counts against.
@@ -281,6 +343,11 @@ func Load() (File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return File{}, fmt.Errorf("%s does not read as chatlog's config (%v); the keys it may hold: %s; fix or move the file", Path(), err, keys)
 	}
+	if f.Hooks.KarmaBytes < 0 || f.Hooks.LinkedBytes < 0 {
+		return File{}, fmt.Errorf("%s: hooks.linked_bytes is bytes, 0 (the default %d) or more", Path(), DefaultLinkedBytes)
+	}
+	m := migrateHooks(migrateIn{Hooks: f.Hooks})
+	f.Hooks, f.Warnings = m.Hooks, append(f.Warnings, m.Warnings...)
 	for _, p := range f.Hooks.Off {
 		if !slices.Contains(Pieces, p) {
 			return File{}, fmt.Errorf("%s: hooks.off names %q, which is not a piece; the pieces: %s", Path(), p, strings.Join(Pieces, ", "))
@@ -289,11 +356,8 @@ func Load() (File, error) {
 	if h := f.Hooks; h.ContextWindow < 0 || h.Sleep < 0 || h.Sleep > 1 {
 		return File{}, fmt.Errorf("%s: hooks.context_window is tokens (positive) and hooks.sleep a share of it between 0 and 1", Path())
 	}
-	if f.Hooks.KarmaBytes < 0 {
-		return File{}, fmt.Errorf("%s: hooks.karma_bytes is bytes, 0 (the default %d) or more", Path(), DefaultKarmaBytes)
-	}
 	if c := f.Hooks.Compact; c != "" && c != CompactClear {
-		return File{}, fmt.Errorf("%s: hooks.compact is %q (the compaction runs, as always) or %q (inside tmux: /clear and a wake instead), not %q", Path(), "", CompactClear, c)
+		return File{}, fmt.Errorf("%s: hooks.compact is %q (the compaction runs, as always) or %q (inside tmux: the session is cleared and resumed instead), not %q", Path(), "", CompactClear, c)
 	}
 	w, warning, err := LoadWake()
 	if err != nil {

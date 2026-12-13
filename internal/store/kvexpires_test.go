@@ -16,8 +16,12 @@ func byKey(kv []KV) map[string]KV {
 	return m
 }
 
+// now/ is a stale prefix of the roles here, so the last step proves an expiry outranks it.
 func TestKVExpiryMarksAnyKeyStaleOnceItHasPassed(t *testing.T) {
 	ctx, s := context.Background(), open(t)
+	if _, err := s.KVWrite(ctx, GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"fact/x": "v", "fact/y": "v", "now/z": "v"},
 		Expires: map[string]string{"fact/x": "2h", "now/z": "3d"}}); err != nil {
 		t.Fatal(err)

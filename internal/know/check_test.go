@@ -17,8 +17,14 @@ func bash(cmd string) Use {
 	return Use{Name: "Bash", Input: b}
 }
 
+// checkTexts are made-up words for the two built-in misses, which are off while their texts are "" (the default).
+func checkTexts(t *testing.T) Shelves {
+	return Shelves{roles(t, "text/check-unwritten", "changed {tools} unwritten", "text/check-unrecalled", "short prompt unrecalled")}
+}
+
 func TestAudit(t *testing.T) {
-	rules, bad := ParseRules(kvs(
+	s := checkTexts(t)
+	rules, bad := s.ParseRules(kvs(
 		"hook/check/skip/1", "nightly tick",
 		"hook/check/change/1", `git +push|deploy\.sh`,
 		"hook/check/bare", "Status, na?",
@@ -35,7 +41,7 @@ func TestAudit(t *testing.T) {
 		want   []string // substrings, one per miss, in order
 		wantNo bool
 	}{
-		{"an edit with no kv_write", Turn{long, []Use{use("Edit", `{}`)}}, []string{"state changed (Edit x1) and no kv_write"}, false},
+		{"an edit with no kv_write", Turn{long, []Use{use("Edit", `{}`)}}, []string{"changed Edit x1 unwritten"}, false},
 		{"the same with a kv_write", Turn{long, []Use{use("Edit", `{}`), use("mcp__chatlog__kv_write", `{}`)}}, nil, true},
 		{"a cron tool is a change", Turn{long, []Use{use("CronCreate", `{}`), use("CronDelete", `{}`)}}, []string{"CronCreate x1, CronDelete x1"}, false},
 		{"a shell command is a change only when a note says so", Turn{long, []Use{bash("ls"), bash("git push origin x")}}, []string{"Bash x1"}, false},
@@ -59,9 +65,9 @@ func TestAudit(t *testing.T) {
 		{"a user rule counted", Turn{long, []Use{bash("cat a.go"), bash("head b.md"), bash("cat c.md")}}, []string{"file read through the shell (3 calls)"}, false},
 		{"a user rule needs its tool", Turn{long, []Use{use("Read", `{"command":"cat a.go"}`)}}, nil, true},
 		{"a user rule on another tool", Turn{long, []Use{use("Edit", `{"file_path":"go.LOCK"}`), use("kv_write", `{}`)}}, []string{"a lock file edited by hand"}, false},
-		{"all of them in order", Turn{"why?", []Use{use("Write", `{}`), bash("cat a.go")}}, []string{"state changed (Write x1)", "short prompt", "file read through the shell"}, false},
+		{"all of them in order", Turn{"why?", []Use{use("Write", `{}`), bash("cat a.go")}}, []string{"changed Write x1", "short prompt", "file read through the shell"}, false},
 	} {
-		got := Audit(c.turn, rules)
+		got := s.Audit(c.turn, rules)
 		if c.wantNo && len(got) != 0 {
 			t.Errorf("%s: want clean, got %v", c.name, got)
 			continue
@@ -79,13 +85,13 @@ func TestAudit(t *testing.T) {
 }
 
 func TestBuiltInChecksNeedNoNotes(t *testing.T) {
-	if got := Audit(Turn{"a long enough prompt to be about something", []Use{use("Edit", `{}`)}}, Rules{}); len(got) != 1 {
+	if got := checkTexts(t).Audit(Turn{"a long enough prompt to be about something", []Use{use("Edit", `{}`)}}, Rules{}); len(got) != 1 {
 		t.Errorf("%v", got)
 	}
 }
 
 func TestBadCheckNotesAreNamed(t *testing.T) {
-	_, bad := ParseRules(kvs(
+	_, bad := Shelves{}.ParseRules(kvs(
 		"hook/check/rule/1", "Bash :: only two parts",
 		"hook/check/rule/2", `Bash :: (?=x) :: lookahead`,
 		"hook/check/rule/3", "Bash :: x :: ",

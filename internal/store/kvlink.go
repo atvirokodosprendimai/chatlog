@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // Edges beside the notes: a relation written as text in a value can be found only by a search and read only one way.
@@ -35,13 +36,13 @@ var KVPredicateTable = []KVPredicate{
 	{"blocked_by", "blocks", "A waits on B"},
 	{"fixed_by", "fixes", "the older name of solved_by, read as the same relation"},
 	{"decided_by", "decides", "whose word decided A (chat:<id>, a person's key)"},
-	{"applies_to", "applied_by", "A is about B (a rule's scope)"},
+	{"applies_to", "applied_by", "A is about B (its scope)"},
 	{KVSupersedes, "superseded_by", "A replaces the older B"},
 	{"see_also", "see_also", "related, nothing stronger fits"},
-	{"problem_of", "has_problem", "a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)"},
-	{KVSolvedBy, "solves", "a problem -> its solution (rule/, tool/, hook/, file:line, a commit)"},
-	{"uses", "used_by", "A depends on what B holds (a node -> a node), walked like any link; the note uses is what makes reads reach a project"},
-	{KVDocs, "docs_of", "A's documentation: a file path in a project (projd/island_a/README.md), shown, never walked into"},
+	{"problem_of", "has_problem", "a problem -> the situation, place or class it belongs to"},
+	{KVSolvedBy, "solves", "a problem -> its solution (a note, file:line, a commit)"},
+	{"uses", "used_by", "A depends on what B holds (a node -> a node), walked like any link"},
+	{KVDocs, "docs_of", "A's documentation: a file path in a project (app/README.md), shown, never walked into"},
 }
 
 // KVPredicates is the names of KVPredicateTable, in its order: the list a link's predicate must come from.
@@ -84,9 +85,6 @@ func kvPredRank(p string) int {
 	return 1
 }
 
-// KVLinkAdvice is how many links and which: the same words in the MCP text, the CLI and the instructions.
-const KVLinkAdvice = "Link few and exact: a problem gets problem_of + solved_by, a rule decided_by + applies_to; 2-3 links per note, each one a recall would follow."
-
 // KVPredicateHelp is every predicate with its meaning, "name (meaning)", joined by sep, in the table's order.
 func KVPredicateHelp(sep string) string {
 	lines := make([]string, len(KVPredicateTable))
@@ -102,24 +100,8 @@ const KVSupersedes = "supersedes"
 // KVDocs is the predicate whose object is a file path (a README in a project): a walk shows it and never reads it as a note.
 const KVDocs = "docs"
 
-const (
-	// KVStaleAfter is the age past which a key under a live prefix is marked stale: its state was said then, not now.
-	KVStaleAfter = 12 * time.Hour
-	// KVObjectMax is the longest link object in bytes: a longer one refuses the whole write.
-	KVObjectMax = 256
-)
-
-// kvLivePrefixes hold state and work that goes old (tasks and todo may be stale, the knowledge base never);
-// other keys (rule/, fact/, known/, tool/, lib/) are true until changed, and are stale only if they carry an expires.
-var kvLivePrefixes = []string{"now/", "waits/", "task/", "todo/", "promise/"}
-
-// kvRecordPrefixes are under a live prefix but say what was done, so they do not go old.
-var kvRecordPrefixes = []string{"task/done/"}
-
-func kvLive(key string) bool {
-	return slices.ContainsFunc(kvLivePrefixes, func(p string) bool { return strings.HasPrefix(key, p) }) &&
-		!slices.ContainsFunc(kvRecordPrefixes, func(p string) bool { return strings.HasPrefix(key, p) })
-}
+// KVObjectMax is the longest link object in bytes: a longer one refuses the whole write.
+const KVObjectMax = 256
 
 // kvAge is a duration in one short unit: seconds under a minute, minutes under an hour, hours under two days, then days.
 func kvAge(d time.Duration) string {
@@ -135,9 +117,9 @@ func kvAge(d time.Duration) string {
 }
 
 // Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
-// (KVBy: m the owner, me the session, src a generator reading a pointer), empty when the writer did not say; it is not
-// part of the edge's identity: (s, p, o, o_project) is. OProject names the project the object lives in (an alias, a short
-// sha or a key as written; stored as the key): absent, the object is read in the reader's scope, as before it existed.
+// (KVByOf: the owner's word, me the session, src a generator reading a pointer), empty when the writer did not say; it is
+// not part of the edge's identity: (s, p, o, o_project) is. OProject names the project the object lives in (an alias, a
+// short sha or a key as written; stored as the key): absent, the object is read in the reader's scope, as before it existed.
 type Link struct {
 	S        string `json:"s"`
 	P        string `json:"p"`
@@ -146,21 +128,29 @@ type Link struct {
 	OProject string `json:"o_project,omitempty"`
 }
 
-// Who stated a link: the owner (his word binds), a source pointer in a value (chat:<id>, file:line, repo@sha, a URL, a
-// key named: it holds until the source changes), or the session's own claim (it loses to both).
+// Who stated a link: the owner (the word of the role owner_by; the owner's word binds), a source pointer in a value
+// (chat:<id>, file:line, repo@sha, a URL, a key named: it holds until the source changes), or the session's own claim (it
+// loses to both). A row keeps the by it was written with, whatever the role says later.
 const (
-	ByOwner  = "m"
 	BySource = "src"
 	ByMe     = "me"
 )
 
-// KVBy is the closed list a link's by comes from, or empty (unknown).
-var KVBy = []string{ByOwner, ByMe, BySource}
+// KVByOf is the closed list a link's by comes from, or empty (unknown): the owner's word as the roles name it, me, src.
+func KVByOf(roles system.Roles) []string { return []string{roles.Word("owner_by"), ByMe, BySource} }
+
+// KVBy is KVByOf at the general defaults (owner, me, src). A store checks a link against its own roles; a caller that
+// lists the by values to a person (an MCP schema, a CLI flag) names KVByOf of the roles it was served.
+var KVBy = KVByOf(system.Roles{})
+
+// kvByRank is the by values strongest first, as a recall weighs them: the owner's word binds, a source holds until its
+// sha changes, the session's claim loses to both; the plain string order would not.
+func kvByRank(roles system.Roles) []string { return []string{roles.Word("owner_by"), BySource, ByMe} }
 
 // Edge is a link seen from one of its ends: out of a key it is {p, o}, into a key {s, p}. Inverse, on an in-edge and only
 // when the read asks, is p as read from this key's side (KVInverse). By is the link's by, left out when empty. OProject,
 // on an out-edge only, is the project its object lives in as people read it (projectLabel: its path under the reader's
-// workspace such as projd/island_a, else its first alias, else its short key), left out when the object is in the
+// workspace such as app/web, else its first alias, else its short key), left out when the object is in the
 // reader's scope.
 type Edge struct {
 	S        string `json:"s,omitempty"`
@@ -171,7 +161,8 @@ type Edge struct {
 	OProject string `json:"o_project,omitempty"`
 }
 
-func kvLinkShape(l Link) error {
+func kvLinkShape(l Link, roles system.Roles) error {
+	by := KVByOf(roles)
 	switch {
 	case !slices.Contains(KVPredicates, l.P):
 		return refuse("link %s %s %s: predicate not one of %s", l.S, l.P, l.O, strings.Join(KVPredicates, ", "))
@@ -179,8 +170,8 @@ func kvLinkShape(l Link) error {
 		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, KVObjectMax)
 	case strings.ContainsAny(l.O, " \t\r\n"):
 		return refuse("link %s %s %q: no spaces in the object", l.S, l.P, l.O)
-	case l.By != "" && !slices.Contains(KVBy, l.By):
-		return refuse("link %s %s %s: by %q is not one of %s (or left out)", l.S, l.P, l.O, l.By, strings.Join(KVBy, ", "))
+	case l.By != "" && !slices.Contains(by, l.By):
+		return refuse("link %s %s %s: by %q is not one of %s (or left out); the owner's value is the role system/owner_by (docs/system.md)", l.S, l.P, l.O, l.By, strings.Join(by, ", "))
 	}
 	return kvKey(l.S)
 }
@@ -207,7 +198,7 @@ func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
 const OProjectMax = 256
 
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
-// reader's workspace such as projd/island_a, or an alias, a short sha or a key; projectpath_words.md) for a link
+// reader's workspace such as app/web, or an alias, a short sha or a key; projectpath_words.md) for a link
 // whose subject is in the scope col, read with the reader's labels (its root cache, read once per call): "" when it is
 // not named, or names col itself (the same edge as one without it, so an edge never has two identities; a subfolder of
 // it is dropped), else the project's key, /<subfolder> after it when the path named one. "*" and global name no one
@@ -404,7 +395,7 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 // add as the caller wrote it, stored the same links with each object's project resolved.
 // The reads run on tx, the write transaction of the call: the writer is one connection, so no other write can close a
 // cycle between this check and the commit.
-func refuseLoops(ctx context.Context, tx *sql.Tx, project string, written, stored, del []Link) error {
+func refuseLoops(ctx context.Context, tx *sql.Tx, roles system.Roles, project string, written, stored, del []Link) error {
 	qualify := func(col string, l Link) Link {
 		if col == "" {
 			l.S, l.O = GlobalPrefix+strings.TrimPrefix(l.S, GlobalPrefix), GlobalPrefix+strings.TrimPrefix(l.O, GlobalPrefix)
@@ -452,7 +443,7 @@ func refuseLoops(ctx context.Context, tx *sql.Tx, project string, written, store
 				cur := frontier
 				frontier = nil
 				for part := range slices.Chunk(cur, 400) {
-					live, rowCols, err := liveLinksOn(ctx, tx, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
+					live, rowCols, err := liveLinksOn(ctx, tx, roles, view, `p = '`+KVSupersedes+`' AND s IN (%s)`, part, time.Time{})
 					if err != nil {
 						return err
 					}
@@ -489,13 +480,17 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 	if err != nil {
 		return err
 	}
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return err
+	}
 	// the links as stored: each object's project resolved to a key ("" for the subject's own); add stays as written for New
 	sets := [2][]Link{slices.Clone(add), slices.Clone(del)}
 	labels := s.labelsFor(project) // the root cache, read once for every link of the call
 	for i, ls := range sets {
 		for j, l := range ls {
 			col, st := linkScope(project, l)
-			if err := kvLinkShape(st); err != nil {
+			if err := kvLinkShape(st, roles); err != nil {
 				return err
 			}
 			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
@@ -516,7 +511,7 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 		return err
 	}
 	defer tx.Rollback()
-	if err := refuseLoops(ctx, tx, project, add, sets[0], sets[1]); err != nil {
+	if err := refuseLoops(ctx, tx, roles, project, add, sets[0], sets[1]); err != nil {
 		return err
 	}
 	for _, l := range sets[0] {
@@ -599,9 +594,13 @@ func liveKey(ctx context.Context, tx *sql.Tx, col, key string) (bool, error) {
 // the scope of project: its own and the global ones, the project's own row of a link winning while it is live (a
 // project's deleted row lets a live global link show); "*": all.
 // Each link comes once with the by of its last row; where several projects hold one (s, p, o) ("*"), the strongest by is
-// read: the owner's (m), then a source's (src), then the session's claim (me), then unknown.
+// read: the owner's word (the role owner_by), then a source's (src), then the session's claim (me), then any other.
 func (s *Store) liveLinks(ctx context.Context, project, cond string, vals []string, at time.Time) ([]Link, error) {
-	out, _, err := liveLinksOn(ctx, s.r, project, cond, vals, at)
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := liveLinksOn(ctx, s.r, roles, project, cond, vals, at)
 	return out, err
 }
 
@@ -611,10 +610,11 @@ type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// liveLinksOn is liveLinks read through q; cols says, for each link, the project column of the row it was read from (""
-// for the global notes), so a caller can tell a project's own edge from a global one shown in its scope.
-func liveLinksOn(ctx context.Context, q queryer, project, cond string, vals []string, at time.Time) ([]Link, []string, error) {
-	args := make([]any, 0, 2*len(vals)+2)
+// liveLinksOn is liveLinks read through q, the by values ranked by roles; cols says, for each link, the project column of
+// the row it was read from ("" for the global notes), so a caller can tell a project's own edge from a global one shown in
+// its scope.
+func liveLinksOn(ctx context.Context, q queryer, roles system.Roles, project, cond string, vals []string, at time.Time) ([]Link, []string, error) {
+	args := make([]any, 0, 2*len(vals)+5)
 	in := strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")
 	for range strings.Count(cond, "%s") {
 		for _, v := range vals {
@@ -633,8 +633,10 @@ func liveLinksOn(ctx context.Context, q queryer, project, cond string, vals []st
 		query += ` AND time <= ?`
 		args = append(args, at.UTC().Format(kvStamp))
 	}
+	rank := kvByRank(roles)
 	rows, err := q.QueryContext(ctx, query+` GROUP BY s, p, o, o_project, project)
-		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by, k.project FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank, args...)
+		SELECT DISTINCT k.s, k.p, k.o, k.o_project, k.stated_by, k.project FROM last l JOIN kv_link k ON k.rid = l.rid WHERE k.deleted = 0 AND `+pick+` ORDER BY k.s, k.p, k.o, k.o_project, `+byRank,
+		append(args, rank[0], rank[1], rank[2])...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -655,9 +657,8 @@ func liveLinksOn(ctx context.Context, q queryer, project, cond string, vals []st
 	return out, cols, rows.Err()
 }
 
-// byRank orders the by of rows of one (s, p, o) strongest first, as a recall weighs them: the owner's word binds, a source
-// holds until its sha changes, the session's claim loses to both; the plain string order (src > me > m) would not.
-const byRank = `CASE k.stated_by WHEN '` + ByOwner + `' THEN 0 WHEN '` + BySource + `' THEN 1 WHEN '` + ByMe + `' THEN 2 ELSE 3 END`
+// byRank orders the by of rows of one (s, p, o) strongest first, its three values kvByRank's, bound last.
+const byRank = `CASE k.stated_by WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END`
 
 // KVEdges returns, one hop, the edges out of and into each of keys as they stood at at (zero is now), in the scope of project.
 func (s *Store) KVEdges(ctx context.Context, project string, keys []string, at time.Time) (out, in map[string][]Edge, err error) {

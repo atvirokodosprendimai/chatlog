@@ -66,14 +66,14 @@ func TestKVLinkToolCarriesByBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "p", "add": []any{
-		map[string]any{"s": "rule/a", "p": "decided_by", "o": "chat:7", "by": "m"},
+		map[string]any{"s": "rule/a", "p": "decided_by", "o": "chat:7", "by": "owner"},
 		map[string]any{"s": "rule/a", "p": "see_also", "o": "rule/b"},
 	}}); isErr {
 		t.Fatalf("kv_link: %s", text)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "p", "add": []any{
-		map[string]any{"s": "rule/b", "p": "see_also", "o": "rule/a", "by": "owner"}}}); !isErr || !strings.Contains(text, `by "owner" is not one of`) {
-		t.Fatalf("a by outside m, me, src: %s %v", text, isErr)
+		map[string]any{"s": "rule/b", "p": "see_also", "o": "rule/a", "by": "boss"}}}); !isErr || !strings.Contains(text, `by "boss" is not one of`) {
+		t.Fatalf("a by outside owner, me, src: %s %v", text, isErr)
 	}
 	text, isErr := callTool(t, srv, "kv_read", map[string]any{"project": "p", "keys": []any{"rule/a", "rule/b"}, "follow": 1})
 	if isErr {
@@ -83,7 +83,7 @@ func TestKVLinkToolCarriesByBothWays(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &got); err != nil || len(got) != 2 {
 		t.Fatalf("%s %v", text, err)
 	}
-	if len(got[0].Out) != 2 || got[0].Out[0] != (store.Edge{P: "decided_by", O: "chat:7", By: "m"}) || got[0].Out[1] != (store.Edge{P: "see_also", O: "rule/b"}) {
+	if len(got[0].Out) != 2 || got[0].Out[0] != (store.Edge{P: "decided_by", O: "chat:7", By: "owner"}) || got[0].Out[1] != (store.Edge{P: "see_also", O: "rule/b"}) {
 		t.Fatalf("rule/a out: %+v", got[0].Out)
 	}
 	if len(got[1].In) != 1 || got[1].In[0] != (store.Edge{S: "rule/a", P: "see_also"}) || len(got[1].Out) != 0 {

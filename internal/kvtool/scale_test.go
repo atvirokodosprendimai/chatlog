@@ -98,7 +98,7 @@ func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 	s, vecs := scaleFixture(t)
 	c := &countingNotes{Store: s, calls: map[string]int{}}
 	var out, prog bytes.Buffer
-	a, err := Autolink(ctx, AutolinkIn{Store: c, Project: "p", Dry: true, Out: &out, Progress: &prog, Now: stepClock(5 * time.Second)})
+	a, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: c, Project: "p", Dry: true, Out: &out, Progress: &prog, Now: stepClock(5 * time.Second)})
 	if err != nil || a.Found.Keys != scaleKeys || len(a.Found.Links) != scaleKeys {
 		t.Fatalf("%d keys %d links %v", a.Found.Keys, len(a.Found.Links), err)
 	}
@@ -114,7 +114,7 @@ func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 
 	c.calls = map[string]int{}
 	prog.Reset()
-	r, err := Similar(ctx, SimilarIn{Store: c, Vectors: vecs, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}, Progress: &prog,
+	r, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: c, Vectors: vecs, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}, Progress: &prog,
 		Now: stepClock(5 * time.Second), Workers: 4})
 	if err != nil || r.Keys != scaleKeys || r.Under != scaleKeys || r.NoVector != 0 || r.Candidates == 0 {
 		t.Fatalf("%+v %v", r, err)
@@ -128,7 +128,7 @@ func TestAutolinkAndSimilarCallsStayBounded(t *testing.T) {
 	}
 
 	// the same run in one lane finds the same: the lanes change nothing of the result
-	one, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}, Workers: 1})
+	one, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}, Workers: 1})
 	if err != nil || fmt.Sprint(one.Links) != fmt.Sprint(r.Links) || one.Both != r.Both {
 		t.Fatalf("one lane differs: %d vs %d links, %v", len(one.Links), len(r.Links), err)
 	}

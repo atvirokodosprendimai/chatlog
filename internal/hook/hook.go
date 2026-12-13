@@ -31,6 +31,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/redact"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
@@ -78,6 +79,9 @@ type Deps struct {
 	// forwarded to the server was resolved on the client from its own cwd, which need not exist where the store is.
 	// "": the project of the event's cwd (project.Resolve), as before.
 	Project string
+	// roles is what this call read of the system notes (handle reads them once): every shelf and text the pieces ask
+	// (docs/system.md); the zero value reads the defaults.
+	roles system.Roles
 }
 
 // project is the project a hook call acts for: the one resolver, which the MCP server's tail default and notes use too;
@@ -213,6 +217,14 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 	ev := store.Event{Time: now, Event: in.Event, Session: in.SessionID, Cwd: in.Cwd}
 	var text, block string
 	errs := []error{d.drain(ctx)}
+	if roles, err := d.Store.RolesOut(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("the system roles are not read, the defaults hold: %w", err))
+	} else {
+		d.roles = roles.Roles
+		for _, w := range roles.Warnings { // logged with the event's errors; the event goes on
+			errs = append(errs, errors.New("system note: "+w))
+		}
+	}
 	switch in.Event {
 	case "UserPromptSubmit":
 		prev, ok, err := d.Store.LastEvent(ctx, in.SessionID, in.Event)
@@ -243,7 +255,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		}
 		// one read serves all: karma's situations, the gates' and the hook notes, the owed wakes. The gates have no piece of
 		// their own (an older chatlog would refuse its name in hooks.off): with no hook/gate/ note on, they answer nothing.
-		kvs, err := d.kv(ctx, in, know.SitPrefix, gate.Prefix, hookon.Prefix)
+		kvs, err := d.kv(ctx, in, d.shelves().Sit(), gate.PrefixOf(d.roles), hookon.PrefixOf(d.roles))
 		errs = append(errs, err)
 		if h.On(config.PieceKarma) {
 			var err error
@@ -384,7 +396,7 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		errs = append(errs, err, push(ctx, d.Store, since, in.TranscriptPath), push(ctx, d.Store, since, in.AgentTranscriptPath))
 	}
 	if in.Event == "SessionStart" && h.On(config.PieceRecall) {
-		digest, err := wake.Digest(ctx, d.Store, wake.KindOf(in.Source), d.project(in), now, h.Wake())
+		digest, err := wake.DigestFor(ctx, d.Store, wake.DigestIn{Kind: wake.KindOf(in.Source), Project: d.project(in), Now: now, Limit: h.Wake(), Roles: d.roles})
 		if err != nil { // the rule still goes in: a session must never start without it
 			digest = playbook.Rule
 		}

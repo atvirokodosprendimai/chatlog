@@ -29,12 +29,19 @@ type kvNearIn struct {
 const kvNearMaxKeys = 3
 
 // kvNear returns the lines that name each watched key's nearest notes (package rel; internal/rel/rel_words.md, the step
-// line by line), when the hook/rel note turns it on. A write that changed no watched key reads nothing. Any failure is
-// a line, never an error; the note read and the nearest lookup end within rel.Budget.
+// line by line), when the switch note (the hooks prefix + rel) turns it on; the watched keys are under the role
+// knowledge. A write that changed no watched key reads no note. Any failure is a line, never an error; the note read and
+// the nearest lookup end within rel.Budget.
 func kvNear(in kvNearIn) []string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(in.Parent), rel.Budget) // an OS wait: wall time is right here
+	defer cancel()
+	roles, err := in.Svc.Store.Roles(ctx)
+	if err != nil {
+		return []string{"near: the roles not read: " + err.Error()}
+	}
 	var keys []string
 	for _, c := range in.Changed {
-		if _, ok := in.Set[c.Key]; ok && rel.Watched(c.Key) { // an inc key is a counter, not a note
+		if _, ok := in.Set[c.Key]; ok && rel.Watched(roles, c.Key) { // an inc key is a counter, not a note
 			keys = append(keys, c.Key)
 		}
 	}
@@ -47,17 +54,15 @@ func kvNear(in kvNearIn) []string {
 		keys, skipped = keys[:kvNearMaxKeys], keys[kvNearMaxKeys:]
 	}
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(in.Parent), rel.Budget) // an OS wait: wall time is right here
-	defer cancel()
-	notes, err := in.Svc.Store.KVRead(ctx, in.Project, []string{rel.KeyOn}, nil, time.Time{})
+	notes, err := in.Svc.Store.KVRead(ctx, in.Project, []string{rel.KeyOn(roles)}, nil, time.Time{})
 	if err != nil {
-		return []string{"near: the hook/rel note not read: " + err.Error()}
+		return []string{"near: the " + rel.KeyOn(roles) + " note not read: " + err.Error()}
 	}
 	byKey := map[string]string{}
 	for _, n := range notes {
 		byKey[n.Key] = n.Value
 	}
-	cfg := rel.ReadConfig(byKey)
+	cfg := rel.ReadConfig(roles, byKey)
 	if len(cfg.Bad) > 0 {
 		return []string{"near: off, " + strings.Join(cfg.Bad, ", ") + " (on or off) does not read"}
 	}
@@ -69,7 +74,7 @@ func kvNear(in kvNearIn) []string {
 	for i, k := range keys {
 		written[i] = search.KVNearNote{Key: k, Value: in.Set[k]}
 	}
-	near, err := in.Svc.KVNear(ctx, search.KVNearIn{Project: in.Project, Notes: written, Limit: rel.NearMax, Prefixes: rel.Shelves})
+	near, err := in.Svc.KVNear(ctx, search.KVNearIn{Project: in.Project, Notes: written, Limit: rel.NearMax, Prefixes: rel.Shelves(roles)})
 	if err != nil {
 		return []string{"near: nearest notes not read: " + err.Error()}
 	}
@@ -79,7 +84,7 @@ func kvNear(in kvNearIn) []string {
 		for _, h := range near.Near[k] {
 			ks = append(ks, h.Key)
 		}
-		lines = append(lines, rel.Line(k, ks))
+		lines = append(lines, rel.Line(roles, k, ks))
 	}
 	if near.By == search.RankedByFTS {
 		lines = append(lines, "near: by words, "+strings.Join(near.Why, "; "))

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // paneRE is a tmux pane id as $TMUX_PANE holds it: anything else is not given to tmux as a target.
@@ -25,6 +26,7 @@ type HookIn struct {
 	Dir      string // the state dir: Dir(data dir)
 	Compact  string // hooks.compact: "" or config.CompactClear
 	Settings config.Session
+	Roles    system.Roles // the clear and resume commands and the block reason; zero reads the defaults
 	// Entrypoint is the session's CLAUDE_CODE_ENTRYPOINT: a non-interactive child (claude -p, an SDK run, sdk-*)
 	// started inside a session's pane inherits its $TMUX_PANE, and must not act for that session.
 	Entrypoint string

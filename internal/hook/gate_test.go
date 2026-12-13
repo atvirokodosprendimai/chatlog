@@ -124,7 +124,7 @@ func TestTheWakeGateReadsTheOwedWakeAndTheContext(t *testing.T) {
 	edit := func(tp string) string {
 		return r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","cwd":"/u/a","tool_name":"Edit","tool_use_id":"u","tool_input":{},"transcript_path":%q}`, tp))
 	}
-	if got := edit(small); !strings.Contains(got, "WAKE NOT DONE") || !strings.Contains(got, "deny") {
+	if got := edit(small); !strings.Contains(got, "the wake is owed") || !strings.Contains(got, "deny") {
 		t.Fatalf("owed, 4%% used: refused: %s", got)
 	}
 	big := r.transcript(userLine, editLine) // 130k of 200k
@@ -149,22 +149,22 @@ func TestABadGateNoteIsNamedAtThePrompt(t *testing.T) {
 	}
 }
 
-// What the island hook did, as notes: a situation fired by the prompt's words prints the notes linked to the object its
-// recall note names, values and all; without that note it prints what it always did.
+// A situation fired by the prompt's words prints the notes linked to the object its recall note names, values and all;
+// without that note it prints what it always did.
 func TestASituationsRecallNotePrintsTheLinkedNotesValues(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/webshop", "the webshop island | read what kv knows before acting", "sit/webshop/words/1", `webshop|\bws\b`,
-		"fact/webshop/db", "prod db is pg15 on host b -> chat:12", "known/webshop/cache", "the cache lies after a deploy")
-	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{{S: "fact/webshop/db", P: "applies_to", O: "island/webshop"}, {S: "known/webshop/cache", P: "applies_to", O: "island/webshop"}}, nil); err != nil {
+	r.kv("situation/shop", "the shop | read what kv knows before acting", "situation/shop/words/1", `shop|\bws\b`,
+		"fact/shop/db", "the shop db runs version 15", "known/shop/cache", "the cache lies after a deploy")
+	if err := r.d.Store.KVLink(context.Background(), "unknown", []store.Link{{S: "fact/shop/db", P: "applies_to", O: "topic/shop"}, {S: "known/shop/cache", P: "applies_to", O: "topic/shop"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	before, err := r.prompt("s1", "what broke on the webshop today", "")
-	if err != nil || !strings.Contains(before, "situation sit/webshop") || strings.Contains(before, "pg15") {
+	before, err := r.prompt("s1", "what broke on the shop today", "")
+	if err != nil || !strings.Contains(before, "situation situation/shop") || strings.Contains(before, "version 15") {
 		t.Fatalf("no recall note: the situation as before, no values: %v %q", err, before)
 	}
-	r.kv("sit/webshop/recall", "island/webshop")
-	got, err := r.prompt("s1", "what broke on the webshop today", "")
-	for _, w := range []string{"What kv knows about island/webshop", "fact/webshop/db: prod db is pg15 on host b -> chat:12", "known/webshop/cache: the cache lies after a deploy"} {
+	r.kv("situation/shop/recall", "topic/shop")
+	got, err := r.prompt("s1", "what broke on the shop today", "")
+	for _, w := range []string{"What kv knows about topic/shop", "fact/shop/db: the shop db runs version 15", "known/shop/cache: the cache lies after a deploy"} {
 		if err != nil || !strings.Contains(got, w) {
 			t.Fatalf("%q missing (%v):\n%s", w, err, got)
 		}
@@ -179,6 +179,7 @@ func TestASituationsRecallNotePrintsTheLinkedNotesValues(t *testing.T) {
 // searched again.
 func TestActAutoRecallSearchesOnceAndPasses(t *testing.T) {
 	r := newRig(t)
+	r.sys("knowledge", "rule/ lesson/")
 	r.kv("hook/gate/act", "on", "rule/deploy-conf", "deploy: copy the app conf first", "fact/deploy-conf", "deploy: copy the app conf first")
 	var asked []string
 	r.d.Recall = func(_ context.Context, _, q string, _ int) ([]search.KVHit, error) {
@@ -206,7 +207,7 @@ func TestActAutoRecallOffRefusesAndAFailedSearchPasses(t *testing.T) {
 	r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	tp := r.transcript(userLine)
 	pre := fmt.Sprintf(`{"session_id":"s1","tool_name":"Write","tool_use_id":"u","tool_input":{},"transcript_path":%q}`, tp)
-	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off)."}}` + "\n"
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"chatlog gate act: recall first in this turn (search the history and the notes for the subject), then this action (hook/gate/act = off turns this gate off)."}}` + "\n"
 	if got := r.raw("PreToolUse", pre); got != want {
 		t.Fatalf("off: the refusal of before:\n got %s\nwant %s", got, want)
 	}
@@ -271,7 +272,7 @@ func TestActRecallDoesNotReachUsedProjects(t *testing.T) {
 	}
 	for p, set := range map[string]map[string]string{
 		"projd": {"rule/deploy-conf": "deploy: copy the app conf first"},
-		project:       {"hook/gate/act": "on", store.UsesKey: "projd"},
+		project: {"hook/gate/act": "on", store.UsesKey: "projd"},
 	} {
 		if _, err := st.KVWrite(ctx, p, set, nil); err != nil {
 			t.Fatal(err)

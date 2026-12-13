@@ -74,7 +74,7 @@ func TestHermesIngestTwiceStoresEachExchangeOnce(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// no cwd: the profile's project, the one its notes are under; the source names the file and the session
-	if got[0].project != "agent-fleet" || !strings.HasPrefix(got[0].source, "hermes:") || !strings.HasSuffix(got[0].source, "state.db#s1") {
+	if got[0].project != "agent" || !strings.HasPrefix(got[0].source, "hermes:") || !strings.HasSuffix(got[0].source, "state.db#s1") {
 		t.Fatalf("%+v", got[0])
 	}
 }

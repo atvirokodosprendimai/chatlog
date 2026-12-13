@@ -15,11 +15,11 @@ func TestKVLockKey(t *testing.T) {
 		want    string
 		bad     bool
 	}{
-		{"island/", false, "global/lock/island", false},
-		{"island", false, "global/lock/island", false},
+		{"zone/", false, "global/lock/zone", false},
+		{"zone", false, "global/lock/zone", false},
 		{"global/", false, "global/lock/global", false},
 		{"global/rule", false, "global/lock/global/rule", false},
-		{"island/x", true, "lock/island/x", false},
+		{"zone/x", true, "lock/zone/x", false},
 		{"", false, "", true},
 		{"/", false, "", true},
 		{"a//b", false, "", true},
@@ -42,13 +42,13 @@ func TestKVLockPrefixOf(t *testing.T) {
 		key, prefix string
 		global, ok  bool
 	}{
-		{"global/lock/island", "island", true, true},
-		{"lock/island/x", "island/x", false, true},
+		{"global/lock/zone", "zone", true, true},
+		{"lock/zone/x", "zone/x", false, true},
 		{"global/lock/global", "global", true, true},
 		{"lock", "", false, false},
 		{"lock/", "", false, false},
 		{"locker/x", "", false, false},
-		{"island/lock/x", "", false, false},
+		{"zone/lock/x", "", false, false},
 		{"global/rule/x", "", false, false},
 	} {
 		p, g, ok := PrefixOf(c.key)
@@ -59,13 +59,13 @@ func TestKVLockPrefixOf(t *testing.T) {
 }
 
 func TestKVLockCandidatesAndUnlock(t *testing.T) {
-	if got := Candidates("global/island/x"); !slices.Equal(got, []string{"global", "global/island", "global/island/x"}) {
+	if got := Candidates("global/zone/x"); !slices.Equal(got, []string{"global", "global/zone", "global/zone/x"}) {
 		t.Errorf("Candidates = %v", got)
 	}
-	if got := Unlock("island", ""); got != "chatlog kv unlock island" {
+	if got := Unlock("zone", ""); got != "chatlog kv unlock zone" {
 		t.Errorf("Unlock global = %q", got)
 	}
-	if got := Unlock("island", "shop"); got != "chatlog kv unlock --project shop island" {
+	if got := Unlock("zone", "shop"); got != "chatlog kv unlock --project shop zone" {
 		t.Errorf("Unlock project = %q", got)
 	}
 }

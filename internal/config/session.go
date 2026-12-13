@@ -12,7 +12,7 @@ import (
 )
 
 // CompactClear is hooks.compact's one word: inside tmux PreCompact blocks the compaction and the session's own pane
-// gets /clear, then /wakeup NAME (docs/session.md).
+// gets /clear, then the resume command (docs/session.md).
 const CompactClear = "clear"
 
 // Session tunes the named sessions (docs/session.md): `chatlog session start|restore`, compact-now and the hook parts
@@ -22,11 +22,11 @@ type Session struct {
 	Command        string            `json:"command,omitempty"`          // the program a session runs; default DefaultSessionCommand
 	Args           []string          `json:"args,omitempty"`             // its arguments before the session's own (-n NAME, --resume ID)
 	Env            map[string]string `json:"env,omitempty"`              // its environment on top of the caller's
-	WakeDelay      string            `json:"wake_delay,omitempty"`       // start --wake: how long before /wakeup NAME is typed
+	WakeDelay      string            `json:"wake_delay,omitempty"`       // start --wake: how long before the resume command is typed
 	ClearDelay     string            `json:"clear_delay,omitempty"`      // PreCompact clear: how long before /clear is typed
-	ClearWakeDelay string            `json:"clear_wake_delay,omitempty"` // PreCompact clear: how long after /clear before /wakeup NAME
+	ClearWakeDelay string            `json:"clear_wake_delay,omitempty"` // PreCompact clear: how long after /clear before the resume command
 	CompactDelay   string            `json:"compact_delay,omitempty"`    // Stop with the compact-now marker: how long before /compact
-	CursorFresh    string            `json:"cursor_fresh,omitempty"`     // compact-now: how recent now/cursor/NAME must be
+	CursorFresh    string            `json:"cursor_fresh,omitempty"`     // compact-now: how recent the cursor note (the cursor role's prefix + NAME) must be
 }
 
 // The defaults of Session.
@@ -105,17 +105,17 @@ func (s Session) Program() string {
 	return DefaultSessionCommand
 }
 
-// Wake is the pause before start --wake types /wakeup NAME.
+// Wake is the pause before start --wake types the resume command.
 func (s Session) Wake() time.Duration { return duration(s.WakeDelay, DefaultWakeDelay) }
 
 // Clear is the pause before PreCompact clear types /clear.
 func (s Session) Clear() time.Duration { return duration(s.ClearDelay, DefaultClearDelay) }
 
-// ClearWake is the pause after /clear before /wakeup NAME.
+// ClearWake is the pause after /clear before the resume command.
 func (s Session) ClearWake() time.Duration { return duration(s.ClearWakeDelay, DefaultClearWakeDelay) }
 
 // Compact is the pause before the Stop hook types /compact.
 func (s Session) Compact() time.Duration { return duration(s.CompactDelay, DefaultCompactDelay) }
 
-// Fresh is how recent now/cursor/NAME must be for compact-now.
+// Fresh is how recent the cursor note must be for compact-now.
 func (s Session) Fresh() time.Duration { return duration(s.CursorFresh, DefaultCursorFresh) }

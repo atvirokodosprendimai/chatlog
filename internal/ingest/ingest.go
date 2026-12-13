@@ -21,6 +21,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/transcript"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -149,28 +150,29 @@ func resolved(p string) string {
 }
 
 // Scan reads what every file gained, then what every Hermes state.db gained. A Hermes file that cannot be read now
-// does not stop the transcripts: its error comes back after them.
+// does not stop the transcripts: its error comes back after them. The roles are read once for the whole pass.
 func (in *Ingester) Scan(ctx context.Context) error {
 	files, err := in.Files()
 	if err != nil {
 		return err
 	}
+	roles := in.roles(ctx)
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := in.File(ctx, f); err != nil {
+		if err := in.file(ctx, f, roles); err != nil {
 			return fmt.Errorf("%s: %w", f, err)
 		}
 	}
-	return in.HermesScan(ctx)
+	return in.hermesScan(ctx, roles)
 }
 
 // ToRow is the pure part: redaction already done by the parser, cut here, outside any transaction.
 func (in *Ingester) ToRow(e transcript.Exchange) store.Row {
 	c := chunk.Build(e, in.Limit)
 	sum := sha256.Sum256([]byte(c.Full))
-	id := project.FromCwd(e.Cwd, in.Store) // never the override: this may be a server a fleet agent's call started
+	id := project.FromCwd(e.Cwd, in.Store) // never the override: this may be a server started by a call that set one
 	return store.Row{
 		UUID: e.UUID, Session: e.Session, Agent: e.Agent, Seq: e.Offset, Source: e.Source, Time: e.Time, End: e.End, Cwd: e.Cwd,
 		Project: id.Name, PKey: id.Key, Closed: e.Closed, CutBytes: c.CutBytes, OverLimit: c.OverLimit,
@@ -179,8 +181,13 @@ func (in *Ingester) ToRow(e transcript.Exchange) store.Row {
 }
 
 // File reads one file from its cursor. Rows and the cursor commit together, in groups, so a kill mid-file costs a re-read of
-// the last group's text at most, never a lost or doubled exchange.
+// the last group's text at most, never a lost or doubled exchange. It reads the roles itself: one file is its own pass.
 func (in *Ingester) File(ctx context.Context, path string) error {
+	return in.file(ctx, path, in.roles(ctx))
+}
+
+// file is File with the roles of the pass.
+func (in *Ingester) file(ctx context.Context, path string, roles system.Roles) error {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -207,7 +214,8 @@ func (in *Ingester) File(ctx context.Context, path string) error {
 			held += len(r.Text)
 		}
 	}
-	tail, err := transcript.Read(path, cur.Offset, func(e transcript.Exchange, next int64) error {
+	machine := transcript.MachinePrefixes(roles.Text("machine-prefixes", nil))
+	tail, err := transcript.ReadWith(transcript.ReadIn{Path: path, Offset: cur.Offset, Machine: machine}, func(e transcript.Exchange, next int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

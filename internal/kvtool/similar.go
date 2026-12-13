@@ -15,14 +15,15 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
-// SimilarNever are the notes never picked as a neighbour, nor linked by default: state of a moment, not knowledge.
-var SimilarNever = []string{"now/", "waits/", "todo/"}
-
-// SimilarPrefixes are the notes --similar links when none are named: autolink's, less SimilarNever.
-var SimilarPrefixes = slices.DeleteFunc(slices.Clone(DefaultPrefixes), func(p string) bool { return slices.Contains(SimilarNever, p) })
+// SimilarDefault is the notes --similar links when none are named: AutolinkPrefixes less NeverLinked.
+func SimilarDefault(r system.Roles) []string {
+	never := NeverLinked(r)
+	return slices.DeleteFunc(AutolinkPrefixes(r), func(p string) bool { return slices.Contains(never, p) })
+}
 
 // The defaults of --similar: a note with fewer links than SimilarMinLinks gets its SimilarK nearest.
 const (
@@ -42,7 +43,7 @@ type Vectors interface {
 	Get(ctx context.Context, ids []int64) (map[int64][]float32, error)
 }
 
-// SimilarIn is one run of autolink --similar: the notes of Project under Prefixes (SimilarPrefixes when none) with fewer
+// SimilarIn is one run of autolink --similar: the notes of Project under Prefixes (SimilarDefault when none) with fewer
 // than MinLinks links (5 when 0) each get an edge to their K nearest notes (3 when 0) whose cosine is at least MinScore.
 // Dry prints the counts, the scores and the first pairs, and writes nothing; Batch is the edges per write (LinkBatch when 0).
 // Progress and Now are as in AutolinkIn.
@@ -62,6 +63,7 @@ type SimilarIn struct {
 	Progress io.Writer
 	Workers  int // lanes for the nearest-neighbour look, 1 when 0: the caller knows the CPUs
 	Now      func() time.Time
+	Roles    system.Roles // the autolink and link_never prefixes; zero = defaults
 }
 
 // SimilarOut counts the run: Keys under the prefixes, Under of them below MinLinks, NoVector of those with no vector yet,
@@ -86,8 +88,9 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	prog := newProgress(in.Progress, in.Now)
 	prefixes, minLinks, k := in.Prefixes, in.MinLinks, in.K
 	if len(prefixes) == 0 {
-		prefixes = SimilarPrefixes
+		prefixes = SimilarDefault(in.Roles)
 	}
+	never := NeverLinked(in.Roles)
 	if minLinks <= 0 {
 		minLinks = SimilarMinLinks
 	}
@@ -118,7 +121,7 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	for _, h := range heads {
 		if u := vector.Unit(raw[h.Rid]); u != nil {
 			unit[h.Rid] = u
-			if !hasPrefix(h.Key, SimilarNever) {
+			if !hasPrefix(h.Key, never) {
 				targets = append(targets, vector.Vec{ID: h.Rid, Unit: u})
 			}
 		}

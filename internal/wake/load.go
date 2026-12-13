@@ -15,14 +15,16 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // Note is a key a list file writes beside the list: the situation that arms the wake, say.
 type Note struct{ Key, Value string }
 
 // ParseListFile reads a list file, one entry a line: `file PATH`, `prefix P`, `follow PREFIX DEPTH`, `step TEXT`,
-// `note KEY VALUE`; blank lines and lines starting with # are skipped. An error names the line, and the caller writes nothing.
-func ParseListFile(r io.Reader) (List, []Note, error) {
+// `note KEY VALUE` (KEY under the situations role, or global/ and it); blank lines and lines starting with # are skipped.
+// An error names the line, and the caller writes nothing.
+func ParseListFile(r io.Reader, roles system.Roles) (List, []Note, error) {
 	var l List
 	var notes []Note
 	sc := bufio.NewScanner(r)
@@ -58,8 +60,9 @@ func ParseListFile(r io.Reader) (List, []Note, error) {
 				return l, notes, fmt.Errorf("line %d: note takes a key and a value", n)
 			}
 			// the situation that arms a wake is all a list file has a reason to write; the list's own keys and the rules are not its to set
-			if !strings.HasPrefix(key, know.SitPrefix) && !strings.HasPrefix(key, store.GlobalPrefix+know.SitPrefix) {
-				return l, notes, fmt.Errorf("line %d: a note's key starts with sit/ or global/sit/, not %q", n, key)
+			sit := roles.Prefix("situations")
+			if !strings.HasPrefix(key, sit) && !strings.HasPrefix(key, store.GlobalPrefix+sit) {
+				return l, notes, fmt.Errorf("line %d: a note's key starts with %s or %s%s, not %q", n, sit, store.GlobalPrefix, sit, key)
 			}
 			notes = append(notes, Note{key, strings.TrimSpace(val)})
 		default:
@@ -84,10 +87,13 @@ type ListFile struct {
 	Off   []string
 }
 
-// ReadListFile reads a list file as ParseListFile does, and two more lines: `layer global|project` (at most one) says
-// which layer the file is, and `off KIND/N` (a project layer's) turns the global entry wake/KIND/N off for the project. The
+// ReadListFile is ReadListFileWith the default roles.
+func ReadListFile(r io.Reader) (ListFile, error) { return ReadListFileWith(r, system.Roles{}) }
+
+// ReadListFileWith reads a list file as ParseListFile does, and two more lines: `layer global|project` (at most one) says
+// which layer the file is, and `off KIND/N` (a project layer's) turns the global entry <wake>KIND/N off for the project. The
 // two are taken out before the entries are parsed, blank in their place, so an error names the file's own line.
-func ReadListFile(r io.Reader) (ListFile, error) {
+func ReadListFileWith(r io.Reader, roles system.Roles) (ListFile, error) {
 	var f ListFile
 	var rest strings.Builder
 	sc := bufio.NewScanner(r)
@@ -120,12 +126,12 @@ func ReadListFile(r io.Reader) (ListFile, error) {
 	if err := sc.Err(); err != nil {
 		return f, err
 	}
-	l, notes, err := ParseListFile(strings.NewReader(rest.String()))
+	l, notes, err := ParseListFile(strings.NewReader(rest.String()), roles)
 	f.List, f.Notes = l, notes
 	return f, err
 }
 
-// LayerKeys is the keys the file writes under prefix (ListPrefix for the global layer, ProjectListPrefix for a project's):
+// LayerKeys is the keys the file writes under prefix (ListPrefixFor for the global layer, ProjectListPrefixFor for a project's):
 // the entries numbered as Keys numbers them, and each off name = OffValue. An off whose name an entry of the file also
 // numbers is an error: one key cannot be both.
 func (f ListFile) LayerKeys(prefix string) (map[string]string, error) {
@@ -140,11 +146,11 @@ func (f ListFile) LayerKeys(prefix string) (map[string]string, error) {
 	return set, nil
 }
 
-// Keys is the list as the global notes hold it: global/wake/<kind>/<NN>, numbered in order, zero-padded to two digits
-// (more when a kind has more than 99) so the keys sort as the list reads.
+// Keys is the list as the global notes hold it under the default roles: ListPrefix<kind>/<NN>, numbered in order,
+// zero-padded to two digits (more when a kind has more than 99) so the keys sort as the list reads.
 func (l List) Keys() map[string]string { return l.KeysUnder(ListPrefix) }
 
-// KeysUnder is Keys under another prefix: ProjectListPrefix for a project's own layer.
+// KeysUnder is Keys under another prefix: ListPrefixFor or ProjectListPrefixFor of the roles read.
 func (l List) KeysUnder(prefix string) map[string]string {
 	set := map[string]string{}
 	for kind, vals := range map[string][]string{KindFile: l.Files, KindPrefix: l.Prefixes, KindStep: l.Steps, KindFollow: l.Follows} {
@@ -164,19 +170,20 @@ func PlanReplace(ctx context.Context, st *store.Store, set map[string]string) (s
 }
 
 // PlanIn is a layer to replace: the store, the project whose own layer it is ("" or the global project: the global
-// list) and the keys the layer is to hold.
+// list), the keys the layer is to hold, and the roles (zero: the defaults) that place the list.
 type PlanIn struct {
 	Store   *store.Store
 	Project string
 	Set     map[string]string
+	Roles   system.Roles
 }
 
 // PlanReplaceLayer is PlanReplace for either layer: a project's plan writes that project's notes and deletes only the
-// wake/ keys it holds itself, never a global one.
+// list keys it holds itself, never a global one.
 func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
-	project, prefix := store.GlobalProject, ListPrefix
+	project, prefix := store.GlobalProject, ListPrefixFor(in.Roles)
 	if in.Project != "" && in.Project != store.GlobalProject {
-		project, prefix = in.Project, ProjectListPrefix
+		project, prefix = in.Project, ProjectListPrefixFor(in.Roles)
 	}
 	kvs, err := in.Store.KVRead(ctx, project, nil, []string{prefix}, time.Time{})
 	if err != nil {
@@ -190,8 +197,8 @@ func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
 		} else if e.Project == store.GlobalProject {
 			continue // a project's read returns the global list too: not this layer's to delete
 		}
-		if kind, _, _ := strings.Cut(entryName(k), "/"); !isKind(kind) {
-			continue // wake/core and other notes beside the list are not the list's to delete
+		if kind, _, _ := strings.Cut(entryName(k, in.Roles.Prefix("wake")), "/"); !isKind(kind) {
+			continue // a note beside the list (<wake>core) is not the list's to delete
 		}
 		if in.Set[k] == "" {
 			plan.Del = append(plan.Del, k)
@@ -202,13 +209,15 @@ func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
 	return plan, nil
 }
 
-// OwedWith is the owed situations of the merged read kvs (a project's and the global notes under sit/), once the global
-// notes' own done rows are counted: the project's merged read hides a global done behind the project's older one.
-func OwedWith(ctx context.Context, st *store.Store, kvs []store.KV) ([]know.Arm, error) {
-	owed := know.Owed(kvs)
+// OwedWith is the owed situations of the merged read kvs (a project's and the global notes under the situations role of
+// roles), once the global notes' own done rows are counted: the project's merged read hides a global done behind the
+// project's older one.
+func OwedWith(ctx context.Context, st *store.Store, roles system.Roles, kvs []store.KV) ([]know.Arm, error) {
+	sh := know.Shelves{Roles: roles}
+	owed := sh.Owed(kvs)
 	if len(owed) == 0 {
 		return nil, nil
 	}
-	global, err := st.KVRead(ctx, store.GlobalProject, nil, []string{store.GlobalPrefix + know.SitPrefix}, time.Time{})
-	return know.Owed(append(slices.Clone(kvs), global...)), err
+	global, err := st.KVRead(ctx, store.GlobalProject, nil, []string{store.GlobalPrefix + sh.Sit()}, time.Time{})
+	return sh.Owed(append(slices.Clone(kvs), global...)), err
 }

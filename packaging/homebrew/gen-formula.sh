@@ -75,7 +75,7 @@ class Chatlog < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/chatlog --version")
-    assert_match "FIRST CLASS TOOL", shell_output("#{bin}/chatlog instructions --core")
+    assert_match "How to use chatlog", shell_output("#{bin}/chatlog instructions --core")
   end
 end
 RUBY

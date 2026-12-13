@@ -109,15 +109,20 @@ func TestFindListsTheHomeAndEachProfile(t *testing.T) {
 		"srv/x/hermes.sqlite":                  {},
 	}
 	got := Find(FindIn{Home: "/h/.hermes", FS: fsys})
-	if len(got) != 2 || got[0].Path != "/h/.hermes/state.db" || got[0].Project != "hermes-fleet" ||
+	if len(got) != 2 || got[0].Path != "/h/.hermes/state.db" || got[0].Project != "hermes" ||
 		got[1].Path != "/h/.hermes/profiles/work/state.db" || got[1].Home != "/h/.hermes/profiles/work" || got[1].Project != "ops" {
 		t.Fatalf("%+v", got)
 	}
-	if got := Find(FindIn{Home: "/h/agent", FS: fsys}); len(got) != 1 || got[0].Project != "agent-fleet" {
+	if got := Find(FindIn{Home: "/h/agent", FS: fsys}); len(got) != 1 || got[0].Project != "agent" {
 		t.Fatalf("a chatlog.json without a project: %+v", got)
 	}
-	if got := Find(FindIn{Home: "/srv/x/hermes.sqlite", FS: fsys}); len(got) != 1 || got[0].Path != "/srv/x/hermes.sqlite" || got[0].Home != "/srv/x" || got[0].Project != "x-fleet" {
+	if got := Find(FindIn{Home: "/srv/x/hermes.sqlite", FS: fsys}); len(got) != 1 || got[0].Path != "/srv/x/hermes.sqlite" || got[0].Home != "/srv/x" || got[0].Project != "x" {
 		t.Fatalf("a file named directly: %+v", got)
+	}
+	for _, c := range []struct{ home, want string }{{"/h/agent", "agent-made"}, {"/h/.hermes", "hermes-made"}} { // a made-up suffix
+		if got := Find(FindIn{Home: c.home, FS: fsys, Suffix: "-made"}); len(got) == 0 || got[0].Project != c.want {
+			t.Fatalf("suffix on %s: %+v", c.home, got)
+		}
 	}
 	for _, home := range []string{"/h/none", ""} { // "" is never the current directory
 		if got := Find(FindIn{Home: home, FS: fsys}); len(got) != 0 {

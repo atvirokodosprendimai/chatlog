@@ -6,7 +6,7 @@
 
 import type { Api, Ctx, Translated } from "./types.ts"
 
-// TOOLS maps opencode tool names to the Claude Code names chatlog's notes, gates and sit/ signatures match.
+// TOOLS maps opencode tool names to the Claude Code names chatlog's notes, gates and situation signatures match.
 export const TOOLS: Record<string, string> = {
   shell: "Bash",
   bash: "Bash",

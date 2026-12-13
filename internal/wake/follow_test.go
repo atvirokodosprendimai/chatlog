@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // followGraph: now/a is the one key under now/. Out of it: applies_to known/k, decided_by chat:1 (a pointer, no key),
@@ -112,12 +113,12 @@ func TestTheDepthIsTheLinesUnlessTheFlagSaysAndZeroIsOff(t *testing.T) {
 // A list file's follow line is checked when it is loaded; one written into the notes by hand that does not parse is a
 // REFUSED line of the wake, named among the skipped, and the rest loads. The list keeps its follow lines through the notes.
 func TestAFollowLineIsCheckedAtLoadAndARefusedOneIsSkipped(t *testing.T) {
-	l, _, err := ParseListFile(strings.NewReader("prefix now/\nfollow   waits/   2\n"))
+	l, _, err := ParseListFile(strings.NewReader("prefix now/\nfollow   waits/   2\n"), system.Roles{})
 	if err != nil || strings.Join(l.Follows, "|") != "waits/ 2" || l.Keys()[ListPrefix+"follow/01"] != "waits/ 2" {
 		t.Fatalf("parsed and keyed: %v %+v", err, l)
 	}
 	for _, bad := range []string{"follow now/", "follow now/ x", "follow now/ -1", "follow now/ 10", "follow now/ 2 3"} {
-		if _, _, err := ParseListFile(strings.NewReader(bad + "\n")); err == nil || !strings.Contains(err.Error(), "line 1") {
+		if _, _, err := ParseListFile(strings.NewReader(bad+"\n"), system.Roles{}); err == nil || !strings.Contains(err.Error(), "line 1") {
 			t.Errorf("%q: refused with its line: %v", bad, err)
 		}
 	}

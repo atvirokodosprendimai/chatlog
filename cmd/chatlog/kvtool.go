@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
@@ -24,38 +26,40 @@ func kvCmd() *cli.Command { return kvCmdWith(time.Now) }
 func kvCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name:     "kv",
-		Usage:    "keep the notes in order: link writes one edge (with who stated it), autolink turns references inside values into links, islands proposes applies_to island edges from head words (writes nothing), sweep soft-deletes stale notes; inc, dec and get count; lock and unlock make a prefix append-only and back",
-		Commands: []*cli.Command{kvLinkCmd(), kvAutolinkCmd(now), kvIslandsCmd(), kvSweepCmd(now), kvIncCmd("inc"), kvIncCmd("dec"), kvGetCmd(), kvLockCmd("lock"), kvLockCmd("unlock")},
+		Usage:    "keep the notes in order: link writes one edge (with who stated it), autolink turns references inside values into links, sweep soft-deletes stale notes; inc, dec and get count; lock and unlock make a prefix append-only and back",
+		Commands: []*cli.Command{kvLinkCmd(), kvAutolinkCmd(now), kvSweepCmd(now), kvIncCmd("inc"), kvIncCmd("dec"), kvGetCmd(), kvLockCmd("lock"), kvLockCmd("unlock")},
 	}
 }
 
 func kvAutolinkCmd(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "autolink", ArgsUsage: "[PREFIX...]",
-		Usage: "link each note to what its value names (keys, supersedes wording, repeats classes, chat:<id>, <alias>@<sha>, path.ext:N, URLs) and to its family, every edge by=src; --undo takes a run back; --dangling lists edges to missing keys",
-		Description: fmt.Sprintf("Default prefixes: %v. The rules (docs/kv-linkgen.md): a named existing key gives (k see_also o); a value that\n"+
-			"starts SUPERSEDED gives (o supersedes k); 'supersedes X' or 'replaces X' gives (k supersedes X), 'superseded by X' gives\n"+
-			"(X supersedes k); a 'repeats' value links the keys it names to each other; chat:<id> gives (k decided_by chat:<id>);\n"+
-			"<alias>@<sha> gives (k see_also it); keys of one folder with one stem and a date or time suffix (-1122, -2026-11-21) are a\n"+
-			"family: each older one gets (k see_also newest); a file line path.ext:N[-M] and an http(s) URL give (k see_also it).\n"+
-			"Every edge it writes says by=src (read from a pointer); --similar edges say by=me. Never an edge to %v, to itself, to a\n"+
-			"key not read, or for a pair already linked either way; one edge per pair, the strongest. A second run finds nothing new.\n"+
-			"All new edges go in one transaction (all or nothing; a refusal exits non-zero); --undo-file FILE keeps them as JSON\n"+
-			"lines, written before the edges, and --undo FILE deletes exactly those, in one transaction. A run expects to be the\n"+
-			"only writer of links while it runs.\n\n"+
-			"--dangling prints a plan: every edge read from a live key whose subject is no live key or whose object reads as a\n"+
-			"key (its first segment is a live key's) and is none, with its fix: repoint global/X to X, or a missing key to the\n"+
-			"newest live member of its family; else delete. Filter the plan, then --apply PLAN writes it in one transaction.\n\n"+
-			"--similar links by meaning instead: each note under the prefixes (default %v) with fewer than --min-links links\n"+
-			"(out and in) gets (note see_also neighbour) to its --k nearest notes by the head vectors the server already stored\n"+
-			"(no embedder call), with cosine >= --min-score. A neighbour is never the note itself, a %v note, or\n"+
-			"one already linked to it either way; a pair is written once; a note with no vector yet is counted as no_vector.\n"+
-			"The link counts are those before the run: run it again and a note still under --min-links gets its next nearest.\n"+
-			"Run it with --dry first: it prints the scores in steps of 0.05, then the pairs at --min-score or above (0 when not\n"+
-			"given), highest score first, with both heads: the 30 highest, every one with --all. --clusters also groups those pairs\n"+
-			"into connected components (a-b and b-c are one cluster), biggest first, each with its keys and heads. Pick\n"+
+		Usage: "link each note to what its value names (keys, supersedes wording, repeat-word classes, chat:<id>, <alias>@<sha>, path.ext:N, URLs) and to its family, every edge by=src; --undo takes a run back; --dangling lists edges to missing keys",
+		Description: "Default prefixes: the autolink role (system/autolink; none until set). The rules (docs/kv-linkgen.md): a named existing key gives (k see_also o); a value that\n" +
+			"starts with the superseded word (system/superseded_word) gives (o supersedes k); 'supersedes X' or 'replaces X' gives\n" +
+			"(k supersedes X), 'superseded by X' gives (X supersedes k); a value holding the repeat word (system/repeat_word) links\n" +
+			"the keys it names to each other; chat:<id> gives (k decided_by chat:<id>); <alias>@<sha> gives (k see_also it); keys\n" +
+			"of one folder whose key stripped of the stem_suffix pattern (system/stem_suffix) is one stem are a\n" +
+			"family: each older one gets (k see_also newest); a file line path.ext:N[-M] and an http(s) URL give (k see_also it).\n" +
+			"Every edge it writes says by=src (read from a pointer); --similar edges say by=me. Never an edge to a note under the\n" +
+			"link_never role (system/link_never), to itself, to a key not read, or for a pair already linked either way; one edge\n" +
+			"per pair, the strongest. A second run finds nothing new.\n" +
+			"All new edges go in one transaction (all or nothing; a refusal exits non-zero); --undo-file FILE keeps them as JSON\n" +
+			"lines, written before the edges, and --undo FILE deletes exactly those, in one transaction. A run expects to be the\n" +
+			"only writer of links while it runs.\n\n" +
+			"--dangling prints a plan: every edge read from a live key whose subject is no live key or whose object reads as a\n" +
+			"key (its first segment is a live key's) and is none, with its fix: repoint global/X to X, or a missing key to the\n" +
+			"newest live member of its family; else delete. Filter the plan, then --apply PLAN writes it in one transaction.\n\n" +
+			"--similar links by meaning instead: each note under the prefixes (default: the autolink prefixes less the link_never\n" +
+			"ones) with fewer than --min-links links (out and in) gets (note see_also neighbour) to its --k nearest notes by the\n" +
+			"head vectors the server already stored (no embedder call), with cosine >= --min-score. A neighbour is never the note\n" +
+			"itself, a link_never note, or one already linked to it either way; a pair is written once; a note with no vector yet\n" +
+			"is counted as no_vector.\n" +
+			"The link counts are those before the run: run it again and a note still under --min-links gets its next nearest.\n" +
+			"Run it with --dry first: it prints the scores in steps of 0.05, then the pairs at --min-score or above (0 when not\n" +
+			"given), highest score first, with both heads: the 30 highest, every one with --all. --clusters also groups those pairs\n" +
+			"into connected components (a-b and b-c are one cluster), biggest first, each with its keys and heads. Pick\n" +
 			"--min-score from what it prints; a write without --min-score is refused.",
-			kvtool.DefaultPrefixes, kvtool.NeverTarget, kvtool.SimilarPrefixes, kvtool.SimilarNever),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "dry", Usage: "print the counts and the first 20 edges (with --similar: the scores and the 30 highest pairs at --min-score); write nothing"},
 			&cli.BoolFlag{Name: "all", Usage: "with --dry: print every edge found, not the first 20 (with --similar: every pair at --min-score, not the 30 highest)"},
@@ -129,11 +133,13 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				if err != nil {
 					return fmt.Errorf("--from %s: not a kv_read answer (a JSON array of notes): %w", from, err)
 				}
+				roles := cliRoles(ctx, cmd)
 				if dangling {
-					_, err = kvtool.Dangling(ctx, kvtool.DanglingIn{Store: ex, Out: cmd.Root().Writer})
+					_, err = kvtool.Dangling(ctx, kvtool.DanglingIn{Store: ex, Out: cmd.Root().Writer, Roles: roles})
 					return err
 				}
-				_, err = kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: ex, Prefixes: cmd.Args().Slice(), Dry: true, All: cmd.Bool("all"), Out: cmd.Root().Writer})
+				hint(cmd.Root().ErrWriter, autolinkHint(cmd.Args().Slice(), roles))
+				_, err = kvtool.Autolink(ctx, kvtool.AutolinkIn{Store: ex, Prefixes: cmd.Args().Slice(), Dry: true, All: cmd.Bool("all"), Out: cmd.Root().Writer, Roles: roles})
 				return err
 			}
 			st, err := openStore(cmd, 10*time.Second)
@@ -141,6 +147,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				return err
 			}
 			defer st.Close()
+			roles := storeRoles(ctx, st, os.Stderr)
 			p := cmd.String("project")
 			if p == "" {
 				cwd, err := os.Getwd()
@@ -172,7 +179,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				_, err = kvtool.ApplyDangling(ctx, kvtool.ApplyDanglingIn{Store: st, Project: p, Plan: f, Out: cmd.Root().Writer})
 				return err
 			case dangling:
-				_, err := kvtool.Dangling(ctx, kvtool.DanglingIn{Store: st, Project: p, Out: cmd.Root().Writer})
+				_, err := kvtool.Dangling(ctx, kvtool.DanglingIn{Store: st, Project: p, Out: cmd.Root().Writer, Roles: roles})
 				return err
 			case similar:
 				// the notes' vectors as the server loads them: the committed rows of chunks (over the older chromem
@@ -189,14 +196,14 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				out, err := kvtool.Similar(ctx, kvtool.SimilarIn{Store: st, Vectors: vecs, Project: p, Prefixes: cmd.Args().Slice(),
 					MinLinks: int(cmd.Int("min-links")), K: int(cmd.Int("k")), MinScore: cmd.Float("min-score"), Dry: cmd.Bool("dry"),
 					All: cmd.Bool("all"), Clusters: cmd.Bool("clusters"),
-					Out: cmd.Root().Writer, Progress: progress, Now: now, Workers: runtime.NumCPU()})
+					Out: cmd.Root().Writer, Progress: progress, Now: now, Workers: runtime.NumCPU(), Roles: roles})
 				if err != nil {
 					return err
 				}
 				failed = out.Failed
 			default:
 				in := kvtool.AutolinkIn{Store: st, Project: p, Prefixes: cmd.Args().Slice(), Dry: cmd.Bool("dry"), All: cmd.Bool("all"),
-					Out: cmd.Root().Writer, Progress: progress, Now: now}
+					Out: cmd.Root().Writer, Progress: progress, Now: now, Roles: roles}
 				var lf *lazyFile
 				if path := cmd.String("undo-file"); path != "" {
 					if _, err := os.Stat(path); err == nil {
@@ -205,6 +212,7 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 					lf = &lazyFile{path: path}
 					in.Undo = lf
 				}
+				hint(progress, autolinkHint(cmd.Args().Slice(), roles))
 				out, err := kvtool.Autolink(ctx, in)
 				if lf != nil {
 					if cerr := lf.Close(); cerr != nil && err == nil {
@@ -220,55 +228,6 @@ func kvAutolinkCmd(now func() time.Time) *cli.Command {
 				return fmt.Errorf("%d batch(es) refused: nothing of those was written", failed)
 			}
 			return nil
-		},
-	}
-}
-
-// kvIslandsCmd reads a kv_read answer on stdin and prints the applies_to island edges kvtool.IslandLinks proposes.
-func kvIslandsCmd() *cli.Command {
-	return &cli.Command{
-		Name:  "islands",
-		Usage: "propose (note applies_to island/<name>) for each global lesson/ or known/ note whose head names one island: reads a kv_read answer on stdin, prints a kv_link plan; never writes the store",
-		Description: "For: the global notes about one island that carry no applies_to island/<name> edge, so the wake and the\n" +
-			"channel cannot tell them from everyone's. Reads stdin: a kv_read answer, a JSON array of notes\n" +
-			"[{\"key\",\"value\",\"project\", optional \"out\":[{\"p\",\"o\"}]}] holding the island nodes (island/<name>) and the notes.\n" +
-			"Prints on stdout one JSON line per proposed edge, sorted by key, the shape kv_link add takes:\n" +
-			"{\"s\":\"global/lesson/x\",\"p\":\"applies_to\",\"o\":\"island/alpha\",\"by\":\"me\"}; on stderr a summary: edges per island,\n" +
-			"ambiguous (a head naming two or more islands: no edge), none, already linked.\n" +
-			"Rules (internal/kvtool/islands_words.md): islands are only the live global island/<name> keys of the input\n" +
-			"(island/common never by words); a candidate is a global lesson/ or known/ note, not a <note>/sightings counter, with\n" +
-			"no applies_to island/* edge; a head names an island by the node's name as a word, case-insensitive, on word\n" +
-			"boundaries, and by the words --words FILE gives it: one line per island, island<TAB>word word ... (# a comment);\n" +
-			"=Word keeps its case, word* is a stem, - turns the island's own name off. It never writes the store: read the plan,\n" +
-			"keep the right lines, link them with kv_link.\n\n" +
-			"Example: chatlog kv islands --words islands.tsv < notes.json > plan.jsonl 2> summary.txt",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "words", Usage: "a words file: island<TAB>word word ... per line (=Word keeps case, word* a stem, - the name off)"},
-		},
-		Action: func(_ context.Context, cmd *cli.Command) error {
-			if cmd.NArg() > 0 {
-				return fmt.Errorf("islands reads stdin and takes no arguments, got %v", cmd.Args().Slice())
-			}
-			var words kvtool.IslandWords
-			if p := cmd.String("words"); p != "" {
-				f, err := os.Open(p)
-				if err != nil {
-					return fmt.Errorf("--words: %w", err)
-				}
-				words, err = kvtool.ParseIslandWords(f)
-				if cerr := f.Close(); err == nil && cerr != nil {
-					err = cerr
-				}
-				if err != nil {
-					return fmt.Errorf("--words %s: %w", p, err)
-				}
-			}
-			summary := cmd.Root().ErrWriter
-			if summary == nil {
-				summary = os.Stderr
-			}
-			_, err := kvtool.IslandPlan(kvtool.IslandPlanIn{Notes: cmd.Root().Reader, Words: words, Out: cmd.Root().Writer, Summary: summary})
-			return err
 		},
 	}
 }
@@ -297,10 +256,26 @@ func (l *lazyFile) Close() error {
 	return l.f.Close()
 }
 
+// hint writes line and a newline to w; an empty line writes nothing.
+func hint(w io.Writer, line string) {
+	if line != "" {
+		fmt.Fprintln(w, line)
+	}
+}
+
+// autolinkHint is the stderr line of an autolink run that reads no note because no prefix was given and the autolink
+// role holds none; "" otherwise.
+func autolinkHint(given []string, roles system.Roles) string {
+	if len(given) > 0 || len(kvtool.AutolinkPrefixes(roles)) > 0 {
+		return ""
+	}
+	return "no autolink prefixes: set the role system/autolink (docs/system.md) or pass prefixes"
+}
+
 func kvSweepCmd(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name:  "sweep",
-		Usage: "soft-delete the stale notes (past their expiry, or a now/ waits/ task/ note older than 12 h) older than --min-age; kv_read with deleted still finds them",
+		Usage: "soft-delete the stale notes (past their expiry, or under the stale prefixes, system/stale, older than system/stale_after) older than --min-age; kv_read with deleted still finds them",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "dry", Usage: "count them; delete nothing"},
 			&cli.IntFlag{Name: "min-age", Value: 3, Usage: "days a stale note must be old to go"},
@@ -327,8 +302,20 @@ func kvSweepCmd(now func() time.Time) *cli.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.Root().Writer, out.String())
-			return err
+			if _, err = fmt.Fprintln(cmd.Root().Writer, out.String()); err != nil {
+				return err
+			}
+			hint(cmd.Root().ErrWriter, sweepHint(out, storeRoles(ctx, st, cmd.Root().ErrWriter)))
+			return nil
 		},
 	}
+}
+
+// sweepHint is the stderr line of a sweep that found nothing while the stale role holds no prefix, so only a note past
+// its expiry could ever go; "" otherwise.
+func sweepHint(out kvtool.SweepOut, roles system.Roles) string {
+	if out.N > 0 || out.Skipped > 0 || len(roles.List("stale")) > 0 {
+		return ""
+	}
+	return "no stale prefixes and nothing past an expiry to sweep: set the role system/stale (docs/system.md) to sweep old notes"
 }

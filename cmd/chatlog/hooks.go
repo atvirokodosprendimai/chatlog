@@ -116,7 +116,7 @@ func hookCmd(cfg config.File, cfgErr error) *cli.Command {
 			recall := func(ctx context.Context, project, q string, limit int) ([]search.KVHit, error) {
 				return client.KVSearch(ctx, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
 			}
-			// the knowledge lines: a session without a channel (claude -p) hears new global knowledge at its next prompt
+			// the pushed notes: a session without a channel (claude -p) hears new global notes at its next prompt
 			d := hookDeps(hookDepsIn{Dir: dir, Store: st, Config: cfg, Recall: recall,
 				KnowHook: os.Getenv("CHATLOG_KNOW_HOOK"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT")})
 			if err := hook.Run(ctx, event, bytes.NewReader(in), out, d); err != nil {

@@ -79,8 +79,9 @@ func TestTwoTabsEachSeeTheirOwnTailWakeAndNotes(t *testing.T) {
 			t.Fatalf("tail of %s: %+v %v", c.key, items, err)
 		}
 	}
-	st.KVWrite(ctx, ka, map[string]string{"now/job": "alpha job", "global/rule/all": "for every project"}, nil)
-	st.KVWrite(ctx, kb, map[string]string{"now/job": "beta job"}, nil)
+	st.KVWrite(ctx, ka, map[string]string{"zone/job": "alpha job", "global/memo/all": "for every project"}, nil)
+	st.KVWrite(ctx, kb, map[string]string{"zone/job": "beta job"}, nil)
+	shelves := rolesOf("wake_shelves", "zone/ memo/ log/")
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		key        string
@@ -89,7 +90,7 @@ func TestTwoTabsEachSeeTheirOwnTailWakeAndNotes(t *testing.T) {
 		{ka, []string{"alpha job", "for every project", "fix the release script of alpha"}, []string{"beta"}},
 		{kb, []string{"beta job", "for every project", "rotate the keys of beta"}, []string{"alpha"}},
 	} {
-		d, err := Digest(ctx, st, Compact, c.key, now, 24000)
+		d, err := DigestFor(ctx, st, DigestIn{Kind: Compact, Project: c.key, Now: now, Limit: 24000, Roles: shelves})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +105,7 @@ func TestTwoTabsEachSeeTheirOwnTailWakeAndNotes(t *testing.T) {
 			}
 		}
 	}
-	if got, _ := st.KVRead(ctx, kb, nil, []string{"now/"}, time.Time{}); len(got) != 1 || got[0].Value != "beta job" {
+	if got, _ := st.KVRead(ctx, kb, nil, []string{"zone/"}, time.Time{}); len(got) != 1 || got[0].Value != "beta job" {
 		t.Errorf("kv_read of beta: %+v", got)
 	}
 }
@@ -115,7 +116,7 @@ func TestRenamingTheFolderKeepsTheProject(t *testing.T) {
 	old := repo(t, filepath.Join(t.TempDir(), "webshop"), "a")
 	tab(t, st, old, "s1", "before the rename")
 	key := project.Resolve(old, st).Key
-	st.KVWrite(ctx, key, map[string]string{"fact/db": "postgres"}, nil)
+	st.KVWrite(ctx, key, map[string]string{"log/db": "postgres"}, nil)
 	renamed := filepath.Join(filepath.Dir(old), "shop")
 	if err := os.Rename(old, renamed); err != nil {
 		t.Fatal(err)
@@ -129,14 +130,14 @@ func TestRenamingTheFolderKeepsTheProject(t *testing.T) {
 		t.Fatalf("tail after the rename: %+v %v", items, err)
 	}
 	for _, name := range []string{"webshop", "shop", key} {
-		if got, err := st.KVRead(ctx, name, []string{"fact/db"}, nil, time.Time{}); err != nil || len(got) != 1 || got[0].Value != "postgres" {
+		if got, err := st.KVRead(ctx, name, []string{"log/db"}, nil, time.Time{}); err != nil || len(got) != 1 || got[0].Value != "postgres" {
 			t.Errorf("kv_read as %q: %+v %v", name, got, err)
 		}
 		if items, _, _ := st.Tail(ctx, name, "", 0, 100000); len(items) != 2 {
 			t.Errorf("tail as %q: %d", name, len(items))
 		}
 	}
-	if d, _ := Digest(ctx, st, Compact, "shop", time.Now(), 24000); !strings.Contains(d, "postgres") || !strings.Contains(d, "before the rename") || !strings.Contains(d, "after the rename") {
+	if d, _ := DigestFor(ctx, st, DigestIn{Kind: Compact, Project: "shop", Now: time.Now(), Limit: 24000, Roles: rolesOf("wake_shelves", "log/")}); !strings.Contains(d, "postgres") || !strings.Contains(d, "before the rename") || !strings.Contains(d, "after the rename") {
 		t.Errorf("the digest after the rename:\n%s", d)
 	}
 }

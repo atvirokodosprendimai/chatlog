@@ -21,10 +21,11 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// gatesInForce says which gates and hook notes (hook/on/) this directory's project has on, and which of their notes do
-// not read.
+// gatesInForce says which gates and hook notes (the hooks role's gate/ and on/) this directory's project has on, and
+// which of their notes do not read.
 func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	st, err := openStore(cmd, 5*time.Second)
 	if err != nil {
@@ -35,7 +36,9 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the working directory cannot be read (%v): its project's gates are not known", err)
 	}
-	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gate.Prefix, hookon.Prefix}, time.Time{})
+	hooks := storeRoles(ctx, st, cmd.Root().ErrWriter).Prefix("hooks")
+	gatePrefix, onPrefix := hooks+"gate/", hooks+"on/"
+	kvs, err := st.KVRead(ctx, project.Resolve(cwd, st).Key, nil, []string{gatePrefix, onPrefix}, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -48,12 +51,12 @@ func gatesInForce(ctx context.Context, cmd *cli.Command) (string, error) {
 	}
 	names := p.Gates.On()
 	for _, n := range on.Notes {
-		names = append(names, hookon.Prefix+n.Event+"/"+n.Name)
+		names = append(names, onPrefix+n.Event+"/"+n.Name)
 	}
 	if len(names) > 0 {
 		return "on: " + strings.Join(names, " "), nil
 	}
-	return fmt.Sprintf("none on (%s<name> = on turns one on: %s)", gate.Prefix, strings.Join(gate.Names, " ")), nil
+	return fmt.Sprintf("none on (%s<name> = on turns one on: %s)", gatePrefix, strings.Join(gate.Names, " ")), nil
 }
 
 // wakeSection says what wake.json asks of a dump, and whether each command can run.
@@ -94,11 +97,12 @@ func gatesFire(ctx context.Context, exe string) (string, error) {
 		_, err = st.KVWrite(ctx, store.GlobalProject, set, nil)
 		return errors.Join(err, st.Close())
 	}
-	if err := write(map[string]string{gate.Prefix + gate.Act: "on", gate.Prefix + gate.Recall: "on"}); err != nil {
+	gates := system.Defaults().Prefix("hooks") + "gate/" // a throwaway store holds no role note: every role reads its default
+	if err := write(map[string]string{gates + gate.Act: "on", gates + gate.Recall: "on"}); err != nil {
 		return "", err
 	}
-	user := `{"type":"user","message":{"role":"user","content":"why is the doctor red?"}}`
-	recall := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"mcp__chatlog__kv_search","input":{"query":"doctor"}}]}}`
+	user := `{"type":"user","message":{"role":"user","content":"what does the check say?"}}`
+	recall := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"mcp__chatlog__kv_search","input":{"query":"check"}}]}}`
 	plain, recalled := filepath.Join(tmp, "plain.jsonl"), filepath.Join(tmp, "recalled.jsonl")
 	if err := os.WriteFile(plain, []byte(user+"\n"), 0o600); err != nil {
 		return "", err
@@ -124,7 +128,7 @@ func gatesFire(ctx context.Context, exe string) (string, error) {
 		{nil, "PreToolUse", edit(plain), memory, "deny"},
 		{nil, "PreToolUse", edit(recalled), "", "deny"},
 		{nil, "PreToolUse", edit(recalled), "", hook.ActRecallLine},
-		{map[string]string{gate.Prefix + gate.Act + "/autorecall": "off"}, "PreToolUse", edit(plain), `"permissionDecision":"deny"`, ""},
+		{map[string]string{gates + gate.Act + "/autorecall": "off"}, "PreToolUse", edit(plain), `"permissionDecision":"deny"`, ""},
 		{nil, "PreToolUse", edit(recalled), "", "deny"},
 		{nil, "Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q}`, plain), `"decision":"block"`, ""},
 		{nil, "Stop", fmt.Sprintf(`{"session_id":"doctor","cwd":"/doctor","transcript_path":%q,"stop_hook_active":true}`, plain), "", "block"},

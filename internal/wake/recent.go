@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // The recent keys: after a /clear the newest state is in the notes written just before it (a handoff, a rule of the last
@@ -24,25 +25,27 @@ const recentHeader = "=== KV recent "
 var recentPrefixes = []string{"", store.GlobalPrefix}
 
 // RecentIn is what ReadRecent needs: the store, the project, the window's length (0 or less: no section) and its end,
-// the dump's time, and the wake's follow prefixes (Layered.FollowPrefixes) for the island filter (island.go).
+// the dump's time, the wake's follow prefixes (Layered.FollowPrefixes) and the roles (zero: the defaults) for the scope
+// filter (scope.go).
 type RecentIn struct {
 	Store   *store.Store
 	Project string
 	Minutes int
 	Now     time.Time
 	Follows []string
+	Roles   system.Roles
 }
 
 // Recent is the recent keys read: the window, the notes changed in it (newest change first, a global key named with
-// global/, bodies whole, edges hung on), how many global island notes the island filter left out, or the error that
+// global/, bodies whole, edges hung on), how many global scope notes the scope filter left out, or the error that
 // stopped the read.
 type Recent struct {
-	On            bool
-	Minutes       int
-	Since, Until  time.Time
-	Notes         []store.KV
-	IslandSkipped int
-	Err           string
+	On           bool
+	Minutes      int
+	Since, Until time.Time
+	Notes        []store.KV
+	ScopeSkipped int
+	Err          string
 }
 
 // ReadRecent reads the keys changed in the window. A read that fails is a section that says so, never an error of the
@@ -52,19 +55,20 @@ func ReadRecent(ctx context.Context, in RecentIn) Recent {
 		return Recent{}
 	}
 	r := Recent{On: true, Minutes: in.Minutes, Until: in.Now, Since: in.Now.Add(-time.Duration(in.Minutes) * time.Minute)}
-	notes, skipped, err := readRecent(ctx, in.Store, in.Project, in.Follows, r.Since, r.Until)
+	notes, skipped, err := readRecent(ctx, in, r.Since, r.Until)
 	if err != nil {
 		r.Err = err.Error()
 		return r
 	}
-	r.Notes, r.IslandSkipped = notes, skipped
+	r.Notes, r.ScopeSkipped = notes, skipped
 	return r
 }
 
 // readRecent finds the keys by their heads (no body read), then reads those keys whole, keeps what is still in the window
-// (a key written between the two reads has left it), hangs their edges on them and leaves out the global island notes
-// the follows do not reach (islandSkip), counted.
-func readRecent(ctx context.Context, st *store.Store, project string, follows []string, since, until time.Time) ([]store.KV, int, error) {
+// (a key written between the two reads has left it), hangs their edges on them and leaves out the global scope notes
+// the follows do not reach (scopeSkip), counted.
+func readRecent(ctx context.Context, in RecentIn, since, until time.Time) ([]store.KV, int, error) {
+	st, project := in.Store, in.Project
 	heads, err := st.KVReadFull(ctx, project, nil, recentPrefixes, time.Time{}, true, false)
 	if err != nil {
 		return nil, 0, err
@@ -95,7 +99,7 @@ func readRecent(ctx context.Context, st *store.Store, project string, follows []
 			notes[i].Out, notes[i].In = append(notes[i].Out, out[b]...), append(notes[i].In, into[b]...)
 		}
 	}
-	kept, skipped, _ := islandSkip(notes, out, follows)
+	kept, skipped, _ := scopeSkip(notes, out, in.Follows, in.Roles)
 	return kept, skipped, nil
 }
 

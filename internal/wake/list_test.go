@@ -18,6 +18,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func listStore(t *testing.T) *store.Store {
@@ -138,10 +139,10 @@ func TestBuildReadsEachPrefixWholeWithBodiesAndCountsThem(t *testing.T) {
 
 func TestOutlineNamesTheKeyThatFinishesTheWake(t *testing.T) {
 	r := buildOf(t, listStore(t), List{}, "/w")
-	if out := r.Outline("醒"); !strings.Contains(out, `kv_write sit/醒/done = "<that LOADED line>"`) {
+	if out := r.Outline("醒"); !strings.Contains(out, `kv_write situation/醒/done = "<that LOADED line>"`) {
 		t.Errorf("%s", out)
 	}
-	if out := r.Outline(); !strings.Contains(out, "sit/<g>/done") || !strings.Contains(out, "chatlog wake --dump") {
+	if out := r.Outline(); !strings.Contains(out, "situation/<g>/done") || !strings.Contains(out, "chatlog wake --dump") {
 		t.Errorf("%s", out)
 	}
 }
@@ -224,11 +225,11 @@ func TestDumpWritesPagesReplacesOnlyItsOwnAndRefusesALink(t *testing.T) {
 }
 
 func TestListFileLinesAndTheKeysTheyBecome(t *testing.T) {
-	l, notes, err := ParseListFile(strings.NewReader("# c\n\nfile ~/a.md\nfile  $PWD/CLAUDE.md \nprefix rule/\nstep call skill x y\nnote sit/醒 wake | load\n"))
+	l, notes, err := ParseListFile(strings.NewReader("# c\n\nfile ~/a.md\nfile  $PWD/CLAUDE.md \nprefix rule/\nstep call skill x y\nnote situation/醒 wake | load\n"), system.Roles{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(l.Files, "|") != "~/a.md|$PWD/CLAUDE.md" || l.Prefixes[0] != "rule/" || l.Steps[0] != "call skill x y" || len(notes) != 1 || notes[0].Key != "sit/醒" || notes[0].Value != "wake | load" {
+	if strings.Join(l.Files, "|") != "~/a.md|$PWD/CLAUDE.md" || l.Prefixes[0] != "rule/" || l.Steps[0] != "call skill x y" || len(notes) != 1 || notes[0].Key != "situation/醒" || notes[0].Value != "wake | load" {
 		t.Fatalf("%+v %+v", l, notes)
 	}
 	k := l.Keys()
@@ -236,7 +237,7 @@ func TestListFileLinesAndTheKeysTheyBecome(t *testing.T) {
 		t.Fatalf("%v", k)
 	}
 	for in, want := range map[string]string{"step ok\nfile\n": "line 2", "nope x\n": "line 1", "note onlykey\n": "line 1", "prefix \n": "line 1"} {
-		if _, _, err := ParseListFile(strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := ParseListFile(strings.NewReader(in), system.Roles{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
 		}
 	}
@@ -390,14 +391,14 @@ func TestACutFileAndASkippedOneAreInTheLoadedLine(t *testing.T) {
 	}
 }
 
-func TestANoteLineWritesOnlyUnderSit(t *testing.T) {
-	for _, ok := range []string{"note sit/醒 x\n", "note global/sit/醒/on/1 startup\n"} {
-		if _, _, err := ParseListFile(strings.NewReader(ok)); err != nil {
+func TestANoteLineWritesOnlyUnderTheSituations(t *testing.T) {
+	for _, ok := range []string{"note situation/醒 x\n", "note global/situation/醒/on/1 startup\n"} {
+		if _, _, err := ParseListFile(strings.NewReader(ok), system.Roles{}); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"note hook/prompt/1 x\n", "note global/wake/file/01 /etc/passwd\n", "note wake/file/01 x\n", "note rule/x y\n"} {
-		if _, _, err := ParseListFile(strings.NewReader(bad)); err == nil || !strings.Contains(err.Error(), "line 1") {
+		if _, _, err := ParseListFile(strings.NewReader(bad), system.Roles{}); err == nil || !strings.Contains(err.Error(), "line 1") {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
@@ -478,8 +479,8 @@ func TestACutFileEndsAtTheLastWholeLineThatFits(t *testing.T) {
 
 // Review (rv-tests-design): the longest line the hook can print is still short: a key of 128 bytes, a 16 byte source, a long temp dir
 func TestTheLongestReminderFits(t *testing.T) {
-	g := strings.Repeat("g", 128-len("sit/")-len("/done"))
-	m := Reminder(know.Arm{Group: g, Source: strings.Repeat("s", 40), Since: time.Now()}, "/var/folders/zz/abcdefghijklmnopqrstuvwxyz0123456789/T/chatlog-wake-501-ab12cd34")
+	g := strings.Repeat("g", 128-len(doneKey(system.Roles{}, "")))
+	m := Reminder(system.Roles{}, know.Arm{Group: g, Source: strings.Repeat("s", 40), Since: time.Now()}, "/var/folders/zz/abcdefghijklmnopqrstuvwxyz0123456789/T/chatlog-wake-501-ab12cd34")
 	if len(m) > 400 {
 		t.Fatalf("%d bytes: %s", len(m), m)
 	}

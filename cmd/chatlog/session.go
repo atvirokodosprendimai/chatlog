@@ -68,7 +68,7 @@ func sessionCmdWith(cfg config.File, d sessionDeps) *cli.Command {
 		Description: "NAME: " + session.NameRule + "; without it, this folder's name. " +
 			"A tmux session NAME that runs is ended first, with everything in it. The program, its first arguments and its " +
 			"environment come from session.json (default: plain claude); the arguments after -- follow the session's own. " +
-			"--wake types /wakeup NAME into the session once it is up (session.json wake_delay, default 20s). " +
+			"--wake types the resume command into the session once it is up (session.json wake_delay, default 20s). " +
 			"Starts the chatlog server when it does not answer. Global flags (--data-dir) go before `session`.",
 		Commands: []*cli.Command{
 			sub("start", false, "start a new session NAME (claude -n NAME) in tmux and attach to it (inside tmux: switch to it)"),

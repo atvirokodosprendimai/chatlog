@@ -35,14 +35,14 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 				if _, ok := ctx.Deadline(); !ok || q != query {
 					return nil, fmt.Errorf("no budget or another query: %q", q)
 				}
-				return []search.KVHit{hit("sit/x", 0.95), hit("known/meaning", 0.8), hit("known/far", 0.6), hit("lesson/human-sync-rv-unbound", 0.5)}, nil
+				return []search.KVHit{hit("situation/x", 0.95), hit("known/meaning", 0.8), hit("known/far", 0.6), hit("lesson/sync-unbound", 0.5)}, nil
 			},
-			want: "memory x4 open: known/meaning lesson/human-sync-rv-unbound", found: 2},
+			want: "memory x4 open: known/meaning lesson/sync-unbound", found: 2},
 		{name: "the meaning search fails: logged, the words still answer", err: errText, hash: "0e9991742f90cb98",
 			recall: func(context.Context, string, string, int) ([]search.KVHit, error) {
 				return nil, errors.New("embedder down")
 			},
-			want: "memory x4 open: lesson/human-sync-rv-unbound", found: 1, logged: "embedder down"},
+			want: "memory x4 open: lesson/sync-unbound", found: 1, logged: "embedder down"},
 		{name: "nothing found: the miss", err: "zzz: qqq broke at 0x7f3a", hash: "2ae7a8efb6baa052",
 			want: "you keep failing here (4 times): no memory holds this error yet", found: 0},
 	} {
@@ -56,7 +56,7 @@ func TestRagNoteSaysTheKeysMemoryHolds(t *testing.T) {
 				"hook/on/posttool/failrag/key", "similar", "hook/on/posttool/failrag/counter", "failsim", "hook/on/posttool/failrag/count", "4",
 				"hook/on/posttool/failrag/action", "rag known/ lesson/",
 				"hook/on/posttool/failrag/miss", "you keep failing here ({count} times): no memory holds this error yet",
-				"lesson/human-sync-rv-unbound", "set -u: 'rv: unbound variable' in human-sync.sh",
+				"lesson/sync-unbound", "set -u: 'rv: unbound variable' in sync.sh",
 				"known/vars", "a variable")
 			h := c.hash
 			r.kv("counter/hook/failsim/s1/"+h, "3")

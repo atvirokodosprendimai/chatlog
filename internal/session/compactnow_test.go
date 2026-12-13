@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // cnNow is the fixed clock of the compact-now tests.
@@ -34,7 +35,7 @@ func cnIn(t *testing.T, name string, env map[string]string, c *cursorFake) (Comp
 	t.Helper()
 	f := NewFake(map[string]string{"%7": "work"})
 	return CompactNowIn{Name: name, Env: func(k string) string { return env[k] }, Tmux: f, Dir: t.TempDir(),
-		Now: cnNow, CursorAt: c.CursorAt}, f
+		Now: cnNow, CursorAt: c.CursorAt, Roles: madeUp}, f
 }
 
 func markerLeft(in CompactNowIn, name string) bool {
@@ -55,12 +56,12 @@ func TestCompactNowOutsideTmuxNoName(t *testing.T) {
 	}
 }
 
-// N2: no cursor note: refused (exit 1), no marker.
+// N2: no cursor note: refused (exit 1) with the text compact-refused naming the cursor key, no marker.
 func TestCompactNowNoCursorRefused(t *testing.T) {
 	c := &cursorFake{}
 	in, _ := cnIn(t, "work", nil, c)
 	out, err := CompactNow(in)
-	if err != nil || out.Code != 1 || !strings.Contains(out.Message, "refused: now/cursor/work was not written in the last 10m0s") {
+	if err != nil || out.Code != 1 || out.Message != "compact-now: refused: pos/work was not written in the last 10m0s; write it (where the work stands and the next step), then run this again" {
 		t.Fatalf("got %+v, %v", out, err)
 	}
 	if markerLeft(in, "work") {
@@ -73,11 +74,31 @@ func TestCompactNowFreshCursorQueued(t *testing.T) {
 	c := &cursorFake{at: cnNow.Add(-time.Minute), found: true}
 	in, _ := cnIn(t, "work", nil, c)
 	out, err := CompactNow(in)
-	if err != nil || out.Code != 0 || out.Message != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup work instead)" {
+	if err != nil || out.Code != 0 || out.Message != "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /resume-made-up work instead)" {
 		t.Fatalf("got %+v, %v", out, err)
 	}
 	if !markerLeft(in, "work") || len(c.asked) != 1 || c.asked[0] != "work" {
 		t.Fatalf("marker %v, asked %v", markerLeft(in, "work"), c.asked)
+	}
+}
+
+// The default roles: the cursor key under cursor/, and nothing typed after /clear (no resume command).
+func TestCompactNowDefaultRoles(t *testing.T) {
+	for _, c := range []struct {
+		cursor *cursorFake
+		want   CompactNowOut
+	}{
+		{&cursorFake{}, CompactNowOut{1, "compact-now: refused: cursor/work was not written in the last 10m0s; write it (where the work stands and the next step), then run this again"}},
+		{&cursorFake{at: cnNow, found: true}, CompactNowOut{0, "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear instead)"}},
+	} {
+		in, _ := cnIn(t, "work", nil, c.cursor)
+		in.Roles = system.Roles{}
+		if out, err := CompactNow(in); err != nil || out != c.want {
+			t.Errorf("got %+v, %v, want %+v", out, err, c.want)
+		}
+	}
+	if CursorKeyOf(system.Roles{}, "work") != "cursor/work" || CursorKeyOf(madeUp, "work") != "pos/work" {
+		t.Errorf("cursor keys %q %q", CursorKeyOf(system.Roles{}, "work"), CursorKeyOf(madeUp, "work"))
 	}
 }
 

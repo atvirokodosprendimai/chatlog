@@ -182,7 +182,7 @@ func TestTheTwoLayerDumpGolden(t *testing.T) {
 	st := listStore(t)
 	put(t, st, "global", map[string]string{
 		"rule/think": "think in pipes", "wake/prefix/01": "rule/", "wake/file/01": "/nowhere/shared.md",
-		"wake/step/01": "on demand: kv_search the nouns", "wake/step/02": "the shared fleet step",
+		"wake/step/01": "on demand: kv_search the nouns", "wake/step/02": "a step every project shares",
 	}, nil)
 	put(t, st, "webshop", map[string]string{
 		"lesson/cart": "the cart lesson", "wake/prefix/01": "lesson/", "wake/step/01": "run the shop tests",

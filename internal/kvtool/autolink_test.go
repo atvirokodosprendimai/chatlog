@@ -69,7 +69,7 @@ func TestFindRules(t *testing.T) {
 			nil, []Found{l("rule/b2", "supersedes", "rule/b1", RuleWording)}, 0},
 		{"superseded by X: X supersedes the note", []store.KV{{Key: "rule/c1", Value: "old way, superseded by rule/c2"}, {Key: "rule/c2", Value: "new"}},
 			nil, []Found{l("rule/c2", "supersedes", "rule/c1", RuleWording)}, 0},
-		{"repeats: the named repeats link each other", []store.KV{{Key: "lesson/k", Value: "repeats 3 (lesson/a, lesson/b)"},
+		{"the repeat word: the named repeats link each other", []store.KV{{Key: "lesson/k", Value: "again 3 (lesson/a, lesson/b)"},
 			{Key: "lesson/a", Value: "x"}, {Key: "lesson/b", Value: "y"}},
 			nil, []Found{l("lesson/k", "see_also", "lesson/a", RuleNamed), l("lesson/k", "see_also", "lesson/b", RuleNamed),
 				l("lesson/a", "see_also", "lesson/b", RuleRepeats)}, 0},
@@ -104,7 +104,7 @@ func TestFindRules(t *testing.T) {
 			for _, p := range c.linked {
 				linked[p] = true
 			}
-			got := Find(FindIn{Notes: c.notes, Linked: linked})
+			got := Find(FindIn{Notes: c.notes, Linked: linked, Roles: setupRoles(t)})
 			if !slices.Equal(got.Links, c.want) || got.Already != c.already {
 				t.Fatalf("got %v (already %d)\nwant %v (already %d)", got.Links, got.Already, c.want, c.already)
 			}
@@ -116,18 +116,18 @@ func TestFindRules(t *testing.T) {
 	for i := range familyMax + 1 {
 		many = append(many, store.KV{Key: fmt.Sprintf("known/w-12%02d", i+1), Value: "w", Time: at(i)})
 	}
-	if got := Find(FindIn{Notes: many}); len(got.Links) != 0 {
+	if got := Find(FindIn{Notes: many, Roles: setupRoles(t)}); len(got.Links) != 0 {
 		t.Fatalf("%d members made a family: %v", len(many), got.Links)
 	}
-	// repeats takes the first repeatsMax keys in the order the value names them
-	notes := []store.KV{{Key: "lesson/k7", Value: "repeats 7: lesson/z lesson/y lesson/x lesson/w lesson/v lesson/u lesson/t"}}
+	// the repeat word takes the first repeatsMax keys in the order the value names them
+	notes := []store.KV{{Key: "lesson/k7", Value: "again 7: lesson/z lesson/y lesson/x lesson/w lesson/v lesson/u lesson/t"}}
 	for _, k := range []string{"t", "u", "v", "w", "x", "y", "z"} {
 		notes = append(notes, store.KV{Key: "lesson/" + k, Value: k})
 	}
-	got := Find(FindIn{Notes: notes})
+	got := Find(FindIn{Notes: notes, Roles: setupRoles(t)})
 	if got.ByRule[RuleRepeats] != 15 || got.ByRule[RuleNamed] != 7 || !slices.Contains(got.Links, l("lesson/z", "see_also", "lesson/y", RuleRepeats)) ||
 		slices.ContainsFunc(got.Links, func(f Found) bool { return f.Rule == RuleRepeats && (f.S == "lesson/t" || f.O == "lesson/t") }) {
-		t.Fatalf("repeats class: %v", got.Links)
+		t.Fatalf("repeat class: %v", got.Links)
 	}
 }
 
@@ -137,11 +137,11 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 		t.Fatal(err)
 	}
 	var dry bytes.Buffer
-	if out, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Dry: true, Out: &dry}); err != nil || out.Failed != 0 {
+	if out, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Dry: true, Out: &dry}); err != nil || out.Failed != 0 {
 		t.Fatalf("dry: %+v %v", out, err)
 	}
 	head := "keys 2, edges found 2 (supersedes 1, decided_by 1, see_also 0), already linked 0\n" +
-		"rule named: 1\nrule wording: 0\nrule repeats: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n"
+		"rule named: 1\nrule wording: 0\nrule repeat: 0\nrule chat: 1\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n"
 	if want := head + "rule/a\tsupersedes\tfact/b\tnamed\nfact/b\tdecided_by\tchat:5\tchat\n"; dry.String() != want {
 		t.Fatalf("dry:\n%q\nwant\n%q", dry.String(), want)
 	}
@@ -150,7 +150,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 	}
 	c := &countingNotes{Store: s, calls: map[string]int{}}
 	var buf, undo bytes.Buffer
-	out, err := Autolink(ctx, AutolinkIn{Store: c, Project: "p", Out: &buf, Undo: &undo})
+	out, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: c, Project: "p", Out: &buf, Undo: &undo})
 	if err != nil || out.Failed != 0 || out.Found.Keys != 2 || c.calls["KVLink"] != 1 || !strings.HasSuffix(buf.String(), "write: ok, 2 edges\n") {
 		t.Fatalf("one call, one transaction: %+v %v %v\n%s", out, err, c.calls, buf.String())
 	}
@@ -161,7 +161,7 @@ func TestAutolinkWritesTheEdgesInOneCallAndASecondRunFindsNothing(t *testing.T) 
 	if want := "{\"s\":\"rule/a\",\"p\":\"supersedes\",\"o\":\"fact/b\",\"rule\":\"named\"}\n{\"s\":\"fact/b\",\"p\":\"decided_by\",\"o\":\"chat:5\",\"rule\":\"chat\"}\n"; undo.String() != want {
 		t.Fatalf("undo file:\n%s\nwant\n%s", undo.String(), want)
 	}
-	again, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}})
+	again, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &bytes.Buffer{}})
 	if err != nil || len(again.Found.Links) != 0 || again.Found.Already != 2 { // pairs, not candidates: rule/a-fact/b was found twice
 		t.Fatalf("a second run: %+v %v", again.Found, err)
 	}
@@ -177,7 +177,7 @@ func TestUndoDeletesOnlyTheRunsEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	var undo bytes.Buffer
-	if _, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}, Undo: &undo}); err != nil {
+	if _, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &bytes.Buffer{}, Undo: &undo}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -206,7 +206,7 @@ func TestUndoDeletesOnlyTheRunsEdges(t *testing.T) {
 func TestDangleProposesRepointOrDelete(t *testing.T) {
 	live := map[string]int64{"rule/a": 1, "rule/x-1201": 2, "rule/x-1205": 3, "rule/h": 4, "now/n": 5}
 	e := func(s, p, o string) store.Link { return store.Link{S: s, P: p, O: o} }
-	got := Dangle(DangleIn{Live: live, Edges: []store.Link{
+	got := Dangle(DangleIn{Roles: setupRoles(t), Live: live, Edges: []store.Link{
 		e("rule/a", "see_also", "rule/x-1130"),
 		e("rule/a", "see_also", "global/rule/h"),
 		e("rule/a", "see_also", "rule/gone"),
@@ -247,7 +247,7 @@ func TestDanglingPrintsAPlanAndApplyDanglingWritesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plan bytes.Buffer
-	d, err := Dangling(ctx, DanglingIn{Store: s, Project: "p", Out: &plan})
+	d, err := Dangling(ctx, DanglingIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &plan})
 	if err != nil || d.Repoint != 1 || d.Deleted != 2 || !strings.HasPrefix(plan.String(), "dangling 3: repoint 1, delete 2\n") {
 		t.Fatalf("%+v %v\n%s", d, err, plan.String())
 	}
@@ -303,7 +303,7 @@ func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
 	if _, err := s.KVWrite(ctx, "p", map[string]string{"rule/a": "RULE see fact/b, chat:5, brief.sh:104, https://x.dev/a", "fact/b": "FACT"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}}); err != nil || out.Failed != 0 || len(out.Found.Links) != 4 {
+	if out, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &bytes.Buffer{}}); err != nil || out.Failed != 0 || len(out.Found.Links) != 4 {
 		t.Fatalf("%+v %v", out, err)
 	}
 	o, _, err := s.KVEdges(ctx, "p", []string{"rule/a"}, time.Time{})
@@ -312,7 +312,7 @@ func TestAutolinkWritesSourceEdgesBySrcAndOnce(t *testing.T) {
 	if err != nil || !slices.Equal(o["rule/a"], want) {
 		t.Fatalf("%+v %v", o["rule/a"], err)
 	}
-	again, err := Autolink(ctx, AutolinkIn{Store: s, Project: "p", Out: &bytes.Buffer{}})
+	again, err := Autolink(ctx, AutolinkIn{Roles: setupRoles(t), Store: s, Project: "p", Out: &bytes.Buffer{}})
 	if err != nil || len(again.Found.Links) != 0 || again.Found.Already != 4 {
 		t.Fatalf("a second run: %+v %v", again.Found, err)
 	}

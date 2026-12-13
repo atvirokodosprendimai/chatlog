@@ -20,11 +20,14 @@ import (
 
 // Events the knowledge pieces write beside the hooks' own rows, so `chatlog events` shows them.
 const (
-	EventKarma    = "Karma"    // a situation recognised at a tool call: tool = the tool, input = sit/<g>; a situation never seen is a candidate to drop
-	EventKarmaLib = "KarmaLib" // a library printed in a session: input = its name, so it is printed once
-	EventKarmaKey = "KarmaKey" // a linked note printed whole in a session: input = know.KeyMark (key@hash of value and body), so it is printed once while its value stands
-	EventCheck    = "Check"    // a turn's misses, input = the text; an empty input is the same cleared
+	EventSituation    = "Situation"    // a situation recognised at a tool call: tool = the tool, input = <situations><g>; a situation never seen is a candidate to drop
+	EventSituationLib = "SituationLib" // a library printed in a session: input = the prefix its lines are under, so it is printed once
+	EventSituationKey = "SituationKey" // a linked note printed whole in a session: input = know.KeyMark (key@hash of value and body), so it is printed once while its value stands
+	EventCheck        = "Check"        // a turn's misses, input = the text; an empty input is the same cleared
 )
+
+// shelves are the key shapes the knowledge pieces read, from the roles this hook call read.
+func (d Deps) shelves() know.Shelves { return know.Shelves{Roles: d.roles} }
 
 // recallBudget is the longest a prompt waits for the notes' search, which needs the server's embedder. Past it the
 // search is skipped and logged; the always-on notes and the situations are read from the file and never wait on it.
@@ -38,19 +41,20 @@ func (d Deps) kv(ctx context.Context, in Input, prefixes ...string) ([]store.KV,
 // onBad are the hook notes that do not read (the prompt's own read of hook/on/), named with the other rules that do not.
 func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts []string, errs []error) {
 	h := d.Config.Hooks
+	k := d.shelves()
 	var kvs []store.KV
 	if h.On(config.PieceNotes) || h.On(config.PiecePrompt) {
 		var err error
-		if kvs, err = d.kv(ctx, in, know.PromptPrefix, know.SitPrefix, know.CheckPrefix, gate.Prefix); err != nil {
+		if kvs, err = d.kv(ctx, in, k.Prompt(), k.Sit(), k.Check(), gate.PrefixOf(d.roles)); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	printed := map[string]bool{} // the owed situations the reminder prints whole
 	if h.On(config.PiecePrompt) {
-		owed, err := wake.OwedWith(ctx, d.Store, kvs) // a global done counts too: the merged read hides it behind a project's older one
+		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs) // a global done counts too: the merged read hides it behind a project's older one
 		errs = append(errs, err)
 		if len(owed) > 0 {
-			parts = append(parts, wake.Reminders(owed, wake.DumpDir(d.project(in))))
+			parts = append(parts, wake.RemindersFor(d.roles, owed, wake.DumpDir(d.project(in))))
 			for _, a := range owed[:min(len(owed), wake.MaxReminders)] {
 				line, err := d.situation(ctx, in, kvs, a.Group)
 				errs = append(errs, err)
@@ -60,7 +64,7 @@ func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts 
 		}
 	}
 	if h.On(config.PieceNotes) {
-		if t := know.Notes(kvs); t != "" {
+		if t := k.Notes(kvs); t != "" {
 			parts = append(parts, t)
 		}
 	}
@@ -77,7 +81,7 @@ func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts 
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
-		if line := know.Meter(used, h.Window(), h.SleepShare()); line != "" {
+		if line := k.Meter(used, h.Window(), h.SleepShare()); line != "" {
 			parts = append(parts, line)
 		}
 	}
@@ -92,6 +96,7 @@ func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts 
 // recall is the notes found by the prompt's words, then the situations its words name. The search needs the embedder
 // and so the server: when that does not answer in time it is skipped and logged, the situations stay.
 func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[string]bool, onBad []string) (parts []string, errs []error) {
+	k := d.shelves()
 	if d.Recall != nil && know.WantRecall(in.Prompt) {
 		rctx, cancel := context.WithTimeout(ctx, recallBudget)
 		start := time.Now()
@@ -99,14 +104,14 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		cancel()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("prompt recall skipped after %d ms: %w", time.Since(start).Milliseconds(), err))
-		} else if t := know.Recall(know.PickRecall(hits)); t != "" {
+		} else if t := know.Recall(k.PickRecall(hits)); t != "" {
 			parts = append(parts, t)
 		}
 	}
-	words, badW := know.ParseWords(kvs)
-	_, badS := know.ParseSigs(kvs)
-	_, badC := know.ParseRules(kvs)
-	_, badO := know.ParseOns(kvs)
+	words, badW := k.ParseWords(kvs)
+	_, badS := k.ParseSigs(kvs)
+	_, badC := k.ParseRules(kvs)
+	_, badO := k.ParseOns(kvs)
 	shown := map[string]bool{} // an object two situations name is printed once
 	for _, g := range know.MatchWords(words, in.Prompt) {
 		if printed[g] {
@@ -115,7 +120,7 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		line, err := d.situation(ctx, in, kvs, g)
 		errs = append(errs, err)
 		parts = append(parts, line)
-		if obj := strings.TrimSpace(value(kvs, know.RecallKey(g))); obj != "" && !shown[obj] {
+		if obj := strings.TrimSpace(value(kvs, k.RecallKey(g))); obj != "" && !shown[obj] {
 			shown[obj] = true
 			t, err := d.linkedNotes(ctx, in, obj)
 			errs = append(errs, err)
@@ -124,7 +129,7 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 			}
 		}
 	}
-	badG := gate.Parse(gate.ParseIn{KVs: kvs}).Bad
+	badG := gate.Parse(gate.ParseIn{KVs: kvs, Roles: d.roles}).Bad
 	if bad := append(append(append(append(append(badW, badS...), badC...), badO...), badG...), onBad...); len(bad) > 0 {
 		parts = append(parts, "kv rules NOT read (a pattern Go's regexp rejects, or the wrong shape; fix or delete): "+strings.Join(bad, " "))
 	}
@@ -133,15 +138,16 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 
 // situation is the line of one situation as a prompt prints it: its note and the keys linked to it.
 func (d Deps) situation(ctx context.Context, in Input, kvs []store.KV, g string) (string, error) {
-	linked, err := d.Store.KVLinkedTo(ctx, d.project(in), know.SitPrefix+g, time.Time{})
-	return "situation " + know.Situation(g, value(kvs, know.SitPrefix+g), linked), err
+	k := d.shelves()
+	linked, err := d.Store.KVLinkedTo(ctx, d.project(in), k.Sit()+g, time.Time{})
+	return "situation " + k.Situation(g, value(kvs, k.Sit()+g), linked), err
 }
 
 // linkedMax is the most linked notes a fired situation prints with their values.
 const linkedMax = 10
 
-// linkedNotes is what the notes linked to obj say, values and all, for a situation that names obj in sit/<g>/recall: what
-// is known about the thing the prompt named arrives before the first act. "" when nothing is linked to it.
+// linkedNotes is what the notes linked to obj say, values and all, for a situation that names obj in <situations><g>/recall:
+// what is known about the thing the prompt named arrives before the first act. "" when nothing is linked to it.
 func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, error) {
 	keys, err := d.Store.KVLinkedTo(ctx, d.project(in), obj, time.Time{})
 	if err != nil || len(keys) == 0 {
@@ -159,17 +165,18 @@ func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, er
 	return know.Linked(obj, rows) + more, nil
 }
 
-// arm owes every event situation whose pattern fits the SessionStart source: it writes sit/<g>/armed for the project,
-// and each prompt says so until sit/<g>/done is written later (docs/wake.md).
+// arm owes every event situation whose pattern fits the SessionStart source: it writes <situations><g>/armed for the
+// project, and each prompt says so until <situations><g>/done is written later (docs/wake.md).
 func (d Deps) arm(ctx context.Context, in Input, now time.Time) error {
-	kvs, err := d.kv(ctx, in, know.SitPrefix)
+	k := d.shelves()
+	kvs, err := d.kv(ctx, in, k.Sit())
 	if err != nil {
 		return err
 	}
-	ons, _ := know.ParseOns(kvs) // a bad one is reported at the next prompt
+	ons, _ := k.ParseOns(kvs) // a bad one is reported at the next prompt
 	set := map[string]string{}
 	for _, g := range know.MatchOns(ons, in.Source) {
-		set[know.ArmedKey(g)] = know.ArmValue(in.Source, now)
+		set[k.ArmedKey(g)] = know.ArmValue(in.Source, now)
 	}
 	if len(set) == 0 {
 		return nil
@@ -188,10 +195,11 @@ func value(kvs []store.KV, key string) string {
 }
 
 // karma is a tool call that fits a situation's signature: the situation, its rules by key, a linked library whole, once a
-// session, and the linked notes whole, each once a session while its value stands. Each recognition is a row, so `chatlog
-// events` can say which situations ever fire.
+// session, and the linked notes whole, each once a session while its value stands, said in the situation-call text. Each
+// recognition is a row, so `chatlog events` can say which situations ever fire.
 func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, error) {
-	sigs, _ := know.ParseSigs(kvs) // a bad one is reported at the next prompt, not at every call
+	k := d.shelves()
+	sigs, _ := k.ParseSigs(kvs) // a bad one is reported at the next prompt, not at every call
 	groups := know.MatchSigs(sigs, in.ToolName, know.ToolText(in.ToolName, in.ToolInput))
 	if len(groups) == 0 {
 		return "", nil
@@ -201,32 +209,32 @@ func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, erro
 	var whole []string // the linked notes to print whole, once across the situations
 	listed := map[string]bool{}
 	for _, g := range groups {
-		linked, err := d.Store.KVLinkedTo(ctx, d.project(in), know.SitPrefix+g, time.Time{})
+		linked, err := d.Store.KVLinkedTo(ctx, d.project(in), k.Sit()+g, time.Time{})
 		errs = append(errs, err)
-		out = append(out, know.Situation(g, value(kvs, know.SitPrefix+g), linked))
-		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarma, Session: in.SessionID, Cwd: in.Cwd, Tool: in.ToolName, Input: know.SitPrefix + g}))
-		for _, k := range linked {
-			if know.ValueKey(k) && !listed[k] {
-				listed[k] = true
-				whole = append(whole, k)
+		out = append(out, k.Situation(g, value(kvs, k.Sit()+g), linked))
+		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventSituation, Session: in.SessionID, Cwd: in.Cwd, Tool: in.ToolName, Input: k.Sit() + g}))
+		for _, key := range linked {
+			if k.ValueKey(key) && !listed[key] {
+				listed[key] = true
+				whole = append(whole, key)
 			}
 		}
-		for _, lib := range know.Lib(linked) {
+		for _, lib := range k.Libs(linked) {
 			if in.SessionID == "" {
 				continue
 			}
-			seen, err := d.Store.HasEvent(ctx, in.SessionID, EventKarmaLib, lib)
+			seen, err := d.Store.HasEvent(ctx, in.SessionID, EventSituationLib, lib.Under)
 			errs = append(errs, err)
 			if seen {
 				continue
 			}
-			rows, err := d.kv(ctx, in, know.LibPrefix+lib+"/")
+			rows, err := d.kv(ctx, in, lib.Under)
 			errs = append(errs, err)
 			if len(rows) == 0 {
 				continue
 			}
-			out = append(out, know.LibText(lib, rows))
-			errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarmaLib, Session: in.SessionID, Cwd: in.Cwd, Input: lib}))
+			out = append(out, k.LibText(lib, rows))
+			errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventSituationLib, Session: in.SessionID, Cwd: in.Cwd, Input: lib.Under}))
 		}
 	}
 	block, es := d.karmaWhole(ctx, in, whole)
@@ -234,7 +242,7 @@ func (d Deps) karma(ctx context.Context, in Input, kvs []store.KV) (string, erro
 	if block != "" {
 		out = append(out, block)
 	}
-	return "karma (situation recognised; its move, then its rules by key): " + strings.Join(out, " || "), errors.Join(errs...)
+	return k.SituationCall(out), errors.Join(errs...)
 }
 
 // karmaWhole reads the linked notes with their bodies, leaves out the ones this session already printed with the same
@@ -252,13 +260,13 @@ func (d Deps) karmaWhole(ctx context.Context, in Input, keys []string) (string, 
 	seen := map[string]bool{}
 	for _, e := range rows {
 		mark := know.KeyMark(e)
-		ok, err := d.Store.HasEvent(ctx, in.SessionID, EventKarmaKey, mark)
+		ok, err := d.Store.HasEvent(ctx, in.SessionID, EventSituationKey, mark)
 		errs = append(errs, err) // a failed read prints the note again: more context, never less
 		seen[mark] = ok
 	}
-	v := know.LinkedValues(know.LinkedIn{Rows: rows, Seen: seen, Cap: d.Config.Hooks.Karma()})
+	v := d.shelves().LinkedValues(know.LinkedIn{Rows: rows, Seen: seen, Cap: d.Config.Hooks.Karma()})
 	for _, mark := range v.Printed {
-		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventKarmaKey, Session: in.SessionID, Cwd: in.Cwd, Input: mark}))
+		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventSituationKey, Session: in.SessionID, Cwd: in.Cwd, Input: mark}))
 	}
 	return v.Text, errs
 }
@@ -268,19 +276,21 @@ func (d Deps) check(ctx context.Context, in Input) error {
 	if in.TranscriptPath == "" {
 		return nil
 	}
-	turn, ok, err := know.LastTurn(in.TranscriptPath)
+	got, err := know.TurnOf(know.TurnIn{Path: in.TranscriptPath, Machine: d.machine()})
+	turn, ok := got.Turn, got.OK
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !ok) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	kvs, err := d.kv(ctx, in, know.CheckPrefix)
+	k := d.shelves()
+	kvs, err := d.kv(ctx, in, k.Check())
 	if err != nil {
 		return err
 	}
-	rules, _ := know.ParseRules(kvs)
-	missed := know.Missed(know.Audit(turn, rules))
+	rules, _ := k.ParseRules(kvs)
+	missed := know.Missed(k.Audit(turn, rules))
 	// the transcript's tail can still end in an earlier turn (an injected prompt is a meta entry the walk passes over):
 	// the prompt this session's hook was given last says which turn just ended
 	if p, ok, err := d.Store.LastInput(ctx, in.SessionID, "UserPromptSubmit"); err == nil && ok && rules.Skipped(p) {

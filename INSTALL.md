@@ -63,7 +63,7 @@ key order are kept.
     ./install.sh
 
 The scripts put the binary in `~/.local/bin` (`CHATLOG_BIN_DIR` overrides), run `chatlog install` (hooks, MCP server,
-skill, starter notes), then `chatlog ingest --all` (reads the existing transcripts once; on a long history this takes
+skill), then `chatlog ingest --all` (reads the existing transcripts once; on a long history this takes
 minutes and prints a line when done), then `chatlog doctor`. Note the backup file names install prints
 (`*.chatlog-bak-<time>`); a file that did not exist before gets no backup. Nothing changes PATH: if `~/.local/bin` is
 not on it, the person adds it (the hooks and the MCP entry use the full path, so chatlog works either way).
@@ -126,7 +126,7 @@ server must be stopped) and `rm -r ~/.claude/projects/-tmp-smoke`.
   search is full-text only and says so in `degraded`.
 - Turn pieces off with `"hooks": {"off": [...]}` in the same file (README.md, Configuration).
 - The hooks also apply rules kept in your notes (always-on lines, situations that fire on a prompt or a tool call, checks
-  of the last turn, a context meter): `chatlog seed` writes an example of each; README.md, "Knowledge in kv".
+  of the last turn, a context meter): README.md, "Knowledge in kv", has an example of each.
 
 ## 9. A host that is not this machine (fleet agents)
 

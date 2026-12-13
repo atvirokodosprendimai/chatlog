@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -120,12 +121,24 @@ type block struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// machinePrefixes are messages the harness puts in M's role. Older transcripts carry no origin, so the text is all there is.
+// machinePrefixes are the texts Claude Code itself puts in the person's role. Older transcripts carry no origin, so the
+// text is all there is. Other harnesses' texts come from the reader (ReadIn.Machine: the system text machine-prefixes).
 var machinePrefixes = []string{
 	"<task-notification", "<agent-message", "<local-command", "<bash-stdout", "<bash-stderr",
 	"[Request interrupted", "Another Claude session", "Stop hook feedback", "Base directory for this skill",
-	"You are (re)starting", "(Re-invocation of", "Memory checkpoint", "The coordinator sent a message",
 	"This session is being continued", "Caveat:",
+}
+
+// MachinePrefixes reads a text of one prefix a line (the system text machine-prefixes): each line trimmed, blank
+// lines left out.
+func MachinePrefixes(text string) []string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 var (
@@ -136,8 +149,8 @@ var (
 
 func clean(s string) string { return strings.TrimSpace(reminderRE.ReplaceAllString(s, "")) }
 
-func isMachineText(s string) bool {
-	for _, p := range machinePrefixes {
+func isMachineText(s string, more []string) bool {
+	for _, p := range slices.Concat(machinePrefixes, more) {
 		if strings.HasPrefix(s, p) {
 			return true
 		}
@@ -147,21 +160,23 @@ func isMachineText(s string) bool {
 
 // InjectedIn is one user entry as the harness wrote it: its text and, when the transcript records it, who produced it.
 type InjectedIn struct {
-	Text      string // the entry's text; system reminders in it are passed over
-	Origin    string // origin.kind: "human" is the person
-	HasOrigin bool   // the entry carries an origin; older transcripts do not, and then only the text can tell
-	Scheduled bool   // the entry has a scheduledTaskId
+	Text      string   // the entry's text; system reminders in it are passed over
+	Origin    string   // origin.kind: "human" is the person
+	HasOrigin bool     // the entry carries an origin; older transcripts do not, and then only the text can tell
+	Scheduled bool     // the entry has a scheduledTaskId
+	Machine   []string // text prefixes of other harnesses, beside Claude Code's own (machinePrefixes)
 }
 
 // Injected says whether a user entry was put in the person's role by the harness instead of typed by the person: an
-// origin that is not human, a scheduled task, or a text that opens like one of machinePrefixes. It is the one answer to
-// "did the person type this", for the exchanges here and for the turns the gates count (know.TurnOf): a new harness
-// shape is one line in machinePrefixes.
+// origin that is not human (any other kind is a machine's), a scheduled task, or a text that opens like one of
+// machinePrefixes or in.Machine. It is the one answer to "did the person type this", for the exchanges here and for the
+// turns the gates count (know.TurnOf): a new Claude Code shape is one line in machinePrefixes, another harness's a line
+// of the system text machine-prefixes.
 func Injected(in InjectedIn) bool {
 	if in.HasOrigin && in.Origin != "human" {
 		return true
 	}
-	return in.Scheduled || isMachineText(clean(in.Text))
+	return in.Scheduled || isMachineText(clean(in.Text), in.Machine)
 }
 
 // humanText rewrites a slash command to what M typed.
@@ -237,11 +252,12 @@ func parseTime(s string) time.Time {
 
 // builder holds the exchange being read.
 type builder struct {
-	source string
-	isSub  bool
-	cur    *Exchange
-	seen   map[string]bool // assistant uuids in this read: a resume may repeat them
-	env    map[string]bool // tool_use ids whose input names a dotenv file: their output is not kept
+	machine []string // more machine text prefixes (ReadIn.Machine)
+	source  string
+	isSub   bool
+	cur     *Exchange
+	seen    map[string]bool // assistant uuids in this read: a resume may repeat them
+	env     map[string]bool // tool_use ids whose input names a dotenv file: their output is not kept
 }
 
 // Finish moves the last text to Answer: one rule for every source of exchanges (Claude transcripts, Hermes sessions).
@@ -347,14 +363,14 @@ func (b *builder) feed(r row, offset int64) *Exchange {
 		if a == nil || a.Type != "queued_command" {
 			return nil
 		}
-		// Measured: origin human is M, also in a subagent's window; coordinator and peer are agents, even when they quote him.
-		// A queued command with no origin is M's only when it is a prompt and not meta.
+		// Origin human is the person, also in a subagent's window; any other origin is an agent's, even when it quotes
+		// the person. A queued command with no origin is the person's only when it is a prompt and not meta.
 		text, _ := contentText(a.Prompt)
 		text = clean(text)
 		if text == "" {
 			return nil
 		}
-		injected := Injected(InjectedIn{Text: text, Origin: originKind(a.Origin), HasOrigin: a.Origin != nil})
+		injected := Injected(InjectedIn{Text: text, Origin: originKind(a.Origin), HasOrigin: a.Origin != nil, Machine: b.machine})
 		if injected || a.Origin == nil && (a.CommandMode != "prompt" || a.IsMeta) {
 			b.add(r, Part{Kind: Machine, Text: text})
 			return nil
@@ -386,7 +402,7 @@ func (b *builder) feedUser(r row, offset int64) *Exchange {
 	if r.IsMeta || r.IsCompact || r.TranscriptOnly {
 		return nil
 	}
-	machine := Injected(InjectedIn{Text: text, Origin: originKind(r.Origin), HasOrigin: r.Origin != nil, Scheduled: r.ScheduledTaskID != ""})
+	machine := Injected(InjectedIn{Text: text, Origin: originKind(r.Origin), HasOrigin: r.Origin != nil, Scheduled: r.ScheduledTaskID != "", Machine: b.machine})
 	if r.Origin == nil && r.IsSidechain {
 		machine = true // a subagent's brief: written by the agent that started it
 	}
@@ -402,6 +418,20 @@ func (b *builder) feedUser(r row, offset int64) *Exchange {
 // Read reads path from offset up to its last complete line and calls emit for each closed exchange, with the offset a later
 // read may start from. A line still being written is left for the next read; a complete line that is not JSON is passed over.
 func Read(path string, offset int64, emit func(e Exchange, next int64) error) (Tail, error) {
+	return ReadWith(ReadIn{Path: path, Offset: offset}, emit)
+}
+
+// ReadIn is one read of a transcript: the file, the offset to start from, and the text prefixes that mark another
+// harness's user entries as a machine's (the system text machine-prefixes), beside Claude Code's own.
+type ReadIn struct {
+	Path    string
+	Offset  int64
+	Machine []string
+}
+
+// ReadWith is Read with the machine prefixes of in.
+func ReadWith(in ReadIn, emit func(e Exchange, next int64) error) (Tail, error) {
+	path, offset := in.Path, in.Offset
 	f, err := os.Open(path)
 	if err != nil {
 		return Tail{}, err
@@ -410,7 +440,7 @@ func Read(path string, offset int64, emit func(e Exchange, next int64) error) (T
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return Tail{}, err
 	}
-	b := &builder{source: path, isSub: filepath.Base(filepath.Dir(path)) == "subagents", seen: map[string]bool{}, env: map[string]bool{}}
+	b := &builder{source: path, isSub: filepath.Base(filepath.Dir(path)) == "subagents", seen: map[string]bool{}, env: map[string]bool{}, machine: in.Machine}
 	br := bufio.NewReaderSize(f, 1<<20)
 	pos := offset
 	for {

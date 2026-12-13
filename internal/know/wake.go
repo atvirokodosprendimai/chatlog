@@ -12,13 +12,9 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// An event situation (docs/wake.md): sit/<g>/on/<n> is a regex that must match the whole SessionStart source. Firing writes
-// sit/<g>/armed into the project's notes; from then the situation is owed on every prompt until sit/<g>/done is written
-// later than it. A situation without an on/ key is not sticky and has no such state.
-var (
-	onKey    = regexp.MustCompile(`^sit/([^/]+)/on/[^/]+$`)
-	armedKey = regexp.MustCompile(`^sit/([^/]+)/armed$`)
-)
+// An event situation (docs/wake.md): <situations><g>/on/<n> is a regex that must match the whole SessionStart source.
+// Firing writes <situations><g>/armed into the project's notes; from then the situation is owed on every prompt until
+// <situations><g>/done is written later than it. A situation without an on/ key is not sticky and has no such state.
 
 // On is one event pattern of a situation.
 type On struct {
@@ -34,8 +30,8 @@ type Arm struct {
 }
 
 // ArmedKey and DoneKey are the two keys of a situation's owed state.
-func ArmedKey(group string) string { return SitPrefix + group + "/armed" }
-func DoneKey(group string) string  { return SitPrefix + group + "/done" }
+func (s Shelves) ArmedKey(group string) string { return s.Sit() + group + "/armed" }
+func (s Shelves) DoneKey(group string) string  { return s.Sit() + group + "/done" }
 
 // ArmValue is what the hook writes to the armed key: the source and the time, to the nanosecond, so a second event with
 // the same source is a new value.
@@ -43,8 +39,10 @@ func ArmValue(source string, at time.Time) string {
 	return source + " " + at.UTC().Format(time.RFC3339Nano)
 }
 
-// ParseOns reads the event patterns out of notes. A pattern must match the whole source; bad as in ParseSigs.
-func ParseOns(kvs []store.KV) (ons []On, bad []string) {
+// ParseOns reads the event patterns (<situations><g>/on/<n>) out of notes. A pattern must match the whole source; bad
+// as in ParseSigs.
+func (s Shelves) ParseOns(kvs []store.KV) (ons []On, bad []string) {
+	onKey := s.groupKey(`on/[^/]+`)
 	for _, e := range kvs {
 		m := onKey.FindStringSubmatch(e.Key)
 		if m == nil {
@@ -74,10 +72,11 @@ func MatchOns(ons []On, source string) []string {
 
 // Owed returns the armed situations that no later done finished, in key order. Later is by the stamps the store gave the
 // two writes, so two machines' clocks are never compared; the same stamp is not later.
-func Owed(kvs []store.KV) []Arm {
+func (s Shelves) Owed(kvs []store.KV) []Arm {
+	armedKey := s.groupKey(`armed`)
 	done := map[string]time.Time{}
 	for _, e := range kvs {
-		if strings.HasPrefix(e.Key, SitPrefix) && strings.HasSuffix(e.Key, "/done") {
+		if strings.HasPrefix(e.Key, s.Sit()) && strings.HasSuffix(e.Key, "/done") {
 			done[e.Key] = laterOf(done[e.Key], e.Time) // a done of the project and one of global (the other scope) both count
 		}
 	}
@@ -87,7 +86,7 @@ func Owed(kvs []store.KV) []Arm {
 		if m == nil {
 			continue
 		}
-		if d, ok := done[DoneKey(m[1])]; ok && d.After(e.Time) {
+		if d, ok := done[s.DoneKey(m[1])]; ok && d.After(e.Time) {
 			continue
 		}
 		src, _, _ := strings.Cut(e.Value, " ")

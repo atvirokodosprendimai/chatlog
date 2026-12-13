@@ -183,7 +183,7 @@ def main():
         q = mod.ChatlogMemoryProvider()
         try:
             q.initialize("sid-1", hermes_home=home, agent_context="primary")
-            check("chatlog.json null: initialize stands, project h-fleet", q._project == "h-fleet" and q._turn_notes == "auto", q._project)
+            check("chatlog.json null: initialize stands, project h", q._project == "h" and q._turn_notes == "auto", q._project)
         except Exception as exc:
             check("chatlog.json null: initialize stands", False, exc)
 

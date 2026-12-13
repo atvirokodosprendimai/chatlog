@@ -67,8 +67,8 @@ func TestADeletedProjectNoteNeverHidesALiveGlobalOne(t *testing.T) {
 	if _, err := s.KVWrite(ctx, "alpha", map[string]string{GlobalPrefix + "rule/g": "a global rule"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	glob := Link{S: GlobalPrefix + "rule/g", P: "applies_to", O: "sit/x", By: ByOwner}
-	own := Link{S: "rule/g", P: "applies_to", O: "sit/x"}
+	glob := Link{S: GlobalPrefix + "rule/g", P: "applies_to", O: "b0/x", By: "owner"}
+	own := Link{S: "rule/g", P: "applies_to", O: "b0/x"}
 	if err := s.KVLink(ctx, "alpha", []Link{glob}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestADeletedProjectNoteNeverHidesALiveGlobalOne(t *testing.T) {
 	if err := s.KVLink(ctx, "alpha", nil, []Link{own}); err != nil {
 		t.Fatal(err)
 	}
-	want := []Edge{{P: "applies_to", O: "sit/x", By: ByOwner}}
+	want := []Edge{{P: "applies_to", O: "b0/x", By: "owner"}}
 	if out, _, err := s.KVEdges(ctx, "alpha", []string{"rule/g"}, time.Time{}); err != nil || !slices.Equal(out["rule/g"], want) {
 		t.Errorf("(d) KVEdges from alpha: %+v %v, want %+v", out, err, want)
 	}
@@ -173,8 +173,8 @@ func TestAnAtReadMergesTheProjectOverTheGlobalAsTheyStoodThen(t *testing.T) {
 		}
 	}
 
-	glob := Link{S: GlobalPrefix + "rule/g", P: "applies_to", O: "sit/x", By: ByOwner}
-	own := Link{S: "rule/g", P: "applies_to", O: "sit/x", By: ByMe}
+	glob := Link{S: GlobalPrefix + "rule/g", P: "applies_to", O: "b0/x", By: "owner"}
+	own := Link{S: "rule/g", P: "applies_to", O: "b0/x", By: ByMe}
 	if err := s.KVLink(ctx, "alpha", []Link{glob}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -192,9 +192,9 @@ func TestAnAtReadMergesTheProjectOverTheGlobalAsTheyStoodThen(t *testing.T) {
 	for _, c := range []struct {
 		at time.Time
 		by string
-	}{{added, ByMe}, {gone, ByOwner}} {
+	}{{added, ByMe}, {gone, "owner"}} {
 		out, _, err := s.KVEdges(ctx, "alpha", []string{"rule/g"}, c.at)
-		if want := []Edge{{P: "applies_to", O: "sit/x", By: c.by}}; err != nil || !slices.Equal(out["rule/g"], want) {
+		if want := []Edge{{P: "applies_to", O: "b0/x", By: c.by}}; err != nil || !slices.Equal(out["rule/g"], want) {
 			t.Errorf("liveLinks at %v: %+v %v, want %+v", c.at, out, err, want)
 		}
 	}

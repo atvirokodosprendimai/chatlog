@@ -23,7 +23,7 @@ func TestRepoTakesAnAliasAShortShaOrAPathWord(t *testing.T) {
 	at := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	for _, r := range []store.Row{
 		{UUID: "a", Session: "s", Source: "f", Time: at, End: at, Cwd: "/u/work/api-gateway/scripts", Project: "api-gateway", PKey: keyA, Words: "w", Answer: "a", Sha: "a", Text: "needle in a"},
-		{UUID: "b", Session: "s", Source: "f", Time: at, End: at, Cwd: "/u/work/billing", Project: "billing", PKey: keyB, Words: "w", Answer: "a", Sha: "b", Text: "needle in b"},
+		{UUID: "b", Session: "s", Source: "f", Time: at, End: at, Cwd: "/u/work/lib", Project: "lib", PKey: keyB, Words: "w", Answer: "a", Sha: "b", Text: "needle in b"},
 		{UUID: "old", Session: "s", Source: "f", Time: at, End: at, Cwd: "/u/work/api-gateway", Project: "api-gateway", Words: "w", Answer: "a", Sha: "o", Text: "needle in an exchange from before keys"},
 	} {
 		if err := st.Apply(ctx, "f-"+r.UUID, []store.Row{r}, store.Cursor{}); err != nil {
@@ -33,7 +33,7 @@ func TestRepoTakesAnAliasAShortShaOrAPathWord(t *testing.T) {
 	st.AddAlias(ctx, keyA, "gw")
 	svc := &Service{Store: st}
 	for repo, want := range map[string]int{
-		"": 3, "gw": 2, "api-gateway": 2, "[526abcd]": 2, "526abcd": 2, keyA: 2, "billing": 1, "9f3e": 1, "scripts": 1, "work": 3,
+		"": 3, "gw": 2, "api-gateway": 2, "[526abcd]": 2, "526abcd": 2, keyA: 2, "lib": 1, "9f3e": 1, "scripts": 1, "work": 3,
 	} {
 		resp, err := svc.Search(ctx, Request{Query: "needle", Mode: ModeFTS, Repo: repo})
 		if err != nil || len(resp.Hits) != want {

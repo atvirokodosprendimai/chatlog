@@ -12,6 +12,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func kvs(pairs ...string) []store.KV {
@@ -23,13 +24,13 @@ func kvs(pairs ...string) []store.KV {
 }
 
 func TestSigsMatchTheToolWholeAndTheInputAsTheNoteSays(t *testing.T) {
-	sigs, bad := ParseSigs(kvs(
-		"sit/push/sig/1", `Bash :: git +push`,
-		"sit/push/sig/2", `Bash :: push.*origin`,
-		"sit/tests/sig/1", `Bash :: ^go test`, // a line start, in a command of several lines
-		"sit/edit/sig/1", `Edit|Write :: \.env`,
-		"sit/mcp/sig/1", `mcp__.*__kv_write :: "waits/`,
-		"sit/other/words/1", `unrelated`, // not a signature
+	sigs, bad := Shelves{}.ParseSigs(kvs(
+		"situation/push/sig/1", `Bash :: git +push`,
+		"situation/push/sig/2", `Bash :: push.*origin`,
+		"situation/tests/sig/1", `Bash :: ^go test`, // a line start, in a command of several lines
+		"situation/edit/sig/1", `Edit|Write :: \.env`,
+		"situation/mcp/sig/1", `mcp__.*__kv_write :: "waits/`,
+		"situation/other/words/1", `unrelated`, // not a signature
 	))
 	if len(bad) != 0 || len(sigs) != 5 {
 		t.Fatalf("sigs %d bad %v", len(sigs), bad)
@@ -56,15 +57,15 @@ func TestSigsMatchTheToolWholeAndTheInputAsTheNoteSays(t *testing.T) {
 }
 
 func TestBadSigsAreNamedNotDropped(t *testing.T) {
-	sigs, bad := ParseSigs(kvs(
-		"sit/a/sig/1", "no separator",
-		"sit/b/sig/1", `Bash :: (?!x)lookahead`, // RE2 has none
-		"sit/c/sig/1", `Bash :: ok`,
+	sigs, bad := Shelves{}.ParseSigs(kvs(
+		"situation/a/sig/1", "no separator",
+		"situation/b/sig/1", `Bash :: (?!x)lookahead`, // RE2 has none
+		"situation/c/sig/1", `Bash :: ok`,
 	))
 	if len(sigs) != 1 || sigs[0].Group != "c" {
 		t.Errorf("sigs %+v", sigs)
 	}
-	if !slices.Equal(bad, []string{"sit/a/sig/1", "sit/b/sig/1"}) {
+	if !slices.Equal(bad, []string{"situation/a/sig/1", "situation/b/sig/1"}) {
 		t.Errorf("bad %v", bad)
 	}
 }
@@ -83,8 +84,8 @@ func TestToolText(t *testing.T) {
 }
 
 func TestWordsMatchThePromptCaseInsensitively(t *testing.T) {
-	words, bad := ParseWords(kvs("sit/rel/words/1", `release|ship it`, "sit/rel/words/2", `deploy`, "sit/x/words/1", `(`, "sit/x/sig/1", "Bash :: a"))
-	if !slices.Equal(bad, []string{"sit/x/words/1"}) || len(words) != 2 {
+	words, bad := Shelves{}.ParseWords(kvs("situation/rel/words/1", `release|ship it`, "situation/rel/words/2", `deploy`, "situation/x/words/1", `(`, "situation/x/sig/1", "Bash :: a"))
+	if !slices.Equal(bad, []string{"situation/x/words/1"}) || len(words) != 2 {
 		t.Fatalf("words %d bad %v", len(words), bad)
 	}
 	if got := MatchWords(words, "Please SHIP IT"); !slices.Equal(got, []string{"rel"}) {
@@ -98,28 +99,21 @@ func TestWordsMatchThePromptCaseInsensitively(t *testing.T) {
 	}
 }
 
-func TestSituationAndLibLines(t *testing.T) {
-	if got := Situation("g", "what | move", []string{"rule/a", "legend/lib/x"}); got != "sit/g what | move | rules: rule/a legend/lib/x" {
+func TestSituationLines(t *testing.T) {
+	if got := (Shelves{}).Situation("g", "what | move", []string{"rule-q/a", "legend-q/x"}); got != "situation/g what | move | rules: rule-q/a legend-q/x" {
 		t.Errorf("%q", got)
 	}
-	if got := Situation("g", "", nil); got != "sit/g" {
-		t.Errorf("%q", got)
-	}
-	if got := Lib([]string{"rule/a", "legend/lib/x", "legend/lib/y/z", "legend/lib/"}); !slices.Equal(got, []string{"x"}) {
-		t.Errorf("%v", got)
-	}
-	got := LibText("x", kvs("lib/x/1", "cmd one", "lib/x/2", "cmd two"))
-	if got != "lib/x (loaded once this session): lib/x/1: cmd one ;; lib/x/2: cmd two" {
+	if got := (Shelves{}).Situation("g", "", nil); got != "situation/g" {
 		t.Errorf("%q", got)
 	}
 }
 
 func TestNotesAreTheValuesUnderTheirPrefixInKeyOrder(t *testing.T) {
-	got := Notes(kvs("hook/check/bare", "ok", "hook/prompt/01", "first", "hook/prompt/02", "second", "rule/x", "no"))
+	got := Shelves{}.Notes(kvs("hook/check/bare", "ok", "hook/prompt/01", "first", "hook/prompt/02", "second", "rule/x", "no"))
 	if got != "hook/prompt/01: first\nhook/prompt/02: second" {
 		t.Errorf("%q", got)
 	}
-	if Notes(nil) != "" {
+	if (Shelves{}).Notes(nil) != "" {
 		t.Error("no notes, no text")
 	}
 }
@@ -129,8 +123,8 @@ func hit(key string, score float32, stale bool) search.KVHit {
 }
 
 func TestPickRecallRanksCutsAndSkips(t *testing.T) {
-	got := PickRecall([]search.KVHit{
-		hit("map/a", 0.9, false), hit("hook/prompt/01", 0.9, false), hit("a", 0.8, false), hit("low", 0.41, false),
+	got := Shelves{roles(t, "recall_skip", "skip-w/")}.PickRecall([]search.KVHit{
+		hit("skip-w/a", 0.9, false), hit("hook/prompt/01", 0.9, false), hit("a", 0.8, false), hit("low", 0.41, false),
 		hit("b", 0.42, false), hit("c", 0.5, false), hit("d", 0.6, false),
 	})
 	var keys []string
@@ -138,7 +132,7 @@ func TestPickRecallRanksCutsAndSkips(t *testing.T) {
 		keys = append(keys, h.Key)
 	}
 	if !slices.Equal(keys, []string{"a", "b", "c"}) {
-		t.Errorf("%v: the first three at or over 0.42, no map/, no always-on note", keys)
+		t.Errorf("%v: the first three at or over 0.42, no skipped shelf, no always-on note", keys)
 	}
 }
 
@@ -162,20 +156,23 @@ func TestRecallNamesTheStaleOnes(t *testing.T) {
 	}
 }
 
-// The starter notes are the documented examples: they must read, and do what their text says.
+// The example notes are the documented examples: they must read, and do what their text says, laid out under the
+// default roles.
 func TestStarterNotesWork(t *testing.T) {
 	var all []store.KV
-	for _, n := range playbook.Seed {
+	roles := system.Roles{}
+	for _, n := range playbook.Examples(roles) {
 		all = append(all, store.KV{Key: n.Key, Value: n.Value})
 	}
-	sigs, bad := ParseSigs(all)
-	words, badW := ParseWords(all)
-	rules, badR := ParseRules(all)
+	s := starterShelves(t, all)
+	sigs, bad := s.ParseSigs(all)
+	words, badW := s.ParseWords(all)
+	rules, badR := s.ParseRules(all)
 	if len(bad)+len(badW)+len(badR) != 0 || len(sigs) != 1 || len(words) != 1 || len(rules.User) != 1 {
 		t.Fatalf("bad %v %v %v; %d %d %d", bad, badW, badR, len(sigs), len(words), len(rules.User))
 	}
-	if !strings.HasPrefix(Notes(all), "hook/prompt/01: EXAMPLE") {
-		t.Errorf("the always-on example: %q", Notes(all))
+	if !strings.HasPrefix(s.Notes(all), s.Prompt()+"01: EXAMPLE") {
+		t.Errorf("the always-on example: %q", s.Notes(all))
 	}
 	for _, cmd := range []string{"git push --force origin main", "git push -f", "rm -rf /tmp/x", "psql -c 'DROP TABLE users'"} {
 		if got := MatchSigs(sigs, "Bash", cmd); !slices.Equal(got, []string{"ask-first"}) {
@@ -191,10 +188,26 @@ func TestStarterNotesWork(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	turn := Turn{Prompt: "please read the whole file and tell me what it does", Uses: []Use{bash("cat internal/a.go | head")}}
-	if got := Audit(turn, rules); len(got) != 1 || !strings.Contains(got[0], "read through the shell") {
+	if got := s.Audit(turn, rules); len(got) != 1 || !strings.Contains(got[0], "read through the shell") {
 		t.Errorf("%v", got)
 	}
-	if got := Audit(Turn{Prompt: turn.Prompt, Uses: []Use{bash("filetool read internal/a.go")}}, rules); len(got) != 0 {
+	if got := s.Audit(Turn{Prompt: turn.Prompt, Uses: []Use{bash("filetool read internal/a.go")}}, rules); len(got) != 0 {
 		t.Errorf("%v", got)
 	}
+}
+
+// starterShelves reads the shelves the starter notes are laid out under (a situation's sig/ key, the prompt/ key), so
+// the test holds whatever prefixes the seed uses.
+func starterShelves(t *testing.T, all []store.KV) Shelves {
+	t.Helper()
+	var sit, hooks string
+	for _, e := range all {
+		if before, _, ok := strings.Cut(e.Key, "/sig/"); ok {
+			sit = before[:strings.LastIndex(before, "/")+1]
+		}
+		if before, _, ok := strings.Cut(e.Key, "prompt/"); ok {
+			hooks = before
+		}
+	}
+	return Shelves{roles(t, "situations", sit, "hooks", hooks)}
 }

@@ -16,10 +16,16 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// DefaultPrefixes are the notes autolink reads when none are named.
-var DefaultPrefixes = []string{"rule/", "known/", "lesson/", "fact/", "tool/", "lib/", "now/", "waits/", "task/", "sit/", "legend/"}
+// AutolinkPrefixes are the notes autolink reads when none are named: the autolink role (none by default, so a run
+// with no prefix named links nothing).
+func AutolinkPrefixes(r system.Roles) []string { return r.List("autolink") }
+
+// NeverLinked are the notes no generated edge points to, whose keys are never grouped into a family and which --similar
+// never picks as a neighbour: the link_never role (none by default). Notes that go old are its use: a link outlives them.
+func NeverLinked(r system.Roles) []string { return r.List("link_never") }
 
 // LinkBatch is how many edges --similar puts into one KVLink call: one bad edge refuses its whole batch, and only that one.
 // Autolink writes all its edges in one call, one transaction.
@@ -27,18 +33,18 @@ const LinkBatch = 200
 
 // The rules that make an edge, named in the report and in the undo file.
 const (
-	RuleNamed   = "named"     // a value names an existing key (or starts SUPERSEDED)
-	RuleWording = "wording"   // supersedes X, replaces X, superseded by X
-	RuleRepeats = "repeats" // the keys a "repeats" value names are one class
-	RuleChat    = "chat"      // chat:<id> is where it was decided
-	RuleCommit  = "commit"    // <alias>@<sha>
-	RuleFamily  = "family"    // the same stem with another date or time suffix
-	RuleFile    = "file"      // path.ext:N or path.ext:N-M
-	RuleURL     = "url"       // http:// or https://
+	RuleNamed   = "named"   // a value names an existing key (or starts with the superseded word)
+	RuleWording = "wording" // supersedes X, replaces X, superseded by X
+	RuleRepeats = "repeat"  // the keys a value saying the repeat word names are one class
+	RuleChat    = "chat"    // chat:<id> is where it was decided
+	RuleCommit  = "commit"  // <alias>@<sha>
+	RuleFamily  = "family"  // the same stem with another suffix (the stem_suffix role)
+	RuleFile    = "file"    // path.ext:N or path.ext:N-M
+	RuleURL     = "url"     // http:// or https://
 )
 
 // Who stated the edges this package writes (store.KVBy): autolink reads them from pointers in values, --similar only
-// guesses them by meaning, a claim of the session's own.
+// guesses them by meaning, so its edges are the tool's own claim.
 const (
 	SourceBy  = store.BySource
 	SimilarBy = store.ByMe
@@ -50,14 +56,8 @@ const (
 	PredDecidedBy = "decided_by"
 )
 
-// NeverTarget are the notes no generated edge points to: state of a moment goes stale, a link to it outlives it.
-var NeverTarget = []string{"now/"}
-
-// familyNever are the folders whose keys are never grouped into families: state and work that goes old.
-var familyNever = []string{"now/", "waits/", "todo/"}
-
 const (
-	repeatsMax = 6  // keys of one repeats value linked pairwise: 15 pairs at most
+	repeatsMax = 6  // keys of one repeat-word value linked pairwise: 15 pairs at most
 	familyMax  = 10 // a stem shared by more keys is a word, not a family
 )
 
@@ -66,10 +66,8 @@ var (
 	chatRefRE       = regexp.MustCompile(`chat:[0-9]+`)
 	supersedesRE    = regexp.MustCompile(`(?i)\b(?:supersedes|replaces)\s+(` + keyRefRE.String() + `)`)
 	supersededByRE  = regexp.MustCompile(`(?i)\bsuperseded\s+by\s+(` + keyRefRE.String() + `)`)
-	negationRE      = regexp.MustCompile(`(?i)\b(?:not|never|no longer|reverted|undone|ne|nebe)\b`)
+	negationRE      = regexp.MustCompile(`(?i)\b(?:not|never|no longer|reverted|undone)\b`)
 	clauseEndRE     = regexp.MustCompile(`[,;.(]`)
-	repeatsRE       = regexp.MustCompile(`(?i)\brepeats\b`)
-	familySuffixRE  = regexp.MustCompile(`^(.+)-(?:[0-9]{4}[a-z]?|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
 	urlRefRE        = regexp.MustCompile("https?://[^\\s<>\"'`\\[\\]{}|\\\\^]+")
 	urlListRE       = regexp.MustCompile(`,https?://`)
 	fileRefRE       = regexp.MustCompile(`[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]*:[0-9]+(?:-[0-9]+)?`)
@@ -103,6 +101,7 @@ type FindIn struct {
 	Notes   []store.KV
 	Aliases []string
 	Linked  map[Pair]bool
+	Roles   system.Roles // the repeat word, the never-linked prefixes, the stem suffix, the superseded word; zero = defaults
 }
 
 // FindOut is the new edges, in the order of the notes (families last), how many of each predicate and of each rule, and
@@ -115,8 +114,8 @@ type FindOut struct {
 	Already                        int
 }
 
-// Find applies the rules of docs/kv-linkgen.md to each note: R1 named keys, R2 wording, R3 repeats, R4 chat:, R5
-// alias@sha, R6 families. An edge never points under NeverTarget, never to itself, never to a key not among the notes
+// Find applies the rules of docs/kv-linkgen.md to each note: R1 named keys, R2 wording, R3 the repeat word, R4 chat:,
+// R5 alias@sha, R6 families. An edge never points under NeverLinked, never to itself, never to a key not among the notes
 // (pointers chat: and alias@sha aside), and one pair gets one edge: an already linked pair none, and of the edges a run
 // makes for one pair the strongest (supersedes, decided_by, see_also; the first in note order among equals).
 func Find(in FindIn) FindOut {
@@ -126,6 +125,8 @@ func Find(in FindIn) FindOut {
 	}
 	out := FindOut{Keys: len(notes), ByRule: map[string]int{}}
 	commitRE := commitRef(in.Aliases)
+	never, suffix := NeverLinked(in.Roles), in.Roles.Pattern("stem_suffix")
+	repeatRE, superWord := repeatRef(in.Roles.Word("repeat_word")), in.Roles.Word("superseded_word")
 	isKey := func(k string) bool { _, ok := notes[k]; return ok }
 	var cands []Found
 	add := func(s, p, o, rule string) {
@@ -133,7 +134,7 @@ func Find(in FindIn) FindOut {
 	}
 	for _, n := range in.Notes {
 		named, inText := namedKeys(n, isKey)
-		superseded := strings.HasPrefix(n.Value, "SUPERSEDED") || strings.HasPrefix(n.Value, "superseded")
+		superseded := superWord != "" && (strings.HasPrefix(n.Value, superWord) || strings.HasPrefix(n.Value, strings.ToLower(superWord)))
 		if superseded {
 			for _, o := range named {
 				add(o, store.KVSupersedes, n.Key, RuleNamed)
@@ -169,7 +170,7 @@ func Find(in FindIn) FindOut {
 		for _, o := range urls {
 			add(n.Key, PredSeeAlso, o, RuleURL)
 		}
-		if repeatsRE.MatchString(n.Value) {
+		if repeatRE != nil && repeatRE.MatchString(n.Value) {
 			class := inText[:min(repeatsMax, len(inText))]
 			for i, a := range class {
 				for _, b := range class[i+1:] {
@@ -178,13 +179,13 @@ func Find(in FindIn) FindOut {
 			}
 		}
 	}
-	for _, f := range families(in.Notes) {
+	for _, f := range families(in.Notes, never, suffix) {
 		newest := f[len(f)-1]
 		for _, m := range f[:len(f)-1] {
 			add(m, PredSeeAlso, newest, RuleFamily)
 		}
 	}
-	keep := pick(cands, in.Linked, &out.Already)
+	keep := pick(cands, in.Linked, never, &out.Already)
 	for i, c := range cands {
 		if !keep[i] {
 			continue
@@ -203,9 +204,9 @@ func Find(in FindIn) FindOut {
 	return out
 }
 
-// pick says which candidates are written: none under NeverTarget or to itself, none for a pair already linked (each such
+// pick says which candidates are written: none under never or to itself, none for a pair already linked (each such
 // pair counted once in already), and for each pair the strongest predicate, the first in candidate order among equals.
-func pick(cands []Found, linked map[Pair]bool, already *int) []bool {
+func pick(cands []Found, linked map[Pair]bool, never []string, already *int) []bool {
 	order := make([]int, len(cands))
 	for i := range order {
 		order[i] = i
@@ -215,7 +216,7 @@ func pick(cands []Found, linked map[Pair]bool, already *int) []bool {
 	made := map[Pair]bool{}
 	for _, i := range order {
 		l := cands[i].Link
-		if l.S == l.O || hasPrefix(l.O, NeverTarget) {
+		if l.S == l.O || hasPrefix(l.O, never) {
 			continue
 		}
 		p := PairOf(l.S, l.O)
@@ -246,7 +247,7 @@ func namedKeys(n store.KV, isKey func(string) bool) (sorted, inText []string) {
 }
 
 // wording returns the reference each match of re in value captures, but not one whose clause (the text back to the last
-// comma, semicolon, period or bracket) says not, never, no longer, reverted, undone, ne or nebe before it.
+// comma, semicolon, period or bracket) says not, never, no longer, reverted or undone before it.
 func wording(value string, re *regexp.Regexp) []string {
 	var refs []string
 	for _, m := range re.FindAllStringSubmatchIndex(value, -1) {
@@ -265,7 +266,7 @@ func wording(value string, re *regexp.Regexp) []string {
 // URL is cut at a space, quote or angle bracket, its trailing .,;:) dropped; the URLs are blanked out before files are
 // read, so a path inside a URL stays the URL's. A file is path.ext:N or path.ext:N-M whose extension starts with a letter
 // (an IP:port, a time, a version are none); after a colon it is part of another pointer (git:alias@sha:path:N, left to
-// the commit rule) unless that colon ends `file:`, the legend's form. A pointer over pointerMax bytes is skipped.
+// the commit rule) unless that colon ends `file:` (file:path:N names path:N). A pointer over pointerMax bytes is skipped.
 func pointers(value string) (files, urls []string) {
 	seen := map[string]bool{}
 	keep := func(list *[]string, p string) {
@@ -345,16 +346,17 @@ func sortedUnique(s []string) []string {
 	return slices.Compact(s)
 }
 
-// families groups the keys of one folder whose last segment is one stem with a date or time suffix (or none), 2 to
-// familyMax of them, folders under familyNever left out; each family is sorted oldest first by the time of the last
-// write, the key breaking ties. The families come sorted by their first key.
-func families(notes []store.KV) [][]string {
+// families groups the keys of one folder whose last segment is one stem with a suffix the stem_suffix role matches (or
+// none), 2 to familyMax of them, folders under never left out; each family is sorted oldest first by the time of the
+// last write, the key breaking ties. The families come sorted by their first key. With no suffix role a key is its
+// own stem, so there are no families.
+func families(notes []store.KV, never []string, suffix *regexp.Regexp) [][]string {
 	by := map[string][]store.KV{}
 	for _, n := range notes {
-		if hasPrefix(n.Key, familyNever) {
+		if hasPrefix(n.Key, never) {
 			continue
 		}
-		stem := stemOf(n.Key)
+		stem := stemOf(n.Key, suffix)
 		by[stem] = append(by[stem], n)
 	}
 	var out [][]string
@@ -373,13 +375,26 @@ func families(notes []store.KV) [][]string {
 	return out
 }
 
-// stemOf is a key without its date or time suffix (-1122, -1130b, -2026-11-21), or the key itself when it has none: the
-// name a family shares.
-func stemOf(key string) string {
-	if m := familySuffixRE.FindStringSubmatch(key); m != nil && strings.Contains(m[1], "/") {
-		return m[1]
+// stemOf is a key without the last match of suffix when that match ends the key and what is left holds a "/" (a date
+// or a time, say, as the stem_suffix role tells), else the key itself: the name a family shares.
+func stemOf(key string, suffix *regexp.Regexp) string {
+	if suffix == nil {
+		return key
+	}
+	if ms := suffix.FindAllStringIndex(key, -1); len(ms) > 0 {
+		if m := ms[len(ms)-1]; m[1] == len(key) && m[0] > 0 && strings.Contains(key[:m[0]], "/") {
+			return key[:m[0]]
+		}
 	}
 	return key
+}
+
+// repeatRef matches word as a whole word in any case; nil when there is none (the repeat rule is off).
+func repeatRef(word string) *regexp.Regexp {
+	if word == "" {
+		return nil
+	}
+	return regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(word) + `\b`)
 }
 
 // commitRef matches alias@<7 to 40 hex digits> for the aliases given, the longest alias tried first; nil when there are none.
@@ -405,7 +420,7 @@ type Notes interface {
 	AllAliases(ctx context.Context) ([]string, error)
 }
 
-// AutolinkIn is one run: the notes of Project under Prefixes (DefaultPrefixes when none), and where the report goes.
+// AutolinkIn is one run: the notes of Project under Prefixes (AutolinkPrefixes when none), and where the report goes.
 // Dry prints the counts and the first 20 edges (All: every edge) and writes nothing. Undo, when set, gets each new edge as
 // a JSON line {s, p, o, rule} BEFORE the write (a crash between the two leaves a line for an edge not written, whose undo
 // is a harmless tombstone, never an edge without its line): what `Undo` takes back. Progress, when set, gets a line at
@@ -421,6 +436,7 @@ type AutolinkIn struct {
 	Out      io.Writer
 	Progress io.Writer
 	Now      func() time.Time
+	Roles    system.Roles // the autolink prefixes and what Find reads; zero = defaults
 }
 
 // AutolinkOut is what was found, and 1 in Failed when the store refused the write (then nothing was written).
@@ -436,11 +452,14 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	prog := newProgress(in.Progress, in.Now)
 	prefixes := in.Prefixes
 	if len(prefixes) == 0 {
-		prefixes = DefaultPrefixes
+		prefixes = AutolinkPrefixes(in.Roles)
 	}
-	notes, err := in.Store.KVRead(ctx, in.Project, nil, prefixes, time.Time{})
-	if err != nil {
-		return out, err
+	var notes []store.KV
+	if len(prefixes) > 0 { // no prefix reads no note: the store reads every note for none
+		var err error
+		if notes, err = in.Store.KVRead(ctx, in.Project, nil, prefixes, time.Time{}); err != nil {
+			return out, err
+		}
 	}
 	prog.say("read %d notes", len(notes))
 	aliases, err := in.Store.AllAliases(ctx)
@@ -451,7 +470,7 @@ func Autolink(ctx context.Context, in AutolinkIn) (AutolinkOut, error) {
 	if err != nil {
 		return out, err
 	}
-	out.Found = Find(FindIn{Notes: notes, Aliases: aliases, Linked: linked})
+	out.Found = Find(FindIn{Notes: notes, Aliases: aliases, Linked: linked, Roles: in.Roles})
 	found := out.Found
 	prog.say("found %d edges", len(found.Links))
 	fmt.Fprintf(in.Out, "keys %d, edges found %d (supersedes %d, decided_by %d, see_also %d), already linked %d\n",

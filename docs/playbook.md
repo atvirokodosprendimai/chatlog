@@ -1,12 +1,9 @@
 # The chatlog playbook
 
 How chatlog is used day to day by a person and a Claude Code session working together for weeks: what goes where,
-how notes are written, how a session wakes after a compaction. It is reproducible: `chatlog install` puts the rule in
-every session, the skill in Claude Code, and the starter notes in the store (`chatlog seed` alone does the last): the
-rules of this page as `rule/chatlog-first-class`, `rule/recall-first`, `rule/hit-is-past`, `rule/kv-every-step`,
-`rule/task-steps`, `rule/stale`, `rule/value-format`, `tool/kv-write`, `tool/kv-link`, `tool/recall`, `tool/wake`,
-`legend/shelves`, and one example of each knowledge rule below (`hook/prompt/01`, `sit/ask-first` with its `sig` and
-`words`, `hook/check/rule/01`).
+how notes are written, how a session wakes after a compaction. `chatlog install` puts the rule in every session and the
+skill in Claude Code; it writes no note into the store: the rules of this page and one example of each knowledge rule
+below are yours to write with `kv_write`.
 
 ```
 CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.
@@ -196,7 +193,7 @@ mistake to avoid; it is anything you want to happen when that action happens.
   200000 by default) it says `SLEEP NOW`: kv_write the pointers before going on, while there is room to do it well.
 
 One prompt's context comes in this order: time, `hook/prompt/*` lines, last turn's misses, the context line, the notes
-found and the situations the prompt names. `chatlog seed` writes one example of each, close to these, to start from:
+found and the situations the prompt names. One example of each, to start from:
 
 ```
 kv_write set: {

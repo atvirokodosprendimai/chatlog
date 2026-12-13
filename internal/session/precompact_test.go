@@ -10,13 +10,21 @@ import (
 	"testing"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// preCompact runs the PreCompact hook through Hook with env as the environment and returns what it did.
+// madeUp is a setup's roles, made up: a resume command and a cursor prefix of its own.
+var madeUp = system.Resolve(system.ResolveIn{Notes: []system.Note{
+	{Key: "system/text/resume-command", Value: "/resume-made-up {name}"},
+	{Key: "system/cursor", Value: "pos/"},
+}}).Roles
+
+// preCompact runs the PreCompact hook through Hook with env as the environment and the made-up roles, and returns what
+// it did.
 func preCompact(t *testing.T, f *Fake, env map[string]string, compact string, s config.Session, input string) (HookOut, error) {
 	t.Helper()
 	return Hook(HookIn{Event: "PreCompact", Input: []byte(input), Env: func(k string) string { return env[k] },
-		Tmux: f, Dir: Dir(t.TempDir()), Compact: compact, Settings: s})
+		Tmux: f, Dir: Dir(t.TempDir()), Compact: compact, Settings: s, Roles: madeUp})
 }
 
 func wantCalls(t *testing.T, f *Fake, want ...string) {
@@ -38,33 +46,46 @@ func TestPreCompactOutsideTmuxNotBlocked(t *testing.T) {
 	wantCalls(t, f)
 }
 
-// P2: clear, inside tmux: blocked, the reason says to write the task cursor.
+// P2: clear, inside tmux: blocked, the reason is the text compact-blocked with what is typed.
 func TestPreCompactInsideTmuxBlocked(t *testing.T) {
 	f := NewFake(map[string]string{"%42": "work"})
 	out, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput)
 	if err != nil || !out.Block {
 		t.Fatalf("out %+v err %v: want a block, no error", out, err)
 	}
-	want := "compaction blocked by chatlog (hooks.compact clear): /clear and /wakeup work follow; write the task cursor now"
+	want := "compaction blocked by chatlog (hooks.compact clear): /clear and /resume-made-up work follow; write down where the work stands now"
 	if out.Reason != want {
 		t.Fatalf("reason %q, want %q", out.Reason, want)
 	}
 }
 
-// P3: /clear after clear_delay, then /wakeup NAME clear_wake_delay later, into its own pane; defaults and session.json.
-func TestPreCompactTypesClearThenWakeupIntoOwnPane(t *testing.T) {
+// P3: /clear after clear_delay, then the resume command clear_wake_delay later, into its own pane; defaults and
+// session.json.
+func TestPreCompactTypesClearThenResumeIntoOwnPane(t *testing.T) {
 	f := NewFake(map[string]string{"%42": "work", "%7": "other"})
 	if _, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput); err != nil {
 		t.Fatal(err)
 	}
-	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup work")
+	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /resume-made-up work")
 
 	f = NewFake(map[string]string{"%42": "work", "%7": "other"})
 	s := config.Session{ClearDelay: "1s", ClearWakeDelay: "3s"}
 	if _, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%7"}, config.CompactClear, s, autoInput); err != nil {
 		t.Fatal(err)
 	}
-	wantCalls(t, f, "session-of %7", "type %7 1s /clear", "type %7 3s /wakeup other")
+	wantCalls(t, f, "session-of %7", "type %7 1s /clear", "type %7 3s /resume-made-up other")
+}
+
+// No resume command set (the default roles): only the clear command is typed, and the reason says so.
+func TestPreCompactDefaultRolesTypeOnlyTheClear(t *testing.T) {
+	f := NewFake(map[string]string{"%42": "work"})
+	out, err := Hook(HookIn{Event: "PreCompact", Input: []byte(autoInput), Env: func(k string) string { return map[string]string{"TMUX_PANE": "%42"}[k] },
+		Tmux: f, Dir: Dir(t.TempDir()), Compact: config.CompactClear})
+	want := HookOut{Block: true, Reason: "compaction blocked by chatlog (hooks.compact clear): /clear follow; write down where the work stands now"}
+	if err != nil || out != want {
+		t.Fatalf("out %+v err %v, want %+v", out, err, want)
+	}
+	wantCalls(t, f, "session-of %42", "type %42 2s /clear")
 }
 
 // P4: hooks.compact unset: no block, nothing typed, no tmux call at all.
@@ -77,18 +98,18 @@ func TestPreCompactUnsetNothing(t *testing.T) {
 	wantCalls(t, f)
 }
 
-// P5: a tmux name breaking the rule: /wakeup with no name, the block holds.
-func TestPreCompactBadNameWakeupWithoutName(t *testing.T) {
+// P5: a tmux name breaking the rule: the resume command with no name, the block holds.
+func TestPreCompactBadNameResumeWithoutName(t *testing.T) {
 	for _, panes := range []map[string]string{{"%42": "-bad"}, {"%42": "my work"}, {"%42": "my.proj"}} {
 		f := NewFake(panes)
 		out, err := preCompact(t, f, map[string]string{"TMUX_PANE": "%42"}, config.CompactClear, config.Session{}, autoInput)
 		if err != nil || !out.Block {
 			t.Fatalf("panes %v: out %+v err %v: want a block, no error", panes, out, err)
 		}
-		if !strings.Contains(out.Reason, "/wakeup  follow") {
+		if !strings.Contains(out.Reason, "/resume-made-up  follow") {
 			t.Fatalf("panes %v: reason %q names a session", panes, out.Reason)
 		}
-		wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup ")
+		wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /resume-made-up ")
 	}
 }
 
@@ -129,5 +150,5 @@ func TestPreCompactTypeLaterFailsNotBlocked(t *testing.T) {
 	if out.Block || !errors.Is(err, boom) {
 		t.Fatalf("out %+v err %v: want no block and the typing error", out, err)
 	}
-	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /wakeup work")
+	wantCalls(t, f, "session-of %42", "type %42 2s /clear", "type %42 4s /resume-made-up work")
 }

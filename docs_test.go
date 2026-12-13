@@ -8,19 +8,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// The rule has one source; the documents that lead with it must carry it as it is.
+// principle is the product's own short principle that the documents leading with the rule carry word for word.
+const principle = "A hit is what was said then, not the state now: check it against the code before relying on it."
+
+// The documents that lead with the rule carry the principle as it is and point at the long form.
 func TestDocsLeadWithTheRule(t *testing.T) {
 	for _, f := range []string{"README.md", "INSTALL.md", "docs/playbook.md"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), strings.TrimRight(playbook.Rule, "\n")) {
-			t.Errorf("%s does not carry the rule as playbook.Rule has it", f)
+		if !strings.Contains(string(b), principle) {
+			t.Errorf("%s does not carry the principle %q", f, principle)
 		}
 		if f != "docs/playbook.md" && !strings.Contains(string(b), "docs/playbook.md") {
 			t.Errorf("%s does not point at docs/playbook.md", f)

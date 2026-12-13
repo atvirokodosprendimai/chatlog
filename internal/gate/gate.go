@@ -2,15 +2,15 @@
 // Copyright (C) 2026 Atviro kodo sprendimai
 
 // Package gate holds the memory-discipline gates: rules that refuse a tool call (PreToolUse) or the end of a turn (Stop)
-// when the session skipped a step it owes: the wake, a recall before acting or answering, a scout instead of searching
-// by hand. Every gate is off until a note turns it on (hook/gate/<name> = on), and its thresholds and tool patterns are
-// notes too (hook/gate/<name>/<param>), so a new rule is a kv_write. Everything here is pure over the notes, the call
-// and the turn; the hook package reads them and writes the answer.
+// when the session skipped a step it owes: the wake, a recall before acting or answering, a helper agent instead of
+// searching by hand. Every gate is off until a note turns it on (<hooks>gate/<name> = on, the hooks prefix a role of
+// internal/system), and its thresholds and tool patterns are notes too (<hooks>gate/<name>/<param>), so a new rule is a
+// kv_write. The agent types that count and the refusals' words are roles and texts. Everything here is pure over the
+// notes, the roles, the call and the turn; the hook package reads them and writes the answer.
 package gate
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,17 +18,21 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
-// Prefix is where the gates' notes live: hook/gate/<name> turns one on, hook/gate/<name>/<param> tunes it.
-const Prefix = "hook/gate/"
+// PrefixOf is where the gates' notes live: <hooks>gate/<name> turns one on, <hooks>gate/<name>/<param> tunes it.
+func PrefixOf(r system.Roles) string { return r.Prefix("hooks") + "gate/" }
+
+// Prefix is PrefixOf the default roles, for callers that do not read the roles yet; they should move to PrefixOf.
+var Prefix = PrefixOf(system.Roles{})
 
 // The gates.
 const (
 	Wake    = "wake"    // PreToolUse: a changing call while the wake is owed and the context is still small
 	Act     = "act"     // PreToolUse: the first changing call of a turn before any recall
-	Look    = "look"    // PreToolUse: searching the files by hand, call after call, instead of a scout
+	Look    = "look"    // PreToolUse: searching the files by hand, call after call, instead of a helper agent
 	LookMCP = "lookmcp" // PreToolUse: the same for chatlog's own lookups
 	Recall  = "recall"  // Stop: a question answered with no recall in the turn
 )
@@ -37,20 +41,21 @@ const (
 var Names = []string{Wake, Act, Look, LookMCP, Recall}
 
 // defaults are each gate's parameters when no note sets them. Tool patterns must match the whole tool name; bash, pass
-// and ask patterns are case-insensitive with ^ and $ at each line; agents are comma lists of subagent types.
+// and ask patterns are case-insensitive with ^ and $ at each line; agents are comma lists of subagent types. scout and
+// agents default to the roles gate_helper and gate_helpers (roleDefault), "" here.
 var defaults = map[string]map[string]string{
 	Wake: {
 		"below": "15",
-		"tool":  `Write|Edit|MultiEdit|NotebookEdit|mcp__.*__mrw_write|mcp__.*__kv_write`,
-		"bash":  `\bmrw\s+(-C\s+\S+\s+)?write\b|\bgit\b.*\b(push|commit|merge|rebase|reset|checkout -b)\b|\bscp\b|\brm +-r|(^|[^0-9&>])>>?\s*(~|/[^d\s])`,
+		"tool":  `Write|Edit|MultiEdit|NotebookEdit|mcp__.*__kv_write`,
+		"bash":  `\bgit\b.*\b(push|commit|merge|rebase|reset|checkout -b)\b|\bscp\b|\brm +-r|(^|[^0-9&>])>>?\s*(~|/[^d\s])`,
 		"pass":  `\bchatlog\s+wake\b[^;&|\n]*`,
 	},
 	Act: {
-		"tool":       `Write|Edit|MultiEdit|NotebookEdit|Agent|Task|mcp__.*__mrw_write`,
-		"bash":       `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b|\bmrw\s+(-C\s+\S+\s+)?write\b`,
+		"tool":       `Write|Edit|MultiEdit|NotebookEdit|Agent|Task`,
+		"bash":       `\bgit\s+(-C\s+\S+\s+)?(commit|push)\b`,
 		"recall":     `mcp__chatlog__(kv_search|chat_search|kv_read|chat_get|chat_tail)`,
-		"scout":      "scout",
-		"agents":     "scout,human",
+		"scout":      "",
+		"agents":     "",
 		"skip":       "",
 		"autorecall": "on",
 	},
@@ -61,7 +66,7 @@ var defaults = map[string]map[string]string{
 		"high":  "30",
 		"nhigh": "1",
 		"pass":  "",
-		"scout": "scout",
+		"scout": "",
 	},
 	LookMCP: {
 		"tool":  `mcp__chatlog__(chat_search|chat_get|kv_search)`,
@@ -70,13 +75,30 @@ var defaults = map[string]map[string]string{
 		"high":  "30",
 		"nhigh": "1",
 		"pass":  "",
-		"scout": "scout",
+		"scout": "",
 	},
 	Recall: {
 		"recall": `mcp__chatlog__(kv_search|chat_search|kv_read)`,
-		"scout":  "scout",
+		"scout":  "",
 		"ask":    `\?`,
 	},
+}
+
+// roleDefault is a parameter's default: the roles' agent types for scout and agents; for the wake and act gates' tool
+// and bash, the table's pattern with the role gate_tool_extra or gate_bash_extra added as one more alternative when
+// it holds one; else the table's.
+func roleDefault(r system.Roles, name, param string) string {
+	switch param {
+	case "scout":
+		return r.Word("gate_helper")
+	case "agents":
+		return strings.Join(r.List("gate_helpers"), ",")
+	case "tool", "bash":
+		if extra := r.Prefix("gate_" + param + "_extra"); extra != "" && (name == Wake || name == Act) {
+			return defaults[name][param] + "|" + extra
+		}
+	}
+	return defaults[name][param]
 }
 
 // Params lists each gate's parameters, for the doctor and the instructions.
@@ -89,12 +111,14 @@ func Params(name string) []string {
 	return out
 }
 
-// Gates is what the notes turned on, read. A gate that is off is nil.
+// Gates is what the notes turned on, read. A gate that is off is nil. r is the roles they were read with: the prefix of
+// the notes a call may turn off, and each gate's texts.
 type Gates struct {
 	Wake   *WakeGate
 	Act    *ActGate
 	Look   []*LookGate // look and lookmcp: one implementation, two sets of patterns
 	Recall *RecallGate
+	r      system.Roles
 }
 
 // Any says whether a gate is on.
@@ -126,6 +150,7 @@ func (g Gates) On() []string {
 type WakeGate struct {
 	Below            int
 	Tool, Bash, Pass *regexp.Regexp
+	r                system.Roles
 }
 
 // ActGate refuses the first changing call of a turn until the turn recalled (a recall tool or a scout agent); with
@@ -135,6 +160,7 @@ type ActGate struct {
 	Tool, Bash, Recall, Skip *regexp.Regexp
 	Scouts, Agents           []string
 	AutoRecall               bool
+	r                        system.Roles
 }
 
 // LookGate counts a turn's lookups by hand (a Bash command whose first line is a search, or a lookup tool): the Nth gets a
@@ -145,17 +171,20 @@ type LookGate struct {
 	Pass           *regexp.Regexp
 	N, High, NHigh int
 	Scouts         []string
+	r              system.Roles
 }
 
 // RecallGate blocks the end of a turn once when the prompt asked a question and the turn made no recall.
 type RecallGate struct {
 	Recall, Ask *regexp.Regexp
 	Scouts      []string
+	r           system.Roles
 }
 
-// ParseIn is the notes a hook read (any keys; only hook/gate/ ones are looked at).
+// ParseIn is the notes a hook read (any keys; only the gates' ones, under PrefixOf(Roles), are looked at) and the roles.
 type ParseIn struct {
-	KVs []store.KV
+	KVs   []store.KV
+	Roles system.Roles
 }
 
 // ParseOut is the gates turned on, and the keys that do not read (a pattern Go's regexp rejects, a number that is not
@@ -171,9 +200,10 @@ func Parse(in ParseIn) ParseOut {
 	on := map[string]bool{}
 	params := map[string]map[string]string{}
 	unknown := map[string]bool{}
-	var out ParseOut
+	prefix := PrefixOf(in.Roles)
+	out := ParseOut{Gates: Gates{r: in.Roles}}
 	for _, e := range in.KVs {
-		rest, ok := strings.CutPrefix(e.Key, Prefix)
+		rest, ok := strings.CutPrefix(e.Key, prefix)
 		if !ok {
 			continue
 		}
@@ -209,49 +239,49 @@ func Parse(in ParseIn) ParseOut {
 			if v, ok := params[name][k]; ok {
 				return strings.TrimSpace(v)
 			}
-			return defaults[name][k]
+			return roleDefault(in.Roles, name, k)
 		}
 		var bad []string
-		tool := func(k string) *regexp.Regexp { return compile(k, p(k), ToolRX, &bad, name) }
-		input := func(k string) *regexp.Regexp { return compile(k, p(k), InputRX, &bad, name) }
+		tool := func(k string) *regexp.Regexp { return compile(prefix, k, p(k), ToolRX, &bad, name) }
+		input := func(k string) *regexp.Regexp { return compile(prefix, k, p(k), InputRX, &bad, name) }
 		num := func(k string) int {
 			n, err := strconv.Atoi(p(k))
 			if err != nil || n < 0 || (k == "below" || k == "high") && n > 100 { // a percent: over 100 would gate a full context too
-				bad = append(bad, Prefix+name+"/"+k)
+				bad = append(bad, prefix+name+"/"+k)
 			}
 			return n
 		}
 		switch name {
 		case Wake:
-			g := &WakeGate{Below: num("below"), Tool: tool("tool"), Bash: input("bash"), Pass: input("pass")}
+			g := &WakeGate{Below: num("below"), Tool: tool("tool"), Bash: input("bash"), Pass: input("pass"), r: in.Roles}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Wake = g
 			}
 		case Act:
 			g := &ActGate{Tool: tool("tool"), Bash: input("bash"), Recall: tool("recall"), Skip: input("skip"),
-				Scouts: list(p("scout")), Agents: list(p("agents"))}
+				Scouts: list(p("scout")), Agents: list(p("agents")), r: in.Roles}
 			switch v := strings.ToLower(p("autorecall")); v {
 			case "on", "off":
 				g.AutoRecall = v == "on"
 			default:
-				bad = append(bad, Prefix+name+"/autorecall") // neither on nor off: said, not guessed
+				bad = append(bad, prefix+name+"/autorecall") // neither on nor off: said, not guessed
 			}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Act = g
 			}
 		case Look, LookMCP:
 			g := &LookGate{Name: name, Tool: tool("tool"), Bash: input("bash"), Pass: input("pass"),
-				N: num("n"), High: num("high"), NHigh: num("nhigh"), Scouts: list(p("scout"))}
+				N: num("n"), High: num("high"), NHigh: num("nhigh"), Scouts: list(p("scout")), r: in.Roles}
 			for k, v := range map[string]int{"n": g.N, "nhigh": g.NHigh} {
-				if v < 1 && !slices.Contains(bad, Prefix+name+"/"+k) {
-					bad = append(bad, Prefix+name+"/"+k) // 0 would refuse every lookup
+				if v < 1 && !slices.Contains(bad, prefix+name+"/"+k) {
+					bad = append(bad, prefix+name+"/"+k) // 0 would refuse every lookup
 				}
 			}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Look = append(out.Gates.Look, g)
 			}
 		case Recall:
-			g := &RecallGate{Recall: tool("recall"), Ask: input("ask"), Scouts: list(p("scout"))}
+			g := &RecallGate{Recall: tool("recall"), Ask: input("ask"), Scouts: list(p("scout")), r: in.Roles}
 			if len(bad) == 0 && !unknown[name] {
 				out.Gates.Recall = g
 			}
@@ -261,17 +291,24 @@ func Parse(in ParseIn) ParseOut {
 	return out
 }
 
-// compile reads one pattern parameter; "" is a pattern that matches nothing (nil).
-func compile(param, v string, rx func(string) (*regexp.Regexp, error), bad *[]string, name string) *regexp.Regexp {
+// compile reads one pattern parameter; "" is a pattern that matches nothing (nil). A bad one is named under prefix.
+func compile(prefix, param, v string, rx func(string) (*regexp.Regexp, error), bad *[]string, name string) *regexp.Regexp {
 	if v == "" {
 		return nil
 	}
 	r, err := rx(v)
 	if err != nil {
-		*bad = append(*bad, Prefix+name+"/"+param)
+		*bad = append(*bad, prefix+name+"/"+param)
 		return nil
 	}
 	return r
+}
+
+// texts fills a gate's text with the vars every gate text accepts: the gate's on note (off_key) and its agent types.
+func texts(r system.Roles, text, name string, scouts []string, vars map[string]string) string {
+	vars["off_key"] = PrefixOf(r) + name
+	vars["scouts"] = strings.Join(scouts, " or ")
+	return r.Text(text, vars)
 }
 
 // ToolRX and InputRX are know's two pattern forms: a whole tool name, and an input read line by line, case-insensitive. A
@@ -304,7 +341,7 @@ type CallIn struct {
 	Input     json.RawMessage
 	Turn      know.Turn // the actor's turn so far: the prompt and the calls before this one
 	HasTurn   bool      // the transcript held the turn; a gate that needs it passes without
-	Owed      []string  // the owed wake groups (sit/<g>/armed with no later done)
+	Owed      []string  // the owed wake groups (<situations><g>/armed with no later done)
 	UsedPct   int       // percent of the context used; -1 unknown
 	Subagent  bool      // the call is a subagent's: its lookups never reach the main context
 	ToolUseID string    // the call's id: the transcript may hold the call already, and it is not counted twice
@@ -337,7 +374,7 @@ func (g Gates) Needs(tool string, input json.RawMessage, subagent bool) (turn, p
 
 // PreToolUse runs the PreToolUse gates in order (wake, act, look, lookmcp); the first refusal wins, reminders add up.
 func (g Gates) PreToolUse(in CallIn) Decision {
-	if loosens(in.Tool, in.Input) {
+	if loosens(g.r, in.Tool, in.Input) {
 		return Decision{} // turning a gate off is never refused: else a note could lock the session out of its own tools
 	}
 	var d Decision
@@ -386,7 +423,7 @@ func (g Gates) Stop(in StopIn) string {
 	if !match(g.Recall.Ask, in.Turn.Prompt) || recalled(in.Turn, g.Recall.Recall, g.Recall.Scouts) {
 		return ""
 	}
-	return "chatlog gate recall: the prompt asks a question and this turn made no recall (kv_search, chat_search, kv_read) and ran no scout agent. Recall first, check the answer against it and the code, then answer again (hook/gate/recall = off turns this gate off)."
+	return texts(g.Recall.r, "gate-recall", Recall, g.Recall.Scouts, map[string]string{})
 }
 
 // bashText is the command of a Bash call, "" for any other tool.
@@ -436,10 +473,11 @@ type ActRecallOut struct {
 	Scouts []string
 }
 
-// ActRecall is what the act gate counts as a recall when no note tunes it: the hook notes' deny passes on the same.
-func ActRecall() ActRecallOut {
+// ActRecall is what the act gate counts as a recall when no note tunes it, under the roles r (the agent type is the
+// gate_helper role): the hook notes' deny passes on the same.
+func ActRecall(r system.Roles) ActRecallOut {
 	rx, _ := ToolRX(defaults[Act]["recall"]) // a constant that compiles (the act gate's tests use it)
-	return ActRecallOut{Recall: rx, Scouts: list(defaults[Act]["scout"])}
+	return ActRecallOut{Recall: rx, Scouts: list(roleDefault(r, Act, "scout"))}
 }
 
 // check refuses a changing call while a wake is owed and the context is small. A subagent's call is not the wake's: the
@@ -451,8 +489,8 @@ func (w *WakeGate) check(in CallIn) string {
 	if !w.changing(in.Tool, in.Input) {
 		return ""
 	}
-	return fmt.Sprintf("chatlog gate wake: WAKE NOT DONE (%s owed, context %d%% < %d%%): run chatlog wake --dump, read every page in ONE turn, then kv_write %s = the LOADED line (or chatlog wake done). Reads are free; this %s call waits for the wake (hook/gate/wake = off turns this gate off).",
-		strings.Join(in.Owed, " "), in.UsedPct, w.Below, know.DoneKey(in.Owed[0]), in.Tool)
+	return texts(w.r, "gate-wake", Wake, nil, map[string]string{"owed": strings.Join(in.Owed, " "), "pct": strconv.Itoa(in.UsedPct),
+		"below": strconv.Itoa(w.Below), "done_key": w.r.Prefix("situations") + in.Owed[0] + "/done", "tool": in.Tool})
 }
 
 // changing says whether a call changes state, as the wake gate counts it. The wake's own steps never do: what the pass
@@ -468,23 +506,24 @@ func (w *WakeGate) changing(tool string, input json.RawMessage) bool {
 	if !match(w.Tool, tool) {
 		return false
 	}
-	if strings.HasSuffix(tool, "__kv_write") && sitOnly(input) {
+	if strings.HasSuffix(tool, "__kv_write") && sitOnly(input, w.r.Prefix("situations")) {
 		return false // writing the done key is how the wake ends
 	}
 	return true
 }
 
-// sitOnly says whether a kv_write sets only situation keys (sit/ or global/sit/) and deletes nothing.
-func sitOnly(input json.RawMessage) bool {
+// sitOnly says whether a kv_write sets only situation keys (under sit, the situations role, or its global/ form) and
+// deletes nothing.
+func sitOnly(input json.RawMessage, sit string) bool {
 	var w struct {
 		Set map[string]any `json:"set"`
 		Del []string       `json:"del"`
 	}
-	if json.Unmarshal(input, &w) != nil || len(w.Set) == 0 || len(w.Del) > 0 {
+	if sit == "" || json.Unmarshal(input, &w) != nil || len(w.Set) == 0 || len(w.Del) > 0 {
 		return false
 	}
 	for k := range w.Set {
-		if !strings.HasPrefix(k, know.SitPrefix) && !strings.HasPrefix(k, store.GlobalPrefix+know.SitPrefix) {
+		if !strings.HasPrefix(k, sit) && !strings.HasPrefix(k, store.GlobalPrefix+sit) {
 			return false
 		}
 	}
@@ -511,7 +550,7 @@ func (a *ActGate) check(in CallIn) (deny, recall string) {
 		return "", "" // the call starts the scout: it is the recall
 	}
 	if !a.AutoRecall {
-		return "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off).", ""
+		return texts(a.r, "gate-act", Act, a.Scouts, map[string]string{}), ""
 	}
 	if in.ToolUseID == "" {
 		return "", actionText(in.Tool, in.Input) // no id: where this call stands in its turn is unknown, so no mark
@@ -640,21 +679,24 @@ func (l *LookGate) check(in CallIn, free *regexp.Regexp) (deny, note string) {
 	if in.UsedPct >= l.High && l.High > 0 {
 		n = l.NHigh
 	}
+	look := func(text string) string {
+		return texts(l.r, text, l.Name, l.Scouts, map[string]string{"gate": l.Name, "n": strconv.Itoa(k), "scout_key": PrefixOf(l.r) + l.Name + "/scout"})
+	}
 	switch {
 	case k < n:
 		return "", ""
 	case k == n:
-		return "", fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: the place is unknown, start a scout agent in the background with the question and the intent; the next one is refused (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name)
+		return "", look("gate-look-note")
 	}
 	first, _, _ := strings.Cut(bashText(in.Tool, in.Input), "\n")
 	if match(l.Pass, first) || recalled(in.Turn, nil, l.Scouts) {
 		return "", ""
 	}
-	return fmt.Sprintf("chatlog gate %s: lookup #%d this turn by hand: start a scout agent (the question and the intent) in the background first (hook/gate/%s/scout names the agent type that counts, hook/gate/%s = off turns this gate off)", l.Name, k, l.Name, l.Name), ""
+	return look("gate-look-deny"), ""
 }
 
 // LoosensIn is a call and the notes it may loosen: the on notes are Prefix followed by Segments path segments
-// (hook/gate/<n>: 1; hook/on/<event>/<name>: 2), global/ too.
+// (<hooks>gate/<n>: 1; <hooks>on/<event>/<name>: 2), global/ too.
 type LoosensIn struct {
 	Tool     string
 	Input    json.RawMessage
@@ -662,9 +704,9 @@ type LoosensIn struct {
 	Segments int
 }
 
-// loosens says whether a call only turns gates off.
-func loosens(tool string, input json.RawMessage) bool {
-	return Loosens(LoosensIn{Tool: tool, Input: input, Prefix: Prefix, Segments: 1})
+// loosens says whether a call only turns gates off (the gates' notes under the roles r).
+func loosens(r system.Roles, tool string, input json.RawMessage) bool {
+	return Loosens(LoosensIn{Tool: tool, Input: input, Prefix: PrefixOf(r), Segments: 1})
 }
 
 // Loosens says whether a call only turns notes off: a kv_write whose every set key is an on note (Prefix and exactly

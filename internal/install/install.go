@@ -20,11 +20,18 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
-	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 )
 
 // HookTimeout is the seconds Claude Code gives one hook before it kills it; the hook's own budget is shorter.
 const HookTimeout = 10
+
+// SkillMarker is the line that says a SKILL.md is chatlog's own, so uninstall removes only that.
+const SkillMarker = "<!-- written by chatlog install; chatlog install --uninstall removes it -->"
+
+// SkillFile is the SKILL.md written for a skill text: the text, then the marker on a line of its own.
+func SkillFile(text string) string {
+	return strings.TrimRight(text, "\n") + "\n\n" + SkillMarker + "\n"
+}
 
 // Options says which files and which binary.
 type Options struct {
@@ -32,6 +39,7 @@ type Options struct {
 	Settings   string    // Claude Code's settings.json
 	ClaudeJSON string    // Claude Code's .claude.json, which holds user-scope MCP servers
 	Skill      string    // the skill file, <claude dir>/skills/chatlog/SKILL.md; "" leaves skills alone
+	SkillText  string    // the skill's text (the caller reads it, the system text "skill"); SkillFile adds the marker
 	Uninstall  bool      // take chatlog's entries out instead
 	DryRun     bool      // say what would change, write nothing
 	Now        time.Time // the backup's suffix
@@ -261,8 +269,8 @@ func skill(o Options) error {
 	}
 	b, err := os.ReadFile(o.Skill)
 	exists := err == nil
-	ours := exists && strings.Contains(string(b), playbook.SkillMarker)
-	want := playbook.Skill()
+	ours := exists && strings.Contains(string(b), SkillMarker)
+	want := SkillFile(o.SkillText)
 	switch {
 	case exists && !ours:
 		fmt.Fprintf(o.Out, "%s: not chatlog's, left as it is\n", o.Skill)
@@ -476,7 +484,7 @@ func Missing(o Options) ([]string, error) {
 		out = append(out, "the MCP server's binary "+e.Command)
 	}
 	if o.Skill != "" {
-		if b, err := os.ReadFile(o.Skill); err != nil || !strings.Contains(string(b), playbook.FirstLine) {
+		if b, err := os.ReadFile(o.Skill); err != nil || !strings.Contains(string(b), SkillMarker) {
 			out = append(out, "the skill "+o.Skill)
 		}
 	}

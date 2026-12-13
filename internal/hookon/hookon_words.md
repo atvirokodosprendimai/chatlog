@@ -211,19 +211,19 @@ The hook (internal/hook/hookon.go), only for rag hits that act:
 
 DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, cosine, limit 3 to 5):
 
-| query (real error words) | best true hit | best false hit |
+| query (error words; the keys renamed here) | best true hit | best false hit |
 |---|---|---|
-| `scripts/fleet-agent.sh: line 179: d: unbound variable` | known/fleet-agent-stop-d 0.874 | sit/使/sig/2 0.626 |
-| `go: flag must be first: go test -C` | known/go-test-C-goq 0.763 | sit/試/sig/1 0.670 (a pattern, not the cause) |
-| `kernel unix socket bind invalid argument long TMPDIR` | lesson/memq58-tmpdir-long-0553 0.730 | none in top 3 |
-| `bash: rv: unbound variable` | lesson/human-sync-rv-unbound-1111 0.685 (missed) | known/fleet-agent-stop-d 0.662 (another script) |
-| `listen unix /tmp/x/chatlog.sock: bind: invalid argument` | lesson/memq58-tmpdir-long-0553 0.611 (missed) | sit/記/sig/1 0.575 |
-| `Exit code 1 --- FAIL: TestBind listen unix: bind: invalid argument FAIL` | not in top 5 | known/adr-done-needs-locked-red 0.594 |
-| `fatal: not a git repository ...` (no note) | none | known/go-test-C-goq 0.591 |
-| `npm ERR! code ERESOLVE ...` (no note) | none | audit/tools/0034/... 0.565 |
-| `ModuleNotFoundError: No module named 'pandas'` (no note) | none | audit/tools/0012/... 0.550 |
-| `panic: runtime error: invalid memory address ...` (no note) | none | now/island_aqw 0.563 |
-| `pthread_create SIGABRT` (no note) | none | map/tools/web/flare 0.538 |
+| `scripts/run.sh: line 179: d: unbound variable` | known/run-script-unbound 0.874 | situation/a/sig/2 0.626 |
+| `go: flag must be first: go test -C` | known/go-test-flag-order 0.763 | situation/b/sig/1 0.670 (a pattern, not the cause) |
+| `kernel unix socket bind invalid argument long TMPDIR` | known/socket-path-too-long 0.730 | none in top 3 |
+| `bash: rv: unbound variable` | known/sync-script-unbound 0.685 (missed) | known/run-script-unbound 0.662 (another script) |
+| `listen unix /tmp/x/chatlog.sock: bind: invalid argument` | known/socket-path-too-long 0.611 (missed) | situation/c/sig/1 0.575 |
+| `Exit code 1 --- FAIL: TestBind listen unix: bind: invalid argument FAIL` | not in top 5 | known/red-test-first 0.594 |
+| `fatal: not a git repository ...` (no note) | none | known/go-test-flag-order 0.591 |
+| `npm ERR! code ERESOLVE ...` (no note) | none | audit/a/... 0.565 |
+| `ModuleNotFoundError: No module named 'pandas'` (no note) | none | audit/b/... 0.550 |
+| `panic: runtime error: invalid memory address ...` (no note) | none | state/x 0.563 |
+| `pthread_create SIGABRT` (no note) | none | code/web/y 0.538 |
 
 The largest false score seen is 0.670; 0.70 is above it, so no false hit above passes; two true hits (0.685, 0.611)
 are lost: a miss costs a recall the agent can still make, a false key costs trust in every later line.
@@ -231,7 +231,7 @@ are lost: a miss costs a recall the agent can still make, a false key costs trus
 ## before, when: the solution reminder (Part D of the tunnel PR, written before the code, 2026-12-10)
 
 The want: when a Bash call SUCCEEDS while the session has pending > 0 and the same command FAILED before in that
-session, say ONCE `fixed? write the solution + solved_by`. The owner prefers a note to code; the code below is only
+session, say ONCE a reminder (an example note: `fixed? note the fix`). A note is preferred to code; the code below is only
 what a note could not say.
 
 What the notes already say, and what they cannot (checked against Match and the hook, d451193):

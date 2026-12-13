@@ -77,3 +77,34 @@ func TestProjkeyMCPDefaultIsTheKeyTheHooksAndCLIUse(t *testing.T) {
 		t.Fatalf("the fixture: git names %q (%v), which must differ from the cached key", git, err)
 	}
 }
+
+// rolesOf says on its log, in one line, that a failed read of the roles falls back to the defaults; a read that
+// answers, or no client, says nothing.
+func TestRolesOfLogsAFailedRead(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		client func(t *testing.T) *api.Client
+		want   int // lines on the log
+	}{
+		{"no server on the socket", func(t *testing.T) *api.Client {
+			return api.NewClient(filepath.Join(testenv.SockDir(t), "none.sock"))
+		}, 1},
+		{"a server that answers", func(t *testing.T) *api.Client {
+			st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { st.Close() })
+			return serveStore(t, st)
+		}, 0},
+		{"no client", func(*testing.T) *api.Client { return nil }, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log strings.Builder
+			rolesOf(c.client(t), "p", &log)
+			if n := strings.Count(log.String(), "\n"); n != c.want || n == 1 && !strings.Contains(log.String(), "the defaults") {
+				t.Fatalf("log %q, want %d line(s) naming the defaults", log.String(), c.want)
+			}
+		})
+	}
+}

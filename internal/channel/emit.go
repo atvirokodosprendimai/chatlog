@@ -20,7 +20,7 @@ type RunIn struct {
 	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
 	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out
 	// of the filter for the session's life. Follows, when set, is asked the same way for the prefixes of the project's
-	// wake follow lines (the islands whose knowledge this session hears).
+	// wake follow lines (the scopes whose knowledge this session hears).
 	Filter   Filter
 	Projects func(context.Context) ([]string, error)
 	Follows  func(context.Context) ([]string, error)
@@ -28,7 +28,7 @@ type RunIn struct {
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
 	Log func(string)
-	// Window, when set, is asked like Follows for the raw value of the KnowledgeWindowNote ("" when there is none); until
+	// Window, when set, is asked like Follows for the raw value of the KnowledgeWindowNote of Filter.Roles ("" when there is none); until
 	// it answers, and when it is empty or bad, the window is 30s. Clock times the window; nil: RealClock.
 	Window func(context.Context) (string, error)
 	Clock  Clock
@@ -92,7 +92,7 @@ func Run(ctx context.Context, in RunIn) error {
 				filter.Follows = append(slices.Clone(filter.Follows), prefixes...)
 				follows = nil
 			case !saidFollows:
-				log("channel: this project's wake follow lines are not known yet (" + err.Error() + "); until they are, island knowledge is not sent")
+				log("channel: this project's wake follow lines are not known yet (" + err.Error() + "); until they are, scoped knowledge is not sent")
 				saidFollows = true
 			}
 		}
@@ -100,14 +100,14 @@ func Run(ctx context.Context, in RunIn) error {
 			raw, err := window(ctx)
 			switch {
 			case err == nil:
-				d, warn := parseWindow(raw)
+				d, warn := parseWindow(KnowledgeWindowNote(filter.Roles), raw)
 				if warn != "" {
 					log(warn)
 				}
 				hold.setWindow(d)
 				window = nil
 			case !saidWindow:
-				log("channel: the knowledge window note " + KnowledgeWindowNote + " is not known yet (" + err.Error() + "); until it is, the window is " + defaultWindow.String())
+				log("channel: the knowledge window note " + KnowledgeWindowNote(filter.Roles) + " is not known yet (" + err.Error() + "); until it is, the window is " + defaultWindow.String())
 				saidWindow = true
 			}
 		}

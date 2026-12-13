@@ -30,7 +30,7 @@ func Key(prefix string, project bool) (string, error) {
 	bare := strings.TrimPrefix(p, global)
 	switch {
 	case p == "":
-		return "", errors.New("a lock names a prefix, e.g. island/ or global/")
+		return "", errors.New("a lock names a prefix, e.g. a/ or global/")
 	case strings.Contains("/"+p+"/", "//"):
 		return "", errors.New("prefix " + prefix + ": an empty segment")
 	case bare == Root || strings.HasPrefix(bare, Root+"/"):

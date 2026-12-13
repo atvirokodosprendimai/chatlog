@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // The kv table is the session's own notes:
@@ -81,8 +82,9 @@ type KV struct {
 }
 
 // mark sets Age, Stale and HasBody as of ref. A note with an expiry is stale once it has passed; one without follows its
-// prefix (now/ and waits/ go old after KVStaleAfter). A deleted note is not stale: it is history.
-func (e *KV) mark(ref time.Time, expires string) {
+// prefix as the roles say (staleRule: under a stale prefix it goes old after stale_after). A deleted note is not stale:
+// it is history.
+func (e *KV) mark(ref time.Time, expires string, stale staleRule) {
 	e.HasBody = e.BodyLen > 0
 	e.Age = kvAge(ref.Sub(e.Time))
 	if expires != "" {
@@ -97,7 +99,7 @@ func (e *KV) mark(ref time.Time, expires string) {
 		e.Stale = ref.After(*e.ExpiresAt)
 		return
 	}
-	e.Stale = kvLive(e.Key) && ref.Sub(e.Time) > KVStaleAfter
+	e.Stale = stale.old(e.Key, ref.Sub(e.Time))
 }
 
 // kvSpanDays bounds a span in days: 100 years, far under the 292 a time.Duration holds, so a huge number is refused, not wrapped.
@@ -545,6 +547,10 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 	if err != nil {
 		return nil, err
 	}
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var plain, global kvSel
 	for _, k := range keys {
 		if g, ok := strings.CutPrefix(k, GlobalPrefix); ok {
@@ -568,7 +574,7 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 		if q.sel.empty() {
 			continue
 		}
-		got, err := s.kvLast(ctx, project, q.globalOnly, false, q.sel, at, withDeleted, full)
+		got, err := s.kvLast(ctx, project, q.globalOnly, false, q.sel, at, withDeleted, full, roles)
 		if err != nil {
 			return nil, err
 		}
@@ -580,7 +586,7 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 			return nil, err
 		}
 		for _, u := range uses {
-			got, err := s.kvLast(ctx, u.col, false, true, plain, at, withDeleted, full)
+			got, err := s.kvLast(ctx, u.col, false, true, plain, at, withDeleted, full, roles)
 			if err != nil {
 				return nil, err
 			}
@@ -599,8 +605,8 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 // reads the global ones; only reads project's own rows, none winning (a project another uses); "*" reads every
 // project's, none winning. A key whose last row is a delete is left out, or with withDeleted returned at the last value
 // it had: where the project deleted the key and the global row is live, that is the global row only; where neither is
-// live, the project's deleted row.
-func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only bool, sel kvSel, at time.Time, withDeleted, full bool) ([]KV, error) {
+// live, the project's deleted row. roles say which notes go old (mark).
+func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only bool, sel kvSel, at time.Time, withDeleted, full bool, roles system.Roles) ([]KV, error) {
 	cond, args := sel.cond()
 	in, pick := `1`, `1`
 	switch {
@@ -640,6 +646,7 @@ func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only boo
 	if ref.IsZero() {
 		ref = time.Now()
 	}
+	stale := staleRuleOf(roles)
 	type tomb struct {
 		i   int
 		rid int64
@@ -661,7 +668,7 @@ func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only boo
 			e.DeletedAt = &dt
 			tombs = append(tombs, tomb{len(out), rid, col})
 		}
-		e.mark(ref, exp)
+		e.mark(ref, exp, stale)
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -687,7 +694,7 @@ func (s *Store) kvLast(ctx context.Context, project string, globalOnly, only boo
 			return nil, err
 		}
 		out[tb.i].Time, _ = time.Parse(kvStamp, t)
-		out[tb.i].mark(ref, exp)
+		out[tb.i].mark(ref, exp, stale)
 	}
 	if len(drop) > 0 {
 		kept := out[:0]
@@ -775,15 +782,20 @@ func (s *Store) KVLatestWith(ctx context.Context, project string, rids []int64, 
 	if err != nil {
 		return nil, err
 	}
-	return s.kvLatestAll(ctx, project, uses, rids, prefix, withDeleted)
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.kvLatestAll(ctx, project, uses, rids, prefix, withDeleted, roles)
 }
 
-// kvLatestAll is KVLatestWith for a resolved project and the uses projects its read adds, read once for all the batches.
-func (s *Store) kvLatestAll(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+// kvLatestAll is KVLatestWith for a resolved project and the uses projects its read adds, read once for all the batches;
+// roles say which notes go old.
+func (s *Store) kvLatestAll(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool, roles system.Roles) (map[int64]KV, error) {
 	out := map[int64]KV{}
 	for len(rids) > 0 { // a statement binds at most 32766 values
 		n := min(len(rids), 500)
-		got, err := s.kvLatest(ctx, project, uses, rids[:n], prefix, withDeleted)
+		got, err := s.kvLatest(ctx, project, uses, rids[:n], prefix, withDeleted, roles)
 		if err != nil {
 			return nil, err
 		}
@@ -795,7 +807,7 @@ func (s *Store) kvLatestAll(ctx context.Context, project string, uses []usesProj
 	return out, nil
 }
 
-func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool) (map[int64]KV, error) {
+func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject, rids []int64, prefix string, withDeleted bool, roles system.Roles) (map[int64]KV, error) {
 	out := map[int64]KV{}
 	scope, args, under := kvScope(project, prefix)
 	scope, args = usesScope(scope, args, prefix, uses)
@@ -815,7 +827,7 @@ func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject
 		return nil, err
 	}
 	defer rows.Close()
-	now := time.Now()
+	now, stale := time.Now(), staleRuleOf(roles)
 	for rows.Next() {
 		var rid int64
 		var e KV
@@ -831,7 +843,7 @@ func (s *Store) kvLatest(ctx context.Context, project string, uses []usesProject
 			d, _ := time.Parse(kvStamp, dt.String)
 			e.DeletedAt = &d
 		}
-		e.mark(now, exp)
+		e.mark(now, exp, stale)
 		out[rid] = e
 	}
 	return out, rows.Err()

@@ -59,7 +59,7 @@ func TestEveryToolsTextAndTheInstructionsFitIn1500Characters(t *testing.T) {
 func TestTheToolTextsStillCarryEachRule(t *testing.T) {
 	tools := newServer(nil, "test").ListTools()
 	rules := map[string][]string{
-		"kv_read": {"under a prefix", "as they stood then", "`age`", "stale: true", "12h", "expires_at", "deleted keys", "kv_link edges", "linked to it",
+		"kv_read": {"under a prefix", "as they stood then", "`age`", "stale: true", "expires_at", "deleted keys", "kv_link edges", "linked to it",
 			"no value", "written or deleted since", "has_body", "its text comes with full 1", "depth 0..10, 5 recommended", "2+ walks them: heads only", "inverse (superseded_by)",
 			"by fit: score, ranked_by", "best 50 (needs context)", "default 20"},
 		"kv_write": {"one transaction", "200 bytes", "500", "5 segments", "expires", "soft", "if_absent", "if_value", "same transaction", "and project",

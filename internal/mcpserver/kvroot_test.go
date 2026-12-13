@@ -51,10 +51,10 @@ func TestMCPCallsRecordTheProjectsRoot(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"kv_write", map[string]any{"set": map[string]any{"island/b": "B"}}},
-		{"kv_read", map[string]any{"keys": []any{"island/b"}}},
-		{"kv_search", map[string]any{"query": "island", "mode": "fts"}},
-		{"kv_link", map[string]any{"add": []any{map[string]any{"s": "island/b", "p": "see_also", "o": "chat:1"}}}},
+		{"kv_write", map[string]any{"set": map[string]any{"zone/b": "B"}}},
+		{"kv_read", map[string]any{"keys": []any{"zone/b"}}},
+		{"kv_search", map[string]any{"query": "zone", "mode": "fts"}},
+		{"kv_link", map[string]any{"add": []any{map[string]any{"s": "zone/b", "p": "see_also", "o": "chat:1"}}}},
 	} {
 		if text, isErr := callTool(t, srv, c.tool, c.args); isErr {
 			t.Fatalf("%s: %s", c.tool, text)

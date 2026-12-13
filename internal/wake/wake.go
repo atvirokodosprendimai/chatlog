@@ -18,11 +18,14 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/score"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
 // The kinds of wake and their weights. A compaction lost the conversation: it gets the most. A /clear was asked for to
-// start small: notes only. A new session or a resume: the state and the last few turns.
+// start small: notes only. A new session or a resume: the state and the last few turns. The shelves a digest reads are
+// the wake_shelves role, in its order: a compaction reads them all, a start and a clear the first half (rounded up), so
+// the earlier shelves weigh more.
 const (
 	Compact = "compact"
 	Clear   = "clear"
@@ -30,18 +33,27 @@ const (
 )
 
 type weight struct {
-	prefixes  []string
+	half      bool
 	exchanges int
 	opening   string
 }
 
 var weights = map[string]weight{
-	Compact: {[]string{"now/", "waits/", "task/open/", "day/", "thread/", "rule/", "known/", "trigger/", "tool/", "fact/"}, 12,
+	Compact: {false, 12,
 		"THE CONVERSATION WAS COMPACTED: what the summary dropped is below and in the history. Read it before acting, follow the pointers the task needs, and say in one line what it changes against the summary."},
-	Start: {[]string{"now/", "waits/", "task/open/", "rule/", "tool/"}, 5,
+	Start: {true, 5,
 		"A NEW OR RESUMED SESSION: the latest state of this project is below."},
-	Clear: {[]string{"now/", "waits/", "task/open/", "rule/", "tool/"}, 0,
+	Clear: {true, 0,
 		"THE CONTEXT WAS CLEARED on purpose, to start small: the notes are below; fetch the past only when the task needs it."},
+}
+
+// shelves is the part of the wake_shelves role this kind reads: all of it, or its first half rounded up; none with no note.
+func (w weight) shelves(roles system.Roles) []string {
+	all := roles.List("wake_shelves")
+	if w.half {
+		return all[:(len(all)+1)/2]
+	}
+	return all
 }
 
 // Kinds lists the valid kinds.
@@ -58,27 +70,44 @@ func KindOf(source string) string {
 	return Start
 }
 
-// Digest is the text for a project, at most max bytes. Sections go in order of worth (rule, notes, exchanges, the
-// pointers to fetch more); a section that does not fit is cut, and the cut says so.
+// Digest is DigestFor with the default roles.
 func Digest(ctx context.Context, st *store.Store, kind, project string, now time.Time, limit int) (string, error) {
+	return DigestFor(ctx, st, DigestIn{Kind: kind, Project: project, Now: now, Limit: limit})
+}
+
+// DigestIn is what a digest is made of: its kind, the project, the time it is made, its cap in bytes, and the roles
+// (zero: the defaults) that name the shelves it reads and the digest notes' prefix.
+type DigestIn struct {
+	Kind, Project string
+	Now           time.Time
+	Limit         int
+	Roles         system.Roles
+}
+
+// DigestFor is the text for a project, at most Limit bytes. Sections go in order of worth (rule, notes, exchanges, the
+// pointers to fetch more); a section that does not fit is cut, and the cut says so.
+func DigestFor(ctx context.Context, st *store.Store, in DigestIn) (string, error) {
+	kind, project, now := in.Kind, in.Project, in.Now
 	w, ok := weights[kind]
 	if !ok {
 		return "", fmt.Errorf("kind %q: one of %s", kind, strings.Join(Kinds, ", "))
 	}
 	var b builder
 	// the rule always comes whole: a cap below it and the opening grows to fit them
-	b.max = max(limit, len(playbook.Rule)+len(w.opening)+800)
+	b.max = max(in.Limit, len(playbook.Rule)+len(w.opening)+800)
 	b.add(playbook.Rule)
 	name := st.Label(ctx, project) // the project as people name it: its first alias
 	b.add(fmt.Sprintf("\nCHATLOG WAKE (%s), project %q, %s. %s\n", kind, name, now.UTC().Format(time.RFC3339), w.opening))
 
-	prefixes, err := digestPrefixes(ctx, st, project, kind, w.prefixes)
+	prefixes, err := digestPrefixes(ctx, st, project, digestPrefix(in.Roles)+kind+"/", w.shelves(in.Roles))
 	if err != nil {
 		return "", err
 	}
-	notes, err := st.KVRead(ctx, project, nil, prefixes, time.Time{})
-	if err != nil {
-		return "", err
+	var notes []store.KV
+	if len(prefixes) > 0 { // no shelf and no digest note: nothing to read (an empty read is every key)
+		if notes, err = st.KVRead(ctx, project, nil, prefixes, time.Time{}); err != nil {
+			return "", err
+		}
 	}
 	b.add(fmt.Sprintf("\n## Notes: kv_read prefixes %q (%d)\n", prefixes, len(notes)))
 	for _, n := range notes {
@@ -127,13 +156,13 @@ func Digest(ctx context.Context, st *store.Store, kind, project string, now time
 	return b.String(), nil
 }
 
-// DigestPrefix holds the prefixes a project (or global/) adds to one kind of digest: hook/digest/<kind>/<n> = a kv prefix.
-// Without such a note a digest reads what it always read.
-const DigestPrefix = "hook/digest/"
+// digestPrefix holds the prefixes a project (or global/) adds to one kind of digest: <hooks>digest/<kind>/<n> = a kv
+// prefix, under the hooks role. Without such a note a digest reads its shelves only.
+func digestPrefix(roles system.Roles) string { return roles.Prefix("hooks") + "digest/" }
 
-// digestPrefixes is the kind's prefixes and those the notes add, each once, in the order given.
-func digestPrefixes(ctx context.Context, st *store.Store, project, kind string, base []string) ([]string, error) {
-	kvs, err := st.KVRead(ctx, project, nil, []string{DigestPrefix + kind + "/"}, time.Time{})
+// digestPrefixes is the kind's shelves and the prefixes the notes under at add, each once, in the order given.
+func digestPrefixes(ctx context.Context, st *store.Store, project, at string, base []string) ([]string, error) {
+	kvs, err := st.KVRead(ctx, project, nil, []string{at}, time.Time{})
 	if err != nil {
 		return nil, err
 	}

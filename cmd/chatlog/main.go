@@ -39,157 +39,13 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/mcpserver"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
 // version is set at release by -ldflags "-X main.version=<tag>"; a source build says dev.
 var version = "dev"
-
-const instructions = `chatlog: the record of what the user and the assistant said and did, searchable.
-
-One exchange = the user's message, then the assistant's text, tool calls with output, and its answer.
-` + "`chatlog server`" + ` reads Claude Code transcripts into SQLite and vectors and opens a unix socket;
-search, status and mcp only talk to that socket. The hooks send each event to that socket's server (POST /hook) when one
-takes it, else write SQLite themselves, as things happen.
-
-  chatlog install [--dry-run] [--uninstall]   wire the hooks and the MCP server into Claude Code / take them out
-  chatlog doctor                              check the install
-  chatlog hook EVENT                          what the hooks run (stdin: the event's JSON); exits 0 (PreCompact with hooks.compact clear in tmux: 2)
-  chatlog session start|restore [NAME] [--wake] [-- ARGS]   a named Claude Code session in tmux; restore resumes NAME's last id
-  chatlog compact-now [NAME]                  queue /compact for this turn's end, only when now/cursor/NAME is fresh
-  chatlog ingest --all | FILE...              read transcripts once, from where each was left
-  chatlog server [--source DIR]... [--once]   ingest and serve (--once: ingest, embed, exit)
-  chatlog search QUERY [--since] [--until] [--role user|assistant|any] [--repo] [--limit] [--json]
-  chatlog status | events | export | forget
-  chatlog import-aam FILE [--team] [--wing]... [--project-of wing=project]...   read another memory's SQLite file into the history as archived rows
-  chatlog mcp                                 stdio MCP: chat_search, chat_get, chat_tail, chat_status, kv_read, kv_write, kv_search, kv_link, kv_queue
-  chatlog eval FILE                           score the retrieval variants
-  chatlog wake [--dump DIR] [--follow N] | load FILE   the owed wake loaded whole (the list in the notes), or the recovery digest when there is no list
-  chatlog wake done "LOADED ..."              finish the owed wake: refuses a dump that is missing, older than 1 h or not whole
-  chatlog kv autolink | sweep                 references inside values become kv links; stale notes past --min-age soft-deleted
-  chatlog kv autolink --undo-file F | --undo F  keep the edges a run wrote as JSON lines; delete exactly those again
-  chatlog kv autolink --dangling [--apply]      edges to keys that are gone, each with its fix (repoint or delete); --apply writes
-  chatlog kv autolink --similar --dry         link under-linked notes to their nearest by the stored vectors; pick --min-score
-  chatlog kv islands < KV_READ.json             propose applies_to island/<name> edges from head words: a kv_link plan on stdout; writes nothing
-  chatlog kv lock | unlock PREFIX [--project P]  make a prefix append-only (global/lock/<p> = append, a del under it refused) and back
-  chatlog q push|claim|done|release|ls|read|ack|archive PREFIX ...   a kv prefix as a queue / task list (claim atomic, done keeps it) and pub/sub (a cursor per reader); MCP kv_queue
-  chatlog score SESSION [--kv] | day [DATE]   corrections per prompt of a session; one day of every session as a readable log
-
-Reading a search result:
-  score    the reranker's when it ran (0..1), else the fused rank; compare within one result only
-  id       the exchange; chat_get(id), or curl --unix-socket SOCK 'http://x/get?id=ID&offset=0'
-  User:    the user's words; "to agent" when typed into a subagent's window
-  degraded a step that did not run and why: without it the result is complete
-A hit is what was said at that time, not the state now: check it against the code.
-
-Project = the repository the session ran in, named by its root commit (a renamed folder is the same project); the names you use are aliases:
-chatlog project ls | alias PROJECT NAME | alias -d NAME, and chatlog project prints this directory's. An alias, a short sha ([526abcd]) or the
-key is accepted wherever a project is named. Notes (kv_*) belong to a project: a call sees its project's and the global ones; a key written
-under global/ is global; a project's own note of a key wins over a global one; project="*" reads all. CHATLOG_PROJECT=<name> sets the project
-of a call (a fleet agent in ~/work/x sets <project>-fleet). Secrets are redacted best-effort, by shape: the data dir is private.
-
-` + mcpserver.Core + `
-Origin: the exchange typed into a subagent's window is subagent, the rest main (the user's own session). chat_search, chat_tail and the
-wake digest read main only, so what agents did never fills the user's context; origin=subagent or all widens a search or a tail.
-Archive: a row can be archived, kept but hidden from every read (chat_search, chat_tail, the wake digest) because it is old and maybe no longer
-true. chat_search archive=true also searches it, and a hit says archived: true. chat_archive id archived=false why=<what you checked> restores
-that row only and answers with the archived rows one link away (id and one line each): read them and restore each that still holds, one by one.
-
-Notes in detail (kv_*):
-  key      at most 5 segments split by /, no spaces: now/release/build, rule/tests-first, tool/kv-write
-  value    ONE line, an instruction and where its payload lies; over 200 bytes kept with a warning,
-           over 500 the whole write is refused
-  history  a write never changes an old row: kv_read at=<RFC3339> shows the notes as they stood then
-  stale    a key past its expires_at, or without one under now/, waits/, task/, todo/, promise/ (not task/done/) older than 12 h, is marked stale: read the source
-           again before saying it. kv_read stale=1 prefixes [""] lists them all: rewrite or delete each
-  expires  kv_write expires {"<key>": "12h" | "7d" | RFC3339}, optional for any key
-  deleted  a delete is soft, the history stays: kv_read / kv_search with_deleted=1 find the note at its last value, with deleted_at
-  edges    kv_link add [{s, p, o}]: o a key or a pointer (<repo>@<sha>, chat:<id>, file:line, a URL); p one of:
-             affects     A changes B
-             blocked_by  A waits on B
-             fixed_by    the older name of solved_by, read as the same relation (its inverse stays fixes)
-             decided_by  whose word decided A (chat:<id>, a person's key)
-             applies_to  A is about B (a rule's scope)
-             supersedes  A replaces the older B
-             see_also    related, nothing stronger fits
-             problem_of  a problem (lesson/, known/) -> the situation it belongs to (sit/, island/, tool/, a class)
-             solved_by   a problem -> its solution (rule/, tool/, hook/, file:line, a commit); listed and walked first
-             uses        A depends on what B holds (a node -> a node), walked like any link (inverse used_by); the note uses makes reads reach a project
-             docs        A's documentation: a file path in a project (projd/island_a/README.md), shown, never walked into (inverse docs_of)
-           Link few and exact: a problem gets problem_of + solved_by, a rule decided_by + applies_to; 2-3 links per note,
-           each one a recall would follow
-  find     kv_read keys/prefixes when you know the key; kv_search query when you know only the subject
-  follow   kv_read follow=1 lists each key's edges, out {p, o} and in {s, p}; linked_to=<object> also reads every key linked to that object
-           ("what applies_to repo/webshop"; a key or a pointer), with follow=1 to see how
-  walk     kv_read follow=N is a depth 0..10, 5 recommended for recall: 2 or more answers {keys, reached}: keys as follow=1 gives
-           them, reached = every key met walking the edges both ways that far, each once at its shortest depth with its head
-           (never a body), depth and via (the edge that first reached it); pointers and deleted keys are not walked (deleted
-           ones with with_deleted=1); at most 500, then truncated: true. Then read the best 5-10 of them whole
-  inverse  an in-edge {s, p} reads backwards easily: B's {s: A, p: supersedes} means A supersedes B. inverse=1 adds the name from
-           B's side, {s: A, p: supersedes, inverse: superseded_by} (decides, blocks, fixes, affected_by, applied_by, see_also,
-           has_problem, solves);
-           a walk always adds it, also on via when the reached key is the link's object
-  rank     kv_read follow=5 context="<what you look for>" ranks the reached keys by fit, best first, top limit (default 20):
-           each gets a score, the answer says ranked_by: embed (cosine of the context to each head's vector), fts (the
-           context's words, when the embedder fails or takes over 3 s), rerank (rerank=true: the reranker orders the best 50)
-           or none; then each score is demoted by its key's age, softly (x 1/(1 + days/30); rule/ fact/ tool/: days/180), said
-           in rank_why, which also names each way passed over and why. The named keys stay on top. Without context no model is asked.
-           A key a live supersedes link points at is marked superseded_by (walk keys and reached ones); a rank puts it below
-           every current key and says how many in rank_why. Never quote a superseded key as current
-  limit    kv_read limit=N without context caps the plain read: {keys, truncated, total}, the first N keys in key order;
-           with follow 2+ the first N reached ones, total their count before the cut. rerank needs a context
-  claim    kv_write if_absent ["<key>"] / if_value {"<key>": "<expected>"}: refused whole unless the key has no live value / holds that value;
-           the refusal names each key with its value, time and project. Put a token in a claimed value: a retry is refused by its own row
-  long     kv_write body {"<key>": "<text>"}, a long text (the limit is in the kv_write description), with its head in set (required);
-           a set without a body entry keeps the key's body, body {"<key>": ""} drops it (warned; the history keeps it);
-           kv_read shows has_body, the text only with full=1; kv_search finds the head, never the body
-  look     kv_read keys_only=1 (no values: key, time, age, bytes, stale, has_body); changed_since=1h|7d|RFC3339 (written or deleted since;
-           with with_deleted=1 the deleted show); both with prefixes and stale=1
-  search   chat_search until (exclusive: since and until tile; a date is the start of that day in the server's time zone), role user|assistant|any:
-           the query must say a word in the user's words / in the answer, by words, not by meaning alone
-
-Knowledge in kv (the hooks apply these notes; a new rule is a kv_write, never a code change):
-  hook/prompt/<n>          one line, printed with every prompt: "use the file tool for every file read"
-  sit/<g>                  "what | move", printed when the situation fires
-  sit/<g>/words/<n>        a regex over the prompt (case-insensitive): a match fires sit/<g>
-  sit/<g>/sig/<n>          "TOOLRX :: INRX": TOOLRX matches the whole tool name, INRX the Bash command (else the input's
-                           JSON), per line, case-insensitive: a match fires sit/<g> before the call
-  kv_link rule applies_to sit/<g>   the rule's key is printed with the situation; legend/lib/<n> linked the same way
-                           prints every lib/<n>/* once a session
-  sit/<g>/on/<n>           a regex that must match the whole SessionStart source (startup, resume, clear, compact): "startup|compact|clear". The event
-                           ARMS sit/<g> for the project (the hook writes sit/<g>/armed); from then every prompt (the user's, a cron tick)
-                           carries a WAKE NOT DONE line and the situation until sit/<g>/done is written, value the LOADED line, later
-                           than the arm; a second event arms it again. Without on/ keys a situation fires per match and is not sticky.
-  global/wake/file/<n>     the GLOBAL layer of the wake list, loaded first: a path to load whole (~, $HOME, $PWD expand; a missing file is printed
-                           MISSING); global/wake/prefix/<n> a kv prefix to
-                           read with full 1, optionally with fresh=<age> linked=<prefixes> (only fresh or linked keys) and heads (each key's head,
-                           no body: "examples/ heads", LOADED examples=N heads; read a body with kv_read full 1 before use); global/wake/step/<n>
-                           a free line; global/wake/follow/<n> "PREFIX DEPTH": the notes kv_link relates to the keys under PREFIX, DEPTH
-                           hops either way, heads only (LOADED follow=K; --follow N for one run, 0 off). chatlog wake prints the list with line counts and the LOADED
-                           line to answer with; chatlog wake --dump DIR writes it into pages of at most 24000 bytes, read all in ONE parallel turn;
-                           chatlog wake load FILE writes the list from a file (docs/wake.md). Without a list chatlog wake is the digest.
-  wake/<kind>/<n>          a project's own notes: the PROJECT layer, loaded after the global one (== GLOBAL, then == PROJECT <name>; LOADED global: ...
-                           | project <name>: ...); the same kinds; the value off skips the global entry of the same name for this project;
-                           chatlog wake load --layer project FILE (or a "layer project" line; "off KIND/N" lines) writes it
-  hook/check/rule/<n>      "TOOLRX :: INRX :: message": a turn that made such a call is told message at the next prompt
-  hook/check/change/<n>    a regex over Bash commands that counts as a state change (with no kv_write: a miss)
-  hook/check/bare, hook/check/skip/<n>   answers that need no recall (comma list), prompt prefixes not audited
-  sit/<g>/recall           an object (a key or a pointer): when sit/<g> fires by the prompt's words, the notes linked to it come
-                           with their values (island/webshop: what kv knows about it, before the first act)
-  hook/gate/<name>         on | off: a gate that refuses a tool call or blocks a stop once (wake, act, look, lookmcp, recall), off
-                           until on; hook/gate/<name>/<param> tunes it (docs/gates.md); a write that turns gates off is never refused
-  hook/digest/<kind>/<n>   a kv prefix the session-start digest of that kind (compact, clear, start) reads besides its own
-  hook/score/marks, hook/score/skip   the patterns of chatlog score (corrections, prompts not counted); with marks written a
-                           clear digest shows the latest sessions' scores
-  wake.json {"wake": {max_bytes, chat_bytes, recent_minutes, commands}}   beside config.json: what chatlog wake --dump adds beside the list: the newest chat, each
-                           command's output (commands live only in wake.json, never in the notes), the kv keys written or
-                           deleted in the last recent_minutes (default 20, 0 off)
-  patterns are Go RE2 (no lookahead); one that does not read is named at the next prompt; chatlog events lists the
-  situations that fired (event Karma). The meter: config hooks.context_window, hooks.sleep (default 0.6). A matched
-  situation prints its linked rule/ lesson/ known/ fact/ tool/ notes whole, once a session while the value stands (event
-  KarmaKey), capped by config hooks.karma_bytes (default 8192).
-`
 
 func dataDir(cmd *cli.Command) string { return cmd.String("data-dir") }
 
@@ -246,15 +102,16 @@ func main() {
 			&cli.StringFlag{Name: "socket", Sources: cli.EnvVars("CHATLOG_SOCKET"), Usage: "default: a short per-data-dir path under $XDG_RUNTIME_DIR, else the temp dir"},
 		},
 		Commands: []*cli.Command{serverCmd(cfg), searchCmd(), statusCmd(), mcpCmd(), hookCmd(cfg, cfgErr), ingestCmd(cfg), eventsCmd(),
-			installCmd(), doctorCmd(cfg), wakeCmd(cfg), seedCmd(), projectCmd(), importAAMCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), sessionCmd(cfg), compactNowCmd(cfg), {
-				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone)",
+			installCmd(), doctorCmd(cfg), wakeCmd(cfg), projectCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), sessionCmd(cfg), compactNowCmd(cfg), {
+				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone); the texts are notes under system/text/ with general defaults",
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "core", Usage: "print only the rules every session follows; the same text the MCP server gives at initialize"}},
-				Action: func(_ context.Context, cmd *cli.Command) error {
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					roles := cliRoles(ctx, cmd)
 					if cmd.Bool("core") {
-						fmt.Print(mcpserver.Core)
+						fmt.Print(mcpserver.Instructions(roles))
 						return nil
 					}
-					fmt.Print(instructions)
+					fmt.Print(instructionsText(instructionsIn{Roles: roles, Core: mcpserver.Instructions(roles)}).Text)
 					return nil
 				},
 			}},
@@ -396,7 +253,7 @@ func runServer(ctx context.Context, cmd *cli.Command, cfg config.File) error {
 }
 
 // hookServeBudget bounds one forwarded event on the server: under the client's hookBudget, leaving it time to read the
-// answer (a fleet host's socket is an ssh -R forward).
+// answer (a remote client's socket may be a forwarded one).
 const hookServeBudget = hookBudget * 2 / 3
 
 // serveHookIn is what the server handles a forwarded event with.
@@ -641,12 +498,12 @@ func mcpCmd() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "channel", Value: "on", Sources: cli.EnvVars("CHATLOG_CHANNEL"),
 				Usage: "on: declare claude/channel and send this project's and the global kv_queue pushes under --channel-prefixes as channel events (a session started with --dangerously-load-development-channels server:chatlog starts a turn on each); off (or 0, false, no): not; another word: off, said on stderr"},
-			&cli.StringSliceFlag{Name: "channel-prefixes", Value: []string{"agent/", "global/core/"}, Sources: cli.EnvVars("CHATLOG_CHANNEL_PREFIXES"),
-				Usage: "the queue prefixes the channel sends, comma separated"},
+			&cli.StringSliceFlag{Name: "channel-prefixes", Sources: cli.EnvVars("CHATLOG_CHANNEL_PREFIXES"),
+				Usage: "the queue prefixes the channel sends, comma separated; default: the channel role's prefixes (system/channel, none until set)"},
 			&cli.StringFlag{Name: "channel-knowledge", Value: "on", Sources: cli.EnvVars("CHATLOG_CHANNEL_KNOWLEDGE"),
-				Usage: "on: the channel also sends each new piece of global knowledge (a rule/, lesson/ or tool/, a known/ or fact/ with a solved_by edge, a solution) as one line \"knowledge: <key> - <head>\"; an island's (applies_to island/<name>) only when this project's wake follows its node; off (or 0, false, no): not; another word: off, said on stderr"},
+				Usage: "on: the channel also sends each new piece of global knowledge (a note under the knowledge prefixes, a problem with a solved_by edge, a solution) as one line \"knowledge: <key> - <head>\"; a note scoped to a node (applies_to a scope node) only when this project's wake follows that node; off (or 0, false, no): not; another word: off, said on stderr"},
 		},
-		Action: func(_ context.Context, cmd *cli.Command) error {
+		Action: func(ctx context.Context, cmd *cli.Command) error {
 			c := api.NewClient(socketPath(cmd))
 			if os.Getenv("CHATLOG_AUTOSTART") != "0" {
 				startServer(cmd)
@@ -661,10 +518,23 @@ func mcpCmd() *cli.Command {
 			if warn != "" {
 				fmt.Fprintln(os.Stderr, warn)
 			}
+			// read once, at the start: a role moved later takes the next session; with no --channel-prefixes the
+			// channel reads the channel role's prefixes from these roles
+			roles := clientRoles(ctx, c, os.Stderr)
+			hint(os.Stderr, channelHint(on, cmd.StringSlice("channel-prefixes"), roles))
 			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: on, Knowledge: know,
-				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes")}})
+				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes"), Roles: roles}})
 		},
 	}
+}
+
+// channelHint is the stderr line of an mcp server whose channel is on with no queue prefix from the flag, the env or
+// the channel role: no queue push is sent (knowledge lines still go when they are on); "" otherwise.
+func channelHint(on bool, given []string, roles system.Roles) string {
+	if !on || len(given) > 0 || len(roles.List("channel")) > 0 {
+		return ""
+	}
+	return "channel on, no prefixes: no queue push is sent; set system/channel or --channel-prefixes"
 }
 
 // lockServer takes the data dir's server lock, so two servers never ingest, embed and listen on one data dir.

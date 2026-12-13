@@ -1,8 +1,8 @@
-# A project named by a readable path (words before code, task/tunnel-F)
+# A project named by a readable path (words before code)
 
 ## Intent
 The cross-project names of `uses` (uses.go) and kv_link `o_project` (kvlink.go) take and print a path under the
-workspace root (`projd`, `billing`, `projd/island_a`) instead of a hidden root-commit sha. The old names
+workspace root (`app`, `lib`, `app/web`) instead of a hidden root-commit sha. The old names
 (alias, short sha, key) keep working.
 
 ## Decisions
@@ -10,8 +10,8 @@ workspace root (`projd`, `billing`, `projd/island_a`) instead of a hidden root-c
   it says (store.WithRoot: the api sets it from the request's cwd, which the MCP server now sends) and the root cache
   maps it to the reading project; else the root cache's best root of the reading project (the folder named as its first
   alias, else the shortest path, else the first by name). No config knob and no env: the usual layout
-  (~/code/{billing,projd,chatlog}) needs nothing. On a fleet host (~/fix/<name> worktrees) the workspace is ~/fix
-  and the paths are the worktree folders (`tunnel-F`): acceptable, they are what is on that disk. Where a project's root
+  (~/work/{app,lib,tool}) needs nothing. On a host of worktrees (~/wt/<name>) the workspace is ~/wt and the paths are
+  the worktree folders: acceptable, they are what is on that disk. Where a project's root
   is not in the cache there is no workspace and only the old names work (a path is refused, saying so).
 - The root cache (project_root) is filled by every entry point that names its project from a cwd: the hook and the CLI
   (project.Resolve with the store as cache), the ingest of transcripts, and the api for a request that carries a cwd
@@ -37,7 +37,7 @@ workspace root (`projd`, `billing`, `projd/island_a`) instead of a hidden root-c
   a hook has seen, with the first alias of each root's key in the same statement) once per request marked with
   WithRoot (the api marks every kv request), else once per store call (one kv_link: once for all its links).
 - A path never escapes the workspace: `..` beyond its root resolves to nothing.
-- An edge's identity is still (s, p, o, o_project): `projd` and `projd/island_a` are two edges.
+- An edge's identity is still (s, p, o, o_project): `app` and `app/web` are two edges.
 
 ## PROMISE
 - o_project is at most 256 bytes (OProjectMax) and holds no control character: else REFUSED, before any resolution.
@@ -56,22 +56,22 @@ workspace root (`projd`, `billing`, `projd/island_a`) instead of a hidden root-c
   of the live ones read so: REFUSED, naming the live ones' labels. No live edge of (s, p, o) names a project: the name
   is stored as written (its tombstone cancels nothing, as a delete of a link that is not there always did).
 - The subject's own project named by a path stores '' (the sub dropped: one edge, one identity, as before).
-- kv_read follow 1 prints o_project as the label above (`projd/island_a`); follow 2+ reads the object's head in
+- kv_read follow 1 prints o_project as the label above (`app/web`); follow 2+ reads the object's head in
   the key's project (the sub is a label only) and prints Reached.Project the same way.
-- uses note "projd, billing": each piece resolves as o_project does; a piece naming no project is not read and
-  is said (UsesOut.Unknown); only the first 20 names are read (uses_words.md). Uses labels: `[projd, billing]`.
+- uses note "app, lib": each piece resolves as o_project does; a piece naming no project is not read and
+  is said (UsesOut.Unknown); only the first 20 names are read (uses_words.md). Uses labels: `[app, lib]`.
 - linked_to_project P resolves as o_project and matches the stored value exactly; a name that resolves to nothing is
   refused.
 - A request's project name (api requestProject) is read by store.ProjectFor as its cwd's project reads it: a known path
-  or old name gives its key (the sub dropped: a request reads a whole project), so `kv_read project=billing` reads the
-  project whose folder is billing; any other name, or one projectNamed refuses, goes on as given (ResolveProject: "*",
+  or old name gives its key (the sub dropped: a request reads a whole project), so `kv_read project=lib` reads the
+  project whose folder is lib; any other name, or one projectNamed refuses, goes on as given (ResolveProject: "*",
   global, a new project's word, its own refusal of an ambiguous short sha).
 
 ## DEFERRED
 - Filtering notes by subfolder: the sub is a label carried and printed; the notes read are the whole project's.
 - A config knob for the workspace (needs wiring in cmd/chatlog and the hook): add when a layout needs it.
 - Refusing an unknown path when the uses note is WRITTEN (today the note's value is free text resolved at read).
-- `docs` link objects (a file path in a project, `projd/island_a/README.md`) are not resolved to a project path.
+- `docs` link objects (a file path in a project, `app/web/README.md`) are not resolved to a project path.
 
 ## Code in plain English
 projectpath.go:
@@ -112,9 +112,9 @@ mcpserver: kv_read, kv_search, kv_write, kv_link send Cwd = here.Root ("" under 
 ## Limits said plainly
 - The sub is not checked: no file system port reaches the project's folder from the store (the server may not even run
   on the host of that folder). A typo in the sub is stored and printed as written; delete it by the same words.
-- An absolute path (`/home/x/projd`) is joined under the workspace like any other and so names nothing there:
+- An absolute path (`/home/x/app`) is joined under the workspace like any other and so names nothing there:
   refused. Symlinks are not resolved: the roots are stored resolved (project.FromCwd), a path is compared as written.
-- `projd, projd/island_a` in one uses note keeps the first (one project is read once; its label is the
+- `app, app/web` in one uses note keeps the first (one project is read once; its label is the
   first spelling).
 - The hook's rag reads with no request root: its workspace is the cache's best root of the project (it records its
   root at every call, so it is there). It says a used row's key as `key@<KV.Project>` through Store.Label: a path label

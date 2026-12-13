@@ -191,12 +191,12 @@ func TestInstallKeepsWhatIsThereAndUninstallRestoresIt(t *testing.T) {
 	}
 
 	out, err = h.run("", "doctor")
-	for _, want := range []string{"ok    Claude Code settings", "ok    MCP server answers initialize", "ok    every hook on a synthetic event", "ok    starter notes", "-byte digest after a compaction"} {
+	for _, want := range []string{"ok    Claude Code settings", "ok    MCP server answers initialize", "ok    every hook on a synthetic event", "-byte digest after a compaction"} {
 		if err != nil || !strings.Contains(out, want) {
 			t.Fatalf("doctor after install lacks %q: %v\n%s", want, err, out)
 		}
 	}
-	if !strings.Contains(h.read(".claude/skills/chatlog/SKILL.md"), playbook.FirstLine) {
+	if !strings.Contains(h.read(".claude/skills/chatlog/SKILL.md"), install.SkillMarker) {
 		t.Fatal("the skill was not written")
 	}
 	if out, err := h.run("", "install", "--uninstall"); err != nil {

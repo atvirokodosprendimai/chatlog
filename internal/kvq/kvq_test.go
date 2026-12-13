@@ -355,8 +355,8 @@ func TestAnOldShapePrefixStillReadsWithKVRead(t *testing.T) {
 	}
 }
 
-// Main's note 1 (2026-12-06): an agent's progress is a fifo task list under agent/<name>: the plan steps are pushed, each is
-// claimed when started and done when finished, and ls gives k/N.
+// An agent's progress is a fifo task list under agent/<name>: the plan steps are pushed, each is claimed when started
+// and done when finished, and ls gives k/N.
 func TestAgentProgressIsAFifoTaskList(t *testing.T) {
 	r := newRig(t)
 	steps := []string{"read kv.go", "write words", "write code"}

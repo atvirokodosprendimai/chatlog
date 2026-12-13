@@ -46,19 +46,19 @@ func (r *rig) appendEvents(s string) {
 	}
 }
 
-// knowLine is the events-file line of one piece of global knowledge.
-func knowLine(t *testing.T, key string, at time.Time, islands ...string) string {
+// knowLine is the events-file line of one piece of global knowledge, linked to the scopes named.
+func knowLine(t *testing.T, key string, at time.Time, scopes ...string) string {
 	t.Helper()
 	b, err := json.Marshal(kvq.Event{Project: store.GlobalProject, Prefix: knowpush.Prefix, Key: key,
-		Item: knowpush.Line(key, "head of "+key), Kind: knowpush.KindRule, Islands: islands, At: at})
+		Item: knowpush.Line(key, "head of "+key), Kind: "rule", Scopes: scopes, At: at})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b) + "\n"
 }
 
-func (r *rig) know(key string, islands ...string) {
-	r.appendEvents(knowLine(r.t, key, r.now, islands...))
+func (r *rig) know(key string, scopes ...string) {
+	r.appendEvents(knowLine(r.t, key, r.now, scopes...))
 }
 
 func shown(keys ...string) string {
@@ -112,6 +112,7 @@ func TestKnowledgeWaitsForAnUnfinishedLine(t *testing.T) {
 	}
 }
 
+// Scoped knowledge (a made-up scope role grp/) reaches only a session whose wake follows its node.
 func TestIslandKnowledgeOnlyToAWakeThatFollowsIt(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -121,20 +122,21 @@ func TestIslandKnowledgeOnlyToAWakeThatFollowsIt(t *testing.T) {
 	}{
 		{"global follow line", store.GlobalProject, wake.ListPrefix + "follow/01", true},
 		{"project follow line", "path:/u/a", wake.ProjectListPrefix + "follow/01", true},
-		{"another island followed", "", "", false},
+		{"another scope followed", "", "", false},
 		{"no follow line", "", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := knowRig(t)
+			r.sys("scope", "grp/")
 			if c.project != "" {
-				r.kvIn(c.project, map[string]string{c.key: "island/island_a 1"})
-			} else if c.name == "another island followed" {
-				r.kvIn(store.GlobalProject, map[string]string{wake.ListPrefix + "follow/01": "island/other 1"})
+				r.kvIn(c.project, map[string]string{c.key: "grp/teamx 1"})
+			} else if c.name == "another scope followed" {
+				r.kvIn(store.GlobalProject, map[string]string{wake.ListPrefix + "follow/01": "grp/other 1"})
 			}
 			r.start("/u/a", "startup")
-			r.know("known/island_a-x", "island_a")
+			r.know("known/teamx-x", "teamx")
 			got := r.promptIn("/u/a", "x")
-			if want := shown("known/island_a-x"); (got == want) != c.want || (!c.want && got != "") {
+			if want := shown("known/teamx-x"); (got == want) != c.want || (!c.want && got != "") {
 				t.Fatalf("got %q, printed want %v", got, c.want)
 			}
 		})

@@ -2,8 +2,8 @@
 Up: index.md
 
 ## Intent
-chatlog keeps its state in one SQLite file. Every connection to it (and to the files chatlog only reads: an AAM
-memory, a Hermes state.db) is opened by `internal/sqldb.Open`: the driver `github.com/ncruces/go-sqlite3` with the
+chatlog keeps its state in one SQLite file. Every connection to it (and to the files chatlog only reads: a Hermes
+state.db) is opened by `internal/sqldb.Open`: the driver `github.com/ncruces/go-sqlite3` with the
 upstream `github.com/ncruces/go-sqlite3-wasm/v6` build (never a private fork: chatlog is a public project), and an init
 callback that registers the FTS5 and vec1 extensions on each new connection. Without that callback a connection of the
 same driver answers `no such module: fts5`.

@@ -8,12 +8,16 @@ chatlog binary, so a machine with chatlog installed has it without those scripts
 
 ## Pipes
 ```
-chatlog session start|restore [NAME]  : name rule -> state dir (restore: last id) -> plan (argv, env) -> tmux port: kill NAME, new NAME, type /wakeup later, attach
+chatlog session start|restore [NAME]  : name rule -> state dir (restore: last id) -> plan (argv, env) -> tmux port: kill NAME, new NAME, type the resume command later (--wake), attach
 SessionStart hook (in tmux)           : event JSON (session_id) + $TMUX_PANE -> tmux port: session name -> state dir: NAME = id
-chatlog compact-now [NAME]            : kv now/cursor/NAME written at (store) + clock -> fresh? -> state dir: NAME.compact
+chatlog compact-now [NAME]            : kv cursor note (role cursor + NAME) written at (store) + clock -> fresh? -> state dir: NAME.compact
 Stop hook (in tmux)                   : state dir NAME.compact present -> remove it -> tmux port: type /compact later
-PreCompact hook, hooks.compact=clear  : $TMUX_PANE set -> block (exit 2, reason) + tmux port: type /clear, then /wakeup NAME later
+PreCompact hook, hooks.compact=clear  : $TMUX_PANE set -> block (exit 2, reason) + tmux port: type the clear command, then the resume command later
 ```
+What is typed is a text of `system/` (docs/system.md): the clear command is `system/text/clear-command` (default
+`/clear`), the resume command `system/text/resume-command` with `{name}` the session's NAME (default none: nothing is
+typed after the clear, nor by `--wake`). The cursor note is the role `cursor` + NAME (default `cursor/NAME`); the
+refusal and the block reason are the texts `compact-refused` and `compact-blocked`.
 The hook parts run in the hook process (`chatlog hook EVENT`), never on the server: only the hook process has the
 session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local), so the record is the same as before.
 
@@ -43,12 +47,13 @@ session's `$TMUX_PANE`. They run after the event is recorded (forwarded or local
 ## PROMISE
 - `session start` returns after tmux holds a session NAME running the configured command with `-n NAME` (restore:
   `--resume ID -n NAME` when an id is recorded), every older tmux session NAME gone, and the terminal attached to it
-  (switched to it inside tmux). `--wake` has a detached typist queued for `/wakeup NAME`.
+  (switched to it inside tmux). `--wake` has a detached typist queued for the resume command (none set: nothing typed,
+  and a note says so).
 - A hook part never changes what the hook prints or records and does nothing outside tmux or in a non-interactive child
   (`CLAUDE_CODE_ENTRYPOINT` sdk-*); its one effect on the hook's exit is PreCompact's block (exit 2).
 - With `hooks.compact` unset nothing new happens at PreCompact; with `clear`, inside tmux, the compaction is blocked and
-  `/clear` then `/wakeup NAME` are queued; outside tmux it is never blocked.
-- `compact-now` writes the marker only when `now/cursor/NAME` (any project) was written within `cursor_fresh`.
+  the clear command then the resume command (when one is set) are queued; outside tmux it is never blocked.
+- `compact-now` writes the marker only when the cursor note of NAME (any project) was written within `cursor_fresh`.
 
 ## DEFERRED
 - Whether the typed line reached the pane is not checked (tmux answers before the TUI reads it); a pane that dies
@@ -72,16 +77,16 @@ starting with a dot: the dot dropped (`/x/.dots` gives `dots`); S4* a NAME with 
 with `-` is refused; S6* restore with no record: a new session (`-n NAME`); S7* start (no restore) with a record: a new
 session; S8* restore: the recorded id is resumed (`--resume ID -n NAME`); S9* restore with a record that is not an id: a
 new session; S10* restore: a record without a newline is read; S11 restore with none says so; S12 a running tmux session
-NAME is killed first; S13 `--wake` queues `/wakeup NAME` for the session after wake_delay; S14 outside tmux the terminal
+NAME is killed first; S13 `--wake` queues the resume command for the session after wake_delay (none set: nothing typed, a note says so); S14 outside tmux the terminal
 attaches (new-session -A), inside it the session is made detached and switch-client goes to it; S15 the arguments after
 `--` reach claude after the session arguments; S16 the server is started when it does not answer; S17 command, args and
 env come from session.json, default plain `claude`.
 SessionStart: R1* the id is recorded under the tmux session's name; R2* a bad id is refused; R3* a bad name is refused;
 R4* outside tmux nothing is recorded and the hook exits 0; R5 a later /clear's id replaces the record.
 PreCompact: P1* clear, outside tmux: not blocked (exit 0); P2* clear, inside tmux: blocked (exit 2), the reason on stderr
-says to write the task cursor; P3* inside tmux `/clear` then `/wakeup NAME` are typed into its own pane (`$TMUX_PANE`),
-`/clear` after clear_delay and `/wakeup NAME` clear_wake_delay later; P4 hooks.compact unset: no block, nothing typed;
-P5 a tmux name breaking the rule: `/wakeup` is typed with no name, the block holds; P6 manual and auto alike.
+is the text compact-blocked; P3* inside tmux the clear command then the resume command are typed into its own pane (`$TMUX_PANE`),
+the clear command after clear_delay and the resume command clear_wake_delay later (none set: the clear command alone); P4 hooks.compact unset: no block, nothing typed;
+P5 a tmux name breaking the rule: the resume command is typed with no name, the block holds; P6 manual and auto alike.
 compact-now: N1* outside tmux with no NAME: exit 2; N2* no fresh cursor: refused (exit 1), no marker; N3* a fresh cursor:
 queued (exit 0), the marker left; N4* a bad NAME: exit 2; N5* a cursor read that fails or answers what is not a count:
 refused (exit 1), no marker; N6 NAME defaults to the tmux session of `$TMUX_PANE`; N7 a cursor older than cursor_fresh or

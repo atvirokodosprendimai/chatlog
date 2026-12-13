@@ -10,10 +10,9 @@ import (
 	"testing"
 )
 
-// testdata/injected.jsonl is five real main-thread user entries of one session, in this order: a background task's
-// notification, a subagent's hand-back, Stop hook feedback, then two prompts the person typed ("taip", "dle turnu").
-// Only paths were rewritten: jq -c 'walk(if type=="string" then gsub("Users[-/]user";"home-u") | gsub("(?i)<the repo's
-// forbidden word>";"proj") else . end)'.
+// testdata/injected.jsonl is five made-up main-thread user entries of the shapes the harness writes, in this order: a
+// background task's notification, a subagent's hand-back, Stop hook feedback, then two prompts the person typed
+// ("go ahead", "next step please").
 func injectedLines(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/injected.jsonl")
@@ -70,13 +69,13 @@ func TestTurnStartsAtWhatThePersonTyped(t *testing.T) {
 			for _, u := range got.Uses {
 				names = append(names, u.Name)
 			}
-			if got.Prompt != "taip" || strings.Join(names, ",") != "mcp__chatlog__kv_read,Agent" {
-				t.Errorf("prompt %q, calls %v: want \"taip\" and both calls", got.Prompt, names)
+			if got.Prompt != "go ahead" || strings.Join(names, ",") != "mcp__chatlog__kv_read,Agent" {
+				t.Errorf("prompt %q, calls %v: want \"go ahead\" and both calls", got.Prompt, names)
 			}
 		})
 	}
 	got, ok, _ := LastTurn(write(t, l[3], kvRead, l[4], agent))
-	if !ok || got.Prompt != "dle turnu" || len(got.Uses) != 1 {
+	if !ok || got.Prompt != "next step please" || len(got.Uses) != 1 {
 		t.Errorf("a typed prompt still starts a turn: %+v %v", got, ok)
 	}
 }

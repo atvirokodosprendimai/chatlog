@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // A rank orders what a walk reached by how well each key fits a context: walk -> score -> rerank -> cut. The score is the
@@ -40,7 +41,7 @@ const (
 	KVRankLimit = 20
 	// kvRankEmbedWait bounds the one embed call: past it the words rank instead (an OS wait, so wall time).
 	kvRankEmbedWait = 3 * time.Second
-	// KVRerankPool is how many of the best the reranker judges: 50, the owner's number for a recall. chat_search judges 6
+	// KVRerankPool is how many of the best the reranker judges: 50 for a recall. chat_search judges 6
 	// because a reranker sharing a GPU with the embedder took 11-20 s for 10 texts; on such a host this rerank may run out
 	// rerankWait, and the answer then says so (ranked_by embed or fts, why: rerank ...).
 	KVRerankPool = 50
@@ -82,12 +83,17 @@ func (s *Service) models() Models {
 
 // KVRank scores in.Reached by in.Context, best first (equal scores: the shorter depth, then the walk's order), reranks the
 // head when asked, and cuts to the limit. It makes one embed call and at most one rerank call; a model that fails or does
-// not answer in time is replaced by the next way down (embed -> fts -> none), and the answer says which ranked.
+// not answer in time is replaced by the next way down (embed -> fts -> none), and the answer says which ranked. The
+// store's roles say which keys age slowly (lasting); roles that cannot be read are the defaults, and a line says why.
 func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 	if in.Limit <= 0 {
 		in.Limit = KVRankLimit
 	}
 	out := KVRankOut{Reached: slices.Clone(in.Reached)}
+	roles, err := s.Store.Roles(ctx)
+	if err != nil {
+		out.Why = append(out.Why, "roles: "+err.Error())
+	}
 	score, err := s.kvScoreByMeaning(ctx, in)
 	by := RankedByEmbed
 	if err == nil && !scoresAny(score, in.Reached) {
@@ -113,8 +119,8 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 		if times, err = s.kvTimes(ctx, in); err != nil {
 			out.Why = append(out.Why, "fresh: "+err.Error())
 		} else {
-			out.Why = append(out.Why, kvFreshWhy)
-			freshen(out.Reached, times, in.Now)
+			out.Why = append(out.Why, kvFreshWhy(roles))
+			freshen(out.Reached, times, in.Now, roles)
 		}
 	}
 	demoted := demoteSuperseded(out.Reached) // after the freshness: an old key stays below its successor whatever its age
@@ -124,7 +130,7 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 			out.Why = append(out.Why, "rerank: "+err.Error())
 		} else {
 			out.RankedBy = RankedByRerank
-			freshen(head, times, in.Now) // the reranker's scores are new: they age as the first ones did
+			freshen(head, times, in.Now, roles) // the reranker's scores are new: they age as the first ones did
 			demoteSuperseded(out.Reached)
 		}
 	}
@@ -147,38 +153,46 @@ func demoteSuperseded(list []store.Reached) int {
 	return n
 }
 
-// A score is demoted by the age of its key's last write, softly, never cut: score x 1/(1 + age_days/30); a rule/, fact/ or
-// tool/ key stays true until superseded, so it ages six times slower (age_days/180). A negative score is divided by the
-// factor instead, so an older key always ranks lower than the same score written later.
+// A score is demoted by the age of its key's last write, softly, never cut: score x 1/(1 + age_days/30); a key under a
+// lasting prefix of the roles stays true until superseded, so it ages six times slower (age_days/180). A negative score is
+// divided by the factor instead, so an older key always ranks lower than the same score written later.
 const (
 	kvFreshDays        = 30.0
 	kvFreshDaysLasting = 180.0
-	kvFreshWhy         = "fresh: each score x 1/(1 + age_days/30) by its key's last write (rule/ fact/ tool/: age_days/180); a negative score divided"
 )
 
-var kvLasting = []string{"rule/", "fact/", "tool/"}
+// kvFreshWhy is the line rank_why says of the freshness, naming the lasting prefixes when the roles have some.
+func kvFreshWhy(roles system.Roles) string {
+	lasting := ""
+	if l := roles.List("lasting"); len(l) > 0 {
+		lasting = " (" + strings.Join(l, " ") + ": age_days/180)"
+	}
+	return "fresh: each score x 1/(1 + age_days/30) by its key's last write" + lasting + "; a negative score divided"
+}
 
-// kvFresh is the factor of a key of this age: 1 when new, a half at 30 days (180 for a lasting key), never 0.
-func kvFresh(key string, age time.Duration) float64 {
-	days, h := max(age, 0).Hours()/24, kvFreshDays
-	if k := strings.TrimPrefix(key, store.GlobalPrefix); slices.ContainsFunc(kvLasting, func(p string) bool { return strings.HasPrefix(k, p) }) {
+// kvFresh is the factor of a key of this age: 1 when new, a half at 30 days (180 for a key under one of lasting, the
+// lasting role's list), never 0. A key under global/ counts under its bare prefix.
+func kvFresh(lasting []string, key string, age time.Duration) float64 {
+	days, h, bare := max(age, 0).Hours()/24, kvFreshDays, strings.TrimPrefix(key, store.GlobalPrefix)
+	if slices.ContainsFunc(lasting, func(p string) bool { return strings.HasPrefix(bare, p) }) {
 		h = kvFreshDaysLasting
 	}
 	return 1 / (1 + days/h)
 }
 
 // freshen scales each score of list by its key's freshness as of now and sorts list again (byScore, stable); a key with no
-// time in times keeps its score.
-func freshen(list []store.Reached, times map[string]time.Time, now time.Time) {
+// time in times keeps its score. The lasting role is read once for the list.
+func freshen(list []store.Reached, times map[string]time.Time, now time.Time, roles system.Roles) {
 	if times == nil {
 		return
 	}
+	lasting := roles.List("lasting")
 	for i := range list {
 		t, ok := times[list[i].Key]
 		if !ok || list[i].Score == nil {
 			continue
 		}
-		v, f := *list[i].Score, kvFresh(list[i].Key, now.Sub(t))
+		v, f := *list[i].Score, kvFresh(lasting, list[i].Key, now.Sub(t))
 		if v >= 0 {
 			v *= f
 		} else {

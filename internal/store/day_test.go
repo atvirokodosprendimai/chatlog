@@ -15,7 +15,7 @@ func TestWindowReadsTheExchangesOfASpanOldestFirstWithTheirText(t *testing.T) {
 	day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 	for _, r := range []Row{
 		{UUID: "late", Time: day.Add(24*time.Hour - time.Second), Project: "webshop", PKey: keyA},
-		{UUID: "early", Time: day, Project: "billing"},
+		{UUID: "early", Time: day, Project: "lib"},
 		{UUID: "before", Time: day.Add(-time.Second), Project: "webshop", PKey: keyA},
 		{UUID: "next", Time: day.Add(24 * time.Hour), Project: "webshop", PKey: keyA},
 		{UUID: "noon", Time: day.Add(12 * time.Hour), Project: "webshop", PKey: keyA},
@@ -47,7 +47,7 @@ func TestWindowReadsTheExchangesOfASpanOldestFirstWithTheirText(t *testing.T) {
 	if got, _ := read(keyA); !slices.Equal(got, []string{"noon: text noon", "late: text late"}) {
 		t.Fatalf("one project by key: %v", got)
 	}
-	if got, _ := read("billing"); !slices.Equal(got, []string{"early: text early"}) {
+	if got, _ := read("lib"); !slices.Equal(got, []string{"early: text early"}) {
 		t.Fatalf("one project by the name its rows carry: %v", got)
 	}
 }

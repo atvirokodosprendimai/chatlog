@@ -5,8 +5,8 @@ Up: ../../docs/hooks.md
 ## Intent
 A rag (hook note action `rag [prefixes]`) finds notes similar to an error and says their keys. A problem note that
 already has a solution (an out-edge `solved_by`, or `fixed_by`, its older name: `store.KVRelation`) is said with that
-solution first, so the session follows it instead of solving the problem again (the rule: on a problem, recall it and
-follow solved_by first).
+solution first, so the session can follow it instead of solving the problem again (a setup's own rule may say to follow
+solved_by first; chatlog only says what it knows).
 
 ## The change
 - `hook.ragFind` (the one rag search, every rag action) keeps, per rag, which stored note each said key is.

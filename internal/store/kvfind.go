@@ -122,7 +122,11 @@ func (s *Store) KVFind(ctx context.Context, in KVFindIn) ([]KVFound, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	live, err := s.kvLatestAll(ctx, project, uses, rids, in.Prefix, in.WithDeleted)
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live, err := s.kvLatestAll(ctx, project, uses, rids, in.Prefix, in.WithDeleted, roles)
 	if err != nil {
 		return nil, err
 	}

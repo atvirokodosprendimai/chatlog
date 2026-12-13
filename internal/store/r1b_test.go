@@ -59,10 +59,10 @@ func TestProjectNamedAPathBeatsAnAmbiguousHexHead(t *testing.T) {
 		}
 	}
 	s.roots = append(s.roots.(fakeRoots), ProjectRoot{Root: "/ws/beef", Key: k1})
-	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/b", OProject: "beef"}}, nil); err != nil {
+	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/b", OProject: "beef"}}, nil); err != nil {
 		t.Fatalf("the folder beef: %v", err)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); len(got) != 1 || got[0].OProject != "beef" {
+	if got := outOf(t, s, pathKeyC, "zone/x"); len(got) != 1 || got[0].OProject != "beef" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -73,22 +73,22 @@ func TestKVLinkDeleteFindsTheLiveEdgeByItsLabel(t *testing.T) {
 	ctx, s := pathFixture(t)
 	keyN := "f0f0f0f" + strings.Repeat("7", 33) // a project known only by its root: no alias, no notes
 	s.roots = append(s.roots.(fakeRoots), ProjectRoot{Root: "/ws/newproj", Key: keyN})
-	l := Link{S: "island/x", P: "see_also", O: "rule/n", OProject: "newproj"}
+	l := Link{S: "zone/x", P: "see_also", O: "rule/n", OProject: "newproj"}
 	if err := s.KVLink(ctx, pathKeyC, []Link{l}, nil); err != nil {
 		t.Fatal(err)
 	}
 	s.roots = s.roots.(fakeRoots)[:3] // the root is gone from the cache: the edge reads as the short key
-	if got := outOf(t, s, pathKeyC, "island/x"); len(got) != 1 || got[0].OProject != "[f0f0f0f]" {
+	if got := outOf(t, s, pathKeyC, "zone/x"); len(got) != 1 || got[0].OProject != "[f0f0f0f]" {
 		t.Fatalf("%+v", got)
 	}
-	err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "island/x", P: "see_also", O: "rule/n", OProject: "nosuch"}})
+	err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "zone/x", P: "see_also", O: "rule/n", OProject: "nosuch"}})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "[f0f0f0f]") {
 		t.Fatalf("a name matching no live edge: %v", err)
 	}
-	if err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "island/x", P: "see_also", O: "rule/n", OProject: "[f0f0f0f]"}}); err != nil {
+	if err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "zone/x", P: "see_also", O: "rule/n", OProject: "[f0f0f0f]"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); len(got) != 0 {
+	if got := outOf(t, s, pathKeyC, "zone/x"); len(got) != 0 {
 		t.Fatalf("the delete by label left: %+v", got)
 	}
 }
@@ -97,18 +97,18 @@ func TestKVLinkDeleteFindsTheLiveEdgeByItsLabel(t *testing.T) {
 // and says how many it did not read.
 func TestOProjectAndUsesCaps(t *testing.T) {
 	ctx, s := pathFixture(t)
-	for name, op := range map[string]string{"long": strings.Repeat("a", 257), "control": "projd/et\x01ar"} {
-		if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: op}}, nil); !errors.Is(err, ErrRefused) {
+	for name, op := range map[string]string{"long": strings.Repeat("a", 257), "control": "app/we\x01b"} {
+		if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: op}}, nil); !errors.Is(err, ErrRefused) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	names := []string{"projd"}
+	names := []string{"app"}
 	for i := 1; i <= 20; i++ {
 		names = append(names, fmt.Sprintf("nosuch%d", i))
 	}
-	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: strings.Join(append(names, "billing"), " ")})
+	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: strings.Join(append(names, "lib"), " ")})
 	u, err := s.Uses(ctx, UsesIn{Project: pathKeyC})
-	if err != nil || !slices.Equal(u.Labels, []string{"projd"}) || !slices.Contains(u.Unknown, "nosuch19") ||
+	if err != nil || !slices.Equal(u.Labels, []string{"app"}) || !slices.Contains(u.Unknown, "nosuch19") ||
 		slices.Contains(u.Unknown, "nosuch20") || !strings.Contains(u.Unknown[len(u.Unknown)-1], "2 more") {
 		t.Fatalf("22 names: %+v %v", u, err)
 	}
@@ -117,8 +117,8 @@ func TestOProjectAndUsesCaps(t *testing.T) {
 // A uses name that resolves to nothing is said: Unknown names it.
 func TestUsesSaysTheNamesItCouldNotRead(t *testing.T) {
 	ctx, s := pathFixture(t)
-	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "projd, billng, *"})
-	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"projd"}) || !slices.Equal(u.Unknown, []string{"billng"}) {
+	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "app, libb, *"})
+	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"app"}) || !slices.Equal(u.Unknown, []string{"libb"}) {
 		t.Fatalf("%+v %v", u, err)
 	}
 }
@@ -126,7 +126,7 @@ func TestUsesSaysTheNamesItCouldNotRead(t *testing.T) {
 // A request names its project by path too: the label a uses row shows reads back as that project.
 func TestProjectForTakesAPathLabel(t *testing.T) {
 	ctx, s := pathFixture(t)
-	for name, want := range map[string]string{"billing": pathKeyT, "dep": pathKeyD, "projd/island_a": pathKeyD, "nosuch": "nosuch", "*": AllProjects} {
+	for name, want := range map[string]string{"lib": pathKeyT, "dep": pathKeyD, "app/web": pathKeyD, "nosuch": "nosuch", "*": AllProjects} {
 		if got, err := s.ProjectFor(ctx, ProjectForIn{Reader: pathKeyC, Name: name}); err != nil || got.Key != want {
 			t.Fatalf("%s: %+v %v", name, got, err)
 		}
@@ -136,8 +136,8 @@ func TestProjectForTakesAPathLabel(t *testing.T) {
 // One request reads the root cache once, however many reads name projects in it; a store that cannot write says so.
 func TestRootCacheReadOncePerRequestAndPutRootKeyErrs(t *testing.T) {
 	ctx, s := pathFixture(t)
-	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "projd"})
-	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "projd"}}, nil); err != nil {
+	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "app"})
+	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: "app"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	reads := 0
@@ -146,7 +146,7 @@ func TestRootCacheReadOncePerRequestAndPutRootKeyErrs(t *testing.T) {
 	if _, err := s.KVRead(rctx, pathKeyC, nil, []string{"rule/"}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.KVEdges(rctx, pathKeyC, []string{"island/x"}, time.Time{}); err != nil {
+	if _, _, err := s.KVEdges(rctx, pathKeyC, []string{"zone/x"}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Uses(rctx, UsesIn{Project: pathKeyC}); err != nil {

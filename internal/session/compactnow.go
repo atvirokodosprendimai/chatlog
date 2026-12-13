@@ -5,22 +5,26 @@ package session
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// CursorKey is the note a session writes before compact-now: what it does, the next step, pointers.
-func CursorKey(name string) string { return "now/cursor/" + name }
+// CursorKeyOf is the note a session writes before compact-now (where the work stands, the next step): the cursor
+// role's prefix, then the session's name.
+func CursorKeyOf(r system.Roles, name string) string { return r.Prefix("cursor") + name }
 
-// CompactNowIn is one `chatlog compact-now [NAME]`. CursorAt answers when CursorKey(name) was last written in any
-// project, found false when no live note holds it (never written, or deleted).
+// CompactNowIn is one `chatlog compact-now [NAME]`. CursorAt answers when CursorKeyOf(Roles, name) was last written in
+// any project, found false when no live note holds it (never written, or deleted).
 type CompactNowIn struct {
 	Name     string // as given; "" takes the tmux session of $TMUX_PANE
 	Env      Env
 	Tmux     Tmux
 	Dir      string // the state dir: Dir(data dir)
 	Settings config.Session
+	Roles    system.Roles // the cursor prefix and the texts; zero reads the defaults
 	Now      time.Time
 	CursorAt func(name string) (at time.Time, found bool, err error)
 }
@@ -32,9 +36,9 @@ type CompactNowOut struct {
 	Message string
 }
 
-// CompactNow leaves the marker MarkerFile(Dir, NAME), which the Stop hook turns into /compact, only when
-// now/cursor/NAME was written within Settings.Fresh() of Now: a session cleared without a fresh cursor has nothing to wake
-// from. The error is a marker that could not be written (Code 1).
+// CompactNow leaves the marker MarkerFile(Dir, NAME), which the Stop hook turns into /compact, only when the cursor
+// note CursorKeyOf(Roles, NAME) was written within Settings.Fresh() of Now: a session cleared without a fresh cursor has
+// nothing to wake from. The refusal is the text compact-refused. The error is a marker that could not be written (Code 1).
 func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 	name := in.Name
 	if name == "" {
@@ -51,8 +55,7 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 		return CompactNowOut{2, fmt.Sprintf("compact-now: bad name '%s': %s", name, NameRule)}, nil
 	}
 	fresh := in.Settings.Fresh()
-	refused := fmt.Sprintf("compact-now: refused: %s was not written in the last %s; kv_write it (what, next step, pointers), then run this again",
-		CursorKey(name), fresh)
+	refused := in.Roles.Text("compact-refused", map[string]string{"key": CursorKeyOf(in.Roles, name), "fresh": fresh.String()})
 	at, found, err := in.CursorAt(name)
 	switch {
 	case err != nil:
@@ -63,5 +66,5 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 	if err := writeWhole(MarkerFile(in.Dir, name), nil); err != nil {
 		return CompactNowOut{1, fmt.Sprintf("compact-now: the marker of %s is not written: %v", name, err)}, err
 	}
-	return CompactNowOut{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: /clear and /wakeup %s instead)", name, name)}, nil
+	return CompactNowOut{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: %s instead)", name, strings.Join(clearCommands(in.Roles, name), " and "))}, nil
 }

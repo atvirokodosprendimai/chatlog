@@ -32,6 +32,18 @@ func wakeHome(t *testing.T) (*home, []string) {
 		"note sit/醒 wake | load the whole list with chatlog wake --dump",
 		"note sit/醒/on/1 startup|compact|clear",
 	}, "\n")+"\n")
+	// the situations role where these notes are, written before any command as a person would
+	if err := os.MkdirAll(h.path("d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(h.path("d"), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/situations": "sit/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 	return h, []string{"--data-dir", h.path("d")}
 }
 

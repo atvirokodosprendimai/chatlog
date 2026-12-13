@@ -6,12 +6,14 @@ time window says "you keep failing here" after more than 3. The contract grows d
 
 ## The example these words serve
 
+An example configuration, not a rule of chatlog: the shelves and the miss text are the note author's own words.
+
 ```
 hook/on/posttool/failsim = on    /tool = Bash  /err = yes  /key = similar  /action = inc
 hook/on/posttool/failrag = on    /tool = Bash  /err = yes  /key = similar  /counter = failsim
                                  /window = 1h  /count = 4  /minscore = <default>
-                                 /action = rag known/ lesson/ rule/ tool/
-                                 /miss = you keep failing here ({count} times): no memory holds this error yet: stop, recall/scout, then write the problem (known/ + problem_of) before the next try
+                                 /action = rag notes/ fixes/
+                                 /miss = you keep failing here ({count} times): nothing in memory holds this error yet
 ```
 
 ## Part A: action rag, key similar, param minscore, param miss

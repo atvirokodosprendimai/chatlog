@@ -21,10 +21,12 @@ type DB struct {
 }
 
 // FindIn names a Hermes home (HERMES_HOME) or a state.db file, by any name; FS is the file system rooted at "/", nil the
-// real one. An empty Home names nothing (never the current directory).
+// real one. An empty Home names nothing (never the current directory). Suffix is added to a profile's own name to make
+// its project (the agent_suffix role; "" none).
 type FindIn struct {
-	Home string
-	FS   fs.FS
+	Home   string
+	FS     fs.FS
+	Suffix string
 }
 
 // Find lists the state.db files of a home: its own and each profile's (profiles/<name>/state.db), those that exist; a
@@ -48,16 +50,16 @@ func Find(in FindIn) []DB {
 		return nil
 	case fi.Mode().IsRegular():
 		dir := filepath.Dir(home)
-		return []DB{{Path: home, Home: dir, Project: profileProject(fsys, rel(dir), dir)}}
+		return []DB{{Path: home, Home: dir, Project: profileProject(fsys, rel(dir), dir, in.Suffix)}}
 	}
 	var out []DB
 	if fi, err := fs.Stat(fsys, rel(filepath.Join(home, "state.db"))); err == nil && fi.Mode().IsRegular() {
-		out = append(out, DB{Path: filepath.Join(home, "state.db"), Home: home, Project: profileProject(fsys, rel(home), home)})
+		out = append(out, DB{Path: filepath.Join(home, "state.db"), Home: home, Project: profileProject(fsys, rel(home), home, in.Suffix)})
 	}
 	found, _ := fs.Glob(fsys, path.Join(globEscape(rel(home)), "profiles/*/state.db"))
 	for _, f := range found {
 		abs := filepath.FromSlash("/" + path.Dir(f))
-		out = append(out, DB{Path: filepath.Join(abs, "state.db"), Home: abs, Project: profileProject(fsys, path.Dir(f), abs)})
+		out = append(out, DB{Path: filepath.Join(abs, "state.db"), Home: abs, Project: profileProject(fsys, path.Dir(f), abs, in.Suffix)})
 	}
 	return out
 }
@@ -76,8 +78,8 @@ func globEscape(p string) string {
 
 // profileProject is the project the Hermes provider writes this profile's notes under, the rule its initialize() keeps
 // (packaging/hermes-plugin/chatlog/__init__.py; a change there changes this): $HERMES_HOME/chatlog.json "project", else
-// <profile>-fleet, hermes-fleet for the default home ~/.hermes.
-func profileProject(fsys fs.FS, dir, abs string) string {
+// the profile's name and suffix, hermes and suffix for the default home ~/.hermes.
+func profileProject(fsys fs.FS, dir, abs, suffix string) string {
 	if b, err := fs.ReadFile(fsys, path.Join(dir, "chatlog.json")); err == nil {
 		var cfg struct {
 			Project string `json:"project"`
@@ -87,7 +89,7 @@ func profileProject(fsys fs.FS, dir, abs string) string {
 		}
 	}
 	if base := filepath.Base(abs); base != ".hermes" && base != "." && base != string(filepath.Separator) {
-		return base + "-fleet"
+		return base + suffix
 	}
-	return "hermes-fleet"
+	return "hermes" + suffix
 }

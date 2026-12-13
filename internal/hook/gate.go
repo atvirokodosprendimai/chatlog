@@ -17,6 +17,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
+	tscript "github.com/atvirokodosprendimai/chatlog/internal/transcript"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -41,7 +42,7 @@ func actorTranscript(in Input) (path string, agent bool) {
 
 // turnOf reads the actor's turn. A main transcript that is not there is no turn; a subagent's that is not there is no turn
 // too (its gates pass), and the error says so, for the log: a wrong path must not pass in silence.
-func turnOf(in Input) (know.TurnOut, error) {
+func (d Deps) turnOf(in Input) (know.TurnOut, error) {
 	p, agent := actorTranscript(in)
 	if p == "" {
 		if agent {
@@ -49,7 +50,7 @@ func turnOf(in Input) (know.TurnOut, error) {
 		}
 		return know.TurnOut{}, nil
 	}
-	t, err := know.TurnOf(know.TurnIn{Path: p, Agent: agent})
+	t, err := know.TurnOf(know.TurnIn{Path: p, Agent: agent, Machine: d.machine()})
 	if errors.Is(err, fs.ErrNotExist) {
 		if agent {
 			return know.TurnOut{}, fmt.Errorf("subagent transcript %s is not there, its gates pass", p)
@@ -57,6 +58,11 @@ func turnOf(in Input) (know.TurnOut, error) {
 		return know.TurnOut{}, nil
 	}
 	return t, err
+}
+
+// machine are other harnesses' text prefixes (the system text machine-prefixes): their user entries are no prompt.
+func (d Deps) machine() []string {
+	return tscript.MachinePrefixes(d.roles.Text("machine-prefixes", nil))
 }
 
 // usedPct is the percent of the context the main thread holds, -1 when the transcript has no usage yet.
@@ -74,10 +80,10 @@ func (d Deps) usedPct(in Input) (int, error) {
 	return used * 100 / d.Config.Hooks.Window(), nil
 }
 
-// preGates answers the PreToolUse gates the notes kvs turned on (kvs: the call's read of sit/ and hook/gate/). A call no
+// preGates answers the PreToolUse gates the notes kvs turned on (kvs: the call's read of the situations shelf and <hooks>gate/). A call no
 // gate looks at reads nothing more; one that a gate looks at reads only what that gate needs.
 func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Decision, error) {
-	g := gate.Parse(gate.ParseIn{KVs: kvs}).Gates // a bad note is named at the next prompt
+	g := gate.Parse(gate.ParseIn{KVs: kvs, Roles: d.roles}).Gates // a bad note is named at the next prompt
 	if !g.AnyPre() {
 		return gate.Decision{}, nil
 	}
@@ -86,7 +92,7 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	var errs []error
 	if needOwed {
-		owed, err := wake.OwedWith(ctx, d.Store, kvs)
+		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs)
 		errs = append(errs, err)
 		for _, a := range owed {
 			call.Owed = append(call.Owed, a.Group)
@@ -98,7 +104,7 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		call.UsedPct = pct
 	}
 	if needTurn {
-		t, err := turnOf(in)
+		t, err := d.turnOf(in)
 		errs = append(errs, err)
 		call.Turn, call.HasTurn = t.Turn, t.OK
 	}
@@ -114,8 +120,15 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 // ActRecallLine opens the line the act gate's autorecall injects (internal/gate/autorecall_words.md).
 const ActRecallLine = "memory (act gate recall): "
 
-// actRecallPrefixes are the shelves the act gate's autorecall searches.
-func actRecallPrefixes() []string { return []string{"known/", "lesson/", "rule/", "tool/"} }
+// actRecallPrefixes are the shelves the act gate's autorecall searches: the knowledge role's and the tools shelf; none
+// set: every shelf (the words are searched once with no prefix, the pick keeps every shelf but the hook notes).
+func (d Deps) actRecallPrefixes() []string {
+	p := d.roles.List("knowledge")
+	if t := d.roles.Prefix("tools"); t != "" {
+		p = append(p, t)
+	}
+	return p
+}
 
 // searchKey carries the search context one event's searches share (withSearch, searchCtx).
 type searchKey struct{}
@@ -144,13 +157,17 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 	defer cancel()
 	q := tei.Clip(text, hookon.MaxQuery)
 	project := d.project(in)
-	prefixes := actRecallPrefixes()
+	prefixes := d.actRecallPrefixes()
 	var found []hookon.Found
 	var errs []error
 	var reasons []string
 	answered := false
 	if len(store.Terms(q)) > 0 {
-		for _, p := range prefixes {
+		searched := prefixes
+		if len(searched) == 0 {
+			searched = []string{""}
+		}
+		for _, p := range searched {
 			kvs, err := d.Store.KVFind(ctx, store.KVFindIn{Project: project, Query: q, Prefix: p, Limit: ragLimit})
 			if err != nil {
 				errs = append(errs, fmt.Errorf("act gate recall: words not searched under %q, the call passes: %w", p, err))
@@ -186,7 +203,7 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 		}
 		return ActRecallLine + "not searched (" + reason + ")", err
 	}
-	keys := hookon.Pick(found, prefixes, hookon.DefaultMinScore)
+	keys := hookon.Pick(found, prefixes, hookon.DefaultMinScore, d.roles)
 	if len(keys) == 0 {
 		return ActRecallLine + "none found for this action", err
 	}
@@ -195,14 +212,14 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 
 // stopGates answers the Stop gates: a reason to block the turn's end, or "".
 func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
-	kvs, err := d.kv(ctx, in, gate.Prefix)
+	kvs, err := d.kv(ctx, in, gate.PrefixOf(d.roles))
 	if err != nil {
 		return "", err
 	}
-	g := gate.Parse(gate.ParseIn{KVs: kvs}).Gates
+	g := gate.Parse(gate.ParseIn{KVs: kvs, Roles: d.roles}).Gates
 	if g.Recall == nil || in.StopHookActive {
 		return "", nil
 	}
-	t, err := turnOf(in)
+	t, err := d.turnOf(in)
 	return g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive}), err
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/hermes"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/transcript"
 )
 
@@ -51,12 +52,19 @@ func (h *hermesRead) list() []string {
 // HermesRead lists the Hermes files whose last pass read them to the end, absolute; one not read yet or failing is absent.
 func (in *Ingester) HermesRead() []string { return in.hermesRead.list() }
 
-// HermesDBs lists the state.db files of the Hermes homes in Ingester.Hermes.
+// HermesDBs lists the state.db files of the Hermes homes in Ingester.Hermes, each profile's project with the suffix of
+// the agent_suffix role, read now (a caller that only counts them has no pass of its own).
 func (in *Ingester) HermesDBs() []hermes.DB {
+	return in.hermesDBs(in.roles(context.Background()))
+}
+
+// hermesDBs is HermesDBs with the roles of the pass.
+func (in *Ingester) hermesDBs(roles system.Roles) []hermes.DB {
 	var out []hermes.DB
 	seen := map[string]bool{}
+	suffix := roles.Word("agent_suffix")
 	for _, h := range in.Hermes {
-		for _, db := range hermes.Find(hermes.FindIn{Home: h}) {
+		for _, db := range hermes.Find(hermes.FindIn{Home: h, Suffix: suffix}) {
 			if !seen[db.Path] {
 				seen[db.Path] = true
 				out = append(out, db)
@@ -69,8 +77,13 @@ func (in *Ingester) HermesDBs() []hermes.DB {
 // HermesScan reads what every Hermes state.db gained. A file Hermes holds locked past the busy timeout is skipped and
 // its error returned with the others: its cursor did not move, so the next pass reads it from where it was.
 func (in *Ingester) HermesScan(ctx context.Context) error {
+	return in.hermesScan(ctx, in.roles(ctx))
+}
+
+// hermesScan is HermesScan with the roles of the pass.
+func (in *Ingester) hermesScan(ctx context.Context, roles system.Roles) error {
 	var errs []error
-	for _, db := range in.HermesDBs() {
+	for _, db := range in.hermesDBs(roles) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

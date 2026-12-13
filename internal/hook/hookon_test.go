@@ -219,7 +219,7 @@ func TestTheFailRuleAsNotes(t *testing.T) {
 		"hook/on/posttool/failok", "on", "hook/on/posttool/failok/tool", "Bash", "hook/on/posttool/failok/err", "no", "hook/on/posttool/failok/counter", "fail",
 		"hook/on/posttool/failok/action", "reset",
 		"hook/on/pretool/fail", "on", "hook/on/pretool/fail/tool", "Bash", "hook/on/pretool/fail/count", "3",
-		"hook/on/pretool/fail/action", "deny fail x{count}: this command failed {count} times; recall (kv_search the error, chat_search) or start a scout first")
+		"hook/on/pretool/fail/action", "deny fail x{count}: this command failed {count} times; recall (kv_search the error, chat_search) or start a helper first")
 	cmd := "go test ./internal/x"
 	failed := func(id string) string {
 		return r.raw("PostToolUseFailure", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":%q,"tool_input":{"command":%q},"error":"Exit code 1"}`, id, cmd))
