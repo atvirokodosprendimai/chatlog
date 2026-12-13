@@ -1,6 +1,14 @@
 # pure packages of chatlog: domain logic that imports only the allowlist and calls nothing outside (purity-gate.sh scan lists which packages pass)
 internal/attention
 internal/kvlock
+internal/api/domain
+internal/channel/domain
+internal/know/domain
+internal/knowpush/domain
+internal/kvq/domain
+internal/kvtool/domain
+internal/mcpserver/domain
+internal/search/domain
 internal/shellwords
 internal/chunk/domain
 internal/redact/domain
