@@ -391,6 +391,19 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 	return out, nil
 }
 
+// selfLink says whether a link, as stored in the scope col (subject without global/, object project resolved, "" for
+// the subject's own), points from a key to itself: no o_project and the object is the subject; in the global notes
+// (col "") an object written with global/ is the same key as one without. A delete of such an edge is never refused.
+func selfLink(col, s, o, oproject string) bool {
+	if oproject != "" {
+		return false
+	}
+	if col == "" {
+		o = strings.TrimPrefix(o, GlobalPrefix)
+	}
+	return o == s
+}
+
 func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fresh *[]KVNewLink) error {
 	if len(add)+len(del) == 0 {
 		return refuse("nothing to link")
@@ -410,6 +423,9 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, fre
 			}
 			if ls[j].OProject, err = s.objectProject(ctx, labels, col, st, i == 0, i == 1); err != nil {
 				return err
+			}
+			if i == 0 && selfLink(col, st.S, st.O, ls[j].OProject) {
+				return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", l.S, l.P, l.O)
 			}
 		}
 	}
