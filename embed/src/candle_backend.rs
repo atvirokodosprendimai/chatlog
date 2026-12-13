@@ -314,8 +314,9 @@ impl Model {
             .map_err(|e| anyhow!("candle: {repo}: truncation: {e}"))?;
         tokenizer.with_padding(None);
         eprintln!(
-            "candle: {repo}: {weights} fetched in {fetched:.1}s, model built in {:.1}s ({device:?}, {dtype:?}, max {max_length} tokens)",
-            started.elapsed().as_secs_f64() - fetched
+            "candle: {repo}: {weights} fetched in {fetched:.1}s, model built in {:.1}s ({device:?}, {dtype:?}, fused sdpa {}, max {max_length} tokens)",
+            started.elapsed().as_secs_f64() - fetched,
+            encoder.sdpa
         );
         Ok(Self {
             encoder,
@@ -348,6 +349,8 @@ struct Encoder {
     norm: LayerNorm,
     layers: Vec<Layer>,
     heads: usize,
+    /// Metal's fused attention kernel (candle_nn::ops::sdpa) for a batch of one; CHATLOG_SDPA=off keeps the plain path.
+    sdpa: bool,
 }
 
 impl Encoder {
@@ -367,6 +370,7 @@ impl Encoder {
             norm: layer_norm(h, cfg.layer_norm_eps, e.pp("LayerNorm"))?,
             layers,
             heads: cfg.num_attention_heads,
+            sdpa: vb.device().is_metal() && std::env::var("CHATLOG_SDPA").map_or(true, |v| v != "off"),
         })
     }
 
@@ -376,7 +380,7 @@ impl Encoder {
             .broadcast_add(&self.token_type)?;
         let mut x = self.norm.forward(&x)?;
         for layer in &self.layers {
-            x = layer.forward(&x, bias, self.heads, lens)?;
+            x = layer.forward(&x, bias, self.heads, lens, self.sdpa)?;
         }
         Ok(x)
     }
@@ -411,7 +415,7 @@ impl Layer {
         })
     }
 
-    fn forward(&self, x: &Tensor, bias: &Tensor, heads: usize, lens: &[usize]) -> Result<Tensor> {
+    fn forward(&self, x: &Tensor, bias: &Tensor, heads: usize, lens: &[usize], sdpa: bool) -> Result<Tensor> {
         let (b, t, h) = x.dims3()?;
         let d = h / heads;
         #[cfg(feature = "flash-attn")]
@@ -444,12 +448,18 @@ impl Layer {
                     .contiguous()?)
             };
             let (q, k, v) = (split(&self.query)?, split(&self.key)?, split(&self.value)?);
-            let scores = (q.matmul(&k.t()?)? * (1.0 / (d as f64).sqrt()))?.broadcast_add(bias)?;
-            softmax_last_dim(&scores)?
-                .matmul(&v)?
-                .transpose(1, 2)?
-                .contiguous()?
-                .reshape((b, t, h))?
+            if sdpa && b == 1 {
+                // One sequence, no pad: no mask. (1, heads, t, 64) f16 is inside the kernel's supported head dims.
+                let o = candle_nn::ops::sdpa(&q, &k, &v, None, false, 1.0 / (d as f32).sqrt(), 1.0)?;
+                o.transpose(1, 2)?.contiguous()?.reshape((b, t, h))?
+            } else {
+                let scores = (q.matmul(&k.t()?)? * (1.0 / (d as f64).sqrt()))?.broadcast_add(bias)?;
+                softmax_last_dim(&scores)?
+                    .matmul(&v)?
+                    .transpose(1, 2)?
+                    .contiguous()?
+                    .reshape((b, t, h))?
+            }
         };
         let x = self
             .attn_norm
