@@ -49,10 +49,10 @@ func TestEachLineActSaysFindsItsOwnEarlierLine(t *testing.T) {
 			HasTurn: true, Turn: know.Turn{Prompt: "fix"}, Transcript: port(delivered(t, "chatlog hook/on/pretool/no: not ls x9"))},
 			func(o ActOut) string { return o.Deny }, "chatlog hook/on/pretool/no: not go test ./x x0" + seenN("2")},
 		{"rag: its keys, whatever its count", ActIn{Hits: ragHits, Counts: map[string]int64{"counter/hook/fail/s1/" + sha16("rv unbound"): 4},
-			Found: map[string][]Found{"r": {{"known/x", 0.9, ""}}}, Transcript: port(delivered(t, "memory x3: known/x"))},
+			Found: map[string][]Found{"r": {fnd("known/x", 0.9, "")}}, Transcript: port(delivered(t, "memory x3: known/x"))},
 			func(o ActOut) string { return o.Context }, "memory x4: known/x" + seenN("2")},
-		{"SOLVED and open: each its own", ActIn{Hits: ragHits, Found: map[string][]Found{"r": {{"known/a", 0.9, ""}, {"known/b", 0.95, ""}}},
-			Solved:     map[string]map[string][]Solution{"r": {"known/b": {{"rule/1", "one"}}}},
+		{"SOLVED and open: each its own", ActIn{Hits: ragHits, Found: map[string][]Found{"r": {fnd("known/a", 0.9, ""), fnd("known/b", 0.95, "")}},
+			Solved:     map[string]map[string][]Solution{"r": {"known/b": {sol("rule/1", "one")}}},
 			Transcript: port(delivered(t, "SOLVED: known/b -> rule/1: an older head"), delivered(t, "memory open: known/a"), delivered(t, "memory open: known/a"))},
 			func(o ActOut) string { return o.Context }, "SOLVED: known/b -> rule/1: one" + seenN("2") + "\nmemory open: known/a" + seenN("3")},
 		{"no port: no count", ActIn{Hits: Match(MatchIn{Event: "pretool", Tool: "Bash", Input: cmd, Session: "s1", Notes: deny}).Hits, HasTurn: true, Turn: know.Turn{Prompt: "fix"}},
@@ -74,20 +74,5 @@ func TestEachLineActSaysFindsItsOwnEarlierLine(t *testing.T) {
 		Turn: know.Turn{Uses: []know.Use{use("mcp__chatlog__kv_search", `{}`)}}, Transcript: port()}
 	if o := Act(in); o.Deny != "" || reads != 0 {
 		t.Fatalf("a passing deny: %q, %d reads", o.Deny, reads)
-	}
-}
-
-// A say note whose text has no fixed part of seenMinMarker bytes takes the filled line's own head: its count grows only
-// while the filled values stay the same (docs/hooks.md, "The seen count").
-func TestSayMarkerNeedsEnoughFixedText(t *testing.T) {
-	for _, c := range []struct{ note, line, want string }{
-		{"careful with {key}", "careful with ls", "careful with "},
-		{"{count} fails: {key}", "3 fails: ls", "3 fails:"},
-		{"x{count}: rerun of {key} is refused", "x2: rerun of ls is refused", " is refused"},
-		{"no {key}", "no ls", "no ls"},
-	} {
-		if got := sayMarker(c.note, c.line); got != c.want {
-			t.Fatalf("sayMarker(%q, %q) = %q, want %q", c.note, c.line, got, c.want)
-		}
 	}
 }

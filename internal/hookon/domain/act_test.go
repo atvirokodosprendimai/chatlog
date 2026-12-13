@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package domain
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+type firedRow struct {
+	name, action string
+	count        int64
+}
+
+func TestAct(t *testing.T) {
+	say := []string{"hook/on/posttool/failsay", "on", "hook/on/posttool/failsay/counter", "fail", "hook/on/posttool/failsay/count", "2",
+		"hook/on/posttool/failsay/action", "say fail x{count}: {key}", "hook/on/posttool/b", "on", "hook/on/posttool/b/action", "say second"}
+	deny := []string{"hook/on/pretool/fail", "on", "hook/on/pretool/fail/tool", "Bash", "hook/on/pretool/fail/count", "3",
+		"hook/on/pretool/fail/action", "deny fail x{count}: recall first"}
+	never := []string{"hook/on/pretool/all", "on", "hook/on/pretool/all/action", "deny no", "hook/on/pretool/all/lift", "never"}
+	rag := []string{"hook/on/posttool/r", "on", "hook/on/posttool/r/err", "yes", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/count", "4",
+		"hook/on/posttool/r/action", "rag known/", "hook/on/posttool/r/miss", "you keep failing here ({count} times)"}
+	denyRag := []string{"hook/on/pretool/r", "on", "hook/on/pretool/r/action", "rag known/", "hook/on/pretool/r/deny", "yes"}
+	post := MatchIn{Event: "posttool", Tool: "Bash", Text: "go test ./x", Failed: true, Session: "s1"}
+	pre := MatchIn{Event: "pretool", Tool: "Bash", Text: "go test ./x", Session: "s1"}
+	same := Call{ID: "t1", Tool: "Bash", Text: "go  test ./x"}
+	recall := Call{ID: "t2", Tool: "mcp__chatlog__kv_search", Text: "{}", Recall: true}
+	turn := func(cs ...Call) ActIn { return ActIn{Turn: cs, HasTurn: true, ToolUseID: "this"} }
+	found := map[string][]Found{"r": {{"known/bind", 0.8, ""}, {"lesson/x", 0.99, ""}, {"known/low", 0.5, ""}}}
+	attn := &Attention{Attention: "attention: 5 x", Neglected: "neglected: none", Top: 2, Missing: []string{"attention:", "x"}}
+	for _, c := range []struct {
+		name    string
+		notes   []string
+		in      MatchIn
+		act     ActIn
+		counts  map[string]int64 // by the note's counter name
+		context string
+		deny    string
+		block   string
+		fired   []firedRow
+		found   map[string]int
+		pushes  int
+	}{
+		{"count below the threshold: nothing", say[:8], post, ActIn{}, map[string]int64{"fail": 1}, "", "", "", nil, nil, 0},
+		{"at the threshold: said, with the count and the key, in name order", say, post, ActIn{}, map[string]int64{"fail": 2},
+			"second\nfail x2: go test ./x", "", "", []firedRow{{"b", "say", 0}, {"failsay", "say", 2}}, nil, 0},
+		{"deny with no recall in the turn", deny, pre, turn(same), map[string]int64{"fail": 3}, "", "chatlog hook/on/pretool/fail: fail x3: recall first", "", []firedRow{{"fail", "deny", 3}}, nil, 0},
+		{"deny passes after a recall made after the last same call", deny, pre, turn(same, recall), map[string]int64{"fail": 3}, "", "", "", nil, nil, 0},
+		{"a recall before the last same call does not count", deny, pre, turn(recall, same), map[string]int64{"fail": 3}, "", "chatlog hook/on/pretool/fail: fail x3: recall first", "", []firedRow{{"fail", "deny", 3}}, nil, 0},
+		{"no same call in the turn: any recall passes", deny, pre, turn(Call{Tool: "Edit", Text: "{}"}, recall), map[string]int64{"fail": 3}, "", "", "", nil, nil, 0},
+		{"this call itself in the transcript is not the last same call", deny, pre, turn(same, recall, Call{ID: "this", Tool: "Bash", Text: "go test ./x"}), map[string]int64{"fail": 3}, "", "", "", nil, nil, 0},
+		{"no turn read: the deny passes", deny, pre, ActIn{}, map[string]int64{"fail": 3}, "", "", "", nil, nil, 0},
+		{"lift never: a recall in the turn does not pass it", never, pre, turn(same, recall), nil, "", "chatlog hook/on/pretool/all: no", "", []firedRow{{"all", "deny", 0}}, nil, 0},
+		{"a recall call is no same call, so a note on every call passes after it", []string{"hook/on/pretool/d", "on", "hook/on/pretool/d/key", "none", "hook/on/pretool/d/action", "deny stop"},
+			pre, turn(Call{ID: "t1", Tool: "Bash", Text: "x"}, recall), nil, "", "", "", nil, nil, 0},
+		{"the first deny by name wins", []string{"hook/on/pretool/b", "on", "hook/on/pretool/b/action", "deny b", "hook/on/pretool/a", "on", "hook/on/pretool/a/action", "deny a"},
+			pre, turn(), nil, "", "chatlog hook/on/pretool/a: a", "", []firedRow{{"a", "deny", 0}}, nil, 0},
+		{"a move is a row with the count after it", []string{"hook/on/posttool/fail", "on", "hook/on/posttool/fail/action", "inc"}, post, ActIn{}, map[string]int64{"fail": 4},
+			"", "", "", []firedRow{{"fail", "inc", 4}}, nil, 0},
+		{"a block at stop refuses the turn's end", []string{"hook/on/stop/b", "on", "hook/on/stop/b/action", "block say it first"}, MatchIn{Event: "stop", Text: "go", Session: "s1"}, ActIn{}, nil,
+			"", "", "chatlog hook/on/stop/b: say it first", []firedRow{{"b", "block", 0}}, nil, 0},
+		{"no block when a Stop hook already blocked this turn", []string{"hook/on/stop/b", "on", "hook/on/stop/b/action", "block say it first"}, MatchIn{Event: "stop", Text: "go", Session: "s1"},
+			ActIn{StopHookActive: true}, nil, "", "", "", nil, nil, 0},
+		{"rag below its count: nothing, no search used", rag, post, ActIn{Found: found}, map[string]int64{"r": 3}, "", "", "", nil, nil, 0},
+		{"rag with keys found: one line", rag, post, ActIn{Found: found}, map[string]int64{"r": 4}, "memory x4: known/bind", "", "", []firedRow{{"r", "rag", 4}}, map[string]int{"r": 1}, 0},
+		{"rag with none found: the miss", rag, post, ActIn{Found: map[string][]Found{"r": {{"known/low", 0.5, ""}}}}, map[string]int64{"r": 5},
+			"you keep failing here (5 times)", "", "", []firedRow{{"r", "miss", 5}}, map[string]int{"r": 0}, 0},
+		{"rag with no search for it says nothing", rag, post, ActIn{Found: map[string][]Found{"other": {{"known/x", 0.9, ""}}}}, map[string]int64{"r": 5}, "", "", "", nil, nil, 0},
+		{"a rag with no counter says no count", []string{"hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag"}, MatchIn{Event: "prompt", Text: "rv unbound", Session: "s1"},
+			ActIn{Found: map[string][]Found{"r": {{"known/x", 0.9, ""}}}}, nil, "memory: known/x", "", "", []firedRow{{"r", "rag", 0}}, map[string]int{"r": 1}, 0},
+		{"a rag says its solved keys first, then the rest open", []string{"hook/on/prompt/r", "on", "hook/on/prompt/r/action", "rag"}, MatchIn{Event: "prompt", Text: "rv unbound", Session: "s1"},
+			ActIn{Found: map[string][]Found{"r": {{"known/a", 0.9, ""}, {"known/b", 0.95, ""}}},
+				Solved: map[string]map[string][]Solution{"r": {"known/b": {{"rule/1", "one"}, {"chat:7", ""}, {"rule/3", "three"}, {"rule/4", "past the cap"}}}}},
+			nil, "SOLVED: known/b -> rule/1: one\nSOLVED: known/b -> chat:7\nSOLVED: known/b -> rule/3: three\nmemory open: known/a", "", "", []firedRow{{"r", "rag", 0}}, map[string]int{"r": 2}, 0},
+		{"a deny rag refuses a call a tool exists for", denyRag, pre, ActIn{HasTurn: true, Found: map[string][]Found{"r": {{"known/tool", 0.9, "head one\nsecond"}}}}, nil,
+			"", "chatlog hook/on/pretool/r: a tool for this exists: known/tool: head one: use it, or read a key named (kv_read) and run the call again", "", []firedRow{{"r", "deny", 0}}, map[string]int{"r": 1}, 0},
+		{"a deny rag is silent after a recall", denyRag, pre, ActIn{HasTurn: true, Turn: []Call{recall}, Found: map[string][]Found{"r": {{"known/tool", 0.9, ""}}}}, nil, "", "", "", []firedRow{}, nil, 0},
+		{"attention at a prompt says the lines", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "attention"}, MatchIn{Event: "prompt", Text: "hi", Session: "s1"},
+			ActIn{Attention: attn}, nil, "attention: 5 x\nneglected: none", "", "", []firedRow{{"a", "attention", 2}}, nil, 0},
+		{"attention not read says nothing", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "attention"}, MatchIn{Event: "prompt", Text: "hi", Session: "s1"}, ActIn{}, nil, "", "", "", nil, nil, 0},
+		{"attention at stop in log mode: the row is the verdict", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "attention"}, MatchIn{Event: "stop", Text: "hi", Session: "s1"},
+			ActIn{Attention: attn}, nil, "", "", "", []firedRow{{"a", "attention-miss", 2}}, nil, 0},
+		{"attention at stop in block mode refuses the end", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "attention", "hook/on/stop/a/mode", "block"}, MatchIn{Event: "stop", Text: "hi", Session: "s1"},
+			ActIn{Attention: attn}, nil, "", "", "chatlog hook/on/stop/a: attention lines missing or wrong: attention:, x. Expected:\nattention: 5 x\nneglected: none", []firedRow{{"a", "block", 2}}, nil, 0},
+		{"attention at stop with nothing missing passes", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "attention", "hook/on/stop/a/mode", "block"}, MatchIn{Event: "stop", Text: "hi", Session: "s1"},
+			ActIn{Attention: &Attention{Attention: "attention: none from hook", Neglected: "neglected: none"}}, nil, "", "", "", []firedRow{{"a", "attention", 0}}, nil, 0},
+		{"a push that acts is queued and is a row", []string{"hook/on/posttool/pend", "on", "hook/on/posttool/pend/key", "none", "hook/on/posttool/pend/action", "push memo/pending"}, post, ActIn{}, nil,
+			"", "", "", []firedRow{{"pend", "push", 0}}, nil, 1},
+		{"a say's line ends with its seen count by the fixed text before its first var", []string{"hook/on/posttool/tell", "on", "hook/on/posttool/tell/action", "say careful with {key} at {count}"}, post,
+			ActIn{Seen: seenCount}, nil, "careful with go test ./x at 0 (seen careful with )", "", "", []firedRow{{"tell", "say", 0}}, nil, 0},
+		{"a deny's line ends with its seen count by its head", deny, pre, func() ActIn { a := turn(same); a.Seen = seenCount; return a }(), map[string]int64{"fail": 3}, "",
+			"chatlog hook/on/pretool/fail: fail x3: recall first (seen chatlog hook/on/pretool/fail:)", "", []firedRow{{"fail", "deny", 3}}, nil, 0},
+		{"the key text in a say is cut at 200 bytes", []string{"hook/on/prompt/k", "on", "hook/on/prompt/k/action", "say {key}"}, MatchIn{Event: "prompt", Text: strings.Repeat("a", 300), Session: "s1"},
+			ActIn{}, nil, strings.Repeat("a", 200), "", "", []firedRow{{"k", "say", 0}}, nil, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.in.Notes = notesOf(t, c.notes...)
+			m := Match(c.in)
+			a := c.act
+			a.Hits, a.Counts, a.Prefix, a.Global, a.Fill, a.SeenHead = m.Hits, map[string]int64{}, "hook/on/", "global/", fillText, seenHead
+			for _, h := range m.Hits {
+				a.Counts[h.Key] = c.counts[h.Note.Counter]
+			}
+			got := Act(a)
+			fired := []firedRow{}
+			for _, f := range got.Fired {
+				fired = append(fired, firedRow{f.Name, f.Action, f.Count})
+			}
+			if got.Context != c.context || got.Deny != c.deny || got.Block != c.block || len(got.Pushes) != c.pushes || !slices.Equal(fired, orEmpty(c.fired)) {
+				t.Fatalf("context %q deny %q block %q pushes %d fired %v\nwant %q %q %q %d %v", got.Context, got.Deny, got.Block, len(got.Pushes), fired, c.context, c.deny, c.block, c.pushes, c.fired)
+			}
+			if len(got.Found) != len(c.found) || c.found != nil && got.Found["r"] != c.found["r"] {
+				t.Fatalf("found %v, want %v", got.Found, c.found)
+			}
+		})
+	}
+}
+
+func orEmpty(f []firedRow) []firedRow {
+	if f == nil {
+		return []firedRow{}
+	}
+	return f
+}
+
+// A hit's count: its window's, else the count before the write, else the whole total; a when gate must be 1 or more.
+func TestHitCountAndActs(t *testing.T) {
+	hit := func(n Note, key, when string) Hit { return Hit{Note: n, Key: key, When: when} }
+	w := Read{Key: "k", Window: 3}
+	counts := map[string]int64{"k": 9, "g": 1}
+	windowed := map[Read]int64{w: 4}
+	before := map[string]int64{"k": 7}
+	for _, c := range []struct {
+		name  string
+		h     Hit
+		count int64
+		acts  bool
+	}{
+		{"the whole total", hit(Note{Count: 9}, "k", ""), 9, true},
+		{"the total under the threshold", hit(Note{Count: 10}, "k", ""), 9, false},
+		{"a window's count", hit(Note{Count: 4, Window: 3}, "k", ""), 4, true},
+		{"the count before the write", hit(Note{Count: 7, Before: true}, "k", ""), 7, true},
+		{"no threshold always acts", hit(Note{}, "k", ""), 9, true},
+		{"a when gate at 1 lets it act", hit(Note{}, "k", "g"), 9, true},
+		{"a when gate at 0 stops it", hit(Note{}, "k", "none"), 9, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.h.CountIn(counts, windowed, before); got != c.count {
+				t.Errorf("count %d, want %d", got, c.count)
+			}
+			if got := c.h.Acts(counts, windowed, before); got != c.acts {
+				t.Errorf("acts %v, want %v", got, c.acts)
+			}
+		})
+	}
+}
+
+func TestSayMarkerNeedsEnoughFixedText(t *testing.T) {
+	for _, c := range []struct{ note, line, want string }{
+		{"careful with {key}", "careful with ls", "careful with "},
+		{"{count} fails: {key}", "3 fails: ls", "3 fails:"},
+		{"x{count}: rerun of {key} is refused", "x2: rerun of ls is refused", " is refused"},
+		{"no {key}", "no ls", "no ls"},
+	} {
+		t.Run(c.note, func(t *testing.T) {
+			if got := sayMarker(c.note, c.line, seenHead); got != c.want {
+				t.Errorf("sayMarker(%q, %q) = %q, want %q", c.note, c.line, got, c.want)
+			}
+		})
+	}
+}

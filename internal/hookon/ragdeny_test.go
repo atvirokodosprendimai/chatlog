@@ -92,7 +92,7 @@ func TestActDenyRagRefusesWithTheKeysAndTheirHeads(t *testing.T) {
 	in := ActIn{Hits: m.Hits, Found: found, HasTurn: true, ToolUseID: "this"}
 	got := Act(in)
 	want := "chatlog hook/on/pretool/toolrag: a tool for this exists: tool/kvq-cli: chatlog q push PREFIX: a kv prefix as a queue: use it, or read a key named (kv_read) and run the call again"
-	if got.Deny != want || got.Context != "" || !reflect.DeepEqual(got.Fired, []Fired{{"pretool", "toolrag", "deny", sha16(cmd), 0}}) || got.Found["toolrag"] != 1 {
+	if got.Deny != want || got.Context != "" || !reflect.DeepEqual(got.Fired, []Fired{fired("pretool", "toolrag", "deny", sha16(cmd), 0)}) || got.Found["toolrag"] != 1 {
 		t.Fatalf("deny %q context %q fired %+v found %v", got.Deny, got.Context, got.Fired, got.Found)
 	}
 	in.Turn = know.Turn{Uses: []know.Use{use("mcp__chatlog__kv_read", `{"keys":["tool/kvq-cli"]}`)}}
@@ -100,7 +100,7 @@ func TestActDenyRagRefusesWithTheKeysAndTheirHeads(t *testing.T) {
 		t.Fatalf("after a recall: %+v", got)
 	}
 	in.Turn, in.Found = know.Turn{}, map[string][]Found{"toolrag": {{Key: "tool/low", Score: 0.1}}}
-	if got := Act(in); got.Deny != "" || got.Context != "" || !reflect.DeepEqual(got.Fired, []Fired{{"pretool", "toolrag", "rag", sha16(cmd), 0}}) {
+	if got := Act(in); got.Deny != "" || got.Context != "" || !reflect.DeepEqual(got.Fired, []Fired{fired("pretool", "toolrag", "rag", sha16(cmd), 0)}) {
 		t.Fatalf("no key passes: %+v", got)
 	}
 }
