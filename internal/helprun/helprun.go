@@ -244,7 +244,7 @@ func Merge(in MergeIn) (MergeOut, error) {
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(in.Out, &top); err != nil {
-		return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's output is not JSON, the help is not added: %w", err)
+		return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's output is not one JSON object, the help is not added: %w", err)
 	} else if top == nil {
 		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output is not one JSON object, the help is not added")
 	}
