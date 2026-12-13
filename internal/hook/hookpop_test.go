@@ -11,164 +11,175 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 )
 
-// A pop note at stop through the real Stop entry (docs/hooks.md, "pop PREFIX"), on a scratch store: the agent's plan
-// and its urgent list are pushed, the agent acks steps, and each stop says the next one until none is left. The agent
-// is the last element of the event's cwd. Every name below is made up.
-func TestHookPopBlocksWithTheNextStepUntilTheQueueIsAcked(t *testing.T) {
+// popRig is a scratch store with a pop note (and the extra notes given), the agent named "agentx" as the hook's
+// environment names it, and do runs one queue op in the hook's project. Every name is made up.
+func popRig(t *testing.T, extra ...string) (*rig, func(kvq.Request)) {
+	t.Helper()
 	r := newRig(t)
-	r.d.Project = "unknown"
-	r.kv("hook/on/stop/pop", "on", "hook/on/stop/pop/action", "pop task/{agent}")
+	r.d.Project, r.d.Agent = "unknown", "agentx"
+	r.kv(append([]string{"hook/on/stop/pop", "on", "hook/on/stop/pop/action", "pop task/{agent}"}, extra...)...)
 	q := kvq.Queue{Store: r.d.Store, Now: r.d.Now}
-	do := func(req kvq.Request) {
+	return r, func(req kvq.Request) {
 		t.Helper()
 		req.Project = "unknown"
 		if _, err := q.Do(own("unknown"), req); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func (r *rig) popStop(session string, active bool) string {
+	r.t.Helper()
+	return r.raw("Stop", fmt.Sprintf(`{"session_id":%q,"cwd":"/work/anywhere","stop_hook_active":%v}`, session, active))
+}
+
+func (r *rig) popPrompt(session string) {
+	r.t.Helper()
+	r.raw("UserPromptSubmit", fmt.Sprintf(`{"session_id":%q,"cwd":"/work/anywhere","prompt":"go on"}`, session))
+}
+
+func (r *rig) popMarks() int {
+	n := 0
+	for _, e := range r.events() {
+		if e.Event == EventHookOnPop {
+			n++
+			if e.Tool != "stop/pop" {
+				r.t.Fatalf("a mark row names its note: %+v", e)
+			}
+		}
+	}
+	return n
+}
+
+func popBlock(text string) string {
+	return `"decision":"block","reason":"chatlog hook/on/stop/pop: ` + text + `"`
+}
+
+// A pop note at stop through the real Stop entry (docs/hooks.md, "pop PREFIX"): the agent's plan and its urgent list
+// are pushed, the agent acks steps, and each stop says the next one until none is left.
+func TestHookPopBlocksWithTheNextStepUntilTheQueueIsAcked(t *testing.T) {
+	r, do := popRig(t)
 	for _, step := range []string{"write the parser", "test the parser", "ship it"} {
 		do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: step})
 	}
-	stop := func(cwd string, active bool) string {
-		t.Helper()
-		return r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","cwd":%q,"stop_hook_active":%v}`, cwd, active))
-	}
-	const cwd = "/work/fix/agentx"
-	block := func(text string) string {
-		return `"decision":"block","reason":"chatlog hook/on/stop/pop: ` + text + `"`
-	}
-	ack := func(prefix string, seq int) {
-		do(kvq.Request{Op: "ack", Prefix: prefix, Cursor: "agentx", Seq: seq})
+	ack := func(prefix string, seq int) func() {
+		return func() { do(kvq.Request{Op: "ack", Prefix: prefix, Cursor: "agentx", Seq: seq}) }
 	}
 	steps := []struct {
 		name   string
 		before func()
-		cwd    string
 		active bool
 		want   string // a block's decision and reason, "" the stop passes
 	}{
-		{"the first stop of a turn: the first step", nil, cwd, false,
-			block("next 1/3 of task/agentx: write the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=1)")},
-		{"stop_hook_active, no ack since the block: passes (once, as every block)", nil, cwd, true, ""},
-		{"step 1 acked: the cursor moved, so it blocks again with step 2", func() { ack("task/agentx", 1) }, cwd, true,
-			block("next 2/3 of task/agentx: test the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=2)")},
-		{"urgent work pushed but nothing acked since the block: passes", func() {
+		{"the first stop of a turn: the first step", nil, false,
+			popBlock("next 1/3 of task/agentx: write the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=1)")},
+		{"stop_hook_active, nothing moved since the pop's block: passes", nil, true, ""},
+		{"step 1 acked: the cursor moved, so it blocks again with step 2", ack("task/agentx", 1), true,
+			popBlock("next 2/3 of task/agentx: test the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=2)")},
+		{"urgent work pushed after the block, no ack: it blocks at once (urgent never waits a turn)", func() {
 			do(kvq.Request{Op: "push", Prefix: "task/agentx/now", Item: "fix the red test"})
-		}, cwd, true, ""},
-		{"a new turn: the urgent item comes before the plan", nil, cwd, false,
-			block("urgent first, task/agentx/now: fix the red test (done: kv_queue op=ack prefix=task/agentx/now cursor=agentx seq=1)")},
-		{"the urgent item acked: back to the plan", func() { ack("task/agentx/now", 1) }, cwd, true,
-			block("next 2/3 of task/agentx: test the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=2)")},
-		{"another agent's directory has no queue: passes", nil, "/work/fix/agenty", false, ""},
-		{"every step acked: the turn ends", func() { ack("task/agentx", 3) }, cwd, true, ""},
-		{"every step acked, a new turn: the turn ends", nil, cwd, false, ""},
+		}, true, popBlock("urgent first, task/agentx/now: fix the red test (done: kv_queue op=ack prefix=task/agentx/now cursor=agentx seq=1)")},
+		{"stop_hook_active again, nothing moved: passes", nil, true, ""},
+		{"the urgent item acked: back to the plan", ack("task/agentx/now", 1), true,
+			popBlock("next 2/3 of task/agentx: test the parser (done: kv_queue op=ack prefix=task/agentx cursor=agentx seq=2)")},
+		{"every step acked: the turn ends", ack("task/agentx", 3), true, ""},
+		{"every step acked, a new turn: the turn ends", nil, false, ""},
 	}
 	for _, s := range steps {
 		if s.before != nil {
 			s.before()
 		}
-		got := stop(s.cwd, s.active)
+		got := r.popStop("s1", s.active)
 		if s.want == "" && got != "" || s.want != "" && !strings.Contains(got, s.want) {
 			t.Fatalf("%s:\n got %s\nwant %s", s.name, got, s.want)
 		}
 	}
-	marks := 0
-	for _, e := range r.events() {
-		if e.Event == EventHookOnPop {
-			marks++
-			if e.Tool != "stop/pop" {
-				t.Fatalf("a mark row names its note: %+v", e)
-			}
-		}
-	}
-	if marks != 4 {
-		t.Fatalf("one mark row per pop block: %d, want 4", marks)
+	if n := r.popMarks(); n != 4 {
+		t.Fatalf("one mark row per pop block: %d, want 4", n)
 	}
 }
 
-// A block note's reason wins: the pop says nothing and records no mark. (The session's last mark may then be one of an
-// earlier turn; a stop after this block re-blocks only when a cursor is past that mark, so it stays finite.)
-func TestHookPopYieldsToABlockNote(t *testing.T) {
-	r := newRig(t)
-	r.d.Project = "unknown"
-	r.kv("hook/on/stop/pop", "on", "hook/on/stop/pop/action", "pop task/{agent}",
-		"hook/on/stop/any", "on", "hook/on/stop/any/action", "block a note's reason")
-	q := kvq.Queue{Store: r.d.Store, Now: r.d.Now}
-	if _, err := q.Do(own("unknown"), kvq.Request{Op: "push", Project: "unknown", Prefix: "task/agentx", Item: "write the parser"}); err != nil {
-		t.Fatal(err)
-	}
-	got := r.raw("Stop", `{"session_id":"s1","cwd":"/work/fix/agentx"}`)
-	if !strings.Contains(got, `"reason":"chatlog hook/on/stop/any: a note's reason`) || strings.Contains(got, "write the parser") {
+// G1: another block (a block note) wins the first stop and the pop yields, writing no mark; the stop after it comes
+// with stop_hook_active, and the pop then has no block of its own in this turn: it blocks, once.
+func TestHookPopBlocksAfterYieldingToABlockNote(t *testing.T) {
+	r, do := popRig(t, "hook/on/stop/any", "on", "hook/on/stop/any/action", "block a note's reason")
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "one"})
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "two"})
+	if got := r.popStop("s1", false); !strings.Contains(got, `"reason":"chatlog hook/on/stop/any: a note's reason`) || strings.Contains(got, "task/agentx") {
 		t.Fatalf("the note's reason alone: %s", got)
 	}
-	for _, e := range r.events() {
-		if e.Event == EventHookOnPop {
-			t.Fatalf("no mark when the pop did not block: %+v", e)
-		}
+	if n := r.popMarks(); n != 0 {
+		t.Fatalf("no mark when the pop yielded: %d", n)
+	}
+	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/2 of task/agentx: one")) {
+		t.Fatalf("the turn ends with 2 steps left: %s", got)
+	}
+	if got := r.popStop("s1", true); got != "" {
+		t.Fatalf("its own block, nothing moved: passes: %s", got)
 	}
 }
 
-// A Stop gate's reason wins over the pop too: the gate's block makes every note's stop one "already blocked", and the
-// pop alone would compare cursors then; it says nothing and records no mark.
+// G1 across turns: a mark of an earlier turn never stands for this turn's block. Turn 1 blocks (a mark at cursor 0);
+// in turn 2 a note wins the first stop; the stop after it must still pop, though the cursors equal turn 1's mark.
+func TestHookPopReadsOnlyThisTurnsMark(t *testing.T) {
+	r, do := popRig(t)
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "one"})
+	r.popPrompt("s1")
+	if got := r.popStop("s1", false); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one")) {
+		t.Fatalf("turn 1 blocks: %s", got)
+	}
+	r.popPrompt("s1")
+	r.kv("hook/on/stop/any", "on", "hook/on/stop/any/action", "block a note's reason")
+	if got := r.popStop("s1", false); !strings.Contains(got, "a note's reason") {
+		t.Fatalf("turn 2: the note wins: %s", got)
+	}
+	if got := r.popStop("s1", true); !strings.Contains(got, popBlock("next 1/1 of task/agentx: one")) {
+		t.Fatalf("turn 2 after the note: the pop blocks, the earlier turn's mark is not this turn's: %s", got)
+	}
+}
+
+// A Stop gate's reason wins over the pop too: the pop says nothing and records no mark on that stop.
 func TestHookPopYieldsToTheRecallGate(t *testing.T) {
-	r := newRig(t)
-	r.d.Project = "unknown"
-	r.kv("hook/gate/recall", "on", "hook/on/stop/pop", "on", "hook/on/stop/pop/action", "pop task/{agent}")
-	q := kvq.Queue{Store: r.d.Store, Now: r.d.Now}
-	for _, step := range []string{"write the parser", "test the parser"} {
-		if _, err := q.Do(own("unknown"), kvq.Request{Op: "push", Project: "unknown", Prefix: "task/agentx", Item: step}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	r, do := popRig(t)
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "write the parser"})
 	tp := r.transcript(`{"type":"user","message":{"role":"user","content":"why did it fail?"}}`, editLine)
-	stop := fmt.Sprintf(`{"session_id":"s1","cwd":"/work/fix/agentx","transcript_path":%q}`, tp)
-	// a pop block first, so the session holds a mark a moved cursor would pass
-	r.kv("hook/gate/recall", "off")
-	if got := r.raw("Stop", stop); !strings.Contains(got, "next 1/2 of task/agentx") {
-		t.Fatalf("no gate: the pop blocks: %s", got)
-	}
 	r.kv("hook/gate/recall", "on")
-	if _, err := q.Do(own("unknown"), kvq.Request{Op: "ack", Project: "unknown", Prefix: "task/agentx", Cursor: "agentx", Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	got := r.raw("Stop", stop)
+	got := r.raw("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp))
 	if !strings.Contains(got, `"reason":"chatlog gate recall:`) || strings.Contains(got, "task/agentx") {
 		t.Fatalf("the gate's reason alone: %s", got)
 	}
-	marks := 0
-	for _, e := range r.events() {
-		if e.Event == EventHookOnPop {
-			marks++
-		}
-	}
-	if marks != 1 {
-		t.Fatalf("the gate's block writes no mark: %d marks, want 1", marks)
+	if n := r.popMarks(); n != 0 {
+		t.Fatalf("the gate's block writes no mark: %d marks", n)
 	}
 }
 
-// The agent is the last element of the event's directory; a directory that names no agent the queue takes passes
-// silently, and a trailing slash names the same agent.
-func TestHookPopAgentFromTheCwd(t *testing.T) {
-	r := newRig(t)
-	r.d.Project = "unknown"
-	r.kv("hook/on/stop/pop", "on", "hook/on/stop/pop/action", "pop task/{agent}")
-	q := kvq.Queue{Store: r.d.Store, Now: r.d.Now}
-	if _, err := q.Do(own("unknown"), kvq.Request{Op: "push", Project: "unknown", Prefix: "task/agentx", Item: "write the parser"}); err != nil {
-		t.Fatal(err)
-	}
+// G5: the agent is named by the hook's environment (CHATLOG_AGENT), never guessed from the directory: a session with
+// no name never pops, whatever its directory is called; a name the queue refuses passes silently.
+func TestHookPopOnlyForANamedAgent(t *testing.T) {
+	r, do := popRig(t)
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "write the parser"})
 	for _, c := range []struct {
-		cwd   string
-		block bool
+		agent, cwd string
+		block      bool
 	}{
-		{"", false},
-		{"/", false},
-		{"/work/fix/agent x", false},
-		{"/work/fix/agentx/", true},
-		{"/work/fix/agentx", true},
+		{"", "/home/u/code/agentx", false},
+		{"", "/work/fix/agentx", false},
+		{"agent x", "/work/fix/agentx", false},
+		{"agentx", "/home/u/code/kit", true},
 	} {
-		got := r.raw("Stop", fmt.Sprintf(`{"session_id":%q,"cwd":%q}`, "s-"+strings.ReplaceAll(c.cwd, "/", "-"), c.cwd))
+		r.d.Agent = c.agent
+		got := r.raw("Stop", fmt.Sprintf(`{"session_id":%q,"cwd":%q}`, "s-"+strings.ReplaceAll(c.agent+c.cwd, "/", "-"), c.cwd))
 		if c.block != strings.Contains(got, "next 1/1 of task/agentx: write the parser") || !c.block && got != "" {
-			t.Fatalf("cwd %q: want block %v, got %s", c.cwd, c.block, got)
+			t.Fatalf("agent %q cwd %q: want block %v, got %s", c.agent, c.cwd, c.block, got)
 		}
+	}
+}
+
+// With no session id no mark can be kept: a stop after a block passes, so the turn cannot loop.
+func TestHookPopWithoutASessionNeverBlocksTwice(t *testing.T) {
+	r, do := popRig(t)
+	do(kvq.Request{Op: "push", Prefix: "task/agentx", Item: "one"})
+	if got := r.raw("Stop", `{"cwd":"/w","stop_hook_active":true}`); got != "" {
+		t.Fatalf("no session, after a block: passes: %s", got)
 	}
 }
