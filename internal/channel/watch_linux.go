@@ -39,9 +39,17 @@ func Watch(in WatchIn) (Watcher, error) {
 }
 
 // Wait reads inotify events until one names the file, or until ctx ends: its end sets a read deadline in the past (a
-// fixed instant, not the clock), which wakes the parked Read; the next Wait clears it.
+// fixed instant, not the clock), which wakes the parked Read; the next Wait clears it. A ctx that has ended is answered
+// before the file is touched, and an error from the file once ctx has ended is that end: the watcher's own context
+// closes the file from another goroutine, so the file may be gone by the time ctx says so.
 func (w *inotifyWatcher) Wait(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := w.f.SetReadDeadline(time.Time{}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("channel: inotify: %w", err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = w.f.SetReadDeadline(time.Unix(1, 0)) })
