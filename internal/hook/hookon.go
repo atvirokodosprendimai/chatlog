@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"time"
 )
@@ -155,9 +157,9 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, err)
 		m.Prompt = t.Turn.Prompt
 		if in.Event == "Stop" { // a stop note's tool reads the turn's calls, answer and notanswer its last answer
-			for _, u := range t.Turn.Uses {
-				m.Tools = append(m.Tools, u.Name)
-			}
+			tools, err := d.turnTools(ctx, in, t.Turn)
+			errs = append(errs, err)
+			m.Tools = tools
 			m.Answer = cmp.Or(in.LastAssistantMessage, t.Answer)
 		}
 	}
@@ -243,6 +245,29 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		out.Context = strings.TrimPrefix(out.Context+"\n"+a.Context, "\n")
 	}
 	return out, errors.Join(errs...)
+}
+
+// turnTools are the names of the turn's tool calls for a stop note's tool: the session's own hook rows since its last
+// UserPromptSubmit row (written by this hook before Stop runs, so a transcript that is missing, empty or behind cannot
+// hide this turn's call or lend an older turn's); the transcript's turn only when the store holds no prompt row for the
+// session, or the tools piece (the rows) is off, or the read fails (logged). The store's rows count a subagent's calls
+// too (they carry no agent); the transcript's do not.
+func (d Deps) turnTools(ctx context.Context, in Input, t know.Turn) ([]string, error) {
+	var err error
+	if d.Config.Hooks.On(config.PieceTools) && in.SessionID != "" {
+		var out store.TurnToolsOut
+		if out, err = d.Store.TurnTools(ctx, store.TurnToolsIn{Session: in.SessionID}); err == nil && out.HasPrompt {
+			return out.Tools, nil
+		}
+		if err != nil {
+			err = fmt.Errorf("hook notes: the turn's tool rows not read, the transcript's turn is used: %w", err)
+		}
+	}
+	var names []string
+	for _, u := range t.Uses {
+		names = append(names, u.Name)
+	}
+	return names, err
 }
 
 // ragLimit is how many notes each search of a rag reads (a word search per prefix, the meaning search once);
