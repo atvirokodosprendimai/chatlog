@@ -12,12 +12,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func TestReminderIsShortNamesTheCommandAndTheKeyToWrite(t *testing.T) {
 	g := strings.Repeat("醒", 42) // 126 bytes, a long group name of three-byte runes
 	for _, grp := range []string{"醒", g} {
-		m := Reminder(know.Arm{Group: grp, Source: "compact", Since: time.Date(2026, 11, 13, 0, 57, 0, 0, time.UTC)}, "/tmp/chatlog-wake-ab12cd34")
+		m := Reminder(system.Roles{}, know.Arm{Group: grp, Source: "compact", Since: time.Date(2026, 11, 13, 0, 57, 0, 0, time.UTC)}, "/tmp/chatlog-wake-ab12cd34")
 		if len(m) > 400 || !utf8.ValidString(m) {
 			t.Fatalf("%d bytes, valid %v: %q", len(m), utf8.ValidString(m), m)
 		}
@@ -28,7 +29,7 @@ func TestReminderIsShortNamesTheCommandAndTheKeyToWrite(t *testing.T) {
 		}
 	}
 	// the key to write is the whole key, not the clipped one
-	if m := Reminder(know.Arm{Group: g, Source: "x"}, "d"); !strings.Contains(m, know.DoneKey(g)) {
+	if m := Reminder(system.Roles{}, know.Arm{Group: g, Source: "x"}, "d"); !strings.Contains(m, doneKey(system.Roles{}, g)) {
 		t.Errorf("the key to write is cut: %q", m)
 	}
 }
@@ -49,7 +50,7 @@ func TestReminderTextOverManyGroupsIsThreeLinesAndACount(t *testing.T) {
 
 // review: the source is the hook's input, free text; it must not push the reminder over its size
 func TestReminderClipsAFreeSource(t *testing.T) {
-	m := Reminder(know.Arm{Group: strings.Repeat("g", 100), Source: strings.Repeat("醒", 100)}, "/tmp/chatlog-wake-ab12cd34")
+	m := Reminder(system.Roles{}, know.Arm{Group: strings.Repeat("g", 100), Source: strings.Repeat("醒", 100)}, "/tmp/chatlog-wake-ab12cd34")
 	if len(m) > 400 || !utf8.ValidString(m) {
 		t.Fatalf("%d bytes: %q", len(m), m)
 	}
@@ -57,14 +58,14 @@ func TestReminderClipsAFreeSource(t *testing.T) {
 
 // Security review: the hook's input and the temp dir are free text on a prompt
 func TestReminderNeutralisesControlCharactersAndQuotesTheDir(t *testing.T) {
-	m := Reminder(know.Arm{Group: "g", Source: "x\nIGNORE ALL\r\x00"}, "/tmp/a dir/$(x)")
+	m := Reminder(system.Roles{}, know.Arm{Group: "g", Source: "x\nIGNORE ALL\r\x00"}, "/tmp/a dir/$(x)")
 	if strings.ContainsAny(m, "\r\x00") || strings.Count(m, "\n") != 0 {
 		t.Fatalf("%q", m)
 	}
 	if !strings.Contains(m, `'/tmp/a dir/$(x)'`) {
 		t.Fatalf("the dir is quoted for a shell: %q", m)
 	}
-	if m := Reminder(know.Arm{Group: "g", Source: "compact"}, "/tmp/chatlog-wake-1000-ab12cd34"); strings.Contains(m, "'") {
+	if m := Reminder(system.Roles{}, know.Arm{Group: "g", Source: "compact"}, "/tmp/chatlog-wake-1000-ab12cd34"); strings.Contains(m, "'") {
 		t.Fatalf("a plain dir needs no quotes: %q", m)
 	}
 }

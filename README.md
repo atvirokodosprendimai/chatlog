@@ -1,12 +1,6 @@
 # chatlog
 
-```
-CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.
-SEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.
-  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or "nothing".
-  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.
-  - A hit is what was said then, not the state now: check it against the code before relying on it.
-```
+Search memory before you guess, and write what you learn as you go: a tool call costs less than lost context.
 
 The record of what you and Claude Code said and did, kept on your machine, searchable by exact words and (with an
 embedder) by meaning, and recalled by Claude itself through MCP: what was decided last week, why a file looks the way it
@@ -19,7 +13,7 @@ Licence: AGPL-3.0-only (see `LICENSE` and `NOTICE`). Copyright (C) 2026 Atviro k
 
 - BOOTSTRAP.md | session | 2026-12-11 | ttl=4 | ptr=BOOTSTRAP.md | a working start: install and load, the thinking model and one turn (for CLAUDE.md), what to store where, situations sit/<g>, a starter set of situations, hook notes, the act gate and the wake as one kv_write, what to do when something new is needed; read first on a new machine or for a new user
 - AGENTS.md | session | 2026-11-25 | ttl=4 | ptr=AGENTS.md | how an agent organises and searches memory: chatlog (record + kv notes) vs a project's md tree, header lines, read and write rules
-- docs/index.md | session | 2026-12-08 | ttl=4 | ptr=docs/index.md | the project memory and design notes: where work stopped (open.md), mistakes, playbook, hooks (and the knowledge piece), wake (two layers: global thinking, then the project's own specifics), gates, kv queues and the MCP channel with its knowledge lines (channel.md), named sessions in tmux (session.md: start/restore, PreCompact clear, compact-now); open first in a new session
+- docs/index.md | session | 2026-12-08 | ttl=4 | ptr=docs/index.md | the project memory and design notes: what is planned (open.md), the mistakes format, playbook, hooks (and the knowledge piece), wake (two layers: global thinking, then the project's own specifics), gates, kv queues and the MCP channel with its knowledge lines (channel.md), named sessions in tmux (session.md: start/restore, PreCompact clear, compact-now); open first in a new session
 - packaging/hermes-plugin/chatlog/README.md | session | 2026-11-29 | ttl=4 | ptr=packaging/hermes-plugin/install.sh | chatlog as the memory of a Hermes profile, beside Claude Code on the same server and store: recall each turn, Hermes's own state.db read as exchanges (`chatlog install --hermes`), turn notes only without that
 
 ## Install
@@ -41,7 +35,7 @@ Pick one; then restart Claude Code.
 
 Or tell Claude Code: "read INSTALL.md in the chatlog repository and follow it". `chatlog install` puts 8 hooks into
 `~/.claude/settings.json`, the MCP server into `~/.claude.json`, the skill into `~/.claude/skills/chatlog/` (each file
-backed up first, other entries untouched, `$CLAUDE_CONFIG_DIR` honoured) and the starter notes into the history; the
+backed up first, other entries untouched, `$CLAUDE_CONFIG_DIR` honoured); it writes no note into the history. The
 scripts also read the history that already exists (`chatlog ingest --all`) and run `chatlog doctor`.
 `--dry-run` shows what would change; `chatlog install --uninstall` takes it all out again.
 
@@ -99,14 +93,14 @@ Project = the repository the session ran in (the nearest directory with a `.git`
 
 The key a repository root first got is kept for it in the store's root cache, so a repository whose history was replaced (a new root commit) stays the same project, as a renamed folder does. Callers that hold the store (the CLI, a local hook, the server for a request that sends only its cwd) read that cache before git; the MCP server and a forwarded hook resolve without the store and then ask the server for the cached key of their root (`GET /project?name=&root=`), so the MCP server's default project, the hooks and the CLI name one project in one directory. A server that does not answer leaves them git's key until the next start or event.
 
-Notes (kv) belong to a project: a call reads and writes its own project's notes and the global ones. A key written under `global/` is global (it reads back without the prefix, and `global/` in a read names the global notes only); a project's own live note of a key wins over a global one; deleting it there shows the global one again (2026-12-11: before, a deletion muted it), so a project mutes a global note by writing its own value (`off` for a hook note). `project="*"` reads every project's notes, never writes. A project reads another project's notes without a copy in two ways: its own note `uses` (`projd, billing`: `kv_read` and `kv_search` also read those projects, read-only, each row marked, the answer opening `uses: [..]`), and a link with `o_project` (`kv_link {s, p, o, o_project}`: `kv_read follow` reads `o` in that project). Both take a project's path under the workspace (the folder holding the projects: `projd`, `projd/island_a`, `../billing`) or its old names, and answers print the path. `CHATLOG_PROJECT=<name>` sets the project of a call, for an agent that works in a directory that is not its project: `<project>-fleet` keeps a fleet agent's notes out of the main project's wake digest and recall. Notes written before projects existed are global, as they were visible everywhere before.
+Notes (kv) belong to a project: a call reads and writes its own project's notes and the global ones. A key written under `global/` is global (it reads back without the prefix, and `global/` in a read names the global notes only); a project's own live note of a key wins over a global one; deleting it there shows the global one again, so a project mutes a global note by writing its own value (`off` for a hook note). `project="*"` reads every project's notes, never writes. A project reads another project's notes without a copy in two ways: its own note `uses` (`alpha, beta`: `kv_read` and `kv_search` also read those projects, read-only, each row marked, the answer opening `uses: [..]`), and a link with `o_project` (`kv_link {s, p, o, o_project}`: `kv_read follow` reads `o` in that project). Both take a project's path under the workspace (the folder holding the projects: `alpha`, `alpha/sub`, `../beta`) or its old names, and answers print the path. `CHATLOG_PROJECT=<name>` sets the project of a call, for an agent that works in a directory that is not its project: `<project>-fleet` keeps a fleet agent's notes out of the main project's wake digest and recall. Notes written before projects existed are global, as they were visible everywhere before.
 
 Origin: the exchange typed into a subagent's window is `subagent`, the rest `main` (the user's own session). `chat_search`, `chat_tail` and the wake digest read `main` only, so what agents did never fills the user's context; `origin=subagent` or `all` widens a search or a tail.
 
 Archive: a row can be archived, kept but hidden from every read (`chat_search`, `chat_tail`, the wake digest) because it is old and maybe no longer true. `chat_search archive=true` (`chatlog search --archive`) also searches it, and a hit says `archived: true`. The one way to change a row is `chat_archive id archived=false why=...`: it restores that row only, with a why that says what was checked, kept in the events table, and answers with the archived rows one link away (the same source drawer, the same entity of a fact, a replaced version), id and one line each, best linked first, at most 10 and a count of the rest. Nothing is restored for you: read each neighbour and restore the ones that still hold. `archived=true` puts a row back; `chatlog status` counts them.
 
 Notes, beyond the above (`kv_read`, `kv_write`, `kv_search`, `chat_search`); the design, its invariants and its limits: [docs/kv-cas.md](docs/kv-cas.md).
-- Every key read has `age` (`40s`, `25m`, `14h`, `3d`); a key past its optional `expires_at` (`kv_write expires`, any key; a span `12h`/`7d` or RFC3339), or without one a key under `now/`, `waits/`, `task/`, `todo/` or `promise/` (not `task/done/`) older than 12 h; the knowledge base (`fact/`, `known/`, `rule/`, `tool/`, `lib/`) is never stale unless it has an expiry, has `stale: true` (`store.KVStaleAfter`, `kvLivePrefixes`). With `at`, age is counted to `at`. `kv_read stale=1` lists only the stale keys. A delete is soft (a tombstone row): `with_deleted=1` on `kv_read` or `kv_search` returns it at its last value with `deleted_at`.
+- Every key read has `age` (`40s`, `25m`, `14h`, `3d`); a key past its optional `expires_at` (`kv_write expires`, any key; a span `12h`/`7d` or RFC3339), or without one a key under the prefixes of the `stale` role (none until set; never those of the `records` role) older than the `stale_after` role (default 12 h), has `stale: true` (docs/system.md). With `at`, age is counted to `at`. `kv_read stale=1` lists only the stale keys. A delete is soft (a tombstone row): `with_deleted=1` on `kv_read` or `kv_search` returns it at its last value with `deleted_at`.
 - **Conditions** (`kv_write if_absent: [keys]`, `if_value: {key: expected}`): checked in the write's own transaction; a refusal writes nothing and names each key with its value, time and the project it lives in. Claim a shared number: `if_absent: ["task/adr/7"]`.
 - **Long notes** (`kv_write body: {key: text}`, at most 8 KiB; the `set` value stays the head and is required): `kv_read` shows `has_body`, the text with `full: 1`; `kv_search` indexes the head only.
 - **By words** (`kv_search mode: fts`): the notes' keys and heads are also in a full-text index, so a lookup by words answers in milliseconds with no embedder, and a note is found as soon as it is written; the default, by meaning, is unchanged.
@@ -134,7 +128,7 @@ profile's `profiles/<name>/state.db`, opened read-only (SQLite `mode=ro`, a read
 for a lock Hermes holds, then leaves the file to the next pass), batch by batch from where it was left. Each Hermes
 exchange (a user message up to the next one) is a normal exchange: `chat_search`, `chat_tail` and the wake digest find
 it, Claude Code's sessions too; its uuid and source start with `hermes:`, its project is the repository of the session's
-directory, or, without one, the profile's notes project (`chatlog.json` "project", else `<profile>-fleet`). Redaction is
+directory, or, without one, the profile's notes project (`chatlog.json` "project", else the profile's name plus the `agent_suffix` role, none by default). Redaction is
 the transcripts'. Off until opted in; `chatlog install --uninstall --hermes` takes it out. The homes live in their own
 file, `hermes.json` beside `config.json`, never in `config.json`: a chatlog from before refuses a key it does not know,
 and the same config and data dir must keep working with it (rollback). A tool's output is read up to 32768 characters,
@@ -142,22 +136,6 @@ the cut said in the text. Run chatlog as the user Hermes runs as: a reader of a 
 beside it, as Hermes itself does, and they take the file's owner. Open question: Hermes's `parent_session_id` (a
 delegated subagent, or a session continued after a compression?) is not read yet; every Hermes session is origin
 `main`, so `chat_search` finds all of them by default.
-
-## Importing another memory
-
-    chatlog import-aam FILE [--team T] [--wing W]... [--project-of wing=project]... [--dry-run]
-
-Reads the SQLite file of a memory that keeps verbatim drawers and facts mined from them, read-only and streamed (a file
-of hundreds of megabytes is never loaded whole), and stores each drawer as one **archived** row through the same path an
-exchange takes: its chunks joined back into one text (the overlap of neighbours dropped), the facts it was mined from
-appended as `subject predicate object (valid ...)` lines, an ended drawer marked `[ENDED date: reason; superseded by id]`,
-the text redacted like any other, and a vector made by the server's embedder from the ordinary queue (`chatlog status`
-shows them pending). Facts no drawer holds become documents of their own, grouped by source file, 40 to a document, in the
-project named by the pseudo-wing `facts`. Vectors, closets and every other table of the file are ignored. A wing's project
-is its name without `wing_`, or what `--project-of wing=project` says; `--wing` limits the import to some wings. Safe to
-repeat: a drawer is stored once by its id, a second run changes nothing, and a row someone restored is not archived again.
-The rows keep the links that joined them in the source (a shared entity of a fact, the same source file, a replaced
-version); `chat_archive` lists them when it restores one row. `chatlog search --archive` finds them meanwhile.
 
 ## Search quality
 
@@ -198,7 +176,7 @@ matched situation, each once a session while its value stands (docs/hooks.md). E
 ## Knowledge in kv
 
 The hooks apply rules you keep in the notes; a new rule is a `kv_write`, not a code change. Key shapes, one example each
-(the long form is docs/playbook.md, "Knowledge in kv"; `chatlog seed` writes a starter of each):
+(the long form is docs/playbook.md, "Knowledge in kv"; the prefixes are roles, docs/system.md):
 
 | Key | Example value | Does |
 |---|---|---|
@@ -238,10 +216,11 @@ cause and its consequence, not a list of faults: it is whatever you want to happ
     chatlog hook EVENT                          what the hooks run (stdin: the event's JSON)
     chatlog wake --kind compact|clear|start     the session-start digest
     chatlog wake [--dump DIR] | load [--layer project] FILE   the wake list, global then project layer, loaded whole (pages, LOADED counts) / one layer written from a file
-    chatlog seed [--dry-run]                    the starter notes, where absent
     chatlog ingest --all | FILE...              read existing transcripts once, from where each was left
     chatlog server [--once] [--idle D] [--stop] ingest, embed, serve the socket
     chatlog mcp                                 the stdio MCP server
+    chatlog call [TOOL] | --list                every MCP tool from a shell: stdin NDJSON, the same handlers (docs/cli-call.md)
+    chatlog kv dump [--prefix P] [--project X]  notes as lines `chatlog call` replays (dump | call copies them into a store)
     chatlog search QUERY | status | events | export | forget | instructions [--core] | eval FILE
 
 ## Development

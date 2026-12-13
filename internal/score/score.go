@@ -13,23 +13,21 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// The global notes that replace the default patterns when present: Go regular expressions, matched without case.
-const (
-	MarksKey = "hook/score/marks"
-	SkipKey  = "hook/score/skip"
+// MarksKeyOf and SkipKeyOf are the global notes that replace the patterns of the roles score_marks and score_skip when
+// present: Go regular expressions under the hooks prefix, matched without case.
+func MarksKeyOf(r system.Roles) string { return r.Prefix("hooks") + "score/marks" }
+func SkipKeyOf(r system.Roles) string  { return r.Prefix("hooks") + "score/skip" }
+
+// MarksKey and SkipKey are the notes with every role at its default.
+var (
+	MarksKey = MarksKeyOf(system.Roles{})
+	SkipKey  = SkipKeyOf(system.Roles{})
 )
 
-// DefaultMarks are the user's correction marks, accented or not (vel and vėl); the line is lowered first.
-var DefaultMarks = regexp.MustCompile(`(?i):d|(^|[^a-z])v(e|ė)l([^a-z]|$)|repeats|pamir|nematau|ar tikrai|kod(e|ė)l ne|mokykis|i(s|š)mok|taigi buvo|sakiau`)
-
-// DefaultSkip are the lines that are not the user's prompts: a fleet tick, a system notice, an empty line.
-var DefaultSkip = regexp.MustCompile(`(?i)^fleet tick:|SYSTEM NOTIFICATION|^<task-notification>|^$`)
-
-const defaultMarksSaid = ":D vel repeats pamir nematau 'ar tikrai' 'kodel ne' mokykis sakiau"
-
-// CountIn is one prompt per line and the patterns; a nil pattern is its default.
+// CountIn is one prompt per line and the patterns; a nil Marks matches no line, a nil Skip skips the empty line only.
 type CountIn struct {
 	Lines       []string
 	Marks, Skip *regexp.Regexp
@@ -42,20 +40,13 @@ type CountOut struct {
 
 // Count counts the lines Skip does not match as prompts, and those whose lowered text Marks matches as corrections.
 func Count(in CountIn) CountOut {
-	marks, skip := in.Marks, in.Skip
-	if marks == nil {
-		marks = DefaultMarks
-	}
-	if skip == nil {
-		skip = DefaultSkip
-	}
 	var out CountOut
 	for _, l := range in.Lines {
-		if skip.MatchString(l) {
+		if in.Skip != nil && in.Skip.MatchString(l) || in.Skip == nil && l == "" {
 			continue
 		}
 		out.Prompts++
-		if marks.MatchString(strings.ToLower(l)) {
+		if in.Marks != nil && in.Marks.MatchString(strings.ToLower(l)) {
 			out.Corrections++
 		}
 	}
@@ -70,17 +61,19 @@ func (c CountOut) Rate() string {
 	return fmt.Sprintf("%.2f", float64(c.Corrections)/float64(c.Prompts))
 }
 
-// SessionIn is the session to score and the clock that dates the score.
+// SessionIn is the session to score, the clock that dates the score and the roles (zero reads the defaults).
 type SessionIn struct {
 	Store   *store.Store
 	Session string
 	Now     time.Time
+	Roles   system.Roles
 }
 
-// SessionOut is the score of a session, the UTC date it was taken and what the marks were.
+// SessionOut is the score of a session, the UTC date it was taken, what the marks were and the shelf its note goes
+// under (the role scores).
 type SessionOut struct {
 	CountOut
-	Session, Date, MarksSaid string
+	Session, Date, MarksSaid, Scores string
 }
 
 // Line is the score as one line: session=S prompts=P corrections=C rate=R.
@@ -88,53 +81,87 @@ func (o SessionOut) Line() string {
 	return fmt.Sprintf("session=%s prompts=%d corrections=%d rate=%s", o.Session, o.Prompts, o.Corrections, o.Rate())
 }
 
-// KVLine is the note to write: score/<date>/<session's first 8> = its value.
+// KVLine is the note to write: <scores><date>/<session's first 8> = its value.
 func (o SessionOut) KVLine() string {
 	sid := o.Session[:min(8, len(o.Session))]
-	return fmt.Sprintf("score/%s/%s = %s M prompts %d, corrections %d (rate %s) by chatlog score; marks: %s", o.Date, sid, o.Date, o.Prompts, o.Corrections, o.Rate(), o.MarksSaid)
+	return fmt.Sprintf("%s%s/%s = %s prompts %d, corrections %d (rate %s) by chatlog score; marks: %s", o.Scores, o.Date, sid, o.Date, o.Prompts, o.Corrections, o.Rate(), o.MarksSaid)
 }
 
-// Patterns is the marks and the skip in force: the global notes MarksKey and SkipKey where written, else the defaults.
-// Written says the marks note exists: the wake digest shows scores only then, so nobody sees them unasked.
+// Patterns is the marks and the skip in force: the global notes MarksKeyOf and SkipKeyOf where written, else the roles
+// score_marks and score_skip. Said names where the marks came from (a note key). Written says the marks note exists:
+// the wake digest shows scores only then, so nobody sees them unasked.
 type Patterns struct {
 	CountIn
 	Said    string
 	Written bool
 }
 
-// ReadPatterns reads the patterns from the global notes; a note that does not compile is an error that names it.
+var errEveryLine = errors.New("it matches every line, the empty one too")
+
+// ReadPatterns is ReadPatternsWith every role at its default.
 func ReadPatterns(ctx context.Context, st *store.Store) (Patterns, error) {
-	p := Patterns{CountIn: CountIn{Marks: DefaultMarks, Skip: DefaultSkip}, Said: defaultMarksSaid}
-	notes, err := st.KVRead(ctx, store.GlobalProject, []string{store.GlobalPrefix + MarksKey, store.GlobalPrefix + SkipKey}, nil, time.Time{})
+	return ReadPatternsWith(ctx, st, system.Roles{})
+}
+
+// ReadPatternsWith reads the patterns from the roles and the global notes, each compiled without case; a role holding
+// none ("-") is a nil pattern (no marks; only the empty line skipped). A note that does not compile, or matches the
+// empty line, is an error that names it; so is a marks role that matches the empty line.
+func ReadPatternsWith(ctx context.Context, st *store.Store, r system.Roles) (Patterns, error) {
+	p := Patterns{Said: system.Root + "score_marks"}
+	var err error
+	if p.Marks, err = rolePattern(r, "score_marks"); err == nil && p.Marks != nil && p.Marks.MatchString("") {
+		err = fmt.Errorf("score: the role %sscore_marks: %w", system.Root, errEveryLine)
+	}
+	if err != nil {
+		return p, err
+	}
+	if p.Skip, err = rolePattern(r, "score_skip"); err != nil {
+		return p, err
+	}
+	marksKey, skipKey := MarksKeyOf(r), SkipKeyOf(r)
+	notes, err := st.KVRead(ctx, store.GlobalProject, []string{store.GlobalPrefix + marksKey, store.GlobalPrefix + skipKey}, nil, time.Time{})
 	if err != nil {
 		return p, err
 	}
 	for _, n := range notes {
 		re, err := regexp.Compile("(?i)" + n.Value)
 		if err == nil && re.MatchString("") {
-			err = errors.New("it matches every line, the empty one too")
+			err = errEveryLine
 		}
 		if err != nil {
 			return p, fmt.Errorf("score: the note global/%s: %w", n.Key, err)
 		}
 		switch n.Key {
-		case MarksKey:
-			p.Marks, p.Said, p.Written = re, store.GlobalPrefix+MarksKey, true
-		case SkipKey:
+		case marksKey:
+			p.Marks, p.Said, p.Written = re, store.GlobalPrefix+marksKey, true
+		case skipKey:
 			p.Skip = re
 		}
 	}
 	return p, nil
 }
 
-// Session scores a session: each exchange's words, newlines made spaces, is a line to Count, with the patterns of the
-// global notes MarksKey and SkipKey where they are written.
+// rolePattern is a pattern role's value compiled without case, as the notes are; nil when the role holds none.
+func rolePattern(r system.Roles, role string) (*regexp.Regexp, error) {
+	v := r.Value(role)
+	if v == system.None || v == "" {
+		return nil, nil
+	}
+	re, err := regexp.Compile("(?i)" + v)
+	if err != nil {
+		return nil, fmt.Errorf("score: the role %s%s: %w", system.Root, role, err)
+	}
+	return re, nil
+}
+
+// Session scores a session: each exchange's words, newlines made spaces, is a line to Count, with the patterns
+// ReadPatternsWith gives for in.Roles.
 func Session(ctx context.Context, in SessionIn) (SessionOut, error) {
-	out := SessionOut{Session: in.Session, Date: in.Now.UTC().Format("2006-01-02"), MarksSaid: defaultMarksSaid}
+	out := SessionOut{Session: in.Session, Date: in.Now.UTC().Format("2006-01-02"), Scores: in.Roles.Prefix("scores")}
 	if in.Session == "" {
 		return out, errors.New("score: name a session")
 	}
-	p, err := ReadPatterns(ctx, in.Store)
+	p, err := ReadPatternsWith(ctx, in.Store, in.Roles)
 	if err != nil {
 		return out, err
 	}

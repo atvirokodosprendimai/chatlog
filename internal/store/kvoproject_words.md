@@ -1,4 +1,4 @@
-# kv_link o_project: words before code (task/tunnel-B)
+# kv_link o_project: words before code
 
 Intent: a link may name the project its object lives in (o_project), so kv_read follow from project B reaches a note
 of project A, read-only. Absent o_project: every stored row, SQL result and JSON byte as before.
@@ -71,6 +71,6 @@ KVWalk:
 22. A cross end that is no key: an Object (when asked) with Project set; never walked on, as every object.
 api kvReadWalk: 23. names for KVSupersededBy skip reached ends with Project != ''; their SupersededBy stays unset.
 
-Since task/tunnel-F (projectpath_words.md): o_project may be a path (`projd/island_a`, `../projd`), stored
+Since the readable paths (projectpath_words.md): o_project may be a path (`app/web`, `../app`), stored
 `<key>` or `<key>/<sub>`; an unknown path is refused listing the known ones; every label above is projectLabel (the path,
 else the first alias, else the short key).

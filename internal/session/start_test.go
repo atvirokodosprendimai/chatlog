@@ -171,14 +171,19 @@ func TestStartNoRunningSessionNoKill(t *testing.T) {
 	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "attach work")
 }
 
-// S13
-func TestStartWakeQueuesWakeup(t *testing.T) {
+// S13: --wake types the resume command; with none set (the default) nothing is typed and a note says why.
+func TestStartWakeQueuesResume(t *testing.T) {
 	f := NewFake(nil)
-	startOK(t, f, PlanIn{Name: "work", Cwd: "/w", Wake: true, Settings: config.Session{WakeDelay: "7s"}})
-	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "type =work: 7s /wakeup work", "attach work")
-	if p := planOK(t, PlanIn{Name: "work", Cwd: "/w", Wake: true}); p.Wake.Lines[0].After != config.DefaultWakeDelay {
+	startOK(t, f, PlanIn{Name: "work", Cwd: "/w", Wake: true, Settings: config.Session{WakeDelay: "7s"}, Roles: madeUp})
+	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "type =work: 7s /resume-made-up work", "attach work")
+	if p := planOK(t, PlanIn{Name: "work", Cwd: "/w", Wake: true, Roles: madeUp}); p.Wake.Lines[0].After != config.DefaultWakeDelay {
 		t.Fatalf("default wake = %s", p.Wake.Lines[0].After)
 	}
+	f = NewFake(nil)
+	if out := startOK(t, f, PlanIn{Name: "work", Cwd: "/w", Wake: true}); !strings.Contains(out, "chatlog session: --wake types nothing: no resume command is set (system/text/resume-command)\n") {
+		t.Fatalf("printed %q", out)
+	}
+	callsAre(t, f, "has work", "new work dir=/w exec claude -n work", "attach work")
 }
 
 // S14

@@ -2,8 +2,8 @@
 Up: index.md
 
 ## Intent
-chatlog keeps its state in one SQLite file. Every connection to it (and to the files chatlog only reads: an AAM
-memory, a Hermes state.db) is opened by `internal/sqldb.Open`: the driver `github.com/ncruces/go-sqlite3` with the
+chatlog keeps its state in one SQLite file. Every connection to it (and to the files chatlog only reads: a Hermes
+state.db) is opened by `internal/sqldb.Open`: the driver `github.com/ncruces/go-sqlite3` with the
 upstream `github.com/ncruces/go-sqlite3-wasm/v6` build (never a private fork: chatlog is a public project), and an init
 callback that registers the FTS5 and vec1 extensions on each new connection. Without that callback a connection of the
 same driver answers `no such module: fts5`.
@@ -22,8 +22,8 @@ A vector search reads `chunks` through vec1's scalar `vec1_cos_distance(blob, bl
 itself runs for a table with no trained index (`SELECT ..., vec1_cos_distance(?, vector) AS d ... ORDER BY d LIMIT k`).
 A vec1 virtual table is not used: it keeps its own copy of every vector in shadow tables, a second copy to keep in step.
 
-## Measured before (2026-12-11, host-2, chatlog @ee35ac05 on modernc)
-Scratch store: 524 real note heads x 8 projects x 5 revisions = 20960 kv rows, every row embedded by bge-m3 through
+## Measured before (chatlog @ee35ac05 on modernc)
+Scratch store: 524 note heads x 8 projects x 5 revisions = 20960 kv rows, every row embedded by bge-m3 through
 the real embedder; 4192 live keys. Medians of 10 queries (project p03):
 
 | step of KVSearch | median |
@@ -35,9 +35,9 @@ the real embedder; 4192 live keys. Medians of 10 queries (project p03):
 
 The live read is 87% of it: 42 batches of 500 ids, each statement evaluating `latestLive` (a GROUP BY over the kv table)
 again into temporary b-trees (CPU profile: 75% in SQLite's VDBE, 21% b-tree inserts). The same shape on a slower machine
-with 26461 vectors is the 5-6 s seen on a real store. kvnear.go and kvrank.go ask every vector the same way.
+with more vectors is the several-second search seen on a larger store. kvnear.go and kvrank.go ask every vector the same way.
 
-## Measured after (2026-12-11, host-2, the same store, chunks filled from the same vectors)
+## Measured after (the same store, chunks filled from the same vectors)
 | | before | after |
 |---|---|---|
 | KVSearch (embed, candidates, live read), median of 10 | 707 ms | 206 ms |
@@ -72,7 +72,7 @@ chunks cover its vectors.
 ## DEFERRED
 - (Done in the joined branch: doctor --fix copies the chromem vectors into chunks, and the embed path writes them.)
 - Vectors only for live kv rows (old revisions keep theirs).
-- (Done in task/kvmq: kv_search with several queries, kv-cas.md section 6.)
+- (Done: kv_search with several queries, kv-cas.md section 6.)
 - A trained vec1 index (IVF/PQ): the exact scan is measured first; an index only when the scan is the cost.
 - kv near and kv rank still read every candidate id live (their prefix and scope filters do not fit a paged read).
 - The chromem fallback is about a fifth slower on this driver (measured above) until chunks covers a store.

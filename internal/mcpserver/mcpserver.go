@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -26,9 +27,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
-
-const what = "The record of what the user and the assistant said and did: each result is one exchange, the user's message, the assistant's actions with tool output, and its answer. "
 
 func jsonResult(v any, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
@@ -60,19 +60,58 @@ func usesResult(uses, unknown []string, v any, err error) (*mcp.CallToolResult, 
 	return mcp.NewToolResultText(line + "\n" + string(b)), nil
 }
 
-// Core is the rules of use every session follows: printed by `chatlog instructions --core` and sent as the MCP
-// server's instructions at initialize, so a session knows them before its first call.
-const Core = playbook.Rule + `
-How to use chatlog (rules):
-  1. chat_* is the record, tool calls included; kv_* your own notes: kv_write set {"<key>": "<one line>"}, del [keys].
-  2. A short or unclear message, or a correction: chat_search the user's own words first, say the #id or "nothing".
-  3. After a compaction: kv_read prefixes [now/ waits/ rule/ fact/ tool/], then chat_tail back with next_before.
-  4. A value is a pointer under 200 bytes ("WAIT user: notes draft -> chat:1234"); relate notes with kv_link.
-  5. Keys: now/ state (stale in 12 h), waits/ what waits on the user, rule/ the user's rules, tool/, fact/ true until changed.
-  6. Hook rules live in kv (hook/prompt/, sit/<g>, hook/check/rule/<n>); ` + "`chatlog instructions`" + ` has the shapes.
-  7. chat_* read the user's own session; origin=subagent or all widens; archive=true adds the archive (chat_archive restores).
-  8. kv_* act on this project's notes and global/; project= names another (alias, short sha, key; * all).
-`
+// Core is the rules of use with no text note (the default of mcp-instructions): printed by `chatlog instructions
+// --core`. The server sends Instructions(roles) at initialize, so a session knows the rules before its first call.
+const Core = playbook.Rule + "\n" + system.MCPInstructions
+
+// Instructions is what the server sends at initialize: the fixed first statement, then the mcp-instructions text.
+func Instructions(roles system.Roles) string {
+	return playbook.Rule + "\n" + roles.Text("mcp-instructions", nil)
+}
+
+// rolesOf reads the roles the texts are built from, once, when the server starts for a session. A failed read (a
+// server that does not answer) falls back to system.Roles{}, which reads every default, so the server still starts,
+// with the general texts, and one line to log (the server's stderr) says why; no client (a test) is no read.
+func rolesOf(c *api.Client, project string, log io.Writer) system.Roles {
+	if c == nil {
+		return system.Roles{}
+	}
+	// wall time: an OS wait on the socket, as hereOf's
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := c.SystemRoles(ctx, project)
+	if err != nil {
+		fmt.Fprintf(log, "chatlog mcp: the system roles are not read, the tool texts use the defaults until a restart: %v\n", err)
+		return system.Roles{}
+	}
+	return out.Roles
+}
+
+// staleRule says when kv_read marks a key stale, from the roles stale, records and stale_after.
+func staleRule(roles system.Roles) string {
+	stale := roles.List("stale")
+	if len(stale) == 0 {
+		return "a past expires_at (a note goes stale only when it carries an expiry)"
+	}
+	s := "a past expires_at, or a key under " + strings.Join(stale, ", ") + " over " + roles.Value("stale_after")
+	if records := roles.List("records"); len(records) > 0 {
+		s += " (" + strings.Join(records, ", ") + " never)"
+	}
+	return s
+}
+
+// byMeaning says what each value of a link's by means, in store.KVByOf's order (the owner, the session, a source), so
+// the words follow the list the store accepts with these roles.
+func byMeaning(roles system.Roles, sep string, meanings ...string) string {
+	by := store.KVByOf(roles)
+	parts := make([]string, 0, len(meanings))
+	for i, m := range meanings {
+		if i < len(by) {
+			parts = append(parts, by[i]+" "+m)
+		}
+	}
+	return strings.Join(parts, sep)
+}
 
 // newServer is the server with its tools, for the project of the directory it was started in (Claude Code starts the
 // server in the project's directory); split from Serve so a test can read what a client would be told.
@@ -97,11 +136,18 @@ func hereOf(c *api.Client, cwd string) project.ID {
 // newServerFor is newServer for a given project: its name is in the tool texts, so a test that measures them passes a
 // fixed one instead of the checkout's directory (and CHATLOG_PROJECT) it happens to run in.
 func newServerFor(c *api.Client, version string, here project.ID) *server.MCPServer {
+	return newServerWith(c, version, here, rolesOf(c, here.Key, os.Stderr))
+}
+
+// newServerWith is newServerFor with the roles its texts are built from: the instructions and each tool's
+// description are the texts mcp-instructions and mcp-<tool> (internal/system), so a test passes made-up roles.
+func newServerWith(c *api.Client, version string, here project.ID, roles system.Roles) *server.MCPServer {
+	desc := func(tool string, vars map[string]string) string { return roles.Text("mcp-"+tool, vars) }
 	projDesc := "default " + here.Name + ": this project's notes and the global ones (a key under global/ is global); another project: its alias, short sha ([526abcd]) or key; \"*\" reads all, never writes"
-	s := server.NewMCPServer("chatlog", version, server.WithInstructions(Core))
+	s := server.NewMCPServer("chatlog", version, server.WithInstructions(Instructions(roles)))
 	s.AddTool(mcp.NewTool("chat_search",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription(what+"Search it by meaning and exact words, in any language. Each hit has score, session, time, cwd, project, the user's words, the head of the answer, and how to fetch the whole. A `degraded` field says which step did not run. A hit is what was said then, not the state now."),
+		mcp.WithDescription(desc("chat_search", nil)),
 		mcp.WithString("query", mcp.Required(), mcp.Description("what to find, in the user's words if you have them")),
 		mcp.WithNumber("limit", mcp.Description("results, default 10")),
 		mcp.WithString("since", mcp.Description("YYYY-MM-DD or RFC3339, only exchanges from then on")),
@@ -119,7 +165,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 	})
 	s.AddTool(mcp.NewTool("chat_get",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription(what+"Fetch one whole exchange by the id from chat_search, tool output included, or one byte range of it (offset + length, as a note points: chat:ID@FROM-TO is offset FROM, length TO-FROM). Bounded: when next_offset is present, call again with it."),
+		mcp.WithDescription(desc("chat_get", nil)),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("the exchange id")),
 		mcp.WithNumber("offset", mcp.Description("byte offset: a previous next_offset, or the start of a range")),
 		mcp.WithNumber("length", mcp.Description("bytes to return from offset; absent is a whole page")),
@@ -131,7 +177,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return jsonResult(c.Get(ctx, int64(id), r.GetInt("offset", 0), r.GetInt("length", 0)))
 	})
 	s.AddTool(mcp.NewTool("chat_archive",
-		mcp.WithDescription("The one way to move a row in or out of the archive (rows kept but hidden from every read unless chat_search asks for archive: true). archived false restores row `id` ONLY: say in `why` what you checked that says it still holds. The answer lists its archived neighbours (the same source, the same entity of a fact, a replaced version) with id and one line, best linked first: read each, and restore the ones that still hold, one by one; nothing is restored for you. archived true puts a row back."),
+		mcp.WithDescription(desc("chat_archive", nil)),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("the exchange id, from chat_search")),
 		mcp.WithBoolean("archived", mcp.Required(), mcp.Description("false restores, true archives")),
 		mcp.WithString("why", mcp.Description("required to restore: what you checked")),
@@ -148,13 +194,13 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 	})
 	s.AddTool(mcp.NewTool("chat_status",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("State of the record of what the user and the assistant said and did: exchanges, cut ones, pending embeds, last ingest, time range, by project."),
+		mcp.WithDescription(desc("chat_status", nil)),
 	), func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return jsonResult(c.Status(ctx))
 	})
 	s.AddTool(mcp.NewTool("chat_tail",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription(what+"Read it back from the end: a project's latest exchanges, oldest first, about `bytes` of text per page. After a compaction or at the start of a session, page back with next_before until you have enough of the day before. An exchange larger than the page is cut; total_bytes says so and chat_get pages it."),
+		mcp.WithDescription(desc("chat_tail", nil)),
 		mcp.WithString("project", mcp.Description("default "+here.Name+", the project this server was started in; an alias, a short sha ([526abcd]) or a key names another")),
 		mcp.WithString("origin", mcp.Description("default the user's own session; subagent or all")),
 		mcp.WithNumber("before", mcp.Description("next_before of the previous page; absent is now")),
@@ -164,10 +210,10 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 	})
 	s.AddTool(mcp.NewTool("kv_read",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("The session's own notes: one short line per key, a pointer (chat:<id>, file:line, sha, URL), never the payload. Read many in one call: each named key and every key under a prefix (\"\" is all), its last value, sorted by key. Each key has `age`; `stale: true` is a past expires_at, or a now/, waits/, task/, todo/ or promise/ key over 12h (fact/, known/, rule/, tool/ never): the state then: check, rewrite or delete. A long note shows `has_body`; its text comes with full 1. More in the parameters and `chatlog instructions`."),
+		mcp.WithDescription(desc("kv_read", map[string]string{"stale": staleRule(roles)})),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("keys", mcp.WithStringItems(), mcp.Description("exact keys")),
-		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. now/; \"\" is every key")),
+		mcp.WithArray("prefixes", mcp.WithStringItems(), mcp.Description("key prefixes, e.g. a/b/; \"\" is every key")),
 		mcp.WithString("at", mcp.Description("RFC3339: the notes as they stood then")),
 		mcp.WithString("linked_to", mcp.Description("an object (key or pointer): also reads every key linked to it")),
 		mcp.WithString("linked_to_project", mcp.Description("the project it lives in (o_project)")),
@@ -203,14 +249,14 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 	})
 	s.AddTool(mcp.NewTool("kv_search",
 		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDescription("Find the session's own notes by meaning, when the key is not known: each key at its last value, nearest first, with the cosine score (compare within one result only). Only the head (the set value) is indexed, never a body; a hit shows has_body. A note written in the last interval (30 s) may not have its vector yet. with_deleted 1 also finds deleted notes, at the value they had, marked deleted_at. mode fts finds them by their words instead (any word of the query in the key or head, best bm25 first, score larger is better): milliseconds, no embedder, a note found as soon as it is written."),
+		mcp.WithDescription(desc("kv_search", nil)),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithString("query", mcp.Required(), mcp.Description("what to find, a subject")),
-		mcp.WithString("prefix", mcp.Description("only keys under it, e.g. fact/")),
+		mcp.WithString("prefix", mcp.Description("only keys under it, e.g. a/")),
 		mcp.WithNumber("limit", mcp.Description("default 10")),
 		mcp.WithNumber("with_deleted", mcp.Description("1 also finds deleted notes; default 0")),
 		mcp.WithString("mode", mcp.Description("semantic (default: by meaning) or fts (by words, fast, no embedder)")),
-		mcp.WithArray("queries", mcp.WithStringItems(), mcp.Description("other phrasings of query (with it at most 8); a key's best score wins")),
+		mcp.WithArray("queries", mcp.WithStringItems(), mcp.Description("other phrasings of query, two recommended (with it at most 8); a key's best score wins")),
 	), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := r.RequireString("query")
 		if err != nil {
@@ -224,7 +270,7 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return usesResult(out.Uses, out.Unknown, out.Hits, err)
 	})
 	s.AddTool(mcp.NewTool("kv_write",
-		mcp.WithDescription("Write the session's notes, many keys in one transaction: one bad entry writes nothing, and a write never changes an old row (kv_read at reads history). A value is ONE line, the head: an instruction and where its payload lies (\"WAIT user: notes draft -> chat:1234\"). Under 200 bytes; past that kept with a warning, past 500 refused. A key: at most 5 segments split by /, no spaces. expires {\"<key>\": \"12h\" | \"7d\" | RFC3339}: stale after that. A delete is soft: kv_read / kv_search with_deleted 1 find it. A del leaving live children or under a lock/ note is refused; only chatlog kv lock|unlock changes locks. if_absent [keys] / if_value {key: expected}: refused, whole, unless each key has no live value / holds exactly that value, checked in the same transaction; the refusal names each key's value, time and project (claim: if_absent [\"task/adr/7\"]). body {key: text}: a long text of at most "+fmt.Sprintf("%d KiB", store.KVBodyMax/1024)+" kept with the key, whose head stays required; a set without body keeps it, body {key: \"\"} drops it (warned; history kept)."),
+		mcp.WithDescription(desc("kv_write", map[string]string{"body_max": fmt.Sprintf("%d KiB", store.KVBodyMax/1024)})),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithObject("set", mcp.Description("key: value, both strings"), mcp.AdditionalProperties(map[string]any{"type": "string"})),
 		mcp.WithArray("del", mcp.WithStringItems(), mcp.Description("keys to delete")),
@@ -253,11 +299,11 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		"s":         map[string]any{"type": "string", "description": "a key that exists"},
 		"p":         map[string]any{"type": "string", "enum": store.KVPredicates},
 		"o":         map[string]any{"type": "string", "description": "a key or a pointer: <repo>@<sha>, chat:<id>, file:line, a URL"},
-		"by":        map[string]any{"type": "string", "enum": store.KVBy, "description": "who stated it: m the user (cite chat:<id>), me your own claim, src read from a pointer; leave out if unknown"},
-		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (projd, projd/island_a, ../billing) or an alias, short sha or key; absent: this project's notes and global, as today"},
+		"by":        map[string]any{"type": "string", "enum": store.KVByOf(roles), "description": "who stated it: " + byMeaning(roles, ", ", "the user (cite chat:<id>)", "your own claim", "read from a pointer") + "; leave out if unknown"},
+		"o_project": map[string]any{"type": "string", "description": "the project the object lives in: a path beside this project (projd, projd/site_a, ../billing) or an alias, short sha or key; absent: this project's notes and global, as today"},
 	}}
 	s.AddTool(mcp.NewTool("kv_link",
-		mcp.WithDescription("Relate the session's notes, instead of writing \"-> X\" inside a value: many edges s -p-> o in one transaction, one bad edge writes nothing; loops refused; append-only like kv_write, a delete is a tombstone, so kv_read at sees edges as they stood. p is one of: "+store.KVPredicateHelp("; ")+". "+store.KVLinkAdvice+" by says who stated an edge (m the user, me you, src a pointer); it is read back with the edge. Read them back with kv_read follow 1 (both directions) or linked_to."),
+		mcp.WithDescription(desc("kv_link", map[string]string{"predicates": store.KVPredicateHelp("; "), "advice": store.KVLinkAdvice(roles), "by": byMeaning(roles, ", ", "the user", "you", "a pointer")})),
 		mcp.WithString("project", mcp.Description(projDesc)),
 		mcp.WithArray("add", mcp.Description("edges to add"), mcp.Items(link)),
 		mcp.WithArray("del", mcp.Description("edges to delete"), mcp.Items(link)),
@@ -273,10 +319,10 @@ func newServerFor(c *api.Client, version string, here project.ID) *server.MCPSer
 		return jsonResult(c.KVLink(ctx, api.KVLinkRequest{Project: r.GetString("project", here.Key), Cwd: here.Root, Add: add, Del: del}))
 	})
 	s.AddTool(mcp.NewTool("kv_queue",
-		mcp.WithDescription("A kv prefix as an append-only log with two readers: a queue that is a task list (claim takes an item atomically, two claimers never get the same one; done marks it and never deletes; ls counts open/claimed/done and progress k/N) and pub/sub (each subscriber reads after its own cursor, ack moves only that cursor). Items are plain notes <prefix>/<seq>, seq never reused, heads `[ ] item`, `[~] item | claimed by=..`, `[x] item | done ..`, so kv_read reads them too. Each push emits one event. archive soft-deletes a finished list (kv_read with_deleted 1 still reads it). Ops: "+kvq.Signatures()+". More: `chatlog q --help`."),
+		mcp.WithDescription(desc("kv_queue", map[string]string{"ops": kvq.Signatures()})),
 		mcp.WithString("op", mcp.Required(), mcp.Description("the method"), mcp.Enum(kvqOps()...)),
 		mcp.WithString("project", mcp.Description(projDesc)),
-		mcp.WithString("prefix", mcp.Required(), mcp.Description("the list, e.g. agent/chatq")),
+		mcp.WithString("prefix", mcp.Required(), mcp.Description("the list, e.g. jobs/build")),
 		mcp.WithString("item", mcp.Description("push: one line, a pointer")),
 		mcp.WithString("body", mcp.Description("push: long text kept with the item")),
 		mcp.WithString("order", mcp.Description("claim: fifo (default) or lifo")),

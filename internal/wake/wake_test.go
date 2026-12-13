@@ -43,20 +43,25 @@ func session(t *testing.T) *store.Store {
 	if err := (&ingest.Ingester{Store: st, Limit: chunk.DefaultLimit}).File(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.KVWrite(context.Background(), "webshop", map[string]string{"now/release": "STATE building v2", "task/open/1-docs": "1/3 done: next INSTALL.md", "fact/x": "not in a clear"}, nil); err != nil {
+	if _, err := st.KVWrite(context.Background(), "webshop", map[string]string{"zone/release": "STATE building v2", "memo/1-docs": "1/3 done: next INSTALL.md", "log/x": "not in a clear"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return st
 }
 
+// shelfDigest is the digest of webshop with the made-up shelves zone/ memo/ log/ (a clear reads zone/ and memo/).
+func shelfDigest(st *store.Store, kind string, now time.Time, limit int) (string, error) {
+	return DigestFor(context.Background(), st, DigestIn{Kind: kind, Project: "webshop", Now: now, Limit: limit, Roles: rolesOf("wake_shelves", "zone/ memo/ log/")})
+}
+
 func TestCompactDigestCarriesTheToolCallsUnderTheCap(t *testing.T) {
 	st := session(t)
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
-	d, err := Digest(context.Background(), st, Compact, "webshop", now, 24000)
+	d, err := shelfDigest(st, Compact, now, 24000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{playbook.FirstLine, "THE CONVERSATION WAS COMPACTED", "now/release = STATE building v2", "task/open/1-docs",
+	for _, want := range []string{playbook.FirstLine, "THE CONVERSATION WAS COMPACTED", "zone/release = STATE building v2", "memo/1-docs", "log/x",
 		"step 0 please", "tool Bash 09:00:01Z 2s: do-0", "tool Grep 09:10:01Z 2s: do-1", "tool Edit 09:20:01Z 2s: do-2", "answer: finished step 2",
 		`chat_tail project="webshop" before=`} {
 		if !strings.Contains(d, want) {
@@ -74,8 +79,8 @@ func TestCompactDigestCarriesTheToolCallsUnderTheCap(t *testing.T) {
 func TestClearIsLightAndTheCapCuts(t *testing.T) {
 	st := session(t)
 	now := time.Now()
-	d, _ := Digest(context.Background(), st, Clear, "webshop", now, 24000)
-	if strings.Contains(d, "step 0") || strings.Contains(d, "fact/x") || !strings.Contains(d, "now/release") {
+	d, _ := shelfDigest(st, Clear, now, 24000)
+	if strings.Contains(d, "step 0") || strings.Contains(d, "log/x") || !strings.Contains(d, "zone/release") || !strings.Contains(d, "memo/1-docs") {
 		t.Fatalf("a clear carries notes of its prefixes and no exchanges:\n%s", d)
 	}
 	small, _ := Digest(context.Background(), st, Compact, "webshop", now, 1500)

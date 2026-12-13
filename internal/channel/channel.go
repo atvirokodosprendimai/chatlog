@@ -21,6 +21,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/knowpush"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // Method is the notification Claude Code listens for on a server that declares Capability.
@@ -30,17 +31,19 @@ const Method = "notifications/claude/channel"
 const Capability = "claude/channel"
 
 // Filter is what this session wants: its own project's events and the global ones, under one of the prefixes; and, when
-// Knowledge is on, the knowledge lines (package knowpush): every one that names no island, and an island's only when the
+// Knowledge is on, the knowledge lines (package knowpush): every one that names no scope, and a scope's only when the
 // session's wake follows its node.
 type Filter struct {
 	// Projects are the names this session's project goes by: the key the server resolved and the name it was given
 	// (an alias), so a line written before the server resolved names still matches.
 	Projects []string
-	// Prefixes are queue prefixes; "agent/" takes agent/x and agent/x/y, never agentx.
+	// Prefixes are queue prefixes; "team/" takes team/x and team/x/y, never teamx.
 	Prefixes []string
-	// Knowledge takes the knowledge lines; Follows are the prefixes of the project's wake follow lines (island/island_a).
+	// Knowledge takes the knowledge lines; Follows are the prefixes of the project's wake follow lines (<scope><name>).
 	Knowledge bool
 	Follows   []string
+	// Roles say which prefix is the scope node's and where the knowledge window note sits (zero: the defaults).
+	Roles system.Roles
 }
 
 // Notification is the params of one notifications/claude/channel: Content is the body of the <channel> tag, each Meta
@@ -109,8 +112,8 @@ func knowledge(e event, f Filter) TranslateOut {
 		return TranslateOut{Skip: "a knowledge line of a project (" + e.Project + "): only global notes are pushed"}
 	case e.Key == "":
 		return TranslateOut{Skip: "a knowledge line names no key"}
-	case len(e.Islands) > 0 && !slices.ContainsFunc(e.Islands, func(i string) bool { return knowpush.Followed(f.Follows, i) }):
-		return TranslateOut{Skip: "island knowledge (" + strings.Join(e.Islands, ", ") + ") this session's wake does not follow"}
+	case len(e.Scopes) > 0 && !slices.ContainsFunc(e.Scopes, func(s string) bool { return knowpush.Followed(f.Roles, f.Follows, s) }):
+		return TranslateOut{Skip: "scoped knowledge (" + strings.Join(e.Scopes, ", ") + ") this session's wake does not follow"}
 	}
 	item := e.Item
 	if item == "" {
@@ -163,7 +166,8 @@ func attr(s string) string {
 	return string(out[:min(len(out), attrMax)])
 }
 
-// event is one line of the events file as this package reads it (kvq writes it; an unknown field is ignored).
+// event is one line of the events file as this package reads it (kvq writes it; an unknown field is ignored). The
+// scopes travel under kvq's field name.
 type event struct {
 	Project string   `json:"project"`
 	Prefix  string   `json:"prefix"`
@@ -171,7 +175,7 @@ type event struct {
 	Key     string   `json:"key"`
 	Item    string   `json:"item"`
 	Kind    string   `json:"kind"`
-	Islands []string `json:"islands"`
+	Scopes  []string `json:"islands"`
 }
 
 // under says whether prefix is p or below it, on a segment boundary; an empty p names nothing.

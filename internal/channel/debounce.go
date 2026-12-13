@@ -8,10 +8,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// KnowledgeWindowNote is the global note whose first word is the knowledge window, a Go duration (45s, 2m).
-const KnowledgeWindowNote = "global/hook/channel/knowledge/window"
+// KnowledgeWindowNote is the global note whose first word is the knowledge window, a Go duration (45s, 2m): under the
+// hooks prefix, channel/knowledge/window.
+func KnowledgeWindowNote(r system.Roles) string {
+	return store.GlobalPrefix + r.Prefix("hooks") + "channel/knowledge/window"
+}
 
 // defaultWindow is the knowledge window when the note is missing, not read yet, or bad.
 const defaultWindow = 30 * time.Second
@@ -23,10 +29,10 @@ const minWindow = time.Second
 // readable at a glance; the count says how many there are, and kv_read finds the rest.
 const batchKeys = 10
 
-// parseWindow reads the note's value, its first word (the rest may say why): the window and, for a bad value, one line
-// saying so. Empty is the default; a value that is not a Go duration of at least minWindow is the default too (not
-// clamped: a value that low is a mistake, and the default is the one tested), never a stop.
-func parseWindow(v string) (time.Duration, string) {
+// parseWindow reads the value of the note named note, its first word (the rest may say why): the window and, for a bad
+// value, one line saying so. Empty is the default; a value that is not a Go duration of at least minWindow is the
+// default too (not clamped: a value that low is a mistake, and the default is the one tested), never a stop.
+func parseWindow(note, v string) (time.Duration, string) {
 	word := strings.Fields(v)
 	if len(word) == 0 {
 		return defaultWindow, ""
@@ -34,7 +40,7 @@ func parseWindow(v string) (time.Duration, string) {
 	if d, err := time.ParseDuration(word[0]); err == nil && d >= minWindow {
 		return d, ""
 	}
-	return defaultWindow, "channel: the knowledge window " + KnowledgeWindowNote + " = " + strconv.Quote(v) + " is not a Go duration of at least " + minWindow.String() + " (45s, 2m): " + defaultWindow.String() + " is used"
+	return defaultWindow, "channel: the knowledge window " + note + " = " + strconv.Quote(v) + " is not a Go duration of at least " + minWindow.String() + " (45s, 2m): " + defaultWindow.String() + " is used"
 }
 
 // piece is one held knowledge note and its key.

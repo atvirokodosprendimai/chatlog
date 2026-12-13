@@ -10,10 +10,11 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<event>` must be one of prompt, pretool, posttool, denied, stop, substop, else the key is bad.
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
-- A parameter name not in {tool, in, out, err, key, counter, count, window, action, minscore, miss} is bad and keeps its
-  note off (whether or not the note is on). A parameter the event does not have is the same: `tool` only on
-  pretool/posttool/denied, `out` only on posttool/denied, `err` only on posttool, `key=tool` only on a tool event,
-  `deny` only on pretool; `minscore` and `miss` only on a rag note.
+- A parameter name not in {tool, in, notin, out, err, key, counter, count, window, action, minscore, miss, before, when,
+  intent, deny, match, lift} is bad and keeps its note off (whether or not the note is on). A parameter the event does
+  not have is the same: `tool` and `match` only on pretool/posttool/denied, `out` only on posttool/denied, `err` only
+  on posttool, `key=tool` only on a tool event, `intent`, `deny` and `lift` only on pretool; `minscore` and `miss`
+  only on a rag note, `deny` only on a rag note, `lift` only on a deny note.
 - Values are checked only for notes that are on (an off note's patterns are not compiled):
   - `tool`: compiled as the gates' tool form (whole name); a compile error is bad.
   - `in`, `out`: the gates' input form (case-insensitive, per line); a compile error is bad.
@@ -63,9 +64,9 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - inc, dec, reset: they acted in the write; each is a row with the count read after it.
 - Every hit that acts is one Fired: event, name, action word, hash, count.
 
-## PermissionDenied (event word `denied`, written before the code, 2026-12-10)
+## PermissionDenied (event word `denied`, written before the code)
 
-What the installed binary says (Claude Code 2.1.309, `strings ~/.local/share/claude/versions/2.1.309`, searched in a file):
+What the installed binary says (Claude Code 2.1.309, `strings` on its binary, searched in a file):
 - The input, built in one function: `hook_event_name:"PermissionDenied",tool_name:e,tool_input:r,tool_use_id:n,reason:s,...lne(e,h)`,
   where `lne` adds `{mcp_server:...}` only for an MCP tool. The help text: `PermissionDenied:{summary:"After auto mode
   classifier denies a tool call",description:"Input to command is JSON with tool_name, tool_input, tool_use_id, and reason.`
@@ -98,7 +99,7 @@ The notes (internal/hookon), event word `denied`:
   that reads the hook notes and finds a `denied` note on prints it once, before that event's own note texts, and clears
   it with an empty `HookOnSay` row (the Check row's way). Stop and SubagentStop do not print it (a Stop's context makes
   the turn go on). A session id that is empty keeps no owed text.
-- Two hooks of one session at once (parallel tool calls; review 2026-12-10): the append (read the owed text, write it
+- Two hooks of one session at once (parallel tool calls; found in review): the append (read the owed text, write it
   with the new one under it) and the take (read it, write the empty row) are each ONE write transaction of the store
   (store.AppendInput, store.TakeInput), so two denials at once lose neither text and of two hooks at once only one
   prints it.
@@ -209,29 +210,29 @@ The hook (internal/hook/hookon.go), only for rag hits that act:
   search and the meaning search, or the words failed and Recall is nil) the name is left out of Found: Act says nothing.
   One part that answered is judged on.
 
-DefaultMinScore = 0.70, measured 2026-12-10 on the live chatlog kv (kv_search, cosine, limit 3 to 5):
+DefaultMinScore = 0.70, measured on a sample of notes (kv_search, cosine, limit 3 to 5):
 
-| query (real error words) | best true hit | best false hit |
+| query (error words; the keys renamed here) | best true hit | best false hit |
 |---|---|---|
-| `scripts/fleet-agent.sh: line 179: d: unbound variable` | known/fleet-agent-stop-d 0.874 | sit/使/sig/2 0.626 |
-| `go: flag must be first: go test -C` | known/go-test-C-goq 0.763 | sit/試/sig/1 0.670 (a pattern, not the cause) |
-| `kernel unix socket bind invalid argument long TMPDIR` | lesson/memq58-tmpdir-long-0553 0.730 | none in top 3 |
-| `bash: rv: unbound variable` | lesson/human-sync-rv-unbound-1111 0.685 (missed) | known/fleet-agent-stop-d 0.662 (another script) |
-| `listen unix /tmp/x/chatlog.sock: bind: invalid argument` | lesson/memq58-tmpdir-long-0553 0.611 (missed) | sit/記/sig/1 0.575 |
-| `Exit code 1 --- FAIL: TestBind listen unix: bind: invalid argument FAIL` | not in top 5 | known/adr-done-needs-locked-red 0.594 |
-| `fatal: not a git repository ...` (no note) | none | known/go-test-C-goq 0.591 |
-| `npm ERR! code ERESOLVE ...` (no note) | none | audit/tools/0034/... 0.565 |
-| `ModuleNotFoundError: No module named 'pandas'` (no note) | none | audit/tools/0012/... 0.550 |
-| `panic: runtime error: invalid memory address ...` (no note) | none | now/island_aqw 0.563 |
-| `pthread_create SIGABRT` (no note) | none | map/tools/web/flare 0.538 |
+| `scripts/run.sh: line 179: d: unbound variable` | known/run-script-unbound 0.874 | situation/a/sig/2 0.626 |
+| `go: flag must be first: go test -C` | known/go-test-flag-order 0.763 | situation/b/sig/1 0.670 (a pattern, not the cause) |
+| `kernel unix socket bind invalid argument long TMPDIR` | known/socket-path-too-long 0.730 | none in top 3 |
+| `bash: rv: unbound variable` | known/sync-script-unbound 0.685 (missed) | known/run-script-unbound 0.662 (another script) |
+| `listen unix /tmp/x/chatlog.sock: bind: invalid argument` | known/socket-path-too-long 0.611 (missed) | situation/c/sig/1 0.575 |
+| `Exit code 1 --- FAIL: TestBind listen unix: bind: invalid argument FAIL` | not in top 5 | known/red-test-first 0.594 |
+| `fatal: not a git repository ...` (no note) | none | known/go-test-flag-order 0.591 |
+| `npm ERR! code ERESOLVE ...` (no note) | none | audit/a/... 0.565 |
+| `ModuleNotFoundError: No module named 'pandas'` (no note) | none | audit/b/... 0.550 |
+| `panic: runtime error: invalid memory address ...` (no note) | none | state/x 0.563 |
+| `pthread_create SIGABRT` (no note) | none | code/web/y 0.538 |
 
 The largest false score seen is 0.670; 0.70 is above it, so no false hit above passes; two true hits (0.685, 0.611)
 are lost: a miss costs a recall the agent can still make, a false key costs trust in every later line.
 
-## before, when: the solution reminder (Part D of the tunnel PR, written before the code, 2026-12-10)
+## before, when: the solution reminder (the reminder design, written before the code)
 
 The want: when a Bash call SUCCEEDS while the session has pending > 0 and the same command FAILED before in that
-session, say ONCE `fixed? write the solution + solved_by`. The owner prefers a note to code; the code below is only
+session, say ONCE a reminder (an example note: `fixed? note the fix`). A note is preferred to code; the code below is only
 what a note could not say.
 
 What the notes already say, and what they cannot (checked against Match and the hook, d451193):
@@ -255,7 +256,7 @@ Options weighed:
   more, read after the write with the other counts. Cost: one parameter, one Hit field, its key in `Keys`, one check in
   Act. Needed only for the "pending > 0" half; drop the `/when` note to drop that gate.
 - Rejected: a "reset after the says" action order (changes what every live reset note does), a second read after the
-  says (a second write), reusing the `fail` counter (posttool/fail is not on in the live notes; the reminder must not
+  says (a second write), reusing the `fail` counter (posttool/fail may be off; the reminder must not
   depend on it, and must not change failsay/failok).
 
 The PROMISE: a note with `before yes` acts on, says and records the count its key held when the event began (before any
@@ -281,15 +282,15 @@ Act and CountIn:
 - A hit with a When key acts only when Counts[When] >= 1 (checked before its threshold; a rag's search is skipped too,
   through Acts).
 
-The reminder as notes (key input default, counter `fixed`, which no live note uses):
+The reminder as notes (key input default, counter `fixed`, which no other note uses):
 ```
-hook/on/posttool/fixinc = on   /tool = Bash  /err = yes  /counter = fixed  /action = inc
-hook/on/posttool/fixsay = on   /tool = Bash  /err = no   /counter = fixed  /count = 1  /before = yes  /when = pending
+hook/on/posttool/solvedinc = on   /tool = Bash  /err = yes  /counter = fixed  /action = inc
+hook/on/posttool/solvedsay = on   /tool = Bash  /err = no   /counter = fixed  /count = 1  /before = yes  /when = pending
                                /action = say fixed? write the solution + solved_by (the problem's known/ key)
-hook/on/posttool/fixok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
+hook/on/posttool/solvedok = on    /tool = Bash  /err = no   /counter = fixed  /action = reset
 ```
 
-Known limits (review of 2026-12-10, accepted):
+Known limits (found in review, accepted):
 - The race: the before read and the reset write are two transactions, not one. Two successes of one command at once
   (parallel calls) can both read the count before either resets it, and both say. A failure's inc that lands between
   the read and the reset to 0 is lost. The real fix is a compare-and-reset in the store: DEFERRED.
@@ -297,8 +298,8 @@ Known limits (review of 2026-12-10, accepted):
   with a reset read before the write; now an event with a before note on does too.
 - No session id: a when note passes (it hits nothing). A before note with no count stays a hit with an empty key: its
   count and `{count}` are 0.
-- An older binary marks fixsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
-  keeps fixinc and fixok running: nothing is said, the counters still move.
+- An older binary marks solvedsay bad (`/before` and `/when` are parameters it does not know; named at the prompt) and
+  keeps solvedinc and solvedok running: nothing is said, the counters still move.
 
 ## push PREFIX (docs/hooks.md, "push PREFIX")
 
@@ -335,3 +336,28 @@ Known limits (review of 2026-12-10, accepted):
 - Match: a note matches only when `in` is unset or matches the text AND `notin` is unset or does not match it. It is
   the one matcher, so the event, its counter moves and a deny's look back for the last same-key call all agree: a
   skipped call moves nothing, says nothing and writes no row.
+
+## match command (internal/shellwords/command_words.md)
+
+- `hook/on/<event>/<name>/match` = `input` (the default) or `command`; any event that has a tool (pretool, posttool,
+  denied); any other value, or `match` on an event with no tool, is bad (the `/match` key is named, the note stays off).
+- `input`: `in` and `notin` read the text they read today (know.ToolText: a Bash call's command, another tool's input
+  JSON). A note without `match` answers byte for byte as before.
+- `command`: `in` and `notin` read the Words of the call's shell command (shellwords.Words: the words the shell runs,
+  quoted text, comments and heredoc bodies left out). A call that has no shell command (a tool other than Bash, or a
+  Bash input with no command) never matches a `command` note: a guard of commands has no command to judge there.
+- Only what `in` and `notin` read changes. The counter's key text, the hash, the rag's query and a deny's look back at
+  the turn stay as they are (the look back calls the same matcher, so a call it counts is one the note matched).
+- PROMISE: a note with `match command` matches a Bash call only when its `in` (or no `in`) holds and its `notin` does
+  not, over the Words of the command. Without `match`, or with `match input`, every note answers exactly as before.
+
+## lift (a pretool deny's way out)
+
+- Parse: `lift` is `recall` (the default) or `never`, on a pretool note whose action is `deny` only; any other value, a
+  rag note (`deny yes` included: a rag's deny keeps passing on a recall), or another event is bad.
+- Act: a deny with `lift never` never consults passes(): no recall in the turn, and no turn read at all, lets it
+  through. Match's free check still wins: a call that only turns hook notes off, or is itself a recall, is never
+  refused. A note without `lift` answers as before.
+- `lift never` still obeys the note's count, window and when (they decide whether the hit acts; lift only decides
+  whether an acting deny can pass).
+- DEFERRED: `lift read PATTERN`, a deny lifted only by reading one named note.

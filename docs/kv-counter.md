@@ -70,7 +70,7 @@ chatlog kv get counter/fail/ counter/fail/s1/ a/b/c/00/failers    # one line eac
 
 - Counter rows are kept like every write: a counter that moves often grows the history. A compaction of old counter
   rows is later work, measured first.
-- No floor or ceiling, no TTL on a counter, no counter type in the schema (no new table or column: the owner decides those).
+- No floor or ceiling, no TTL on a counter, no counter type in the schema (no new table or column: a schema change needs the maintainer's decision).
   A count over a time window is a read, not a counter kind: a hook note's `window` counts a key's own rows of the last DUR
   (docs/hooks.md, "window DUR"); the stored value and every sum stay the plain total.
 - A sum is read with one query over the prefix's last rows: its cost is that of a `kv_read` of the prefix.

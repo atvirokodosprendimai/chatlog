@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-// Package hookon reads the hook notes, hook/on/<event>/<name> (docs/hooks.md, "Hook notes"): a note that says what a
+// Package hookon reads the hook notes, <hooks>on/<event>/<name> (docs/hooks.md, "Hook notes"; hooks a role): a note that says what a
 // hook does at an event (say a text, refuse a call, move a counter), written with kv_write instead of a script. It is
 // pure over the notes, the event and the counts: the hook package reads them, writes the counters and the rows.
 // internal/hookon/hookon_words.md says each branch in words.
@@ -21,12 +21,18 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/shellwords"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
-// Prefix is where the hook notes live: hook/on/<event>/<name> turns one on, hook/on/<event>/<name>/<param> tunes it.
-const Prefix = "hook/on/"
+// PrefixOf is where the hook notes live under the roles r: <hooks>on/<event>/<name> turns one on,
+// <hooks>on/<event>/<name>/<param> tunes it.
+func PrefixOf(r system.Roles) string { return r.Prefix("hooks") + "on/" }
+
+// Prefix is PrefixOf the default roles, for callers that do not read the roles yet; they should move to PrefixOf.
+var Prefix = PrefixOf(system.Roles{})
 
 // Events maps a Claude Code hook event to the event word of the notes; an event not in it reads no hook note.
 var Events = map[string]string{
@@ -57,11 +63,14 @@ type Note struct {
 	When          string         // a counter name: the note acts only while that counter's session key (key none) is 1 or more
 	Intent        *regexp.Regexp // pretool, Bash: the call's description must match (an empty one never does); nil: any
 	DenyRag       bool           // a pretool rag: refuse the call when a key passes, naming the keys and their heads
+	Command       bool           // match command: in and notin read the Words of a Bash call's command (internal/shellwords/command_words.md)
+	LiftNever     bool           // lift never: a pretool deny refuses every call it matches, a recall in the turn or not
 }
 
-// ParseIn is the notes a hook read (any keys; only hook/on/ ones are looked at).
+// ParseIn is the notes a hook read (any keys; only those under PrefixOf(Roles) are looked at) and the roles.
 type ParseIn struct {
-	KVs []store.KV
+	KVs   []store.KV
+	Roles system.Roles
 }
 
 // ParseOut is the notes on, by event and name, and the keys that do not read, to be named at the next prompt.
@@ -78,8 +87,9 @@ func Parse(in ParseIn) ParseOut {
 	}
 	notes := map[string]*raw{} // by <event>/<name>
 	bad := map[string]bool{}
+	prefix := PrefixOf(in.Roles)
 	for _, e := range in.KVs {
-		rest, ok := strings.CutPrefix(e.Key, Prefix)
+		rest, ok := strings.CutPrefix(e.Key, prefix)
 		if !ok {
 			continue
 		}
@@ -115,7 +125,7 @@ func Parse(in ParseIn) ParseOut {
 			continue
 		}
 		event, name, _ := strings.Cut(id, "/")
-		n, nb := read(event, name, r.params)
+		n, nb := read(prefix, event, name, r.params)
 		for _, k := range nb {
 			bad[k] = true
 		}
@@ -146,8 +156,10 @@ func moving(action string) bool { return action == "inc" || action == "dec" || a
 // takes says whether an event has a parameter.
 func takes(event, param string) bool {
 	switch param {
-	case "tool":
+	case "tool", "match":
 		return toolEvent(event)
+	case "lift":
+		return event == "pretool"
 	case "out":
 		return event == "posttool" || event == "denied"
 	case "err":
@@ -158,11 +170,12 @@ func takes(event, param string) bool {
 	return false
 }
 
-// read builds one note that is on from its parameters; bad names the parameter keys whose value does not read.
-func read(event, name string, p map[string]string) (Note, []string) {
+// read builds one note that is on from its parameters; bad names the parameter keys (under prefix) whose value does not
+// read.
+func read(prefix, event, name string, p map[string]string) (Note, []string) {
 	n := Note{Event: event, Name: name, Key: "input", Counter: name}
 	var bad []string
-	key := func(param string) string { return Prefix + event + "/" + name + "/" + param }
+	key := func(param string) string { return prefix + event + "/" + name + "/" + param }
 	rx := func(param string, compile func(string) (*regexp.Regexp, error)) *regexp.Regexp {
 		v, ok := p[param]
 		if !ok || v == "" {
@@ -176,6 +189,15 @@ func read(event, name string, p map[string]string) (Note, []string) {
 	}
 	n.Tool, n.In, n.Out, n.Intent = rx("tool", gate.ToolRX), rx("in", gate.InputRX), rx("out", gate.InputRX), rx("intent", gate.InputRX)
 	n.NotIn = rx("notin", gate.InputRX)
+	if v, ok := p["match"]; ok {
+		switch v {
+		case "input":
+		case "command":
+			n.Command = true
+		default:
+			bad = append(bad, key("match"))
+		}
+	}
 	if _, ok := p["intent"]; ok && event != "pretool" {
 		bad = append(bad, key("intent")) // only a call about to run has its description to match
 	}
@@ -281,6 +303,13 @@ func read(event, name string, p map[string]string) (Note, []string) {
 			n.DenyRag = v == "yes"
 		}
 	}
+	if v, ok := p["lift"]; ok {
+		if v != "recall" && v != "never" || word != "deny" {
+			bad = append(bad, key("lift")) // only a deny has a refusal to lift
+		} else {
+			n.LiftNever = v == "never"
+		}
+	}
 	return n, bad
 }
 
@@ -316,7 +345,7 @@ func sorted(set map[string]bool) []string {
 	return out
 }
 
-// MatchIn is one event: its note word (Events), the call or the prompt, and the notes on.
+// MatchIn is one event: its note word (Events), the call or the prompt, the notes on, and the roles they were read with.
 type MatchIn struct {
 	Event  string
 	Tool   string          // tool events: the tool name
@@ -329,6 +358,7 @@ type MatchIn struct {
 	Description string
 	Session     string
 	Notes       []Note
+	Roles       system.Roles
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
@@ -362,8 +392,9 @@ func Match(in MatchIn) MatchOut {
 	}
 	// a write that only turns hook notes off, and a recall or a scout (the way a deny lets go), is never refused by a
 	// note: a note cannot lock the session out of undoing it or of the recall it asks for
-	free := in.Event == "pretool" && (gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: Prefix, Segments: 2}) ||
-		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: gate.ActRecall().Recall, Scouts: gate.ActRecall().Scouts}))
+	act := gate.ActRecall(in.Roles)
+	free := in.Event == "pretool" && (gate.Loosens(gate.LoosensIn{Tool: in.Tool, Input: in.Input, Prefix: PrefixOf(in.Roles), Segments: 2}) ||
+		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: act.Recall, Scouts: act.Scouts}))
 	session := sessionRX.MatchString(in.Session)
 	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
@@ -428,9 +459,23 @@ func Match(in MatchIn) MatchOut {
 	return out
 }
 
-// matches says whether a note's conditions hold for the event; text is what in is matched against.
+// matches says whether a note's conditions hold for the event; text is what in is matched against, unless the note
+// matches command: then in and notin read the command words of the call's Bash command, and a call with none never
+// matches.
 func (n Note) matches(in MatchIn, text string) bool {
-	if n.Tool != nil && !n.Tool.MatchString(in.Tool) || n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
+	if n.Tool != nil && !n.Tool.MatchString(in.Tool) {
+		return false
+	}
+	if n.Command { // the command words are read only for a note that got this far, and only when in or notin reads them
+		cmd := know.BashCommand(in.Tool, in.Input)
+		if cmd == "" {
+			return false
+		}
+		if n.In != nil || n.NotIn != nil {
+			text = shellwords.Words(shellwords.WordsIn{Command: cmd}).Words
+		}
+	}
+	if n.In != nil && !n.In.MatchString(text) || n.NotIn != nil && n.NotIn.MatchString(text) {
 		return false
 	}
 	if n.Err == "yes" && !in.Failed || n.Err == "no" && in.Failed {
@@ -463,8 +508,8 @@ func hash(s string) string {
 }
 
 // ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window) and before it (Before,
-// by key, for the notes with before), the turn so far (for a deny), and what the hook found for each rag that acts, by
-// the note's name.
+// by key, for the notes with before), the turn so far (for a deny), what the hook found for each rag that acts, by
+// the note's name, and the roles (the notes' prefix a deny names, the agent type a deny lets go after).
 type ActIn struct {
 	Hits      []Hit
 	Counts    map[string]int64
@@ -477,6 +522,7 @@ type ActIn struct {
 	// Solved is, per rag name, the solutions of each key it says (ragsolved_words.md); a rag absent here had its edges
 	// not read and says its keys as found, never as open.
 	Solved map[string]map[string][]Solution
+	Roles  system.Roles
 }
 
 // Fired is one note that acted: one row in chatlog events.
@@ -525,28 +571,28 @@ func Act(in ActIn) ActOut {
 		if !h.Acts(in.Counts, in.Windowed, in.Before) {
 			continue
 		}
-		text := strings.NewReplacer("{count}", strconv.FormatInt(count, 10), "{key}", tei.Clip(h.KeyText, 200)).Replace(h.Note.Text)
+		text := system.Fill(system.FillIn{Text: h.Note.Text, Vars: map[string]string{"count": strconv.FormatInt(count, 10), "key": tei.Clip(h.KeyText, 200)}}).Text
 		action := h.Note.Action
 		switch action {
 		case "say":
 			says = append(says, text)
 		case "deny":
-			if out.Deny != "" || passes(in, h) {
+			if out.Deny != "" || !h.Note.LiftNever && passes(in, h) {
 				continue
 			}
-			out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": " + text
+			out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": " + text
 		case "rag":
 			found, searched := in.Found[h.Note.Name]
 			if !searched {
 				continue // no search answered (the hook logged why): neither keys nor the miss, said of a memory never read
 			}
-			keys := Pick(found, h.Note.Rag, h.Note.MinScore)
+			keys := Pick(found, h.Note.Rag, h.Note.MinScore, in.Roles)
 			if h.Note.DenyRag && len(keys) > 0 && (out.Deny != "" || passes(in, h)) {
 				continue // the session looked (a recall after the last same call), or another deny won: silent
 			}
 			switch {
 			case h.Note.DenyRag && len(keys) > 0:
-				out.Deny = "chatlog " + Prefix + h.Note.Event + "/" + h.Note.Name + ": a tool for this exists: " + toolList(found, keys) +
+				out.Deny = "chatlog " + PrefixOf(in.Roles) + h.Note.Event + "/" + h.Note.Name + ": a tool for this exists: " + toolList(found, keys) +
 					": use it, or read a key named (kv_read) and run the call again"
 				action = "deny"
 			case len(keys) > 0:
@@ -597,7 +643,7 @@ func passes(in ActIn, h Hit) bool {
 	if !in.HasTurn {
 		return true
 	}
-	r := gate.ActRecall()
+	r := gate.ActRecall(in.Roles)
 	recall := func(uses []know.Use) bool {
 		return gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: uses}, Recall: r.Recall, Scouts: r.Scouts})
 	}

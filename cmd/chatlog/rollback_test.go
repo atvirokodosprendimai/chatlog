@@ -125,7 +125,9 @@ func TestReleaseBinaryAcceptsWhatThisInstallWrote(t *testing.T) {
 		stdin string
 		args  []string
 	}{
-		{"", []string{"doctor"}}, {"", []string{"install"}}, {"", []string{"install", "--dry-run"}}, {"", []string{"seed"}},
+		// no doctor: a release's doctor asks for the starter notes and its own rule in the skill, which this install no
+		// longer writes; it says so as FAIL lines, never as a config it cannot read
+		{"", []string{"install"}}, {"", []string{"install", "--dry-run"}},
 		{"", []string{"ingest", "--all"}}, {"", []string{"events"}}, {"", []string{"export"}}, {"", []string{"project"}},
 		{"", []string{"project", "ls"}}, {"", []string{"instructions"}}, {"", []string{"instructions", "--core"}},
 		{"", []string{"wake", "--kind", "start"}}, {start, []string{"hook", "SessionStart"}},

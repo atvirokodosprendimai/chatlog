@@ -1,4 +1,4 @@
 {
   "event": "SessionStart",
-  "out": "{\"hookSpecificOutput\":{\"additionalContext\":\"CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.\\nSEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.\\n  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or \\\"nothing\\\".\\n  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.\\n  - A hit is what was said then, not the state now: check it against the code before relying on it.\\n\\nCHA"
+  "out": "{\"hookSpecificOutput\":{\"additionalContext\":\"Search memory before you guess, and write what you learn as you go: a tool call costs less than lost context.\\n\\nCHA"
 }

@@ -30,7 +30,7 @@ func evLine(project, prefix string, seq int) string {
 // Run sends nothing pushed before it started, then each wanted line once, by the key the server resolved this project
 // to; another project's line is not sent; it ends with its context.
 func TestRunSendsOnlyNewWantedLines(t *testing.T) {
-	file := newMemFile(evLine("KEY", "agent/x", 1))
+	file := newMemFile(evLine("KEY", "team/x", 1))
 	wake := make(chan struct{})
 	ready := make(chan struct{})
 	sent := make(chan Notification, 10)
@@ -38,19 +38,19 @@ func TestRunSendsOnlyNewWantedLines(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Ready: ready,
-			Filter:   Filter{Projects: []string{"alias"}, Prefixes: []string{"agent/"}},
+			Filter:   Filter{Projects: []string{"alias"}, Prefixes: []string{"team/"}},
 			Projects: func(context.Context) ([]string, error) { return []string{"KEY"}, nil },
 			Send:     func(n Notification) error { sent <- n; return nil }})
 	}()
 	<-file.sized // Run took its start: what is appended now is new
-	file.append(evLine("KEY", "agent/x", 2) + evLine("OTHER", "agent/y", 1))
+	file.append(evLine("KEY", "team/x", 2) + evLine("OTHER", "team/y", 1))
 	close(ready)
-	if n := <-sent; n.Content != "agent/x 2 step 2" || n.Meta["project"] != "KEY" {
+	if n := <-sent; n.Content != "team/x 2 step 2" || n.Meta["project"] != "KEY" {
 		t.Fatalf("the first sent is the first new wanted line: %+v", n)
 	}
-	file.append(evLine("KEY", "agent/x", 3))
+	file.append(evLine("KEY", "team/x", 3))
 	wake <- struct{}{}
-	if n := <-sent; n.Content != "agent/x 3 step 3" {
+	if n := <-sent; n.Content != "team/x 3 step 3" {
 		t.Fatalf("a line appended later is sent after the watcher wakes: %+v", n)
 	}
 	cancel()
@@ -71,11 +71,11 @@ func TestRunReadsNothingBeforeReady(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, RunIn{File: file, Watch: chanWatcher{make(chan struct{})}, Ready: make(chan struct{}),
-			Filter: Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}},
+			Filter: Filter{Projects: []string{"KEY"}, Prefixes: []string{"team/"}},
 			Send:   func(n Notification) error { sent <- n; return nil }})
 	}()
 	<-file.sized
-	file.append(evLine("KEY", "agent/x", 1))
+	file.append(evLine("KEY", "team/x", 1))
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run ends with its context: %v", err)
@@ -97,7 +97,7 @@ func TestRunLogsASendErrorAndAsksForTheKeyAgain(t *testing.T) {
 	defer cancel()
 	go func() {
 		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
-			Filter: Filter{Projects: []string{"alias"}, Prefixes: []string{"agent/"}},
+			Filter: Filter{Projects: []string{"alias"}, Prefixes: []string{"team/"}},
 			Projects: func(context.Context) ([]string, error) {
 				if asked++; asked == 1 {
 					return nil, errors.New("server down")
@@ -110,7 +110,7 @@ func TestRunLogsASendErrorAndAsksForTheKeyAgain(t *testing.T) {
 	if l := <-logs; !strings.Contains(l, "server down") {
 		t.Fatalf("the unknown key is logged: %q", l)
 	}
-	file.append(evLine("alias", "agent/x", 1) + evLine("KEY", "agent/x", 2))
+	file.append(evLine("alias", "team/x", 1) + evLine("KEY", "team/x", 2))
 	wake <- struct{}{}
 	for i, project := range []string{"alias", "KEY"} {
 		if n := <-calls; n.Meta["seq"] != fmt.Sprint(i+1) || n.Meta["project"] != project {
@@ -122,9 +122,9 @@ func TestRunLogsASendErrorAndAsksForTheKeyAgain(t *testing.T) {
 	}
 }
 
-// The wake's follow lines are asked for like the key: until they answer, no island's knowledge is sent; then a followed
-// island's is, another island's is not.
-func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedIslandsKnowledge(t *testing.T) {
+// The wake's follow lines are asked for like the key: until they answer, no scoped knowledge is sent; then a followed
+// scope's is, another scope's is not.
+func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedScopesKnowledge(t *testing.T) {
 	file := newMemFile("")
 	wake := make(chan struct{})
 	logs := make(chan string, 10)
@@ -132,17 +132,17 @@ func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedIslandsKnowledge(t *testin
 	asked := 0
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	know := func(key, island string) string {
-		return `{"project":"global","prefix":"knowledge","key":"` + key + `","item":"knowledge: ` + key + ` - h","kind":"rule","islands":["` + island + `"]}` + "\n"
+	know := func(key, scope string) string {
+		return `{"project":"global","prefix":"knowledge","key":"` + key + `","item":"knowledge: ` + key + ` - h","kind":"memo","islands":["` + scope + `"]}` + "\n"
 	}
 	go func() {
 		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
-			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true},
+			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned},
 			Follows: func(context.Context) ([]string, error) {
 				if asked++; asked == 1 {
 					return nil, errors.New("server down")
 				}
-				return []string{"island/island_a"}, nil
+				return []string{"zone/north"}, nil
 			},
 			Send: func(n Notification) error { calls <- n; return nil }})
 	}()
@@ -150,10 +150,10 @@ func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedIslandsKnowledge(t *testin
 	if l := <-logs; !strings.Contains(l, "server down") || !strings.Contains(l, "follow") {
 		t.Fatalf("the unknown follow lines are logged: %q", l)
 	}
-	file.append(know("rule/a", "island_b") + know("rule/b", "island_a"))
+	file.append(know("memo/a", "south") + know("memo/b", "north"))
 	wake <- struct{}{}
-	if n := <-calls; n.Meta["key"] != "rule/b" {
-		t.Fatalf("only the followed island's line: %+v", n)
+	if n := <-calls; n.Meta["key"] != "memo/b" {
+		t.Fatalf("only the followed scope's line: %+v", n)
 	}
 	select {
 	case n := <-calls:

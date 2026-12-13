@@ -14,7 +14,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-// A window counts the events of the last DUR from the key's rows (hookon_words.md, "window DUR"): the owner's example,
+// A window counts the events of the last DUR from the key's rows (hookon_words.md, "window DUR"): the example,
 // events at t0, t0+40m, t0+70m, t0+80m read at t0+90m with a window of 1h count 3; a reset at t0+75m leaves 1.
 func TestAWindowCountsOnlyTheEventsOfItsLastDuration(t *testing.T) {
 	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)

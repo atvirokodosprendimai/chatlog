@@ -21,7 +21,7 @@ func scoreCmdWith(now func() time.Time) *cli.Command {
 	return &cli.Command{
 		Name: "score", ArgsUsage: "SESSION",
 		Usage: "a session's score from its record: the user's prompts, the corrections among them, and their rate",
-		Description: "A prompt is an exchange whose words are not a fleet tick, a system notice or empty; a correction is a prompt with one of\n" +
+		Description: "A prompt is an exchange whose words are not a scheduled tick, a system notice or empty; a correction is a prompt with one of\n" +
 			"the correction marks. The global notes " + score.MarksKey + " and " + score.SkipKey + " (Go regexps, matched without case) replace the defaults.",
 		Flags: []cli.Flag{&cli.BoolFlag{Name: "kv", Usage: "also print the note to write: score/<date>/<session's first 8> = ..."}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

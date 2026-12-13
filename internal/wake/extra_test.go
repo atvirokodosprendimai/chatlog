@@ -278,7 +278,7 @@ func TestDoneFinishesOnlyTheWakesTheDumpWasFor(t *testing.T) {
 	if got := Finishes([]string{"a", "b"}, m); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("b was armed after the dump: %v", got)
 	}
-	if set := DoneSet([]string{"b", "a", "b"}, "L"); len(set) != 2 || set["sit/a/done"] != "L" || set["sit/b/done"] != "L" {
+	if set := DoneSet([]string{"b", "a", "b"}, "L"); len(set) != 2 || set["situation/a/done"] != "L" || set["situation/b/done"] != "L" {
 		t.Fatalf("one done key a group: %v", set)
 	}
 }

@@ -16,12 +16,13 @@ import (
 )
 
 // The writer's line and the reader's struct are two types joined by JSON: a knowledge event the server's FileNotifier
-// appends is the line Translate sends, with its islands.
+// appends is the line Translate sends, with its scopes.
 func TestAKnowledgeEventOnTheFileIsTheLineTranslateSends(t *testing.T) {
 	path := filepath.Join(t.TempDir(), kvq.EventsFile)
-	n := knowpush.Note{Key: "rule/x", Global: true, Head: "head",
-		Out: []store.Edge{{P: "applies_to", O: "island/webshop"}}}
-	c := knowpush.Classify(n)
+	roles := madeRoles(map[string]string{"knowledge": "memo/", "scope": "zone/", "scope_edge": "within"})
+	n := knowpush.Note{Key: "memo/x", Global: true, Head: "head",
+		Out: []store.Edge{{P: "within", O: "zone/garden"}}}
+	c := knowpush.Classify(roles, n)
 	if err := (&kvq.FileNotifier{Path: path}).Notify(knowpush.Event(n, c, time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC))); err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +31,11 @@ func TestAKnowledgeEventOnTheFileIsTheLineTranslateSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := bytes.TrimSuffix(b, []byte("\n"))
-	got := Translate(TranslateIn{Line: line, Filter: Filter{Knowledge: true, Follows: []string{"island/webshop"}}})
-	if !got.Send || got.Note.Content != "knowledge: rule/x - head" || got.Note.Meta["kind"] != "rule" || got.Note.Meta["key"] != "rule/x" {
+	got := Translate(TranslateIn{Line: line, Filter: Filter{Knowledge: true, Follows: []string{"zone/garden"}, Roles: roles}})
+	if !got.Send || got.Note.Content != "knowledge: memo/x - head" || got.Note.Meta["kind"] != "memo" || got.Note.Meta["key"] != "memo/x" {
 		t.Fatalf("a follower: %+v from %s", got, line)
 	}
-	if got := Translate(TranslateIn{Line: line, Filter: Filter{Knowledge: true}}); got.Send {
+	if got := Translate(TranslateIn{Line: line, Filter: Filter{Knowledge: true, Roles: roles}}); got.Send {
 		t.Fatalf("not a follower: sent %+v", got)
 	}
 }

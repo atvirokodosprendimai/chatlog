@@ -26,7 +26,7 @@ import (
 func TestEmbedWritesChunks(t *testing.T) {
 	dir, p, in := setup(t)
 	ctx := context.Background()
-	appendTo(t, p, human("u1", "pirma")+reply("a1", "viena"))
+	appendTo(t, p, human("u1", "first")+reply("a1", "reply"))
 	if err := in.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}

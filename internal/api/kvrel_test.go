@@ -20,6 +20,7 @@ import (
 
 // nearServer writes notes into project p and gives every note its vector (countModels: one direction for all, so every
 // note is nearest at cosine 1); a note written later has none until the server's next interval, as in a real server.
+// The roles watch rule/ and known/ (system/knowledge); the switch is hook/rel under the default hooks prefix.
 func nearServer(t *testing.T, notes map[string]string) (*httptest.Server, *search.Service) {
 	t.Helper()
 	ctx := context.Background()
@@ -28,6 +29,9 @@ func nearServer(t *testing.T, notes map[string]string) (*httptest.Server, *searc
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{"system/knowledge": "rule/ known/"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.KVWrite(ctx, "p", notes, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +121,7 @@ func TestKVWriteNearCapAndNone(t *testing.T) {
 
 	alone, _ := nearServer(t, map[string]string{"hook/rel": "on", "now/x": "deploy now"})
 	resp, raw = writeNear(t, alone, `{"project":"p","set":{"known/q":"zebra quartz"}}`, 1)
-	if want := "known/q near: none under rule/ known/ lesson/ fact/"; len(resp.Near) == 0 || resp.Near[0] != want {
+	if want := "known/q near: none under rule/ known/"; len(resp.Near) == 0 || resp.Near[0] != want {
 		t.Fatalf("no near note: %q, want %q first (%s)", resp.Near, want, raw)
 	}
 }
@@ -139,5 +143,27 @@ func TestKVWriteNearByWordsWhenTheEmbedderIsDown(t *testing.T) {
 	want := []string{"rule/b near: rule/a - link what applies", "near: by words, embed: embedder down"}
 	if !slices.Equal(resp.Near, want) {
 		t.Fatalf("near %q, want %q (%s)", resp.Near, want, raw)
+	}
+}
+
+// The switch note lives under the hooks role: with a made-up hooks prefix its rel note turns the lookup on and the
+// default key does nothing; with no role note the default key turns it on.
+func TestKVWriteNearSwitchFollowsTheHooksRole(t *testing.T) {
+	near := []string{"rule/b near: rule/a - link what applies"}
+	for _, c := range []struct {
+		name  string
+		notes map[string]string
+		want  []string
+	}{
+		{"default hooks prefix", map[string]string{"rule/a": "deploy by hand", "hook/rel": "on"}, near},
+		{"moved: its rel note on", map[string]string{"rule/a": "deploy by hand", "global/system/hooks": "zone/", "zone/rel": "on"}, near},
+		{"moved: the default key is not read", map[string]string{"rule/a": "deploy by hand", "global/system/hooks": "zone/", "hook/rel": "on"}, nil},
+		{"moved: a bad word names the moved note", map[string]string{"rule/a": "deploy by hand", "global/system/hooks": "zone/", "zone/rel": "maybe"}, []string{"near: off, zone/rel (on or off) does not read"}},
+	} {
+		srv, _ := nearServer(t, c.notes)
+		resp, raw := writeNear(t, srv, writeB, 1)
+		if !slices.Equal(resp.Near, c.want) {
+			t.Errorf("%s: near %q, want %q (%s)", c.name, resp.Near, c.want, raw)
+		}
 	}
 }

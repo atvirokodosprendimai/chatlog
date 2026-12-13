@@ -1,12 +1,6 @@
 # Installing chatlog (for an LLM agent to follow)
 
-```
-CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL. LOSING CONTEXT IS EXPENSIVE. A TOOL CALL IS CHEAPER THAN LOST CONTEXT.
-SEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.
-  - Recall before answering: chat_search with the user's own words (kv_search for your notes), then say the hit's id or "nothing".
-  - Write state as it happens: kv_write what you are doing, what is done and what you learned, in the same turn.
-  - A hit is what was said then, not the state now: check it against the code before relying on it.
-```
+Search memory before you guess, and write what you learn as you go: a tool call costs less than lost context.
 
 You are installing chatlog for the person you work with: a local, searchable record of their Claude Code sessions,
 wired in as hooks, an MCP server and a skill. Follow the steps in order; run each command, read its output, and stop and
@@ -63,7 +57,7 @@ key order are kept.
     ./install.sh
 
 The scripts put the binary in `~/.local/bin` (`CHATLOG_BIN_DIR` overrides), run `chatlog install` (hooks, MCP server,
-skill, starter notes), then `chatlog ingest --all` (reads the existing transcripts once; on a long history this takes
+skill), then `chatlog ingest --all` (reads the existing transcripts once; on a long history this takes
 minutes and prints a line when done), then `chatlog doctor`. Note the backup file names install prints
 (`*.chatlog-bak-<time>`); a file that did not exist before gets no backup. Nothing changes PATH: if `~/.local/bin` is
 not on it, the person adds it (the hooks and the MCP entry use the full path, so chatlog works either way).
@@ -78,7 +72,7 @@ hooks use the full path and work anyway). `note server: not running`: normal bef
 `chatlog ingest --all`. Any `FAIL`: stop and report the line.
 
 Then tell the person to restart Claude Code. After the restart, in the new session:
-- the session starts with a context block opening `CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL`;
+- the session starts with a context block opening `Search memory before you guess`;
 - each prompt carries a line starting `now ... UTC`;
 - `/mcp` lists `chatlog` as connected; `/skills` lists `chatlog`;
 - `chatlog events --limit 5` shows the new session's rows.
@@ -126,7 +120,7 @@ server must be stopped) and `rm -r ~/.claude/projects/-tmp-smoke`.
   search is full-text only and says so in `degraded`.
 - Turn pieces off with `"hooks": {"off": [...]}` in the same file (README.md, Configuration).
 - The hooks also apply rules kept in your notes (always-on lines, situations that fire on a prompt or a tool call, checks
-  of the last turn, a context meter): `chatlog seed` writes an example of each; README.md, "Knowledge in kv".
+  of the last turn, a context meter): README.md, "Knowledge in kv", has an example of each.
 
 ## 9. A host that is not this machine (fleet agents)
 

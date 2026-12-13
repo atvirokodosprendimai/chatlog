@@ -68,7 +68,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 	ctx := context.Background()
 	s, vecs := similarFixture(t)
 	var dry bytes.Buffer
-	out, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Dry: true, Out: &dry})
+	out, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Dry: true, Out: &dry})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	out, err = Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Out: &buf, Batch: 2})
+	out, err = Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Out: &buf, Batch: 2})
 	if err != nil || out.Failed != 0 || !strings.HasSuffix(buf.String(), "batch 1: ok\nbatch 2: ok\n") {
 		t.Fatalf("%+v %v\n%s", out, err, buf.String())
 	}
@@ -100,7 +100,7 @@ func TestSimilarLinksEachUnderLinkedNoteToItsNearest(t *testing.T) {
 		t.Fatalf("written: %v %v", o, err)
 	}
 	// run again: every pair is now linked, so nothing new is found
-	if again, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Out: &bytes.Buffer{}}); err != nil || len(again.Links) != 0 {
+	if again, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", K: 2, MinScore: 0.5, Out: &bytes.Buffer{}}); err != nil || len(again.Links) != 0 {
 		t.Fatalf("second run: %+v %v", again.Links, err)
 	}
 }
@@ -109,7 +109,7 @@ func TestSimilarDefaultsAndNamedPrefixes(t *testing.T) {
 	ctx := context.Background()
 	s, vecs := similarFixture(t)
 	// MinLinks 0 is 5 and K 0 is 3; prefix rule/ only: rule/full has 5 links, so rule/a, rule/b, rule/c are the subjects
-	out, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}})
+	out, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}})
 	if err != nil || out.Keys != 4 || out.Under != 3 {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -120,12 +120,12 @@ func TestSimilarDefaultsAndNamedPrefixes(t *testing.T) {
 	}
 	// MinLinks 6 takes rule/full in too (it has 5)
 	var six bytes.Buffer
-	if out, err := Similar(ctx, SimilarIn{Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinLinks: 6, MinScore: 0.5, Dry: true, Out: &six}); err != nil || out.Under != 4 ||
+	if out, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: vecs, Project: "p", Prefixes: []string{"rule/"}, MinLinks: 6, MinScore: 0.5, Dry: true, Out: &six}); err != nil || out.Under != 4 ||
 		!strings.HasPrefix(six.String(), "keys 4, with fewer than 6 links: 4, ") {
 		t.Fatalf("min links 6: %+v %v\n%s", out, err, six.String())
 	}
 	// an index with no vector of any note is an error, not every note counted as no_vector
-	if _, err := Similar(ctx, SimilarIn{Store: s, Vectors: fakeVectors{}, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}}); err == nil || !strings.Contains(err.Error(), "none of the 9 notes has a stored vector") {
+	if _, err := Similar(ctx, SimilarIn{Roles: setupRoles(t), Store: s, Vectors: fakeVectors{}, Project: "p", MinScore: 0.5, Dry: true, Out: &bytes.Buffer{}}); err == nil || !strings.Contains(err.Error(), "none of the 9 notes has a stored vector") {
 		t.Fatalf("no vectors: %v", err)
 	}
 }

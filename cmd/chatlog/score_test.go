@@ -24,11 +24,11 @@ func TestScoreCommand(t *testing.T) {
 	}
 	st.Close()
 	c := scoreCmdWith(func() time.Time { return time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC) })
-	if out, err := runOwn(t, dir, c, "score", "abcdefghij"); err != nil || out != "session=abcdefghij prompts=2 corrections=1 rate=0.50\n" {
+	if out, err := runOwn(t, dir, c, "score", "abcdefghij"); err != nil || out != "session=abcdefghij prompts=3 corrections=0 rate=0.00\n" {
 		t.Fatalf("%v\n%q", err, out)
 	}
-	want := "session=abcdefghij prompts=2 corrections=1 rate=0.50\n" +
-		"score/2026-11-29/abcdefgh = 2026-11-29 M prompts 2, corrections 1 (rate 0.50) by chatlog score; marks: :D vel repeats pamir nematau 'ar tikrai' 'kodel ne' mokykis sakiau\n"
+	want := "session=abcdefghij prompts=3 corrections=0 rate=0.00\n" +
+		"score/2026-11-29/abcdefgh = 2026-11-29 prompts 3, corrections 0 (rate 0.00) by chatlog score; marks: system/score_marks\n"
 	if out, err := runOwn(t, dir, c, "score", "abcdefghij", "--kv"); err != nil || out != want {
 		t.Fatalf("--kv after the session, as the script took it: %v\n%q", err, out)
 	}

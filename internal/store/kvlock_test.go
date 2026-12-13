@@ -117,71 +117,71 @@ func TestKVHeldGlobalLockOnGlobalRefusesAGlobalDel(t *testing.T) {
 
 func TestKVHeldGlobalLockCoversThePrefixInEveryProject(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append", "island/x": "v", "island/x/y": "c", "island": "root", "islands": "other"}})
-	_, err := s.KVWrite(ctx, "p", nil, []string{"island/x"})
-	refusedAs(t, err, lockText("island/x", "global/lock/island", "chatlog kv unlock island"))
-	_, err = s.KVWrite(ctx, "p", nil, []string{"island"})
-	refusedAs(t, err, lockText("island", "global/lock/island", "chatlog kv unlock island"))
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"islands"}); err != nil {
-		t.Fatalf("islands is not under island: %v", err)
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v", "zone/x/y": "c", "zone": "root", "zones": "other"}})
+	_, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"})
+	refusedAs(t, err, lockText("zone/x", "global/lock/zone", "chatlog kv unlock zone"))
+	_, err = s.KVWrite(ctx, "p", nil, []string{"zone"})
+	refusedAs(t, err, lockText("zone", "global/lock/zone", "chatlog kv unlock zone"))
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"zones"}); err != nil {
+		t.Fatalf("zones is not under zone: %v", err)
 	}
-	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"island/z": "v"}})
-	_, err = s.KVWrite(ctx, "q", nil, []string{"island/z"})
-	refusedAs(t, err, lockText("island/z", "global/lock/island", "chatlog kv unlock island"))
+	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"zone/z": "v"}})
+	_, err = s.KVWrite(ctx, "q", nil, []string{"zone/z"})
+	refusedAs(t, err, lockText("zone/z", "global/lock/zone", "chatlog kv unlock zone"))
 }
 
 func TestKVHeldProjectLockCoversOnlyThatProject(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"lock/island": "append", "island/x": "v"}})
-	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"island/x": "v"}})
-	_, err := s.KVWrite(ctx, "p", nil, []string{"island/x"})
-	refusedAs(t, err, lockText("island/x", "lock/island", "chatlog kv unlock --project p island"))
-	if _, err := s.KVWrite(ctx, "q", nil, []string{"island/x"}); err != nil {
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"lock/zone": "append", "zone/x": "v"}})
+	mustWrite(t, s, KVPlan{Project: "q", Set: map[string]string{"zone/x": "v"}})
+	_, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"})
+	refusedAs(t, err, lockText("zone/x", "lock/zone", "chatlog kv unlock --project p zone"))
+	if _, err := s.KVWrite(ctx, "q", nil, []string{"zone/x"}); err != nil {
 		t.Fatalf("another project's key is not under p's lock: %v", err)
 	}
 	if err := s.AddAlias(ctx, "p", "pal"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.KVWrite(ctx, "p", nil, []string{"island/x"})
-	refusedAs(t, err, lockText("island/x", "lock/island", "chatlog kv unlock --project pal island"))
+	_, err = s.KVWrite(ctx, "p", nil, []string{"zone/x"})
+	refusedAs(t, err, lockText("zone/x", "lock/zone", "chatlog kv unlock --project pal zone"))
 }
 
 func TestKVHeldSetAndIncUnderALockPass(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append", "island/x": "v"}})
-	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"island/x": "w", "island/new": "n"}, Inc: map[string]int64{"island/n": 2}}); err != nil {
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v"}})
+	if _, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"zone/x": "w", "zone/new": "n"}, Inc: map[string]int64{"zone/n": 2}}); err != nil {
 		t.Fatalf("set and inc under a lock: %v", err)
 	}
-	if m := liveKeys(t, s, "p"); m["island/x"] != "w" || m["island/new"] != "n" || m["island/n"] != "2" {
+	if m := liveKeys(t, s, "p"); m["zone/x"] != "w" || m["zone/new"] != "n" || m["zone/n"] != "2" {
 		t.Fatalf("landed: %v", m)
 	}
 }
 
 func TestKVHeldALockKeyNotAppendLocksNothing(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "off", "lock/island": "appended", "island/x": "v"}})
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"island/x"}); err != nil {
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "off", "lock/zone": "appended", "zone/x": "v"}})
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"zone/x"}); err != nil {
 		t.Fatalf("a lock key not exactly append: %v", err)
 	}
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append", "island/y": "v"}})
-	mustWrite(t, s, KVPlan{Project: "p", Del: []string{"global/lock/island"}})
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"island/y"}); err != nil {
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/y": "v"}})
+	mustWrite(t, s, KVPlan{Project: "p", Del: []string{"global/lock/zone"}})
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"zone/y"}); err != nil {
 		t.Fatalf("a deleted lock locks nothing: %v", err)
 	}
 }
 
 func TestKVHeldDelOfALockKeyPassesUnlessItHasALiveChild(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append", "global/lock/island/x": "append", "lock/island": "append"}})
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"lock/island"}); err != nil {
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "global/lock/zone/x": "append", "lock/zone": "append"}})
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"lock/zone"}); err != nil {
 		t.Fatalf("a project unlock: %v", err)
 	}
-	_, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/island"})
-	refusedAs(t, err, parentText("global/lock/island", 1, "global/lock/island/x"))
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/island/x"}); err != nil {
+	_, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/zone"})
+	refusedAs(t, err, parentText("global/lock/zone", 1, "global/lock/zone/x"))
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/zone/x"}); err != nil {
 		t.Fatalf("the inner lock first: %v", err)
 	}
-	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/island"}); err != nil {
+	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/lock/zone"}); err != nil {
 		t.Fatalf("then the outer: %v", err)
 	}
 }
@@ -203,23 +203,23 @@ func TestKVHeldJudgesADelByTheChildrenOfItsOwnScope(t *testing.T) {
 
 func TestKVHeldKVDelHeldNamesTheSameTextsAndWritesNothing(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append", "island/x": "v", "a": "v", "a/b": "c", "leaf": "v"}})
-	got, err := s.KVDelHeld(ctx, "p", []string{"island/x", "a", "leaf"})
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append", "zone/x": "v", "a": "v", "a/b": "c", "leaf": "v"}})
+	got, err := s.KVDelHeld(ctx, "p", []string{"zone/x", "a", "leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"island/x": lockText("island/x", "global/lock/island", "chatlog kv unlock island"),
-		"a":        parentText("a", 1, "a/b"),
+		"zone/x": lockText("zone/x", "global/lock/zone", "chatlog kv unlock zone"),
+		"a":      parentText("a", 1, "a/b"),
 	}
-	if len(got) != len(want) || got["island/x"] != want["island/x"] || got["a"] != want["a"] {
+	if len(got) != len(want) || got["zone/x"] != want["zone/x"] || got["a"] != want["a"] {
 		t.Fatalf("held:\n got %q\nwant %q", got, want)
 	}
 	if m := liveKeys(t, s, "p"); len(m) != 5 {
 		t.Fatalf("a question writes nothing: %v", m)
 	}
-	_, err = s.KVWrite(ctx, "p", nil, []string{"island/x", "a", "leaf"})
-	refusedAs(t, err, want["a"]+"; "+want["island/x"])
+	_, err = s.KVWrite(ctx, "p", nil, []string{"zone/x", "a", "leaf"})
+	refusedAs(t, err, want["a"]+"; "+want["zone/x"])
 	if got, err := s.KVDelHeld(ctx, "p", []string{"leaf"}); err != nil || len(got) != 0 {
 		t.Fatalf("none held is an empty map: %v %v", got, err)
 	}
@@ -241,9 +241,9 @@ func TestKVHeldAChildTheSameWriteSetsOrCountsIsLive(t *testing.T) {
 // A lock the same write sets holds the dels under it, as one already live would.
 func TestKVHeldALockTheSameWriteSetsHolds(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"island/x": "v"}})
-	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/island": "append"}, Del: []string{"island/x"}})
-	refusedAs(t, err, lockText("island/x", "global/lock/island", "chatlog kv unlock island"))
+	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"zone/x": "v"}})
+	_, err := s.KVWritePlan(ctx, KVPlan{Project: "p", Set: map[string]string{"global/lock/zone": "append"}, Del: []string{"zone/x"}})
+	refusedAs(t, err, lockText("zone/x", "global/lock/zone", "chatlog kv unlock zone"))
 }
 
 // A project key named exactly global is not one of the global notes: the lock on them does not cover it.
@@ -277,7 +277,7 @@ func TestKVHeldThreeChildrenGlobalFolderLockAndLockBeforeParent(t *testing.T) {
 	ctx, s := context.Background(), open(t)
 	mustWrite(t, s, KVPlan{Project: "p", Set: map[string]string{"a": "v", "a/1": "v", "a/2": "v", "a/3": "v",
 		"global/lock/global/rule": "append", "global/rule/x": "v", "global/other": "v",
-		"global/lock/island": "append", "island/y": "v", "island/y/c": "v"}})
+		"global/lock/zone": "append", "zone/y": "v", "zone/y/c": "v"}})
 	_, err := s.KVWrite(ctx, "p", nil, []string{"a"})
 	refusedAs(t, err, parentText("a", 3, "a/1, a/2, a/3"))
 	_, err = s.KVWrite(ctx, "p", nil, []string{"global/rule/x"})
@@ -285,6 +285,6 @@ func TestKVHeldThreeChildrenGlobalFolderLockAndLockBeforeParent(t *testing.T) {
 	if _, err := s.KVWrite(ctx, "p", nil, []string{"global/other"}); err != nil {
 		t.Fatalf("a global note outside the locked folder: %v", err)
 	}
-	_, err = s.KVWrite(ctx, "p", nil, []string{"island/y"})
-	refusedAs(t, err, lockText("island/y", "global/lock/island", "chatlog kv unlock island"))
+	_, err = s.KVWrite(ctx, "p", nil, []string{"zone/y"})
+	refusedAs(t, err, lockText("zone/y", "global/lock/zone", "chatlog kv unlock zone"))
 }

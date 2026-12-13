@@ -62,6 +62,7 @@ _BLOCK_MAX = 2600         # chars of recall injected per turn
 # KVBodyMax (8192) refuses the whole write, a value over KVSoft (200) is kept with a warning.
 _KV_VALUE_BYTES = 200
 _KV_BODY_BYTES = 8192
+# The plugin's own key prefixes (its per-turn and memory notes), not chatlog roles: the server never reads them by name.
 _TURN_KEY_PREFIX = "session/"
 _MEMORY_KEY_PREFIX = "memory/"
 # Per-turn notes: "auto" writes them only while the server does not read this profile's state.db itself;
@@ -238,7 +239,8 @@ class ChatlogMemoryProvider(MemoryProvider):
         self._agent_context = str(kwargs.get("agent_context") or "")
         self._data_dir = _default_data_dir()
         self._socket = _find_socket(self._data_dir)
-        # Project for this profile's notes: env > $HERMES_HOME/chatlog.json > <profile>-fleet.
+        # Project for this profile's notes: env > $HERMES_HOME/chatlog.json > the profile's name (internal/hermes/find.go,
+        # profileProject, keeps the same rule; it adds the agent_suffix role, none by default: set "project" here to match).
         project = os.environ.get("CHATLOG_PROJECT", "")
         cfg: Dict[str, Any] = {}
         if self._hermes_home:
@@ -252,7 +254,7 @@ class ChatlogMemoryProvider(MemoryProvider):
             project = str(cfg.get("project") or "")
         if not project:
             profile = os.path.basename(self._hermes_home.rstrip("/")) if self._hermes_home else ""
-            project = f"{profile}-fleet" if profile and profile != ".hermes" else "hermes-fleet"
+            project = profile if profile and profile != ".hermes" else "hermes"
         self._project = project
         mode = str(os.environ.get("CHATLOG_TURN_NOTES") or cfg.get("turn_notes") or "auto").lower()
         if mode not in _TURN_NOTES_MODES:
@@ -548,7 +550,7 @@ class ChatlogMemoryProvider(MemoryProvider):
 
     def get_config_schema(self) -> List[Dict[str, Any]]:
         return [
-            {"key": "project", "description": "chatlog project for this profile's notes (default: <profile>-fleet)", "default": ""},
+            {"key": "project", "description": "chatlog project for this profile's notes (default: the profile's name, hermes for ~/.hermes)", "default": ""},
             {"key": "turn_notes", "description": "a chatlog note per turn: auto (only while the chatlog server does not read this profile's state.db), on, off", "default": "auto"},
         ]
 

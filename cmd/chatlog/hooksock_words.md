@@ -2,10 +2,10 @@
 
 ## Intent
 `chatlog hook EVENT` opened the store in its own data dir and did every read and write there; only the notes' search by
-meaning went over the socket. On a fleet host the socket leads (ssh -R) to the owner's server, but the hook filled an
-empty host database and read none of the owner's hook notes, gates, karma, rules or counters: a failure there was never
-counted, never recalled, never owed a solution. Now the hook sends the whole event to the server it can reach, and the
-server runs the same handler (hook.Run) on its own store.
+meaning went over the socket. When the socket leads to a server on another machine (a forwarded socket), the hook filled
+an empty local database and read none of the server's hook notes, gates, situations, rules or counters: a failure there
+was never counted, never recalled, never owed a solution. Now the hook sends the whole event to the server it can reach,
+and the server runs the same handler (hook.Run) on its own store.
 
 ## Invariants
 1. One handler. The server's POST /hook and the local path both run hook.Run with a hook.Deps made by hookDeps
@@ -16,13 +16,13 @@ server runs the same handler (hook.Run) on its own store.
 3. One event, one handling. Once the server has the request (an answer came, a 500, or the bound ran out after it was
    sent), the local store is not written: a slow server costs that event's context, never a second record of it. One
    exception, chosen: a connection closed before any answer is read as "no server" even when the request was written,
-   since that is how an ssh -R socket answers when the owner's machine is off; a server that dies between its commit
-   and its answer then records the event twice. The owner's word decides it: nothing may be lost (a rare double is the
+   since that is how a forwarded socket answers when the far machine is off; a server that dies between its commit
+   and its answer then records the event twice. The project decides it: nothing may be lost (a rare double is the
    lesser harm).
 4. The project is named where the cwd exists: on the client. It resolves the event's cwd (project.Resolve: the
    override CHATLOG_PROJECT, else the repository's root commit, else "path:<root>"), asks the server for the key its
    root cache holds for that root (api.Client.ProjectOf, bounded on its own before the budget; no answer keeps the
-   client's key) and sends the key; a fleet worktree of a repository is then the same project as the owner's checkout.
+   client's key) and sends the key; a worktree of a repository on another machine is then the same project as the checkout the server knows.
 5. What the server prints is printed byte for byte.
 
 ## Promise
@@ -31,10 +31,10 @@ store and notes, and stdout holds what that handler answered. When no server ans
 
 ## Deferred (on purpose)
 - A transcript path is read on the server only when it is a regular file under the server's own sources (--source,
-  ingest.Covers, the pattern list Files walks): a fleet host's transcript is not ingested by its hooks, and no caller on
-  the socket can make the server read another file (security review 2026-12-11: before, any path, /dev/zero grew the
-  server to 8 GB). Fleet transcripts are another task.
-- No cache of a repository's root commit on the client: measured at most 0.07 s per call on 22 fleet repositories; it
+  ingest.Covers, the pattern list Files walks): a remote machine's transcript is not ingested by its hooks, and no
+  caller on the socket can make the server read another file (a security review found that before, any path,
+  /dev/zero, grew the server to 8 GB). Remote transcripts are another task.
+- No cache of a repository's root commit on the client: measured at most 0.07 s per call on 22 repositories; it
   runs before the hook's budget starts, so git's own bound never spends the forward's.
 - No authentication beyond the socket's own file permissions, as for every other endpoint; no cap on concurrent
   /hook requests (the socket's owner is trusted, as for /kv/write).

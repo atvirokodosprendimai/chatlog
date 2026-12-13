@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // The fixes a dangling edge gets.
@@ -41,21 +42,23 @@ type DanglingFix struct {
 type DangleIn struct {
 	Live  map[string]int64
 	Edges []store.Link
+	Roles system.Roles // the never-linked prefixes and the stem suffix; zero = defaults
 }
 
 // Dangle returns, in the order of the edges and once each, the edges whose subject is no live key or whose object reads
 // as a key (store.KVKeyShape, under a live key's first segment) and is no live key, each with its fix: a missing global/X
 // whose X is live is repointed to X; a missing key whose family (stemOf) has a live member is repointed to the newest of
-// them; anything else is deleted. A repoint that would point under NeverTarget or at the other end itself is a delete.
+// them; anything else is deleted. A repoint that would point under NeverLinked or at the other end itself is a delete.
 func Dangle(in DangleIn) []DanglingFix {
+	never, suffix := NeverLinked(in.Roles), in.Roles.Pattern("stem_suffix")
 	newest := map[string]string{}
 	firsts := map[string]bool{}
 	for k, rid := range in.Live {
 		firsts[strings.SplitN(k, "/", 2)[0]] = true
-		if hasPrefix(k, familyNever) {
+		if hasPrefix(k, never) {
 			continue
 		}
-		s := stemOf(k)
+		s := stemOf(k, suffix)
 		if cur, ok := newest[s]; !ok || rid > in.Live[cur] || (rid == in.Live[cur] && k > cur) {
 			newest[s] = k
 		}
@@ -71,7 +74,7 @@ func Dangle(in DangleIn) []DanglingFix {
 		if g, ok := strings.CutPrefix(k, store.GlobalPrefix); ok && live(g) {
 			return g, WhyGlobal
 		}
-		if n := newest[stemOf(k)]; n != "" {
+		if n := newest[stemOf(k, suffix)]; n != "" {
 			return n, WhyFamily
 		}
 		return "", WhyGone
@@ -96,7 +99,7 @@ func Dangle(in DangleIn) []DanglingFix {
 				why = w
 			}
 		}
-		if s != "" && o != "" && s != o && !hasPrefix(o, NeverTarget) {
+		if s != "" && o != "" && s != o && !hasPrefix(o, never) {
 			f.Fix, f.New, f.Why = FixRepoint, store.Link{S: s, P: l.P, O: o}, why
 		}
 		out = append(out, f)
@@ -109,6 +112,7 @@ type DanglingIn struct {
 	Store   Notes
 	Project string
 	Out     io.Writer
+	Roles   system.Roles // as in DangleIn
 }
 
 // DanglingOut is the fixes found.
@@ -126,7 +130,7 @@ func Dangling(ctx context.Context, in DanglingIn) (DanglingOut, error) {
 	if err != nil {
 		return out, err
 	}
-	dl := DangleIn{Live: make(map[string]int64, len(heads))}
+	dl := DangleIn{Live: make(map[string]int64, len(heads)), Roles: in.Roles}
 	for _, h := range heads {
 		dl.Live[h.Key] = h.Rid
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +19,10 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
-	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
-	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -30,11 +30,11 @@ func wakeCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "wake",
 		Usage: "load what the wake list names (files, kv prefixes, follow lines, steps), whole; with no list: the recovery digest the session-start hook injects",
-		Description: fmt.Sprintf("With a wake list (two layers: the global notes' wake/file, wake/prefix, wake/follow, wake/step, the thinking every\n"+
-			"project shares, then this project's own wake/ keys of the same kinds, its specifics; a project key valued off skips the\n"+
-			"global entry of its name; `chatlog wake load [--layer project] FILE` writes a layer) this prints what to read\n"+
-			"whole and the LOADED line to answer with; --dump DIR writes it all into pages of at most %d bytes to read in one parallel turn.\n"+
-			"A list line `follow PREFIX DEPTH` (as `follow now/ 2`) also loads the notes kv_link relates to the keys under PREFIX, DEPTH hops away,\n"+
+		Description: fmt.Sprintf("With a wake list (two layers: the global notes under the wake role's prefix (system/wake), file, prefix, follow and\n"+
+			"step lines, the thinking every project shares, then this project's own notes of the same kinds, its specifics; a\n"+
+			"project key valued off skips the global entry of its name; `chatlog wake load [--layer project] FILE` writes a layer)\n"+
+			"this prints what to read whole and the line to answer with; --dump DIR writes it all into pages of at most %d bytes to read in one parallel turn.\n"+
+			"A list line `follow PREFIX DEPTH` (as `follow notes/ 2`) also loads the notes kv_link relates to the keys under PREFIX, DEPTH hops away,\n"+
 			"either way and whatever the predicate, heads only, each once, with the edge that reached it (the walk of kv_read follow);\n"+
 			"--follow N walks every follow line N hops for this run instead, and --follow 0 turns them off.\n"+
 			"Without a list, or with --digest, --kind or --bytes, it prints the digest: the rule, the notes, the latest exchanges.", wake.PageMax),
@@ -43,7 +43,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
 			&cli.IntFlag{Name: "bytes", Value: cfg.Hooks.Wake(), Usage: "digest: the cap"},
 			&cli.BoolFlag{Name: "digest", Usage: "print the digest even when a wake list exists"},
-			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the LOADED counts", wake.PageMax)},
+			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the counts to answer with", wake.PageMax)},
 			&cli.IntFlag{Name: "follow", HideDefault: true, Usage: fmt.Sprintf("hops 0..%d for every follow line of the wake list, this run only (0: none is walked); default: each line's own depth", wake.FollowMaxHops)},
 		},
 		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg)},
@@ -63,24 +63,25 @@ func wakeCmd(cfg config.File) *cli.Command {
 				return err
 			}
 			defer st.Close()
+			roles := storeRoles(ctx, st, os.Stderr)
 			p := cmd.String("project")
 			cwd, _ := os.Getwd()
 			if p == "" {
 				p = project.Resolve(cwd, st).Key
 			}
 			if !digestAsked {
-				l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: p})
+				l, err := wake.ReadList(ctx, wake.ReadListIn{Store: st, Project: p, Roles: roles})
 				if err != nil {
 					return err
 				}
 				if !l.Empty() {
-					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake)
+					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake, roles)
 				}
 				if cmd.IsSet("dump") || cmd.IsSet("follow") {
 					return fmt.Errorf("--dump, --follow: there is no wake list; `chatlog wake load FILE` writes one (docs/wake.md)")
 				}
 			}
-			d, err := wake.Digest(ctx, st, cmd.String("kind"), p, time.Now(), cmd.Int("bytes"))
+			d, err := wake.DigestFor(ctx, st, wake.DigestIn{Kind: cmd.String("kind"), Project: p, Now: time.Now(), Limit: cmd.Int("bytes"), Roles: roles})
 			if err != nil {
 				return err
 			}
@@ -93,18 +94,18 @@ func wakeCmd(cfg config.File) *cli.Command {
 // printWakeList prints the wake list read, both layers: the outline to read from, or with --dump the pages written and
 // where. A dump also carries the parts wake.json asks for (the commands' output, the newest chat) and leaves a
 // manifest beside the pages, which `chatlog wake done` checks.
-func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.Layered, wc config.Wake) error {
+func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.Layered, wc config.Wake, roles system.Roles) error {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
 	now := time.Now() // the dump's time: the recent keys' window ends at it
 	follow := wake.FollowOverride{Set: cmd.IsSet("follow"), Hops: int(cmd.Int("follow"))}
-	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, Layered: &l, Home: home, Pwd: cwd, Now: now, Follow: follow})
+	rep, err := wake.Build(ctx, st, wake.BuildIn{Project: p, Layered: &l, Home: home, Pwd: cwd, Now: now, Follow: follow, Roles: roles})
 	if err != nil {
 		return err
 	}
-	groups, err := owedGroups(ctx, st, p)
+	groups, err := owedGroups(ctx, st, p, roles)
 	if err != nil {
 		return err
 	}
@@ -114,7 +115,7 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		return nil
 	}
 	x := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
-	rec := wake.ReadRecent(ctx, wake.RecentIn{Store: st, Project: p, Minutes: wc.Recent(), Now: now, Follows: l.FollowPrefixes()})
+	rec := wake.ReadRecent(ctx, wake.RecentIn{Store: st, Project: p, Minutes: wc.Recent(), Now: now, Follows: l.FollowPrefixes(), Roles: roles})
 	din := wake.DumpIn{Report: rep, Recent: rec, Extras: x, MaxBytes: wc.MaxBytes}
 	c := wake.Compose(din)
 	pages, err := wake.DumpWithManifest(dir, c.Text, wake.Manifest{Time: time.Now(), Project: p, Groups: groups, Parts: c.Parts, Loaded: din.Loaded()})
@@ -125,17 +126,18 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	for _, pg := range pages {
 		fmt.Printf("  %s  %d bytes\n", pg.Path, pg.Bytes)
 	}
-	fmt.Print(wake.AnswerWith(din.Loaded(), groups...))
+	fmt.Print(wake.AnswerFor(roles, din.Loaded(), groups...))
 	return nil
 }
 
-// owedGroups is the wake groups owed for a project now: its sit/ notes and the global ones, the global done counted.
-func owedGroups(ctx context.Context, st *store.Store, p string) ([]string, error) {
-	sit, err := st.KVRead(ctx, p, nil, []string{know.SitPrefix}, time.Time{})
+// owedGroups is the wake groups owed for a project now: its situation notes (under the situations role's prefix) and the
+// global ones, the global done counted.
+func owedGroups(ctx context.Context, st *store.Store, p string, roles system.Roles) ([]string, error) {
+	notes, err := st.KVRead(ctx, p, nil, []string{roles.Prefix("situations")}, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	owed, err := wake.OwedWith(ctx, st, sit)
+	owed, err := wake.OwedWith(ctx, st, roles, notes)
 	var groups []string
 	for _, a := range owed {
 		groups = append(groups, a.Group)
@@ -178,8 +180,8 @@ func (c *capped) Write(p []byte) (int, error) {
 func wakeDoneCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:      "done",
-		ArgsUsage: `"LOADED ..."`,
-		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes sit/<g>/done = the LOADED line for each owed situation",
+		ArgsUsage: `"LINE ..."`,
+		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes each owed situation's done note (<situations><g>/done) = the line answered",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "dir", Usage: "the dump dir; default the one the reminder names for this project"},
 			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
@@ -192,6 +194,8 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 				return err
 			}
 			defer st.Close()
+			roles := storeRoles(ctx, st, os.Stderr)
+			refused := roles.Text("wake-not-cleared", nil)
 			p := cmd.String("project")
 			if p == "" {
 				cwd, _ := os.Getwd()
@@ -204,12 +208,12 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			now := time.Now()
 			m, err := wake.CheckDump(wake.DoneIn{Dir: dir, Loaded: loaded, Want: wake.WantParts(cfg.Wake), Now: now})
 			if err != nil {
-				return fmt.Errorf("WAKE NOT CLEARED: %w", err)
+				return fmt.Errorf("%s: %w", refused, err)
 			}
 			if m.Project != p {
-				return fmt.Errorf("WAKE NOT CLEARED: the dump in %s is of project %s, not %s: dump this project's", dir, m.Project, p)
+				return fmt.Errorf("%s: the dump in %s is of project %s, not %s: dump this project's", refused, dir, m.Project, p)
 			}
-			owed, err := owedGroups(ctx, st, p)
+			owed, err := owedGroups(ctx, st, p, roles)
 			if err != nil {
 				return err
 			}
@@ -220,15 +224,16 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			if len(groups) == 0 {
 				fmt.Println("no wake is owed for this project: nothing written")
 			} else {
-				warns, err := st.KVWrite(ctx, p, wake.DoneSet(groups, loaded), nil)
+				set := wake.DoneSetFor(roles, groups, loaded)
+				warns, err := st.KVWrite(ctx, p, set, nil)
 				for _, w := range warns {
 					fmt.Fprintln(os.Stderr, "warning:", w)
 				}
 				if err != nil {
-					return fmt.Errorf("WAKE NOT CLEARED: %w", err)
+					return fmt.Errorf("%s: %w", refused, err)
 				}
-				for _, g := range groups {
-					fmt.Printf("wake cleared (kv %s): %s\n", know.DoneKey(g), loaded)
+				for _, k := range slices.Sorted(maps.Keys(set)) {
+					fmt.Printf("wake cleared (kv %s): %s\n", k, loaded)
 				}
 			}
 			if days := cmd.Int("sweep"); days > 0 {
@@ -267,7 +272,13 @@ func wakeLoadCmd() *cli.Command {
 			} else if f == "" {
 				return fmt.Errorf("give a file, or - for the standard input")
 			}
-			lf, err := wake.ReadListFile(r)
+			st, err := openStore(cmd, 10*time.Second)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			roles := storeRoles(ctx, st, os.Stderr)
+			lf, err := wake.ReadListFileWith(r, roles)
 			if err != nil {
 				return err
 			}
@@ -275,12 +286,7 @@ func wakeLoadCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			st, err := openStore(cmd, 10*time.Second)
-			if err != nil {
-				return err
-			}
-			defer st.Close()
-			proj, prefix := store.GlobalProject, wake.ListPrefix
+			proj, prefix := store.GlobalProject, wake.ListPrefixFor(roles)
 			if layer == wake.LayerProject {
 				proj = cmd.String("project")
 				if proj == "" {
@@ -293,7 +299,7 @@ func wakeLoadCmd() *cli.Command {
 				if proj == "" || proj == store.GlobalProject {
 					return fmt.Errorf("--layer project: no project here (the current directory resolves to none); name one with --project")
 				}
-				prefix = wake.ProjectListPrefix
+				prefix = wake.ProjectListPrefixFor(roles)
 			} else if cmd.IsSet("project") {
 				return fmt.Errorf("--project names the project of a project layer; the global layer has none: drop it, or add --layer project")
 			} else if len(lf.Off) > 0 {
@@ -309,7 +315,7 @@ func wakeLoadCmd() *cli.Command {
 			if lf.List.Empty() && len(lf.Off) == 0 && !cmd.Bool("clear") {
 				return fmt.Errorf("the file has no file, prefix, follow, step or off line: loading it would delete the whole %s layer; add a line, or give --clear to delete it", layer)
 			}
-			plan, err := wake.PlanReplaceLayer(ctx, wake.PlanIn{Store: st, Project: proj, Set: set})
+			plan, err := wake.PlanReplaceLayer(ctx, wake.PlanIn{Store: st, Project: proj, Set: set, Roles: roles})
 			if err != nil {
 				return err
 			}
@@ -353,56 +359,4 @@ func loadLayer(flag, line string) (string, error) {
 		return line, nil
 	}
 	return wake.LayerGlobal, nil
-}
-
-func seedCmd() *cli.Command {
-	return &cli.Command{
-		Name:  "seed",
-		Usage: "write the starter notes, global (the playbook's rules under rule/ tool/ legend/, and one example each of hook/ and sit/) where a key is absent; safe to repeat",
-		Flags: []cli.Flag{&cli.BoolFlag{Name: "dry-run", Usage: "list what would be written"}},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			st, err := openStore(cmd, 10*time.Second)
-			if err != nil {
-				return err
-			}
-			defer st.Close()
-			missing, err := missingSeeds(ctx, st)
-			if err != nil {
-				return err
-			}
-			set := map[string]string{}
-			for _, n := range missing {
-				set[n.Key] = n.Value
-				fmt.Printf("%s%s\n", map[bool]string{true: "would write ", false: "write "}[cmd.Bool("dry-run")], n.Key)
-			}
-			if len(set) == 0 {
-				fmt.Printf("all %d starter notes are there\n", len(playbook.Seed))
-				return nil
-			}
-			if cmd.Bool("dry-run") {
-				return nil
-			}
-			_, err = st.KVWrite(ctx, store.GlobalProject, set, nil)
-			return err
-		},
-	}
-}
-
-// missingSeeds lists the starter notes whose key the store does not hold; a key the user rewrote counts as there.
-func missingSeeds(ctx context.Context, st *store.Store) ([]playbook.Note, error) {
-	keys := make([]string, len(playbook.Seed))
-	for i, n := range playbook.Seed {
-		keys[i] = n.Key
-	}
-	have, err := st.KVHas(ctx, store.GlobalProject, keys)
-	if err != nil {
-		return nil, err
-	}
-	var out []playbook.Note
-	for _, n := range playbook.Seed {
-		if !have[n.Key] {
-			out = append(out, n)
-		}
-	}
-	return out, nil
 }

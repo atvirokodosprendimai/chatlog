@@ -19,8 +19,8 @@ func (f fakeRoots) KnownRoots(context.Context) ([]ProjectRoot, error) { return f
 
 var (
 	pathKeyC = "c0c0c0c" + strings.Repeat("1", 33) // chatlog, the reader, at /ws/chatlog
-	pathKeyD = "d0d0d0d" + strings.Repeat("2", 33) // projd at /ws/projd, alias dep
-	pathKeyT = "e0e0e0e" + strings.Repeat("3", 33) // billing at /ws/billing, no alias
+	pathKeyD = "d0d0d0d" + strings.Repeat("2", 33) // app at /ws/app, alias dep
+	pathKeyT = "e0e0e0e" + strings.Repeat("3", 33) // lib at /ws/lib, no alias
 )
 
 // pathFixture: three projects side by side under the workspace /ws, each with a note; the reader chatlog's root is
@@ -34,7 +34,7 @@ func pathFixture(t *testing.T) (context.Context, *Store) {
 		}
 	}
 	for key, set := range map[string]map[string]string{
-		pathKeyC: {"island/x": "ISLAND X"},
+		pathKeyC: {"zone/x": "ZONE X"},
 		pathKeyD: {"rule/d": "quokka RULE D"},
 		pathKeyT: {"rule/t": "quokka RULE T"},
 	} {
@@ -42,8 +42,8 @@ func pathFixture(t *testing.T) (context.Context, *Store) {
 			t.Fatal(err)
 		}
 	}
-	s.roots = fakeRoots{{Root: "/ws/chatlog", Key: pathKeyC, Alias: "chatlog"}, {Root: "/ws/projd", Key: pathKeyD, Alias: "dep"},
-		{Root: "/ws/billing", Key: pathKeyT}}
+	s.roots = fakeRoots{{Root: "/ws/chatlog", Key: pathKeyC, Alias: "chatlog"}, {Root: "/ws/app", Key: pathKeyD, Alias: "dep"},
+		{Root: "/ws/lib", Key: pathKeyT}}
 	return ctx, s
 }
 
@@ -51,11 +51,11 @@ func pathFixture(t *testing.T) (context.Context, *Store) {
 // are marked so.
 func TestUsesNamesProjectsByPath(t *testing.T) {
 	ctx, s := pathFixture(t)
-	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "projd, ../billing"})
-	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"projd", "billing"}) {
+	usesWrite(t, s, pathKeyC, map[string]string{UsesKey: "app, ../lib"})
+	if u, err := s.Uses(ctx, UsesIn{Project: pathKeyC}); err != nil || !slices.Equal(u.Labels, []string{"app", "lib"}) {
 		t.Fatalf("uses by path: %+v %v", u, err)
 	}
-	if got := usesRead(t, WithUses(ctx), s, pathKeyC, "rule/"); got != "rule/d@projd rule/t@billing" {
+	if got := usesRead(t, WithUses(ctx), s, pathKeyC, "rule/"); got != "rule/d@app rule/t@lib" {
 		t.Fatalf("the rows of the used projects carry their paths: %s", got)
 	}
 	found, err := s.KVFind(WithUses(ctx), KVFindIn{Project: pathKeyC, Query: "quokka"})
@@ -67,17 +67,17 @@ func TestUsesNamesProjectsByPath(t *testing.T) {
 		fk = append(fk, f.Key+"@"+f.Project)
 	}
 	slices.Sort(fk)
-	if strings.Join(fk, " ") != "rule/d@projd rule/t@billing" {
+	if strings.Join(fk, " ") != "rule/d@app rule/t@lib" {
 		t.Fatalf("found by words (the rag): %v", fk)
 	}
 }
 
-// o_project "projd/island_a" stores the project's key with the subfolder, and every read prints the path back:
-// the out-edge, the walk's reached key (read in projd), linked_to_project; "../projd" is the same project.
+// o_project "app/web" stores the project's key with the subfolder, and every read prints the path back:
+// the out-edge, the walk's reached key (read in app), linked_to_project; "../app" is the same project.
 func TestKVLinkOProjectByPathWithSubfolder(t *testing.T) {
 	ctx, s := pathFixture(t)
-	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "applies_to", O: "rule/d", OProject: "projd/island_a"},
-		{S: "island/x", P: "see_also", O: "rule/d", OProject: "../projd"}}, nil); err != nil {
+	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "applies_to", O: "rule/d", OProject: "app/web"},
+		{S: "zone/x", P: "see_also", O: "rule/d", OProject: "../app"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var stored []string
@@ -93,18 +93,18 @@ func TestKVLinkOProjectByPathWithSubfolder(t *testing.T) {
 		stored = append(stored, v)
 	}
 	rows.Close()
-	if !slices.Equal(stored, []string{pathKeyD + "/island_a", pathKeyD}) {
+	if !slices.Equal(stored, []string{pathKeyD + "/web", pathKeyD}) {
 		t.Fatalf("stored o_project: %v", stored)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/d", OProject: "projd/island_a"},
-		{P: "see_also", O: "rule/d", OProject: "projd"}}) {
+	if got := outOf(t, s, pathKeyC, "zone/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/d", OProject: "app/web"},
+		{P: "see_also", O: "rule/d", OProject: "app"}}) {
 		t.Fatalf("out-edges: %+v", got)
 	}
-	got := walkFrom(t, s, pathKeyC, "island/x")
-	if len(got) != 2 || got[0].Project != "projd/island_a" || got[0].Head != "quokka RULE D" || got[1].Project != "projd" {
+	got := walkFrom(t, s, pathKeyC, "zone/x")
+	if len(got) != 2 || got[0].Project != "app/web" || got[0].Head != "quokka RULE D" || got[1].Project != "app" {
 		t.Fatalf("reached: %+v", got)
 	}
-	if subj, err := s.KVLinked(ctx, KVLinkedIn{Project: pathKeyC, O: "rule/d", OProject: "projd/island_a"}); err != nil || !slices.Equal(subj, []string{"island/x"}) {
+	if subj, err := s.KVLinked(ctx, KVLinkedIn{Project: pathKeyC, O: "rule/d", OProject: "app/web"}); err != nil || !slices.Equal(subj, []string{"zone/x"}) {
 		t.Fatalf("linked_to_project by path: %v %v", subj, err)
 	}
 }
@@ -113,26 +113,26 @@ func TestKVLinkOProjectByPathWithSubfolder(t *testing.T) {
 // as the path; a row written before (o_project a key) reads as the same edge, printed by path.
 func TestKVLinkOProjectUnknownPathRefusedOldNamesWork(t *testing.T) {
 	ctx, s := pathFixture(t)
-	err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "deploymnts/island_a"}}, nil)
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "billing, chatlog, projd") {
+	err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: "apq/web"}}, nil)
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "app, chatlog, lib") {
 		t.Fatalf("an unknown path: %v", err)
 	}
-	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "dep"},
-		{S: "island/x", P: "applies_to", O: "rule/t", OProject: "[e0e0e0e]"}}, nil); err != nil {
+	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: "dep"},
+		{S: "zone/x", P: "applies_to", O: "rule/t", OProject: "[e0e0e0e]"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by, o_project) VALUES('island/x', 'part_of', 'rule/d', '2026-12-01T00:00:00.000000000Z', 0, ?, '', ?)`, pathKeyC, pathKeyD); err != nil {
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO kv_link(s, p, o, time, deleted, project, stated_by, o_project) VALUES('zone/x', 'part_of', 'rule/d', '2026-12-01T00:00:00.000000000Z', 0, ?, '', ?)`, pathKeyC, pathKeyD); err != nil {
 		t.Fatal(err)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "billing"},
-		{P: "part_of", O: "rule/d", OProject: "projd"}, {P: "see_also", O: "rule/d", OProject: "projd"}}) {
+	if got := outOf(t, s, pathKeyC, "zone/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "lib"},
+		{P: "part_of", O: "rule/d", OProject: "app"}, {P: "see_also", O: "rule/d", OProject: "app"}}) {
 		t.Fatalf("old names and an old row: %+v", got)
 	}
 	// a reader whose root the cache does not hold has no workspace: a path is refused, saying why
-	if _, err := s.KVWrite(ctx, "other", map[string]string{"island/o": "O"}, nil); err != nil {
+	if _, err := s.KVWrite(ctx, "other", map[string]string{"zone/o": "O"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.KVLink(ctx, "other", []Link{{S: "island/o", P: "see_also", O: "rule/d", OProject: "projd/island_a"}}, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "workspace") {
+	if err := s.KVLink(ctx, "other", []Link{{S: "zone/o", P: "see_also", O: "rule/d", OProject: "app/web"}}, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "workspace") {
 		t.Fatalf("no workspace: %v", err)
 	}
 }
@@ -153,31 +153,31 @@ func (c countRoots) KnownRoots(ctx context.Context) ([]ProjectRoot, error) {
 // the root cache once.
 func TestKVLinkOProjectOldNamesAndPathsBothTried(t *testing.T) {
 	ctx, s := pathFixture(t)
-	if err := s.AddAlias(ctx, pathKeyD, "billing"); err != nil { // the alias billing names D; the folder billing is T
+	if err := s.AddAlias(ctx, pathKeyD, "lib"); err != nil { // the alias lib names D; the folder lib is T
 		t.Fatal(err)
 	}
 	reads := 0
 	s.roots = countRoots{s.roots.(fakeRoots), &reads}
-	err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: "billing"}}, nil)
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "[d0d0d0d]") || !strings.Contains(err.Error(), "../billing") {
+	err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: "lib"}}, nil)
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "[d0d0d0d]") || !strings.Contains(err.Error(), "../lib") {
 		t.Fatalf("an alias of one and a folder of another: %v", err)
 	}
 	reads = 0
-	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "island/x", P: "applies_to", O: "rule/t", OProject: "../billing"},
-		{S: "island/x", P: "see_also", O: "rule/d", OProject: "dep/island_a"}}, nil); err != nil {
+	if err := s.KVLink(ctx, pathKeyC, []Link{{S: "zone/x", P: "applies_to", O: "rule/t", OProject: "../lib"},
+		{S: "zone/x", P: "see_also", O: "rule/d", OProject: "dep/web"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if reads != 1 {
 		t.Fatalf("one kv_link read the root cache %d times", reads)
 	}
-	if got := outOf(t, s, pathKeyC, "island/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "billing"},
-		{P: "see_also", O: "rule/d", OProject: "projd/island_a"}}) {
-		t.Fatalf("../billing and dep/island_a: %+v", got)
+	if got := outOf(t, s, pathKeyC, "zone/x"); !slices.Equal(got, []Edge{{P: "applies_to", O: "rule/t", OProject: "lib"},
+		{P: "see_also", O: "rule/d", OProject: "app/web"}}) {
+		t.Fatalf("../lib and dep/web: %+v", got)
 	}
 	// a delete whose name names no project now finds the live edge by its label, or is refused naming the live ones
-	for _, name := range []string{"gone/island_a", "billing"} {
-		err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "island/x", P: "see_also", O: "rule/d", OProject: name}})
-		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "projd/island_a") {
+	for _, name := range []string{"gone/web", "lib"} {
+		err := s.KVLink(ctx, pathKeyC, nil, []Link{{S: "zone/x", P: "see_also", O: "rule/d", OProject: name}})
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "app/web") {
 			t.Fatalf("a delete naming %s: %v", name, err)
 		}
 	}
@@ -188,8 +188,8 @@ func TestKVLinkOProjectOldNamesAndPathsBothTried(t *testing.T) {
 func TestWorkspaceIsTheFolderOfTheRequestsRoot(t *testing.T) {
 	ctx, s := pathFixture(t)
 	s.roots = fakeRoots{{Root: "/a/chatlog", Key: pathKeyC, Alias: "chatlog"}, {Root: "/b/chatlog", Key: pathKeyC, Alias: "chatlog"},
-		{Root: "/b/projd", Key: pathKeyD, Alias: "dep"}}
-	l := Link{S: "island/x", P: "see_also", O: "rule/d", OProject: "projd/island_a"}
+		{Root: "/b/app", Key: pathKeyD, Alias: "dep"}}
+	l := Link{S: "zone/x", P: "see_also", O: "rule/d", OProject: "app/web"}
 	if err := s.KVLink(ctx, pathKeyC, []Link{l}, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("from /a (the best root by name): %v", err)
 	}
@@ -197,8 +197,8 @@ func TestWorkspaceIsTheFolderOfTheRequestsRoot(t *testing.T) {
 	if err := s.KVLink(bctx, pathKeyC, []Link{l}, nil); err != nil {
 		t.Fatalf("from /b: %v", err)
 	}
-	out, _, err := s.KVEdges(bctx, pathKeyC, []string{"island/x"}, time.Time{})
-	if err != nil || len(out["island/x"]) != 1 || out["island/x"][0].OProject != "projd/island_a" {
+	out, _, err := s.KVEdges(bctx, pathKeyC, []string{"zone/x"}, time.Time{})
+	if err != nil || len(out["zone/x"]) != 1 || out["zone/x"][0].OProject != "app/web" {
 		t.Fatalf("read from /b: %+v %v", out, err)
 	}
 }

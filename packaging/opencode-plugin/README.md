@@ -73,7 +73,7 @@ list; context held for a session is added there once. PermissionDenied is not wi
 carries no tool call, and chatlog prints nothing for it.
 
 ## Tool names
-chatlog's hook notes, gates and sit/ signatures match Claude Code's tool names (`Bash`, `Read`, ...) and the Claude
+chatlog's hook notes, gates and situation signatures match Claude Code's tool names (`Bash`, `Read`, ...) and the Claude
 input keys (`command`, `file_path`). One table in `src/translate.ts` maps opencode's names; argument keys go from
 camelCase to snake_case (`filePath` -> `file_path`, `oldString` -> `old_string`), and a file tool's `path` becomes
 `file_path`.

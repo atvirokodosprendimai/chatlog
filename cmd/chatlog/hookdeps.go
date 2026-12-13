@@ -18,7 +18,7 @@ import (
 // hookDepsIn is what one hook event is handled with, wherever it runs: `chatlog hook` on its own store, or the
 // server's POST /hook on the server's store. Both build hook.Deps here, so the two paths cannot drift apart.
 type hookDepsIn struct {
-	Dir    string // the data dir of Store: the spool, the events file and the knowledge cursors live there
+	Dir    string // the data dir of Store: the spool, the events file and the cursors of the pushed notes live there
 	Store  *store.Store
 	Config config.File
 	// Recall searches notes by meaning: the local path asks the socket, the server searches itself.

@@ -1,8 +1,8 @@
-# chatlog mcp as a Claude Code channel (2026-12-06)
+# chatlog mcp as a Claude Code channel
 Up: index.md
 
-A session started with `claude --dangerously-load-development-channels server:chatlog` starts a turn by itself when a
-fleet agent pushes `agent/<name>` (done, blocked) or someone pushes a `global/core/` request: no waiter script, no poll.
+A session started with `claude --dangerously-load-development-channels server:chatlog` starts a turn by itself when
+another session or agent pushes to a queue it listens to (done, blocked, a request): no waiter script, no poll.
 
 ## The pipe
 `kv_queue push` (MCP, `POST /kv/queue`, `chatlog q push`) -> the server's one writer commits the item -> FileNotifier appends
@@ -10,20 +10,22 @@ one line `{project, prefix, seq, key, item, at}` to `<data-dir>/queue-events.jso
 follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel` on its stdout -> Claude Code shows
 `<channel source="chatlog" prefix=.. seq=.. key=.. project=..>prefix seq item</channel>` and, when idle, starts a turn.
 
-## The contract (Claude Code channels reference, read 2026-12-06)
+## The contract (Claude Code channels reference)
 - At initialize the server declares `capabilities.experimental["claude/channel"] = {}` (only with the channel on).
 - An event is `notifications/claude/channel` with `params.content` (the tag's body) and `params.meta` (each entry an attribute;
   keys letters, digits and underscores only). Claude Code acknowledges nothing; events that arrive while it is busy are
   delivered together at the next turn. Channels work in interactive sessions only; under `claude -p` the flag is ignored.
-- No instructions line: `mcpserver.Core` is at 1497 of the 1500-character cap; the tag's attributes carry the meaning.
+- No instructions line: the MCP instructions (the mcp-instructions text) are kept under the 1500-character cap; the tag's attributes carry the meaning.
 
 ## What is sent (internal/channel/channel.go, table test channel_test.go)
-- The line's prefix is under one of `--channel-prefixes` (default `agent/,global/core/`; `agent/` takes `agent` and `agent/x`,
-  never `agentx`), and the line is this session's: its project is one of the session's names (the key the server resolves
-  it to via `GET /project`, and the name it was given), or the prefix starts `global/`, or the project is `global`.
+- The line's prefix is under one of the channel prefixes: `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` when given,
+  else the `channel` role (docs/system.md; default none: no queue push is sent until a user names them). `team/` takes
+  `team` and `team/x`, never `teamx`. And the line is this session's: its project is one of the session's names (the key
+  the server resolves it to via `GET /project`, and the name it was given), or the prefix starts `global/`, or the
+  project is `global`.
 - content = `<prefix> <seq> <item>` on one line (the key when an older line has no item); meta = prefix, seq, key, project.
-- A push's event names the project by its key since this branch: the `/kv/queue` handler resolves the name before the op
-  (fleet agents run with an alias in CHATLOG_PROJECT, the main session by its root commit: one project, two spellings).
+- A push's event names the project by its key: the `/kv/queue` handler resolves the name before the op (an agent may run
+  with an alias in CHATLOG_PROJECT, the main session by its root commit: one project, two spellings).
 
 ## The loop (internal/channel/emit.go, follow.go, watch_linux.go)
 - Order: make the inotify watcher, take the file's length (start: nothing pushed before the session is sent), wait for the
@@ -34,33 +36,36 @@ follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel
   by a read deadline at a fixed past instant.
 - Ports: File (OSFile / memFile), Watcher (inotify / a channel), Send (mcp-go / a channel); Translate is pure.
 
-## Knowledge lines (internal/knowpush, task/kpush, 2026-12-07)
+## Knowledge lines (internal/knowpush)
 A new piece of global knowledge reaches every live session, not only the next wake (above all a solution).
 - pipe: kv_write / kv_link (server, the one writer) -> the store says in the write's own transaction which set keys changed
   (`KVWriteOut`: no live row, or another value) and which added links are new (`KVLinkOut`) -> `knowpush.Collect` reads
   their edges and heads once -> `Classify` (pure) -> one line per note on the same `queue-events.jsonl` ->
   `channel.Translate` in each `chatlog mcp` (and the prompt hook, docs/hooks.md) -> one channel event.
-- Knowledge = a GLOBAL note that is `rule/*` or `lesson/*`; `known/*` or `fact/*` with a `solved_by` (or `fixed_by`) edge
-  out; or any other note a `solved_by` edge points at (kind `solution`). A project's note never; a note rewritten
-  with the value it holds never (no second event); a link added again never. A counter note never: a key
-  `<note key>/sightings` (raised by `kv_write inc` each time a note is seen again, e.g. `lesson/x/sightings`) is skipped
-  first whatever its shelf, as is a `solved_by` to or from one (`knowpush.Counter`, task/kpsight).
-- A `tool/*` note is never knowledge (task/notool, 2026-12-13; it was kind `tool` from task/chatpush65): neither when its
-  value changes nor when a `solved_by` points at it. Why: tool notes are written for the tools one session works on, and
-  pushing each change to every session made them noise in all the others; a session that calls a tool already gets its
-  note at that moment, from the pretool rag hook note. The problem a `solved_by` names (a `known/` or `fact/`) is still
-  sent, so the solution reaches every session through that line, and `kv_read keys [<tool key>]` reads the tool note.
-  PROMISE: no knowledge line has a key under `tool/` (`knowpush.Classify` skips it first, after the counter check: one
-  place decides). DEFERRED: a session that does not call the tool hears of its change only at the next wake; the kind
-  `tool` is gone from the line, an older reader never needed it.
-- When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem and, when it
-  is a global note and not a `tool/` one, its solution. A `known/` written first and linked after is sent at the link.
-- The line: `{"project":"global","prefix":"knowledge","key":"rule/x","item":"knowledge: rule/x - <head>","kind":"rule",
-  "islands":["webshop"],"at":...}`; the head's first line, at most 300 bytes. An older `chatlog mcp` skips it (its
-  prefix list does not hold `knowledge`).
-- The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (rule, lesson, known, fact or solution).
-  Read the note with `kv_read keys [<key>]`.
-- Debounce (internal/channel/debounce.go, task/tunnel-G 2026-12-10; a batch writer once made ~150 wakes in 4 minutes):
+- Which shelves are knowledge is the memory's say (roles, docs/system.md): knowledge = a GLOBAL note under a prefix of the
+  `knowledge` role; when that prefix is also one of `knowledge_solved`, only with a `solved_by` (or `fixed_by`) edge out;
+  or any other note a `solved_by` edge points at (kind `solution`). With no role notes no shelf is knowledge and only
+  solutions are sent. A project's note never; a note rewritten with the value it holds never (no second event); a link
+  added again never. A counter note never: a key `<note key>/sightings` (raised by `kv_write inc` each time a note is
+  seen again, e.g. `memo/x/sightings`) is skipped first whatever its shelf, as is a `solved_by` to or from one
+  (`knowpush.Counter`).
+- A note under the `tools` role's prefix is never knowledge, even when the knowledge list holds that prefix: neither when
+  its value changes nor when a `solved_by` points at it. Why: tool notes are written for the tools one session works
+  on, and pushing each change to every session made them noise in all the others; a session that calls a tool already
+  gets its note at that moment, from the pretool hook. The problem a `solved_by` names is still sent, so the solution
+  reaches every session through that line, and `kv_read keys [<tool key>]` reads the tool note.
+  PROMISE: no knowledge line has a key under the tools prefix (`knowpush.Classify` skips it first, after the counter
+  check: one place decides). DEFERRED: a session that does not call the tool hears of its change only at the next wake.
+- When: a write that changes the value of such a note; a NEW `solved_by` from a global note sends the problem (when it
+  sits under a `knowledge_solved` prefix) and, when it is a global note and not a tool note, its solution. A note under a
+  `knowledge_solved` prefix written first and linked after is sent at the link.
+- The line (made-up shelves `memo/`, scope `zone/`): `{"project":"global","prefix":"knowledge","key":"memo/x",
+  "item":"knowledge: memo/x - <head>","kind":"memo","islands":["garden"],"at":...}`; the head's first line, at most 300
+  bytes; the scopes travel in the field kvq names `islands`. An older `chatlog mcp` skips it (its prefix list does not
+  hold `knowledge`).
+- The event: content `knowledge: <key> - <head>`, meta `key` and `kind` (the knowledge prefix without its `/`, or
+  `solution`). Read the note with `kv_read keys [<key>]`.
+- Debounce (internal/channel/debounce.go; a batch writer once made ~150 wakes in 4 minutes):
   the first knowledge piece of a quiet session goes at once in the form above and opens a window (default 30s); the
   pieces that come in it are held and go as ONE event at its end: `knowledge: N new/changed notes: k1 k2 ... (+M more)`,
   meta `kind=batch`, `count=N`, ten keys named in the order they came, no heads (read them with `kv_read keys`). A held
@@ -70,25 +75,28 @@ A new piece of global knowledge reaches every live session, not only the next wa
   normally is sent then, and a batch its timer is sending is waited for; a killed process loses what it held.
   Send is called from the loop and from a window's timer (the real one only queues).
   Time is the `Clock` port (clock.go); the tests run on a fake clock (debounce_test.go).
-- Islands: a note with `applies_to island/<name>` (or `global/island/<name>`, `island/common`) is that island's: it goes
-  only to sessions whose project's wake follows the node, i.e. a follow line (`global/wake/follow/<n>` or the project's
-  `wake/follow/<n>`, `PREFIX DEPTH`, after the project's `off` keys) whose prefix the node `island/<name>` starts with
-  (`island/` follows every island). Every other knowledge line goes to every session.
+- Scopes: with the `scope` role set (say `zone/`), a note linked by the `scope_edge` word (default `applies_to`) to a
+  scope node `zone/<name>` (or `global/zone/<name>`) is that scope's: it goes only to sessions whose project's wake
+  follows the node, i.e. a follow line (`global/<wake>follow/<n>` or the project's `<wake>follow/<n>`, `PREFIX DEPTH`,
+  after the project's `off` keys) whose prefix the node `zone/<name>` starts with (`zone/` follows every scope). Every
+  other knowledge line goes to every session. No `scope` role (the default): no note is scoped.
 - The follow lines are read once through the server at the start (asked again at each turn until the server answers, like
-  the project key; until then no island's line is sent). A follow line changed mid-session counts from the next session.
-- An island link added after the note was sent does not send it again: the first line went to every session.
+  the project key; until then no scoped line is sent). A follow line changed mid-session counts from the next session.
+- A scope link added after the note was sent does not send it again: the first line went to every session.
+- The roles reach the channel as `mcpserver.ChannelIn.Roles` (read once when `chatlog mcp` starts; zero: the defaults).
 
 ## Knobs
 - `chatlog mcp --channel off` or `CHATLOG_CHANNEL=off` (also 0, false, no): off (no capability, no watcher). Default on.
   Another word is off with one stderr line: a word the server cannot read never stops the MCP server and its tools.
 - `--channel-knowledge off` or `CHATLOG_CHANNEL_KNOWLEDGE=off` (same words, same rule for another word): no knowledge lines.
   Default on. `--channel off` turns them off too.
-- The knowledge window: the global note `global/hook/channel/knowledge/window`, its first word a Go duration (`45s`, `2m`;
+- The knowledge window: the global note `global/<hooks>channel/knowledge/window` (`<hooks>` the `hooks` role's prefix;
+  `channel.KnowledgeWindowNote(roles)`), its first word a Go duration (`45s`, `2m`;
   the rest may say why). Read through the server at the start and at each turn until it answers, like the follow lines;
   counts from the next window. No note: 30s. A bad value (not a duration, or under the 1s minimum): 30s and one stderr
   line (not clamped to 1s).
   A note, not a flag: one write changes every session's window, no MCP config edited per session.
-- `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated).
+- `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated): overrides the `channel` role.
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
 
 ## Known limits
@@ -101,8 +109,8 @@ A new piece of global knowledge reaches every live session, not only the next wa
 - An item is shown to the model as written: anyone who can push to this user's server (the same user's processes) can put
   a line in front of the session; the same holds for every kv note it reads.
 
-## How it was proven (2026-12-06, host-1)
+## How it was proven (2026-12-06)
 - Tests: channel (Translate table, kvq round trip, Follower, Run with fakes, real inotify), mcpserver (the stdio server over
   pipes: initialize declares the capability, a push after initialized comes out as one notification; off declares nothing).
-- Real binaries: `chatlog server` + `chatlog project alias KEY teis` + `chatlog mcp` (CHATLOG_PROJECT=KEY) +
-  `chatlog q push --project teis|other ...`: the alias push came out by key, another project's did not, a global one did.
+- Real binaries: `chatlog server` + `chatlog project alias KEY proj` + `chatlog mcp` (CHATLOG_PROJECT=KEY) +
+  `chatlog q push --project proj|other ...`: the alias push came out by key, another project's did not, a global one did.

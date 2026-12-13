@@ -13,16 +13,18 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // MaxReminders is how many owed situations a prompt names; the rest are counted.
 const MaxReminders = 3
 
-// Reminder is the line an owed situation puts on a prompt: short, naming the command that loads and the key that finishes.
-// It says in a line what Report.Outline and Answer say in full (read every page, answer with the LOADED line, write the done key).
-func Reminder(a know.Arm, dir string) string {
+// Reminder is the line an owed situation puts on a prompt: short, naming the command that loads and the key that finishes
+// (under the situations role). It says in a line what Report.Outline and Answer say in full (read every page, answer with
+// the LOADED line, write the done key).
+func Reminder(roles system.Roles, a know.Arm, dir string) string {
 	return fmt.Sprintf("WAKE NOT DONE (%s, since %s): run chatlog wake --dump %s, read EVERY page in ONE turn in parallel, then kv_write %s = its LOADED line, tell the user.",
-		plain(a.Source, 16), a.Since.UTC().Format(time.RFC3339), shellQuote(dir), know.DoneKey(a.Group))
+		plain(a.Source, 16), a.Since.UTC().Format(time.RFC3339), shellQuote(dir), doneKey(roles, a.Group))
 }
 
 // plain is free text cut to max bytes with anything but letters, digits and . _ - turned into ?: it is the hook's input,
@@ -49,15 +51,19 @@ func shellQuote(s string) string {
 	return s
 }
 
-// Reminders is the lines for the owed situations, the first MaxReminders, then a count of the rest; "" when nothing is owed.
-func Reminders(arms []know.Arm, dir string) string {
+// Reminders is RemindersFor with the default roles.
+func Reminders(arms []know.Arm, dir string) string { return RemindersFor(system.Roles{}, arms, dir) }
+
+// RemindersFor is the lines for the owed situations, the first MaxReminders, then a count of the rest; "" when nothing is
+// owed.
+func RemindersFor(roles system.Roles, arms []know.Arm, dir string) string {
 	var lines []string
 	for i, a := range arms {
 		if i == MaxReminders {
-			lines = append(lines, fmt.Sprintf("(+%d more owed: kv_read prefix sit/ and look for /armed)", len(arms)-MaxReminders))
+			lines = append(lines, fmt.Sprintf("(+%d more owed: kv_read prefix %s and look for /armed)", len(arms)-MaxReminders, roles.Prefix("situations")))
 			break
 		}
-		lines = append(lines, Reminder(a, dir))
+		lines = append(lines, Reminder(roles, a, dir))
 	}
 	return strings.Join(lines, "\n")
 }

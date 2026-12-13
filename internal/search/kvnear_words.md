@@ -1,12 +1,12 @@
-# KVNear in words (2026-12-10, part I of tunnel: near on a store of live size)
+# KVNear in words (near on a store of real size)
 
-Why. On the live store (thousands of kv keys, the server's embedder) every kv_write of a known/ key answered
+Why. On a store of real size (thousands of kv keys, the server's embedder) every kv_write of a known/ key answered
 `near: nearest notes not read: nearest notes by words (embed: context deadline exceeded): context deadline exceeded`.
 The word search ran only after the meaning search, with what was left of the one 1 s bound (rel.Budget); the meaning
 search took the whole bound, so the words had none.
 
-Measured (2026-12-10, a throwaway test, not committed: 5000 notes on 7 shelves, 25 words each, one row per key,
-1024-dim unit vectors; this host, warm, two runs each):
+Measured (a throwaway test, not committed: 5000 notes on 7 shelves, 25 words each, one row per key,
+1024-dim unit vectors; warm, two runs each):
 - (a) the embed call: a fake that answers at once; the live embedder's time is not measured here (no network). Today
   it gets 3/4 of the time left (750 ms of 1 s).
 - (b) KVVec.Query over every vector: 11-12 ms. The scan is NOT the cost. What follows it is: KVLatestWith over all
@@ -37,7 +37,7 @@ Invariants.
 
 Trade-off. The word search now starts on every call, also when the meaning search will answer every note: up to
 ~210 ms of reads at 5000 notes (3 notes x 4 shelves) spent for nothing then, though stopped when meaning answers first.
-Taken because a word answer that starts only after the meaning search may get no time at all (the live failure).
+Taken because a word answer that starts only after the meaning search may get no time at all (the failure above).
 
 Ports (Service fields; nil is the real thing). NearReads: what KVNear reads of the store (KVFind, KVLatestWith);
 *store.Store is one; a test counts the reads or sees the 4 shelves searched. NearShare: the meaning search's ctx from
@@ -45,7 +45,7 @@ the caller's; nil is meaningCtx (3/4 of what ctx has left, wall clock). The call
 rel.Budget); a test passes a bound it ends on demand (fakeBound), so no test waits on a clock. internal/channel's
 Clock shape (Now/AfterFunc) is not on this branch; a func field is the smallest port that fits a ctx-shaped bound.
 
-DEFERRED (measured 2026-12-10, 5000 notes, see the measure above).
+DEFERRED (measured on 5000 notes, see the measure above).
 - An index of live ids: the one live read is still KVLatestWith over every vector's id (~170 ms at 5000 notes,
   growing with the store), because the vector query returns every vector (Count) before the shelf and scope filters.
 - KVFind's growth: the word search reads each key's last value through latestLive (a GROUP BY over the kv table) per

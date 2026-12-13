@@ -9,7 +9,7 @@ length; or every vector chatlog recorded (a kv row in kv_vec, an exchange with a
 and those chunks are at least as many as the chromem index's vectors. A count alone is not enough: rows of no note or of
 another model's length could match the count while a note is missing. Otherwise chromem answers exactly as before: a chunks table filled only in part
 (the normal state while doctor --fix or the embed-time writer is filling it) never hides a note that has only a chromem
-vector. kv_search reads the live notes (`KVLatestWith`, 87% of its time on a 20960-note store) only for the top
+vector. kv_search reads the live notes (`KVLatestWith`, 87% of its time on a store of 20960 notes) only for the top
 candidates, not for every vector, and still gives the answer the old path gave.
 
 ## Why no vec1 virtual table
@@ -70,7 +70,7 @@ through the scalar function vec1 registers on every connection.
 
 ## The page size and the widening
 First page: max(limit x 50, 500) candidates. 500 ids is one KVLatestWith batch (its statements bind 500 ids), the unit of
-its cost (~15 ms on the measured store: 612 ms / 42 batches). On that store (8 projects x 5 revisions) about one vector in
+its cost (~15 ms on the measured store: 612 ms / 42 batches). On that store (a few projects, several revisions of each note) about one vector in
 40 is a live note in a given project's scope, so 50 per wanted hit expects about 1.25 x the limit on the first page.
 Widening: x4 once (500, then 2000); a second page still short asks every vector at once, so a search pays at most three
 scans. A project whose own and global notes are fewer than the limit (a used project's notes fill it) never fills own,

@@ -18,16 +18,15 @@ import (
 // reads it whole.
 const LinkedBodyMax = 2000
 
-// ValueKey says whether a key linked to a situation is printed whole when the situation matches: rule/, lesson/, known/,
-// fact/, tool/ and their global/ forms. Any other key (sit/, legend/, ...) stays a name in the rules: list.
-func ValueKey(key string) bool {
+// ValueKey says whether a key linked to a situation is printed whole when the situation matches: a key under a
+// knowledge shelf or the tools shelf (roles knowledge and tools), or its global/ form. Any other key stays a name in
+// the rules: list.
+func (s Shelves) ValueKey(key string) bool {
 	k := strings.TrimPrefix(key, "global/")
-	for _, p := range [...]string{"rule/", "lesson/", "known/", "fact/", "tool/"} {
-		if strings.HasPrefix(k, p) {
-			return true
-		}
+	if tools := s.Roles.Prefix("tools"); tools != "" && strings.HasPrefix(k, tools) {
+		return true
 	}
-	return false
+	return s.Roles.HasPrefix("knowledge", k)
 }
 
 // KeyMark is what a printed note is remembered by in a session: its key and a short hash of its value and body, so a
@@ -55,12 +54,12 @@ type LinkedOut struct {
 // LinkedValues is the notes linked to a matched situation printed whole, each once a session while its value stands:
 // a name is not the lesson. A note already printed is left to the rules: list; one past the cap is named with the call
 // that reads it, never cut silently.
-func LinkedValues(in LinkedIn) LinkedOut {
+func (s Shelves) LinkedValues(in LinkedIn) LinkedOut {
 	var out LinkedOut
 	var items []string
 	used := 0
 	for _, e := range in.Rows {
-		if !ValueKey(e.Key) || in.Seen[KeyMark(e)] {
+		if !s.ValueKey(e.Key) || in.Seen[KeyMark(e)] {
 			continue
 		}
 		item := e.Key + ": " + e.Value

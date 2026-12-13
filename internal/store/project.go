@@ -58,7 +58,7 @@ func (s *Store) putRootKey(root, key string) error {
 }
 
 // ResolveProject turns a project as a caller named it into its key: an alias, a short sha, a key, "global" or "*" (kept
-// as they are). A name that is none of these is a project of its own, under that name (a fleet agent's CHATLOG_PROJECT).
+// as they are). A name that is none of these is a project of its own, under that name (an agent's CHATLOG_PROJECT).
 func (s *Store) ResolveProject(ctx context.Context, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if n, ok := strings.CutPrefix(name, "["); ok {

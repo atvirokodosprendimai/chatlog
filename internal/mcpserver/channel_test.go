@@ -24,6 +24,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/testenv"
 )
 
@@ -57,7 +58,7 @@ func (s *sizedFile) Size() (int64, error) {
 // another project's push does not. The events file is a real file in a temp dir; the watcher is the fake.
 func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 	events := filepath.Join(t.TempDir(), "queue-events.jsonl")
-	if err := os.WriteFile(events, []byte(`{"project":"KEY","prefix":"agent/old","seq":1,"key":"agent/old/000001","item":"before"}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(events, []byte(`{"project":"KEY","prefix":"team/old","seq":1,"key":"team/old/000001","item":"before"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	wake := wakeWatcher(make(chan struct{}))
@@ -71,7 +72,7 @@ func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 		done <- serve(ctx, stdioIn{Server: newServerFor(nil, "test", project.ID{Key: "KEY", Name: "x"}), Stdin: inR, Stdout: outW,
 			Log: func(s string) { t.Log(s) },
 			Channel: &channel.RunIn{File: file, Watch: wake,
-				Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/", "global/core/"}}}})
+				Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"team/", "global/desk/"}}}})
 	}()
 	out := bufio.NewScanner(outR)
 	next := func() map[string]any {
@@ -103,8 +104,8 @@ func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"project":"OTHER","prefix":"agent/y","seq":1,"key":"agent/y/000001","item":"not mine"}` + "\n" +
-		`{"project":"KEY","prefix":"agent/chanemit","seq":3,"key":"agent/chanemit/000003","item":"done chat task/chanemit abc"}` + "\n"); err != nil {
+	if _, err := f.WriteString(`{"project":"OTHER","prefix":"team/y","seq":1,"key":"team/y/000001","item":"not mine"}` + "\n" +
+		`{"project":"KEY","prefix":"team/chanemit","seq":3,"key":"team/chanemit/000003","item":"done chat job/chanemit abc"}` + "\n"); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
@@ -112,8 +113,8 @@ func TestStdioServerSendsAPushAsAChannelNotification(t *testing.T) {
 	n := next()
 	params, _ := n["params"].(map[string]any)
 	meta, _ := params["meta"].(map[string]any)
-	if n["method"] != "notifications/claude/channel" || params["content"] != "agent/chanemit 3 done chat task/chanemit abc" ||
-		meta["seq"] != "3" || meta["key"] != "agent/chanemit/000003" || meta["project"] != "KEY" || meta["prefix"] != "agent/chanemit" {
+	if n["method"] != "notifications/claude/channel" || params["content"] != "team/chanemit 3 done chat job/chanemit abc" ||
+		meta["seq"] != "3" || meta["key"] != "team/chanemit/000003" || meta["project"] != "KEY" || meta["prefix"] != "team/chanemit" {
 		t.Fatalf("the push as one channel notification (the old line and another project's are not sent): %v", n)
 	}
 	inW.Close() // stdin ends: the server returns
@@ -176,33 +177,56 @@ func TestKnowledgeSwitchReadsTheSameWords(t *testing.T) {
 	}
 }
 
-// channelFor: off makes nothing; on makes the ports with this session's project and prefixes; a watcher that cannot
-// be made (here: the data dir does not exist) is an error, and Serve then runs without the channel.
+// channelRoles is a made-up setup resolved from role notes.
+func channelRoles(notes map[string]string) system.Roles {
+	var in system.ResolveIn
+	for k, v := range notes {
+		in.Notes = append(in.Notes, system.Note{Key: system.Root + k, Value: v})
+	}
+	return system.Resolve(in).Roles
+}
+
+// channelFor: off makes nothing; on makes the ports with this session's project and prefixes (the flag's, else the
+// channel role's); a watcher that cannot be made (here: the data dir does not exist) is an error, and Serve then runs
+// without the channel.
 func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
 	here := project.ID{Key: "KEY", Name: "x"}
 	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Here: here}); ch != nil || err != nil {
 		t.Fatalf("off: %v %v", ch, err)
 	}
 	dir := t.TempDir()
-	on := ChannelIn{On: true, EventsPath: filepath.Join(dir, "queue-events.jsonl"), Prefixes: []string{"agent/"}}
-	ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here})
-	if runtime.GOOS != "linux" {
-		if !errors.Is(err, channel.ErrUnsupported) || ch != nil {
-			t.Fatalf("no inotify here: %v %v", ch, err)
+	roles := channelRoles(map[string]string{"channel": "team/ global/desk/"})
+	events := filepath.Join(dir, "queue-events.jsonl")
+	for _, c := range []struct {
+		name string
+		in   ChannelIn
+		want []string
+	}{
+		{"the flag's prefixes", ChannelIn{On: true, EventsPath: events, Prefixes: []string{"crew/"}, Roles: roles}, []string{"crew/"}},
+		{"no flag: the channel role", ChannelIn{On: true, EventsPath: events, Roles: roles}, []string{"team/", "global/desk/"}},
+		{"no flag, no role note: none", ChannelIn{On: true, EventsPath: events}, nil},
+	} {
+		ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: c.in, Here: here})
+		if runtime.GOOS != "linux" {
+			if !errors.Is(err, channel.ErrUnsupported) || ch != nil {
+				t.Fatalf("no inotify here: %v %v", ch, err)
+			}
+			return
 		}
-		return
+		if err != nil || ch == nil || ch.Watch == nil || ch.Projects == nil ||
+			!slices.Equal(ch.Filter.Projects, []string{"KEY"}) || !slices.Equal(ch.Filter.Prefixes, c.want) ||
+			ch.Filter.Roles.Value("channel") != c.in.Roles.Value("channel") {
+			t.Fatalf("%s: %+v %v", c.name, ch, err)
+		}
 	}
-	if err != nil || ch == nil || ch.Watch == nil || ch.Projects == nil ||
-		!slices.Equal(ch.Filter.Projects, []string{"KEY"}) || !slices.Equal(ch.Filter.Prefixes, []string{"agent/"}) {
-		t.Fatalf("on: %+v %v", ch, err)
-	}
-	on.EventsPath = filepath.Join(dir, "no-such-dir", "queue-events.jsonl")
+	on := ChannelIn{On: true, EventsPath: filepath.Join(dir, "no-such-dir", "queue-events.jsonl"), Prefixes: []string{"team/"}}
 	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here}); ch != nil || err == nil {
 		t.Fatalf("a data dir that does not exist: %v %v", ch, err)
 	}
 }
 
-// The knowledge window is the global note's value read through the server; no note is "" (the channel's default).
+// The knowledge window is the global note's value read through the server, the note under the hooks prefix of the roles;
+// no note is "" (the channel's default).
 func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
@@ -218,13 +242,28 @@ func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
 	c := api.NewClient(sock)
-	if v, err := windowNote(t.Context(), c); v != "" || err != nil {
+	roles := channelRoles(map[string]string{"hooks": "ctl/"})
+	if v, err := windowNote(t.Context(), c, roles); v != "" || err != nil {
 		t.Fatalf("no note: %q %v", v, err)
 	}
-	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{channel.KnowledgeWindowNote: "45s note"}, nil); err != nil {
+	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{"global/ctl/channel/knowledge/window": "45s why"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := windowNote(t.Context(), c); v != "45s note" || err != nil {
+	if v, err := windowNote(t.Context(), c, roles); v != "45s why" || err != nil {
 		t.Fatalf("the note: %q %v", v, err)
+	}
+	if v, err := windowNote(t.Context(), c, system.Roles{}); v != "" || err != nil {
+		t.Fatalf("the default hooks prefix holds no note: %q %v", v, err)
+	}
+	// the follow lines are read under the wake role's prefix: a made-up one, and none under the default
+	boot := channelRoles(map[string]string{"wake": "boot/", "scope": "zone/"})
+	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{"global/boot/follow/1": "zone/north 0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Contains(got, "zone/north") {
+		t.Fatalf("follow lines under boot/: %q %v", got, err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", system.Roles{}); err != nil || slices.Contains(got, "zone/north") {
+		t.Fatalf("the default wake prefix holds no such line: %q %v", got, err)
 	}
 }

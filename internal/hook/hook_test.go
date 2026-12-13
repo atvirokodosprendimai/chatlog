@@ -38,9 +38,9 @@ func newRig(t *testing.T) *rig {
 	}
 	t.Cleanup(func() { st.Close() })
 	r := &rig{t: t, now: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC), dir: dir}
-	vilnius, _ := time.LoadLocation("Europe/Vilnius")
-	r.d = Deps{Store: st, Config: config.File{Timezone: "Europe/Vilnius"}, Now: func() time.Time { return r.now }}
-	if vilnius == nil {
+	zone, _ := time.LoadLocation("Africa/Johannesburg")
+	r.d = Deps{Store: st, Config: config.File{Timezone: "Africa/Johannesburg"}, Now: func() time.Time { return r.now }}
+	if zone == nil {
 		r.d.Config.Timezone = ""
 	}
 	return r
@@ -87,7 +87,7 @@ func TestPromptStampsTimeAndAge(t *testing.T) {
 	if !strings.Contains(ctx, "now 2026-11-08T09:00:00Z UTC") || !strings.Contains(ctx, "first prompt of this session") {
 		t.Fatalf("context %q", ctx)
 	}
-	if r.d.Config.Timezone != "" && !strings.Contains(ctx, "2026-11-08T11:00:00+02:00 Europe/Vilnius") {
+	if r.d.Config.Timezone != "" && !strings.Contains(ctx, "2026-11-08T11:00:00+02:00 Africa/Johannesburg") {
 		t.Fatalf("local time missing: %q", ctx)
 	}
 	r.now = r.now.Add(90 * time.Second)
@@ -121,7 +121,7 @@ func TestToolCallTimedAcrossPreAndPost(t *testing.T) {
 	if !strings.Contains(ctx, "took 2.500 s") || !strings.Contains(ctx, "call started ") {
 		t.Fatalf("context %q", ctx)
 	}
-	if r.d.Config.Timezone != "" && !strings.Contains(ctx, "call started 11:00:00 Europe/Vilnius") {
+	if r.d.Config.Timezone != "" && !strings.Contains(ctx, "call started 11:00:00 Africa/Johannesburg") {
 		t.Fatalf("start time not local: %q", ctx)
 	}
 	evs := r.events()
@@ -152,7 +152,7 @@ func TestPostWithoutPreKeepsTheCall(t *testing.T) {
 func TestFieldsAreCapped(t *testing.T) {
 	r := newRig(t)
 	r.d.Config.Hooks.MaxFieldBytes = 100
-	big := strings.Repeat("ą", 500) // 1000 bytes, two per rune
+	big := strings.Repeat("é", 500) // 1000 bytes, two per rune
 	r.run("PreToolUse", fmt.Sprintf(`{"session_id":"s","tool_name":"Write","tool_use_id":"t","tool_input":{"content":%q}}`, big))
 	r.run("PostToolUse", fmt.Sprintf(`{"session_id":"s","tool_name":"Write","tool_use_id":"t","tool_input":{},"tool_response":%q}`, big))
 	e := r.events()[0]

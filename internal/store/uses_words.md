@@ -20,13 +20,13 @@ project), the hook gates and hook notes (hook/check, hook/on, sit/) would apply 
 autolink would print and link A's keys as B's. So the store reads uses projects only when the read's context asks:
 `store.WithUses(ctx)`. The three normal reads ask: the api handlers of /kv/read (its plain read, every shape) and
 /kv/search (both modes; the hook's meaning search goes through it), and the hook rag's word search (ragFind -> KVFind).
-Everything else reads exactly as before. The owner's rule (the reach inside the normal reads, kv_read, kv_search, the
+Everything else reads exactly as before. The rule (the reach inside the normal reads, kv_read, kv_search, the
 hook rag) holds; no separate tool to call.
 
 ## PROMISE (what a caller may believe on success)
 - `Uses(ctx, UsesIn{Project})` returns the labels (projectLabel: the path under the workspace, else the first alias, else
   the short key; projectpath_words.md) of the projects the project's own live `uses` note names (a name may be such a
-  path, `projd`, `../billing`) and that resolve to a known project other than itself, in the note's order, each
+  path, `app`, `../lib`) and that resolve to a known project other than itself, in the note's order, each
   once; empty when there is no note, the project is "*" or "global", or nothing in it resolves.
 - A read with WithUses(ctx) returns every row it returned before, unchanged, plus the selected live (or, with deleted,
   deleted) rows of each uses project, KV.Project = that project's label (projectLabel, as above).
@@ -85,7 +85,7 @@ project and reads uses once for all its batches; KVFind reads uses once and pass
   `Chatlog-Uses-Unknown` (a JSON array) beside `Chatlog-Uses`, the omitempty field `uses_unknown` of page, walk and
   sums; the client's KVReadUsesOut.Unknown / KVSearchUsesOut.Unknown. Sent only when there is one.
 - MCP kv_read (plain) and kv_search: when uses is not empty, the text is `uses: [A, C]` + newline + the JSON as before;
-  with unknown names the line goes on ` unknown: [billng]` (`uses: [] unknown: [..]` when none resolved).
+  with unknown names the line goes on ` unknown: [libb]` (`uses: [] unknown: [..]` when none resolved).
 - No uses note, or one whose names all resolve: no unknown header, no uses_unknown field, every byte as before.
 
 ## Hook rag

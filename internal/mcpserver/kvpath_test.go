@@ -20,7 +20,7 @@ import (
 
 // Projects named by path through the store's own root cache (store/projectpath_words.md): chatlog, projd and
 // billing side by side under /ws. kv_read of chatlog that uses "projd, billing" starts `uses: [projd,
-// billing]` and marks their rows so; kv_link o_project projd/island_a reads back by that path.
+// billing]` and marks their rows so; kv_link o_project projd/site_a reads back by that path.
 func TestKVToolsNameProjectsByPath(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
 	if err != nil {
@@ -44,7 +44,7 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 	for root, key := range map[string]string{"/ws/chatlog": keyC, "/ws/projd": keyD, "/ws/billing": keyT} {
 		st.PutRootKey(root, key)
 	}
-	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "island/x": "X", store.UsesKey: "projd, billing"},
+	for key, set := range map[string]map[string]string{keyC: {"rule/c": "C", "zone/x": "X", store.UsesKey: "projd, billing"},
 		keyD: {"rule/d": "D"}, keyT: {"rule/t": "T"}} {
 		if _, err := st.KVWrite(ctx, key, set, nil); err != nil {
 			t.Fatal(err)
@@ -56,15 +56,15 @@ func TestKVToolsNameProjectsByPath(t *testing.T) {
 		t.Fatalf("kv_read with uses by path: %v %s", isErr, text)
 	}
 	if text, isErr := callTool(t, srv, "kv_link", map[string]any{"project": "chatlog", "add": []any{
-		map[string]any{"s": "island/x", "p": "applies_to", "o": "rule/d", "o_project": "projd/island_a"}}}); isErr {
+		map[string]any{"s": "zone/x", "p": "applies_to", "o": "rule/d", "o_project": "projd/site_a"}}}); isErr {
 		t.Fatalf("kv_link: %s", text)
 	}
-	text, isErr = callTool(t, srv, "kv_read", map[string]any{"project": "chatlog", "keys": []any{"island/x"}, "follow": 1})
+	text, isErr = callTool(t, srv, "kv_read", map[string]any{"project": "chatlog", "keys": []any{"zone/x"}, "follow": 1})
 	var got []store.KV
 	if h, b, ok := strings.Cut(text, "\n"); ok && strings.HasPrefix(h, "uses: ") {
 		text = b // the read names the used projects first
 	}
-	if err := json.Unmarshal([]byte(text), &got); isErr || err != nil || len(got) != 1 || len(got[0].Out) != 1 || got[0].Out[0].OProject != "projd/island_a" {
+	if err := json.Unmarshal([]byte(text), &got); isErr || err != nil || len(got) != 1 || len(got[0].Out) != 1 || got[0].Out[0].OProject != "projd/site_a" {
 		t.Fatalf("follow 1: %v %s", err, text)
 	}
 }

@@ -22,11 +22,11 @@ import (
 )
 
 // compactNowCmd is `chatlog compact-now [NAME]` (docs/session.md): the last step of a turn that wrote its cursor note
-// now/cursor/NAME; it leaves the marker the Stop hook turns into /compact.
+// (the cursor role's prefix + NAME); it leaves the marker the Stop hook turns into /compact.
 func compactNowCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name: "compact-now", ArgsUsage: "[NAME]",
-		Usage: "queue /compact into tmux session NAME (default: the one this runs in) for when this turn ends; refused (exit 1) unless now/cursor/NAME was written within session.json cursor_fresh (default 10m), in any project (docs/session.md)",
+		Usage: "queue /compact into tmux session NAME (default: the one this runs in) for when this turn ends; refused (exit 1) unless the cursor note <cursor>NAME (system/cursor, default cursor/) was written within session.json cursor_fresh (default 10m), in any project (docs/session.md)",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			// a marker that could not be written comes back as Code 1 with its error in Message
 			out, _ := session.CompactNow(session.CompactNowIn{Name: cmd.Args().First(), Env: session.RealEnv, Tmux: session.Real{},
@@ -44,26 +44,27 @@ func compactNowCmd(cfg config.File) *cli.Command {
 // cursorWait bounds the cursor's read: the server's answer or the local store's.
 const cursorWait = 10 * time.Second
 
-// cursorAt is when now/cursor/NAME was last written in any project, live: asked of the server on the socket when it
-// answers, else read from the data dir's store (none there: not found).
+// cursorAt is when the cursor note of name (the cursor role's prefix + name) was last written in any project, live:
+// asked of the server on the socket when it answers, else read from the data dir's store (none there: not found).
 func cursorAt(ctx context.Context, cmd *cli.Command, name string) (time.Time, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, cursorWait)
 	defer cancel()
-	key := session.CursorKey(name)
 	if c, err := net.DialTimeout("unix", socketPath(cmd), 200*time.Millisecond); err == nil {
 		c.Close()
-		kv, err := api.NewClient(socketPath(cmd)).KVRead(ctx, api.KVReadRequest{Project: store.AllProjects, Keys: []string{key}})
+		client := api.NewClient(socketPath(cmd))
+		key := clientRoles(ctx, client, cmd.Root().ErrWriter).Prefix("cursor") + name
+		kv, err := client.KVRead(ctx, api.KVReadRequest{Project: store.AllProjects, Keys: []string{key}})
 		if err != nil {
 			return time.Time{}, false, err
 		}
 		return lastWrite(kv)
 	}
-	return storeCursorAt(ctx, filepath.Join(dataDir(cmd), "chatlog.db"), key)
+	return storeCursorAt(ctx, filepath.Join(dataDir(cmd), "chatlog.db"), name, cmd.Root().ErrWriter)
 }
 
-// storeCursorAt reads key's last live write in any project from the store file at db; a missing file is not found, and
-// is not created.
-func storeCursorAt(ctx context.Context, db, key string) (time.Time, bool, error) {
+// storeCursorAt reads the last live write in any project of name's cursor note (the store's cursor role + name) from
+// the store file at db; a missing file is not found, and is not created.
+func storeCursorAt(ctx context.Context, db, name string, errw io.Writer) (time.Time, bool, error) {
 	if _, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) {
 		return time.Time{}, false, nil
 	}
@@ -72,6 +73,7 @@ func storeCursorAt(ctx context.Context, db, key string) (time.Time, bool, error)
 		return time.Time{}, false, err
 	}
 	defer st.Close()
+	key := storeRoles(ctx, st, errw).Prefix("cursor") + name
 	kv, err := st.KVRead(ctx, store.AllProjects, []string{key}, nil, time.Time{})
 	if err != nil {
 		return time.Time{}, false, err

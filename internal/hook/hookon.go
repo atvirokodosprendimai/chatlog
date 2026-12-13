@@ -116,11 +116,11 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	}
 	if !read {
 		var err error
-		if kvs, err = d.kv(ctx, in, hookon.Prefix); err != nil {
+		if kvs, err = d.kv(ctx, in, hookon.PrefixOf(d.roles)); err != nil {
 			return onOut{}, err
 		}
 	}
-	p := hookon.Parse(hookon.ParseIn{KVs: kvs})
+	p := hookon.Parse(hookon.ParseIn{KVs: kvs, Roles: d.roles})
 	out := onOut{Bad: p.Bad}
 	var errs []error
 	// a denied note's say waits for this event when it can inject it; with no denied note on nothing is read
@@ -140,7 +140,7 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return out, errors.Join(errs...)
 	}
 	m := hookon.MatchIn{Event: event, Tool: in.ToolName, Input: in.ToolInput, Prompt: in.Prompt, Session: in.SessionID, Notes: notes,
-		Description: hookon.Description(in.ToolName, in.ToolInput)}
+		Description: hookon.Description(in.ToolName, in.ToolInput), Roles: d.roles}
 	switch in.Event {
 	case "PostToolUse":
 		m.Result = text(in.ToolResponse)
@@ -149,7 +149,7 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 	case "PermissionDenied":
 		m.Result = in.Reason
 	case "Stop", "SubagentStop":
-		t, err := turnOf(in) // the turn's prompt is what in is matched against
+		t, err := d.turnOf(in) // the turn's prompt is what in is matched against
 		errs = append(errs, err)
 		m.Prompt = t.Turn.Prompt
 	}
@@ -209,9 +209,9 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		}
 		windowed[w] = hookon.Windowed(rows, since, cut)
 	}
-	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID}
+	act := hookon.ActIn{Hits: hits.Hits, Counts: counts, Windowed: windowed, Before: before, ToolUseID: in.ToolUseID, Roles: d.roles}
 	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "deny" || h.Note.DenyRag }) {
-		t, err := turnOf(in) // a deny (and a deny rag) passes after a recall in the actor's turn
+		t, err := d.turnOf(in) // a deny (and a deny rag) passes after a recall in the actor's turn
 		errs = append(errs, err)
 		act.Turn, act.HasTurn = t.Turn, t.OK
 	}
@@ -341,7 +341,7 @@ func (d Deps) ragFind(ctx context.Context, project string, hits []hookon.Hit, co
 			found = map[string][]hookon.Found{}
 		}
 		found[h.Note.Name] = fs
-		s, err := d.ragSolved(ctx, project, hookon.Pick(fs, h.Note.Rag, h.Note.MinScore), of)
+		s, err := d.ragSolved(ctx, project, hookon.Pick(fs, h.Note.Rag, h.Note.MinScore, d.roles), of)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("hook notes: rag %s: %w, the call passes", h.Note.Name, err))
 		}

@@ -1,9 +1,9 @@
 # A deleted project note never hides a live global one (words, written before the code)
 
-Part C of the chatlog PR "tunnel". Known bug: known/hookon-deleted-project-shadows-global-0028 (a DELETED project
-hook/on/<ev>/<name> still hid global/hook/on/<ev>/<name> of the same name, so the global note never fired).
+The bug it fixes: a DELETED project hook/on/<ev>/<name> still hid global/hook/on/<ev>/<name> of the same name, so the
+global note never fired.
 
-## Intent and contract (option A, predicted for the owner; decided at the PR)
+## Intent and contract (option A)
 
 A read for a project merges its own notes over the global ones. A deletion in a project now means "this project has no
 note of its own here", so the global note shows again. To mute a global note a project writes its OWN live value (for a

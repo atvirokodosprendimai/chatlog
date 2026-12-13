@@ -74,7 +74,6 @@ check doctor 0 doctor                     # its own checks may fail here (no ser
 check "server --once" 1 server --once
 check eval 0 eval /dev/null
 check "forget --help" 1 forget --help
-check "import-aam --help" 1 import-aam --help
 for e in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop SubagentStop PreCompact SessionEnd; do
 	out=$(ev ',"source":"compact","prompt":"hi","tool_name":"Edit","tool_use_id":"t2","tool_input":{}' | old hook "$e" 2>&1) || { echo "FAIL old hook $e exited non-zero"; fail=1; continue; }
 	if [ -f "$HOME/.local/share/chatlog/hooks.log" ] && grep -qiE 'config|unknown field' "$HOME/.local/share/chatlog/hooks.log"; then

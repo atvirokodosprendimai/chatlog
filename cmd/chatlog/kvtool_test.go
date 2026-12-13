@@ -16,7 +16,9 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/kvtool"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
 )
 
@@ -40,14 +42,23 @@ func ownStore(t *testing.T) (string, *store.Store) {
 	return dir, st
 }
 
+// autolinkRoles writes the roles autolink reads with no prefix named (none by default), made up for this store.
+func autolinkRoles(t *testing.T, st *store.Store) {
+	t.Helper()
+	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/autolink": "rule/ fact/ now/", "system/link_never": "now/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestKVAutolinkCommand(t *testing.T) {
 	dir, st := ownStore(t)
 	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"rule/a": "RULE see fact/b", "fact/b": "FACT x", "fact/c": "SUPERSEDED see chat:9", "now/x": "STATE"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	autolinkRoles(t, st)
 	st.Close()
 	rules := func(named, chat int) string {
-		return fmt.Sprintf("rule named: %d\nrule wording: 0\nrule repeats: 0\nrule chat: %d\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n", named, chat)
+		return fmt.Sprintf("rule named: %d\nrule wording: 0\nrule repeat: 0\nrule chat: %d\nrule commit: 0\nrule family: 0\nrule file: 0\nrule url: 0\n", named, chat)
 	}
 	if out, err := runOwn(t, dir, kvCmd(), "kv", "autolink", "--dry", "--project", "p"); err != nil ||
 		out != "keys 4, edges found 2 (supersedes 0, decided_by 1, see_also 1), already linked 0\n"+rules(1, 1)+"fact/c\tdecided_by\tchat:9\tchat\nrule/a\tsee_also\tfact/b\tnamed\n" {
@@ -73,6 +84,7 @@ func TestKVAutolinkUndoAndDanglingCommands(t *testing.T) {
 	if err := st.KVLink(ctx, "p", []store.Link{{S: "rule/a", P: "see_also", O: "global/fact/b"}, {S: "rule/a", P: "applies_to", O: "rule/gone"}}, nil); err != nil {
 		t.Fatal(err)
 	}
+	autolinkRoles(t, st)
 	st.Close()
 	edges := func() []store.Edge {
 		t.Helper()
@@ -159,6 +171,7 @@ func TestKVAutolinkSimilarCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	autolinkRoles(t, st)
 	st.Close()
 	vecs, err := vector.Open(filepath.Join(dir, "kv-vectors")) // as the server writes them
 	if err != nil {
@@ -204,6 +217,9 @@ func TestKVAutolinkSimilarCommand(t *testing.T) {
 
 func TestKVSweepCommand(t *testing.T) {
 	dir, st := ownStore(t)
+	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "now/"}, nil); err != nil { // now/ goes old (a role)
+		t.Fatal(err)
+	}
 	if _, err := st.KVWrite(context.Background(), "p", map[string]string{"now/x": "STATE", "rule/a": "RULE"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -224,43 +240,53 @@ func TestKVSweepCommand(t *testing.T) {
 	}
 }
 
-func TestKVIslandsCommand(t *testing.T) {
-	run := func(in string, args ...string) (string, string, error) {
-		var out, sum bytes.Buffer
-		root := &cli.Command{Name: "chatlog", Reader: strings.NewReader(in), Writer: &out, ErrWriter: &sum, Commands: []*cli.Command{kvCmd()}}
-		err := root.Run(context.Background(), append([]string{"chatlog", "kv", "islands"}, args...))
-		return out.String(), sum.String(), err
+// TestAutolinkHint: a run with no prefix given and none in the autolink role says so on one line; any prefix, given or
+// from the role, says nothing.
+func TestAutolinkHint(t *testing.T) {
+	type in struct {
+		given []string
+		role  string
 	}
-	in := `[{"key":"island/alpha","value":"island node: alpha","project":"global"},
-		{"key":"lesson/a","value":"seen alpha -> repo alpha/docs/mistakes.md","project":"global"},
-		{"key":"lesson/b","value":"the A-L page changed","project":"global"}]`
-	out, sum, err := run(in)
-	if err != nil || out != `{"s":"global/lesson/a","p":"applies_to","o":"island/alpha","by":"me"}`+"\n" ||
-		!strings.HasPrefix(sum, "notes 3, islands 1, skipped 0, candidates 2\nalready linked 0, edges 1, ambiguous 0, none 1\n") {
-		t.Fatalf("plan on stdout, summary on stderr: %v\n%q\n%q", err, out, sum)
+	for _, c := range []struct {
+		in  in
+		out string
+	}{
+		{in{nil, ""}, "no autolink prefixes: set the role system/autolink (docs/system.md) or pass prefixes"},
+		{in{[]string{"memo/"}, ""}, ""},
+		{in{nil, "memo/ zone/"}, ""},
+	} {
+		var notes []system.Note
+		if c.in.role != "" {
+			notes = append(notes, system.Note{Key: "system/autolink", Value: c.in.role})
+		}
+		if got := autolinkHint(c.in.given, resolved(notes...).Roles); got != c.out {
+			t.Errorf("%+v: %q, want %q", c.in, got, c.out)
+		}
 	}
-	dir := t.TempDir()
-	words := filepath.Join(dir, "words.tsv")
-	if err := os.WriteFile(words, []byte("alpha\ta-l\n"), 0o600); err != nil {
-		t.Fatal(err)
+}
+
+// TestSweepHint: a sweep that found nothing with no stale prefix says so on one line; a stale prefix, a swept key or a
+// held key says nothing.
+func TestSweepHint(t *testing.T) {
+	type in struct {
+		out  kvtool.SweepOut
+		role string
 	}
-	if out, _, err := run(in, "--words", words); err != nil || strings.Count(out, "\n") != 2 || !strings.Contains(out, `"s":"global/lesson/b"`) {
-		t.Fatalf("--words adds the file's words: %v\n%q", err, out)
-	}
-	bad := filepath.Join(dir, "bad.tsv")
-	if err := os.WriteFile(bad, []byte("alpha a-l\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, _, err := run(in, "--words", bad); err == nil || !strings.Contains(err.Error(), "line 1") || out != "" {
-		t.Fatalf("a malformed words file is refused with its line, nothing printed: %v %q", err, out)
-	}
-	if _, _, err := run(in, "lesson/"); err == nil {
-		t.Fatal("an argument is refused: the notes come on stdin")
-	}
-	if _, _, err := run("not json"); err == nil {
-		t.Fatal("stdin that is no kv_read answer is refused")
-	}
-	if help, _, err := run("", "--help"); err != nil || !strings.Contains(help, "never writes the store") || !strings.Contains(help, "Example: chatlog kv islands --words") {
-		t.Fatalf("help says what it is for, the shape, an example and that it writes nothing: %v\n%s", err, help)
+	for _, c := range []struct {
+		in  in
+		out string
+	}{
+		{in{kvtool.SweepOut{Dry: true}, ""}, "no stale prefixes and nothing past an expiry to sweep: set the role system/stale (docs/system.md) to sweep old notes"},
+		{in{kvtool.SweepOut{Dry: true}, "memo/"}, ""},
+		{in{kvtool.SweepOut{N: 1, Projects: []kvtool.ProjectKeys{{Project: "p", Keys: []string{"memo/a"}}}}, ""}, ""},
+		{in{kvtool.SweepOut{Dry: true, Skipped: 1}, ""}, ""},
+	} {
+		var notes []system.Note
+		if c.in.role != "" {
+			notes = append(notes, system.Note{Key: "system/stale", Value: c.in.role})
+		}
+		if got := sweepHint(c.in.out, resolved(notes...).Roles); got != c.out {
+			t.Errorf("%+v: %q, want %q", c.in, got, c.out)
+		}
 	}
 }

@@ -58,10 +58,10 @@ func TestTheClientWorksThroughAForwardedSocket(t *testing.T) {
 	}()
 	c := NewClient(forwarded)
 	ctx := context.Background()
-	if _, err := c.KVWrite(ctx, KVWriteRequest{Project: "webshop-fleet", Set: map[string]string{"now/x": "from the remote host", "global/rule/r": "for all"}}); err != nil {
+	if _, err := c.KVWrite(ctx, KVWriteRequest{Project: "webshop-remote", Set: map[string]string{"now/x": "from the remote host", "global/rule/r": "for all"}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.KVRead(ctx, KVReadRequest{Project: "webshop-fleet", Prefixes: []string{""}})
+	got, err := c.KVRead(ctx, KVReadRequest{Project: "webshop-remote", Prefixes: []string{""}})
 	if err != nil || len(got) != 2 || got[0].Value != "from the remote host" {
 		t.Fatalf("%+v %v", got, err)
 	}

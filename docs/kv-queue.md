@@ -1,7 +1,7 @@
-# Design: a kv prefix as a queue, a task list and a pub/sub log (2026-12-06)
+# Design: a kv prefix as a queue, a task list and a pub/sub log
 Up: index.md
 
-Owner's decision, 2026-12-06: a kv prefix as a queue is itself a task list whose items can be marked done; fifo, lifo, push and pop
+Decision: a kv prefix as a queue is itself a task list whose items can be marked done; fifo, lifo, push and pop
 as methods on the prefix; pub/sub beside it on the same log; then a notify that something new is there. Written before the code.
 
 ## Why
@@ -49,16 +49,16 @@ One primitive does it: items appended under a prefix, read by two kinds of reade
 - archive(prefix[, force]): refused while an item is open or claimed or a cursor has not read the last seq (the refusal names them),
   unless force. Otherwise delete every item and cursor key in one write, each under if_value (soft: kv_read with_deleted 1 reads them).
 
-## First user (main's note 1, 2026-12-06)
+## First user
 An agent's progress: `agent/<name>` is a fifo list; the plan steps are pushed, each is claimed when started and done when finished; ls
-gives k/N for the cockpit; archive when all are done. brief.sh and fleet-tick are not changed here.
+gives k/N for the cockpit; archive when all are done. the scripts that start agents are not changed here.
 
 ## Surfaces
 One MCP tool `kv_queue` with an `op` field (one tool, one description under the 1500-character cap, one argument table, instead of
 eight tools that each repeat the prefix/project text); HTTP `POST /kv/queue`; CLI `chatlog q <op>` whose help comes from the same
 op table.
 
-## Known limits (2026-12-06, code@78f29f2)
+## Known limits (code@78f29f2)
 - push is not idempotent: a reply lost after the commit and a retry by the caller make two items.
 - The event is a hint, the log is the truth: events may land out of seq order across writers, and a crash between commit and notify
   sends none; a subscriber reads from its cursor, never from the events alone. queue-events.jsonl grows without rotation.

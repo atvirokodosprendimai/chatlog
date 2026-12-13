@@ -161,8 +161,9 @@ type KVWriteResponse struct {
 	Written  int              `json:"written"`
 	Warnings []string         `json:"warnings,omitempty"`
 	Counters map[string]int64 `json:"counters,omitempty"`
-	// Near names, when the hook/rel note is on, each written rule/, known/, lesson/ or fact/ note's nearest notes, one
-	// line a key ("rule/b near: rule/a known/c - link what applies"; package rel), so the writer links what applies.
+	// Near names, when the switch note (the hooks prefix + rel) is on, each written note under the role knowledge with its
+	// nearest notes, one line a key ("note/b near: note/a draft/c - link what applies"; package rel), so the writer links
+	// what applies.
 	Near []string `json:"near,omitempty"`
 }
 
@@ -252,14 +253,23 @@ type ServeIn struct {
 	Hook func(ctx context.Context, r HookRequest) (HookAnswer, error)
 }
 
-// pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed or that gained a
-// solved_by edge) that package knowpush classifies as knowledge. The write is already committed: a failure is a warning
-// in the answer, never the write's error.
-func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, keys []string) []string {
-	if notify == nil || len(keys) == 0 {
+// pushKnowledge sends a knowledge event for each candidate (global keys as stored whose value changed, and the subjects
+// of new links that knowpush.LinkCandidates takes) that package knowpush classifies as knowledge, under the roles read
+// from the store once per call. The write is already committed: a failure is a warning in the answer, never the
+// write's error.
+func pushKnowledge(ctx context.Context, st *store.Store, notify kvq.Notifier, keys []string, links []knowpush.NewLink) []string {
+	if notify == nil || len(keys) == 0 && len(links) == 0 {
 		return nil
 	}
-	events, err := knowpush.Collect(ctx, knowpush.CollectIn{Store: st, Keys: keys, At: time.Now().UTC()})
+	roles, err := st.Roles(ctx)
+	if err != nil {
+		return []string{"written; the knowledge event was not sent: the roles not read: " + err.Error()}
+	}
+	keys = append(keys, knowpush.LinkCandidates(roles, links)...)
+	if len(keys) == 0 {
+		return nil
+	}
+	events, err := knowpush.Collect(ctx, knowpush.CollectIn{Store: st, Roles: roles, Keys: keys, At: time.Now().UTC()})
 	if err != nil {
 		return []string{"written; the knowledge event was not sent: " + err.Error()}
 	}
@@ -422,7 +432,7 @@ func Serve(in ServeIn) http.Handler {
 				}
 			}
 			// the write is committed: a client gone now must not drop the events
-			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys)...)
+			warn = append(warn, pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, keys, nil)...)
 			near = kvNear(kvNearIn{Parent: r.Context(), Svc: svc, Project: p, Changed: res.Changed, Set: req.Set})
 		}
 		reply(w, KVWriteResponse{Written: len(req.Set) + len(req.Del) + len(inc), Warnings: warn, Counters: res.Counters, Near: near}, err)
@@ -442,7 +452,7 @@ func Serve(in ServeIn) http.Handler {
 			for _, l := range res.New {
 				fresh = append(fresh, knowpush.NewLink{Global: l.Global, P: l.P, S: l.Stored, O: l.O, OProject: l.OProject})
 			}
-			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, knowpush.LinkCandidates(fresh))
+			warn = pushKnowledge(context.WithoutCancel(r.Context()), svc.Store, in.Notify, nil, fresh)
 		}
 		reply(w, KVLinkResponse{Added: len(req.Add), Deleted: len(req.Del), Stated: stated(req), Warnings: warn}, err)
 	})

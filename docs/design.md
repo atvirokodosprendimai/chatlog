@@ -85,11 +85,11 @@ row, so the notes can be read as they stood at any time; a delete is soft. Notes
 (`kv_link s -p-> o`: `affects`, `decided_by`, `problem_of`, `solved_by`, `supersedes` and more), and a recall walks those
 edges instead of searching everything.
 
-## 3. Rules as data: situations, `sit/<g>`
+## 3. Rules as data: situations
 
-A **situation** is a plain cause and effect stored as notes: when this happens, show that. Its name is one short key; in
-the setup this project grew up in, each name is a single CJK glyph, because a glyph is short, has no spaces, and cannot
-be mistaken for an ordinary word. The glyph is only a name; its meaning is the note's value.
+A **situation** is a plain cause and effect stored as notes: when this happens, show that. Its notes live under the
+prefix that holds the role `situations` (section 4; default `situation/`, the examples below use `sit/`). Its name is one
+short key, a word or any token without spaces; the name is only a handle, its meaning is the note's value.
 
 | Key | Value | What it does |
 |---|---|---|
@@ -102,45 +102,65 @@ be mistaken for an ordinary word. The glyph is only a name; its meaning is the n
 One firing, step by step (the values shortened):
 
 ```
-tool call "git commit -m ..."  ->  sit/合/sig/1 = "Bash :: \bgit\s+(commit|merge|push)\b" matches
-  ->  print sit/合 = "MERGE/PUSH/COMMIT | move: commit always, push when done, record the task as done"
-  ->  print every rule linked applies_to sit/合
+tool call "git commit -m ..."  ->  sit/commit/sig/1 = "Bash :: \bgit\s+(commit|merge|push)\b" matches
+  ->  print sit/commit = "COMMIT OR PUSH | move: on a branch, commit each small step, push when done"
+  ->  print every rule linked applies_to sit/commit
   ->  write one event row (so a situation that never fires can be found and dropped)
 ```
 
-The glyphs used in that setup, as an example of what a set of situations can look like:
+An example of what a set of situations can look like (names are free; pick your own):
 
-| Glyph | Situation | Fires on |
+| Name | Situation | Fires on |
 |---|---|---|
-| 醒 | wake | session start, compaction, `/clear`: load the whole memory before any work |
-| 聞 | short reply | a prompt of a few words: say how it was read, then act |
-| 道 | design question | words like design, architecture, a new tool: recall first, write the pipe first |
-| 合 | commit, merge, push | a git command that changes history |
-| 試 | test on a host | `go test`, builds |
-| 筆 | edit through the shell | `sed -i`, heredocs into files: use the file tool |
-| 記 | write memory | `kv_write`: short values, pointers, links |
-| 使 | brief an agent | an agent call: what the brief must carry |
-| 診 | debug, performance | words like slow, trace, benchmark: measure, do not guess |
-| 禁 | production | a command against a production host: read only, a write needs a person's word |
-| 島 | a running system's data | read it through the system's own API, never its files |
-| 設 | config, network | compose files, `.env`: read secrets by key names only |
-| 移 | export, bulk write | bulk writes go to a new generation, never into the live one |
-| 向 / 索 | vectors / search index | read the store's own docs before changing an index |
-| 修 | hotfix | a red test first, the smallest fix, then the full lane |
+| wake | wake | session start, compaction, `/clear`: load the whole memory before any work |
+| short | short reply | a prompt of a few words: say how it was read, then act |
+| design | design question | words like design, architecture, a new tool: recall first, write the pipe first |
+| commit | commit, merge, push | a git command that changes history |
+| test | test on a host | `go test`, builds |
+| edit | edit through the shell | `sed -i`, heredocs into files: use the file tool |
+| memory | write memory | `kv_write`: short values, pointers, links |
+| agent | brief an agent | an agent call: what the brief must carry |
+| debug | debug, performance | words like slow, trace, benchmark: measure, do not guess |
+| prod | production | a command against a production host: read only, a write needs a person's word |
+| data | a running system's data | read it through the system's own API, never its files |
+| config | config, network | compose files, `.env`: read secrets by key names only |
+| bulk | export, bulk write | bulk writes go to a new generation, never into the live one |
+| hotfix | hotfix | a red test first, the smallest fix, then the full lane |
 
-Your own set will differ; `chatlog seed` writes one plain example (`sit/ask-first`) to start from.
+`chatlog seed` writes one plain example (`ask-first`) to start from.
 
-## 4. Invariants
+## 4. Roles and texts: the user's vocabulary lives in memory
+
+The code never names a shelf of one user's setup. It knows ROLES (the shelf of hook notes, the prefixes whose notes go
+old, the word that marks a repeated mistake), and one note per role says which prefix, list or word plays it:
+
+```
+global/system/<role> = <value>     global/system/hooks = hook/    global/system/situations = sit/
+```
+
+- A role with no note reads its plain general default, so a fresh install works with no note at all.
+- A user sets their vocabulary with ONE `kv_write` of `global/system/<role>` keys and reads it back with `kv_read`; a
+  careful move adds `if_value`. No other note changes, and nothing moves: a role says only where chatlog reads.
+- One holder per role (a key has one value); no two single-prefix roles resolve to one prefix.
+- Texts (instructions, wake, gate, hook and MCP messages) are notes too, `global/system/text/<name>`: the body (else
+  the value) is the text, and its `{name}` placeholders are filled by the one Fill; no note reads the plain default.
+- A wake list never loads the prefix that holds `situations`: situation notes are printed when they fire, not at wake.
+
+The full contract (the role table, the texts, defaults, PROMISE): [system.md](system.md).
+
+
+## 5. Invariants
 
 1. A hook never breaks a session: it exits 0, keeps its own time budget, logs a failure and spools a row it cannot write.
 2. Every store has one writer: the server. Hooks and the MCP process reach it over the socket.
-3. Rules are data: the hooks know key shapes, never content.
+3. Rules are data: the hooks know key shapes, never content; the prefixes they read come from roles, never from code.
 4. A note is a pointer, and a hit is the past: check it against the source before saying it.
 5. Nothing is dropped in silence: a skipped step says `degraded`, a cut list says `truncated`, a stale note says `stale`.
 6. Every outside input of a step (clock, socket, file) has a fake, so a step is tested offline on a fixture.
 
-## 5. Where each part is described
+## 6. Where each part is described
 
+- Roles and texts kept in memory (`global/system/<role>` and `global/system/text/<name>` notes, written with `kv_write`): [system.md](system.md)
 - Hooks, the events, what each injects, the hook notes: [hooks.md](hooks.md)
 - The wake (the whole load after a compaction or `/clear`): [wake.md](wake.md)
 - Gates (a refused call or a blocked stop, from notes): [gates.md](gates.md)

@@ -81,9 +81,10 @@ const (
 
 func TestPromptPartsComeInTheirOrder(t *testing.T) {
 	r := newRig(t)
-	r.kv("hook/prompt/02", "second line", "hook/prompt/01", "first line", "sit/rel", "release | check the gate first", "sit/rel/words/1", "release")
+	r.checkTexts()
+	r.kv("hook/prompt/02", "second line", "hook/prompt/01", "first line", "situation/rel", "release | check the gate first", "situation/rel/words/1", "release")
 	r.kv("rule/gate", "run the gate first")
-	r.link("rule/gate", "sit/rel")
+	r.link("rule/gate", "situation/rel")
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return []search.KVHit{{KV: store.KV{Key: "fact/gate", Value: "the gate is X"}, Score: 0.6}}, nil
 	}
@@ -94,7 +95,7 @@ func TestPromptPartsComeInTheirOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var at []int
-	for _, w := range []string{"now 2026-11-08T09:00:00Z UTC", "hook/prompt/01: first line\nhook/prompt/02: second line", "last turn missed: state changed (Edit x1)", "SLEEP NOW, context: 130k of ~200k", "0.60 fact/gate: the gate is X", "situation sit/rel release | check the gate first | rules: rule/gate"} {
+	for _, w := range []string{"now 2026-11-08T09:00:00Z UTC", "hook/prompt/01: first line\nhook/prompt/02: second line", "last turn missed: changed state (Edit x1)", "CHECKPOINT: context: 130k of ~200k", "0.60 fact/gate: the gate is X", "situation situation/rel release | check the gate first | rules: rule/gate"} {
 		i := strings.Index(got, w)
 		if i < 0 {
 			t.Fatalf("%q missing from\n%s", w, got)
@@ -110,9 +111,10 @@ func TestPromptPartsComeInTheirOrder(t *testing.T) {
 
 func TestMissesAreShownOnceThenCleared(t *testing.T) {
 	r := newRig(t)
+	r.checkTexts()
 	tp := r.transcript(userLine, editLine)
 	r.stop("s1", tp)
-	if got, _ := r.prompt("s1", "next one please now", tp); !strings.Contains(got, "last turn missed: state changed (Edit x1) and no kv_write in the turn") {
+	if got, _ := r.prompt("s1", "next one please now", tp); !strings.Contains(got, "last turn missed: changed state (Edit x1) with no note written") {
 		t.Fatalf("not shown: %q", got)
 	}
 	if got, _ := r.prompt("s1", "and again please now", tp); strings.Contains(got, "last turn missed") {
@@ -139,6 +141,7 @@ func TestACleanTurnSupersedesAMissNotYetShown(t *testing.T) {
 
 func TestCheckUsesTheUsersRulesAndNeverBlocks(t *testing.T) {
 	r := newRig(t)
+	r.checkTexts()
 	r.kv("hook/check/rule/1", `Bash :: ^cat\s+\S+\.go :: file read through the shell`, "hook/check/change/1", `git push`)
 	tp := r.transcript(userLine, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cat main.go"}},{"type":"tool_use","name":"Bash","input":{"command":"git push"}}]}}`)
 	out, err := r.run("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q}`, tp))
@@ -146,15 +149,16 @@ func TestCheckUsesTheUsersRulesAndNeverBlocks(t *testing.T) {
 		t.Fatalf("a Stop prints nothing and does not fail: %q %v", out, err)
 	}
 	got, _ := r.prompt("s1", "anything else for me", tp)
-	if !strings.Contains(got, "state changed (Bash x1)") || !strings.Contains(got, "file read through the shell") {
+	if !strings.Contains(got, "changed state (Bash x1)") || !strings.Contains(got, "file read through the shell") {
 		t.Fatalf("%q", got)
 	}
 }
 
 func TestShortPromptWithoutRecallIsAMiss(t *testing.T) {
 	r := newRig(t)
+	r.checkTexts()
 	r.stop("s1", r.transcript(shortLine, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}`))
-	if got, _ := r.prompt("s1", "and now the next prompt", ""); !strings.Contains(got, "a short prompt was answered with tool calls but no chat_search") {
+	if got, _ := r.prompt("s1", "and now the next prompt", ""); !strings.Contains(got, "a short prompt went unrecalled") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -185,11 +189,11 @@ func TestContextMeterFromTheTranscript(t *testing.T) {
 	r := newRig(t)
 	tp := r.transcript(userLine, strings.Replace(editLine, "129000", "49000", 1))
 	got, _ := r.prompt("s1", "how full are we", tp)
-	if !strings.Contains(got, "context: 50k of ~200k (25%), ~150k left; sleep at 60% (~120k).") || strings.Contains(got, "SLEEP") {
+	if !strings.Contains(got, "context: 50k of ~200k (25%), ~150k left; sleep at 60% (~120k).") || strings.Contains(got, "CHECKPOINT") {
 		t.Fatalf("%q", got)
 	}
 	r.d.Config.Hooks.ContextWindow, r.d.Config.Hooks.Sleep = 100_000, 0.5
-	if got, _ := r.prompt("s1", "how full are we", tp); !strings.Contains(got, "SLEEP NOW, context: 50k of ~100k (50%)") {
+	if got, _ := r.prompt("s1", "how full are we", tp); !strings.Contains(got, "CHECKPOINT: context: 50k of ~100k (50%)") {
 		t.Fatalf("window and sleep come from the config: %q", got)
 	}
 	if got, _ := r.prompt("s1", "how full are we", ""); strings.Contains(got, "context:") {
@@ -199,7 +203,7 @@ func TestContextMeterFromTheTranscript(t *testing.T) {
 
 func TestRecallNeedsWordsAndSkipsWhenTheServerDoesNot(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/g", "what | move", "sit/g/words/1", "gate")
+	r.kv("situation/g", "what | move", "situation/g/words/1", "gate")
 	calls := 0
 	r.d.Recall = func(ctx context.Context, _, q string, n int) ([]search.KVHit, error) {
 		calls++
@@ -212,16 +216,17 @@ func TestRecallNeedsWordsAndSkipsWhenTheServerDoesNot(t *testing.T) {
 	if calls != 1 || err == nil || !strings.Contains(err.Error(), "prompt recall skipped after") {
 		t.Fatalf("a failed search is logged, not raised to the session: %d %v", calls, err)
 	}
-	if !strings.Contains(got, "situation sit/g what | move") || strings.Contains(got, "does not answer") {
+	if !strings.Contains(got, "situation situation/g what | move") || strings.Contains(got, "does not answer") {
 		t.Fatalf("the situation does not wait on the search, and the session never sees its failure: %q", got)
 	}
 }
 
 func TestRecallPrintsStaleOnesWithTheCheckLine(t *testing.T) {
 	r := newRig(t)
+	r.sys("recall_skip", "codemap/")
 	r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 		return []search.KVHit{
-			{KV: store.KV{Key: "map/code", Value: "x"}, Score: 0.9},
+			{KV: store.KV{Key: "codemap/code", Value: "x"}, Score: 0.9},
 			{KV: store.KV{Key: "now/job", Value: "running", Stale: true, Age: "20h"}, Score: 0.5},
 			{KV: store.KV{Key: "fact/low", Value: "x"}, Score: 0.3},
 		}, nil
@@ -232,29 +237,30 @@ func TestRecallPrintsStaleOnesWithTheCheckLine(t *testing.T) {
 			t.Errorf("%q missing from %q", w, got)
 		}
 	}
-	if strings.Contains(got, "map/code") || strings.Contains(got, "fact/low") {
+	if strings.Contains(got, "codemap/code") || strings.Contains(got, "fact/low") {
 		t.Errorf("%q", got)
 	}
 }
 
 func TestBadRulesAreReportedAtThePrompt(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/g/sig/1", `Bash :: (?=x)`, "hook/check/rule/1", "two :: parts")
+	r.kv("situation/g/sig/1", `Bash :: (?=x)`, "hook/check/rule/1", "two :: parts")
 	got, _ := r.prompt("s1", "anything at all here", "")
-	if !strings.Contains(got, "kv rules NOT read") || !strings.Contains(got, "sit/g/sig/1") || !strings.Contains(got, "hook/check/rule/1") {
+	if !strings.Contains(got, "kv rules NOT read") || !strings.Contains(got, "situation/g/sig/1") || !strings.Contains(got, "hook/check/rule/1") {
 		t.Fatalf("%q", got)
 	}
 }
 
 func TestKarmaRecognisesAToolCallAndCountsIt(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/push", "a push | ask first", "sit/push/sig/1", `Bash :: git +push`, "rule/ask", "ask before a push")
-	r.link("rule/ask", "sit/push")
+	r.sys("knowledge", "rule/")
+	r.kv("situation/push", "a push | ask first", "situation/push/sig/1", `Bash :: git +push`, "rule/ask", "ask before a push")
+	r.link("rule/ask", "situation/push")
 	got, err := r.pre("s1", "Bash", `{"command":"cd x && git push origin main"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "karma (situation recognised; its move, then its rules by key): sit/push a push | ask first | rules: rule/ask || linked notes, whole (each once a session while its value stands):\nrule/ask: ask before a push"; got != want {
+	if want := "situation recognised (its move, then its rules by key): situation/push a push | ask first | rules: rule/ask || linked notes, whole (each once a session while its value stands):\nrule/ask: ask before a push"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	if got, _ := r.pre("s1", "Bash", `{"command":"ls"}`); got != "" {
@@ -262,11 +268,11 @@ func TestKarmaRecognisesAToolCallAndCountsIt(t *testing.T) {
 	}
 	var hits []store.Event
 	for _, e := range r.events() {
-		if e.Event == EventKarma {
+		if e.Event == EventSituation {
 			hits = append(hits, e)
 		}
 	}
-	if len(hits) != 1 || hits[0].Input != "sit/push" || hits[0].Tool != "Bash" || hits[0].Session != "s1" {
+	if len(hits) != 1 || hits[0].Input != "situation/push" || hits[0].Tool != "Bash" || hits[0].Session != "s1" {
 		t.Fatalf("one row per recognition: %+v", hits)
 	}
 	if r.count("PreToolUse") != 2 {
@@ -276,28 +282,29 @@ func TestKarmaRecognisesAToolCallAndCountsIt(t *testing.T) {
 
 func TestKarmaMatchesTheCommandNotItsJSON(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/t", "tests | x", "sit/t/sig/1", `Bash :: ^go test`, "sit/e", "edit | x", "sit/e/sig/1", `Edit :: "file_path":"[^"]*\.env"`)
-	if got, _ := r.pre("s1", "Bash", `{"command":"cd x\ngo test ./..."}`); !strings.Contains(got, "sit/t") {
+	r.kv("situation/t", "tests | x", "situation/t/sig/1", `Bash :: ^go test`, "situation/e", "edit | x", "situation/e/sig/1", `Edit :: "file_path":"[^"]*\.env"`)
+	if got, _ := r.pre("s1", "Bash", `{"command":"cd x\ngo test ./..."}`); !strings.Contains(got, "situation/t") {
 		t.Errorf("a line start inside the command: %q", got)
 	}
-	if got, _ := r.pre("s1", "Edit", `{"file_path":"/a/b.env","old_string":"a"}`); !strings.Contains(got, "sit/e") {
+	if got, _ := r.pre("s1", "Edit", `{"file_path":"/a/b.env","old_string":"a"}`); !strings.Contains(got, "situation/e") {
 		t.Errorf("another tool is matched on its input's JSON: %q", got)
 	}
 }
 
 func TestKarmaLibraryComesOncePerSession(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/prod", "prod | read first", "sit/prod/sig/1", `Bash :: ssh`, "legend/lib/hosts", "the host commands", "lib/hosts/1", "ssh h1 uptime", "lib/hosts/2", "ssh h2 df")
-	r.link("legend/lib/hosts", "sit/prod")
+	r.sys("library", "shelf/", "library_legend", "shelfname/")
+	r.kv("situation/prod", "prod | read first", "situation/prod/sig/1", `Bash :: ssh`, "shelfname/hosts", "the host commands", "shelf/hosts/1", "ssh h1 uptime", "shelf/hosts/2", "ssh h2 df")
+	r.link("shelfname/hosts", "situation/prod")
 	first, _ := r.pre("s1", "Bash", `{"command":"ssh h1"}`)
-	if !strings.Contains(first, "lib/hosts (loaded once this session): lib/hosts/1: ssh h1 uptime ;; lib/hosts/2: ssh h2 df") {
+	if !strings.Contains(first, "shelf/hosts (loaded once this session): shelf/hosts/1: ssh h1 uptime ;; shelf/hosts/2: ssh h2 df") {
 		t.Fatalf("%q", first)
 	}
 	second, _ := r.pre("s1", "Bash", `{"command":"ssh h1"}`)
-	if !strings.Contains(second, "sit/prod") || strings.Contains(second, "lib/hosts (loaded") {
+	if !strings.Contains(second, "situation/prod") || strings.Contains(second, "shelf/hosts (loaded") {
 		t.Fatalf("the situation again, the library not: %q", second)
 	}
-	if other, _ := r.pre("s2", "Bash", `{"command":"ssh h1"}`); !strings.Contains(other, "lib/hosts (loaded") {
+	if other, _ := r.pre("s2", "Bash", `{"command":"ssh h1"}`); !strings.Contains(other, "shelf/hosts (loaded") {
 		t.Fatalf("a new session loads it again: %q", other)
 	}
 }
@@ -305,9 +312,9 @@ func TestKarmaLibraryComesOncePerSession(t *testing.T) {
 func TestKarmaIgnoresBadSignaturesAndRunsWithoutToolRows(t *testing.T) {
 	r := newRig(t)
 	r.off(config.PieceTools)
-	r.kv("sit/a", "bad | x", "sit/a/sig/1", `Bash :: (?=x)`, "sit/b", "good | y", "sit/b/sig/1", `Bash :: ok`)
+	r.kv("situation/a", "bad | x", "situation/a/sig/1", `Bash :: (?=x)`, "situation/b", "good | y", "situation/b/sig/1", `Bash :: ok`)
 	got, err := r.pre("s1", "Bash", `{"command":"ok"}`)
-	if err != nil || !strings.Contains(got, "sit/b") || strings.Contains(got, "sit/a") {
+	if err != nil || !strings.Contains(got, "situation/b") || strings.Contains(got, "situation/a") {
 		t.Fatalf("%q %v", got, err)
 	}
 	if r.count("PreToolUse") != 0 {
@@ -317,7 +324,8 @@ func TestKarmaIgnoresBadSignaturesAndRunsWithoutToolRows(t *testing.T) {
 
 func TestEachKnowledgePieceTurnsOff(t *testing.T) {
 	setup := func(r *rig) string {
-		r.kv("hook/prompt/01", "always", "sit/g", "what | move", "sit/g/words/1", "gate", "sit/g/sig/1", "Bash :: gate")
+		r.kv("hook/prompt/01", "always", "situation/g", "what | move", "situation/g/words/1", "gate", "situation/g/sig/1", "Bash :: gate")
+		r.checkTexts()
 		r.d.Recall = func(context.Context, string, string, int) ([]search.KVHit, error) {
 			return []search.KVHit{{KV: store.KV{Key: "fact/gate", Value: "v"}, Score: 0.9}}, nil
 		}
@@ -346,7 +354,7 @@ func TestEachKnowledgePieceTurnsOff(t *testing.T) {
 	r := newRig(t)
 	setup(r)
 	r.off(config.PiecePrompt)
-	if got, _ := r.prompt("s1", "the gate question here", ""); strings.Contains(got, "situation sit/g") {
+	if got, _ := r.prompt("s1", "the gate question here", ""); strings.Contains(got, "situation situation/g") {
 		t.Errorf("prompt off also silences the words situations: %q", got)
 	}
 	r = newRig(t)
@@ -373,8 +381,8 @@ func BenchmarkKarmaNoMatch(b *testing.B) {
 	defer st.Close()
 	set := map[string]string{}
 	for i := 0; i < 300; i++ {
-		set[fmt.Sprintf("sit/g%d", i)] = "what | move"
-		set[fmt.Sprintf("sit/g%d/sig/1", i)] = fmt.Sprintf("Bash :: word%d|other.*thing%d", i, i)
+		set[fmt.Sprintf("situation/g%d", i)] = "what | move"
+		set[fmt.Sprintf("situation/g%d/sig/1", i)] = fmt.Sprintf("Bash :: word%d|other.*thing%d", i, i)
 	}
 	for i := 0; i < 3000; i++ {
 		set[fmt.Sprintf("note/n%d", i)] = "a note"
@@ -386,7 +394,7 @@ func BenchmarkKarmaNoMatch(b *testing.B) {
 	in := Input{SessionID: "s", ToolName: "Bash", ToolInput: []byte(`{"command":"ls -la /tmp && echo hello"}`)}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		kvs, err := d.kv(context.Background(), in, "sit/", "hook/gate/")
+		kvs, err := d.kv(context.Background(), in, "situation/", "hook/gate/")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -401,7 +409,7 @@ func TestASlowServerCostsAtMostTheBudget(t *testing.T) {
 	recallBudget = 40 * time.Millisecond
 	defer func() { recallBudget = old }()
 	r := newRig(t)
-	r.kv("hook/prompt/01", "always", "sit/g", "what | move", "sit/g/words/1", "gate")
+	r.kv("hook/prompt/01", "always", "situation/g", "what | move", "situation/g/words/1", "gate")
 	r.d.Recall = func(ctx context.Context, _, q string, n int) ([]search.KVHit, error) {
 		<-ctx.Done() // an embedder that never answers
 		return nil, ctx.Err()
@@ -411,17 +419,18 @@ func TestASlowServerCostsAtMostTheBudget(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("waited %v on a search with a 40 ms budget", d)
 	}
-	if err == nil || !strings.Contains(err.Error(), "prompt recall skipped after") || !strings.Contains(got, "hook/prompt/01: always") || !strings.Contains(got, "situation sit/g") {
+	if err == nil || !strings.Contains(err.Error(), "prompt recall skipped after") || !strings.Contains(got, "hook/prompt/01: always") || !strings.Contains(got, "situation situation/g") {
 		t.Fatalf("%v %q", err, got)
 	}
 }
 
 func TestKarmaPrintsNoLibraryWithoutASession(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/prod", "prod | read first", "sit/prod/sig/1", `Bash :: ssh`, "legend/lib/hosts", "x", "lib/hosts/1", "ssh h1 uptime")
-	r.link("legend/lib/hosts", "sit/prod")
+	r.sys("library", "shelf/", "library_legend", "shelfname/")
+	r.kv("situation/prod", "prod | read first", "situation/prod/sig/1", `Bash :: ssh`, "shelfname/hosts", "x", "shelf/hosts/1", "ssh h1 uptime")
+	r.link("shelfname/hosts", "situation/prod")
 	got, _ := r.pre("", "Bash", `{"command":"ssh h1"}`)
-	if !strings.Contains(got, "sit/prod") || strings.Contains(got, "lib/hosts (loaded") {
+	if !strings.Contains(got, "situation/prod") || strings.Contains(got, "shelf/hosts (loaded") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -430,12 +439,13 @@ func TestKarmaPrintsNoLibraryWithoutASession(t *testing.T) {
 // lesson. The same session sees its name only; a new session, or a changed value, prints it again.
 func TestKarmaPrintsALinkedNoteWholeOncePerSessionAndValue(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/push", "a push | ask first", "sit/push/sig/1", `Bash :: git +push`, "other/x", "never printed whole")
+	r.sys("knowledge", "lesson/")
+	r.kv("situation/push", "a push | ask first", "situation/push/sig/1", `Bash :: git +push`, "other/x", "never printed whole")
 	if _, err := r.d.Store.KVWritePlan(context.Background(), store.KVPlan{Project: "unknown", Set: map[string]string{"lesson/main": "never push to main"}, Body: map[string]string{"lesson/main": "it broke the release twice"}}); err != nil {
 		t.Fatal(err)
 	}
-	r.link("lesson/main", "sit/push")
-	r.link("other/x", "sit/push")
+	r.link("lesson/main", "situation/push")
+	r.link("other/x", "situation/push")
 	push := `{"command":"git push"}`
 	first, _ := r.pre("s1", "Bash", push)
 	if !strings.Contains(first, "lesson/main: never push to main\nit broke the release twice") || strings.Contains(first, "never printed whole") || !strings.Contains(first, "rules: lesson/main other/x") {
@@ -460,10 +470,11 @@ func TestKarmaPrintsALinkedNoteWholeOncePerSessionAndValue(t *testing.T) {
 // match.
 func TestKarmaCapNamesWhatItLeftOut(t *testing.T) {
 	r := newRig(t)
+	r.sys("knowledge", "lesson/")
 	r.d.Config.Hooks.KarmaBytes = 40
-	r.kv("sit/push", "a push | ask first", "sit/push/sig/1", `Bash :: git +push`, "lesson/a", "short one", "lesson/b", strings.Repeat("long ", 10))
-	r.link("lesson/a", "sit/push")
-	r.link("lesson/b", "sit/push")
+	r.kv("situation/push", "a push | ask first", "situation/push/sig/1", `Bash :: git +push`, "lesson/a", "short one", "lesson/b", strings.Repeat("long ", 10))
+	r.link("lesson/a", "situation/push")
+	r.link("lesson/b", "situation/push")
 	push := `{"command":"git push"}`
 	first, _ := r.pre("s1", "Bash", push)
 	if !strings.Contains(first, "lesson/a: short one") || strings.Contains(first, "lesson/b: long") || !strings.Contains(first, `left out by hooks.karma_bytes (40 bytes; printed at the next match): kv_read keys ["lesson/b"] full 1`) {
@@ -477,6 +488,7 @@ func TestKarmaCapNamesWhatItLeftOut(t *testing.T) {
 
 func TestACommandTurnIsNotAudited(t *testing.T) {
 	r := newRig(t)
+	r.checkTexts()
 	cmd := `{"type":"user","message":{"role":"user","content":"<command-message>x is running</command-message>\n<command-name>/x</command-name>"}}`
 	r.stop("s1", r.transcript(cmd, editLine))
 	if got, _ := r.prompt("s1", "what happened in that run", ""); strings.Contains(got, "last turn missed") {
@@ -488,6 +500,7 @@ func TestACommandTurnIsNotAudited(t *testing.T) {
 // prompt the hook was given is the authority on which turn just ended.
 func TestASkippedTurnLeavesNoMissEvenWhenTheTranscriptStillEndsInThePreviousTurn(t *testing.T) {
 	r := newRig(t)
+	r.checkTexts()
 	r.kv("hook/check/skip/1", "run the nightly")
 	tp := r.transcript(userLine, editLine)
 	for name, prompt := range map[string]string{

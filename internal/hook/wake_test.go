@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-// wakeRig has the wake situation as M's notes would hold it: global, so every project has it.
+// wakeRig has the wake situation as a user's notes would hold it: global, so every project has it.
 func wakeRig(t *testing.T) *rig {
 	r := newRig(t)
-	r.kvIn("global", map[string]string{"sit/醒": "wake | load the whole list", "sit/醒/on/1": "startup|compact|clear"})
+	r.kvIn("global", map[string]string{"situation/boot": "wake | load the whole list", "situation/boot/on/1": "startup|compact|clear"})
 	return r
 }
 
@@ -29,7 +29,7 @@ func (r *rig) start(cwd, source string) string {
 
 func (r *rig) done(project, line string) {
 	r.t.Helper()
-	r.kvIn(project, map[string]string{"sit/醒/done": line})
+	r.kvIn(project, map[string]string{"situation/boot/done": line})
 }
 
 func TestAWakeEventArmsAndEveryPromptCarriesTheReminderUntilDone(t *testing.T) {
@@ -38,16 +38,16 @@ func TestAWakeEventArmsAndEveryPromptCarriesTheReminderUntilDone(t *testing.T) {
 		t.Fatalf("nothing armed, nothing said: %q", got)
 	}
 	r.start("/u/a", "compact")
-	for _, p := range []string{"M's prompt", "a cron tick", "/loop 5m check"} {
+	for _, p := range []string{"a person's prompt", "a cron tick", "/loop 5m check"} {
 		got := r.promptIn("/u/a", p)
-		for _, w := range []string{"WAKE NOT DONE", "chatlog wake --dump", "kv_write sit/醒/done", "situation sit/醒 wake | load the whole list"} {
+		for _, w := range []string{"WAKE NOT DONE", "chatlog wake --dump", "kv_write situation/boot/done", "situation situation/boot wake | load the whole list"} {
 			if !strings.Contains(got, w) {
 				t.Fatalf("prompt %q: %q missing from\n%s", p, w, got)
 			}
 		}
 	}
 	r.done("path:/u/a", "LOADED files=9/9")
-	if got := r.promptIn("/u/a", "after done"); strings.Contains(got, "WAKE") || strings.Contains(got, "situation sit/醒") {
+	if got := r.promptIn("/u/a", "after done"); strings.Contains(got, "WAKE") || strings.Contains(got, "situation situation/boot") {
 		t.Fatalf("done stops it: %q", got)
 	}
 	r.start("/u/a", "clear") // a second event owes it again
@@ -81,9 +81,9 @@ func TestTheReminderIsOneProjectsOwn(t *testing.T) {
 
 func TestASituationWithoutOnKeysIsNeverArmedAndStaysPerMatch(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/rel", "release | gate first", "sit/rel/words/1", "release")
+	r.kv("situation/rel", "release | gate first", "situation/rel/words/1", "release")
 	r.start("", "compact")
-	got, err := r.d.Store.KVRead(context.Background(), "unknown", nil, []string{"sit/"}, r.now)
+	got, err := r.d.Store.KVRead(context.Background(), "unknown", nil, []string{"situation/"}, r.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +92,10 @@ func TestASituationWithoutOnKeysIsNeverArmedAndStaysPerMatch(t *testing.T) {
 			t.Fatalf("armed a situation with no on/: %s", e.Key)
 		}
 	}
-	if out, _ := r.prompt("s1", "release it", ""); !strings.Contains(out, "situation sit/rel") {
+	if out, _ := r.prompt("s1", "release it", ""); !strings.Contains(out, "situation situation/rel") {
 		t.Fatalf("per match: %q", out)
 	}
-	if out, _ := r.prompt("s1", "something else", ""); strings.Contains(out, "situation sit/rel") {
+	if out, _ := r.prompt("s1", "something else", ""); strings.Contains(out, "situation situation/rel") {
 		t.Fatalf("not sticky: %q", out)
 	}
 }
@@ -118,9 +118,9 @@ func TestTheReminderFitsAndTheSessionStartDigestStays(t *testing.T) {
 
 func TestAnEventPatternThatDoesNotCompileIsSaidNotRaised(t *testing.T) {
 	r := newRig(t)
-	r.kv("sit/w", "wake | x", "sit/w/on/1", "(")
+	r.kv("situation/w", "wake | x", "situation/w/on/1", "(")
 	r.start("", "compact")
-	if out, _ := r.prompt("s1", "x", ""); !strings.Contains(out, "sit/w/on/1") {
+	if out, _ := r.prompt("s1", "x", ""); !strings.Contains(out, "situation/w/on/1") {
 		t.Fatalf("the bad key is named: %q", out)
 	}
 }
@@ -141,9 +141,9 @@ func TestPromptPieceOffSilencesTheWake(t *testing.T) {
 // review: an owed situation the prompt's words name is printed once, not twice
 func TestAnOwedSituationTheWordsNameIsPrintedOnce(t *testing.T) {
 	r := wakeRig(t)
-	r.kvIn("global", map[string]string{"sit/醒/words/1": "wake"})
+	r.kvIn("global", map[string]string{"situation/boot/words/1": "wake"})
 	r.start("/u/a", "compact")
-	if got := r.promptIn("/u/a", "please wake up"); strings.Count(got, "situation sit/醒") != 1 {
+	if got := r.promptIn("/u/a", "please wake up"); strings.Count(got, "situation situation/boot") != 1 {
 		t.Fatalf("%q", got)
 	}
 }
@@ -153,31 +153,31 @@ func TestOwedBeyondThePrintedThreeStillPrintWhenTheWordsNameThem(t *testing.T) {
 	r := newRig(t)
 	set := map[string]string{}
 	for _, g := range []string{"a", "b", "c", "d"} {
-		set["sit/"+g] = g + " | move"
-		set["sit/"+g+"/on/1"] = "compact"
-		set["sit/"+g+"/words/1"] = "word" + g
+		set["situation/"+g] = g + " | move"
+		set["situation/"+g+"/on/1"] = "compact"
+		set["situation/"+g+"/words/1"] = "word" + g
 	}
-	r.kv("sit/a", "a | move")
+	r.kv("situation/a", "a | move")
 	r.kvIn("global", set)
 	r.start("", "compact")
 	got, _ := r.prompt("s1", "wordd please", "")
-	if strings.Count(got, "WAKE NOT DONE") != 3 || !strings.Contains(got, "(+1 more owed") || !strings.Contains(got, "situation sit/d d | move") {
+	if strings.Count(got, "WAKE NOT DONE") != 3 || !strings.Contains(got, "(+1 more owed") || !strings.Contains(got, "situation situation/d d | move") {
 		t.Fatalf("%q", got)
 	}
-	if strings.Count(got, "situation sit/") != 4 {
+	if strings.Count(got, "situation situation/") != 4 {
 		t.Fatalf("three owed whole and the named fourth: %q", got)
 	}
 }
 
-// review: a done written to the global notes (global/sit/<g>/done) after a project's own older done finishes the wake
+// review: a done written to the global notes (global/situation/<g>/done) after a project's own older done finishes the wake
 func TestAGlobalDoneFinishesWhatTheProjectsOlderDoneDoesNot(t *testing.T) {
 	r := wakeRig(t)
-	r.kvIn("path:/u/a", map[string]string{"sit/醒/done": "old"})
+	r.kvIn("path:/u/a", map[string]string{"situation/boot/done": "old"})
 	r.start("/u/a", "compact")
 	if got := r.promptIn("/u/a", "x"); !strings.Contains(got, "WAKE NOT DONE") {
 		t.Fatalf("an older done does not finish a later arm: %q", got)
 	}
-	r.kvIn("global", map[string]string{"sit/醒/done": "LOADED"})
+	r.kvIn("global", map[string]string{"situation/boot/done": "LOADED"})
 	if got := r.promptIn("/u/a", "x"); strings.Contains(got, "WAKE") {
 		t.Fatalf("%q", got)
 	}

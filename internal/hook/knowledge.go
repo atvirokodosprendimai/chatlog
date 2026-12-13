@@ -18,6 +18,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
@@ -61,16 +62,18 @@ func knowMode(in knowModeIn) knowModeOut {
 	return knowModeOut{Unknown: in.Word}
 }
 
-// knowTextIn is the event lines read since the cursor and the prefixes of the project's wake follow lines.
+// knowTextIn is the event lines read since the cursor, the prefixes of the project's wake follow lines, and the roles
+// (the scope role decides which scoped lines a follow line lets through).
 type knowTextIn struct {
 	Lines   [][]byte
 	Follows []string
+	Roles   system.Roles
 }
 
 // knowText is the knowledge part of a prompt: the lines the channel's translator sends with the knowledge filter, each
 // key once (its first line), at most KnowMax of them, then how many more and since when; "" for none.
 func knowText(in knowTextIn) string {
-	f := channel.Filter{Knowledge: true, Follows: in.Follows}
+	f := channel.Filter{Knowledge: true, Follows: in.Follows, Roles: in.Roles}
 	seen := map[string]bool{}
 	var items []string
 	var first time.Time
@@ -148,11 +151,11 @@ func (d Deps) knowledge(ctx context.Context, in Input) (string, error) {
 	}
 	text := ""
 	if len(lo.Lines) > 0 {
-		l, err := wake.ReadList(ctx, wake.ReadListIn{Store: d.Store, Project: d.project(in)})
+		l, err := wake.ReadList(ctx, wake.ReadListIn{Store: d.Store, Project: d.project(in), Roles: d.roles})
 		if err != nil {
 			return "", err
 		}
-		text = knowText(knowTextIn{Lines: lo.Lines, Follows: l.FollowPrefixes()})
+		text = knowText(knowTextIn{Lines: lo.Lines, Follows: l.FollowPrefixes(), Roles: d.roles})
 	}
 	if err := writeCursor(cur, next); err != nil {
 		return "", err // printed only with the cursor past it: else every prompt would print it again

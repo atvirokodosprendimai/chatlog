@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func sample(t *testing.T, name string) string {
@@ -24,7 +26,7 @@ func sample(t *testing.T, name string) string {
 
 // The samples are real: the same failing go test run 3 times, each in its own mktemp TMPDIR (a unix socket path past
 // the kernel's 108 bytes), another test of the same file failing for another cause, and git asked twice for an object
-// that does not exist (2026-12-10, /tmp/hrA/sim).
+// that does not exist (/tmp/ex1/sim).
 func TestSimilarGivesOneKeyPerCause(t *testing.T) {
 	bind := Similar(sample(t, "bind1.txt"))
 	want := "--- FAIL: TestBind () sim_test.go: listen unix " + strings.Repeat("s", 60) + ".sock: bind: invalid argument FAIL FAIL sim FAIL"
@@ -91,16 +93,16 @@ func TestParseReadsRagMinscoreMissAndSimilar(t *testing.T) {
 func TestPickKeepsAtMostThreeKeysAtOrOverMinscore(t *testing.T) {
 	found := []Found{{"known/a", 0.71, ""}, {"known/b", 0.9, ""}, {"lesson/c", 0.8, ""}, {"known/a", 0.95, ""}, {"sit/x", 0.99, ""}, {"global/known/g", 0.8, ""},
 		{"known/low", 0.69, ""}, {"known/z", 0.8, ""}, {"known/at", 0.7, ""}}
-	if got := Pick(found, []string{"known/", "lesson/"}, 0.7); !slices.Equal(got, []string{"known/a", "known/b", "global/known/g"}) {
+	if got := Pick(found, []string{"known/", "lesson/"}, 0.7, system.Roles{}); !slices.Equal(got, []string{"known/a", "known/b", "global/known/g"}) {
 		t.Fatalf("best first, each once, global/ under its bare prefix, ties by key: %v", got)
 	}
-	if got := Pick(found, nil, 0.85); !slices.Equal(got, []string{"sit/x", "known/a", "known/b"}) {
+	if got := Pick(found, nil, 0.85, system.Roles{}); !slices.Equal(got, []string{"sit/x", "known/a", "known/b"}) {
 		t.Fatalf("no prefix: every shelf: %v", got)
 	}
-	if got := Pick(found, []string{"known/"}, 0.96); got != nil {
+	if got := Pick(found, []string{"known/"}, 0.96, system.Roles{}); got != nil {
 		t.Fatalf("none at or over minscore: %v", got)
 	}
-	if got := Pick([]Found{{"known/at", 0.7, ""}}, []string{"known/"}, 0.7); !slices.Equal(got, []string{"known/at"}) {
+	if got := Pick([]Found{{"known/at", 0.7, ""}}, []string{"known/"}, 0.7, system.Roles{}); !slices.Equal(got, []string{"known/at"}) {
 		t.Fatalf("a score equal to minscore passes: %v", got)
 	}
 }
@@ -110,7 +112,7 @@ func TestWordScoreIsTheShareOfTheQueryTermsHeld(t *testing.T) {
 		q, key, head string
 		want         float64
 	}{
-		{"bash: rv: unbound variable", "lesson/human-sync-rv-unbound-1111", "set -u: 'rv: unbound variable'", 0.75},
+		{"bash: rv: unbound variable", "lesson/example-rv-unbound-1111", "set -u: 'rv: unbound variable'", 0.75},
 		{"RV Unbound", "x/y", "rv unbound", 0.5},
 		{"rv unbound rv", "x/rv", "nothing", 0.25},
 		{"!!", "x/y", "z", 0},
@@ -251,11 +253,11 @@ func TestSimilarTakesAHexWithItsPrefixWhole(t *testing.T) {
 
 // A minscore that does not read is not kept on the note (the note is off and named; its value stays the default).
 func TestABadMinscoreIsNotKept(t *testing.T) {
-	n, bad := read("prompt", "r", map[string]string{"action": "rag", "minscore": "1.5"})
+	n, bad := read(Prefix, "prompt", "r", map[string]string{"action": "rag", "minscore": "1.5"})
 	if n.MinScore != DefaultMinScore || len(bad) != 1 {
 		t.Fatalf("%v %v", n.MinScore, bad)
 	}
-	if n, _ := read("prompt", "r", map[string]string{"action": "say x", "minscore": "0.8", "miss": "y"}); n.MinScore != 0 || n.Text != "x" {
+	if n, _ := read(Prefix, "prompt", "r", map[string]string{"action": "say x", "minscore": "0.8", "miss": "y"}); n.MinScore != 0 || n.Text != "x" {
 		t.Fatalf("a say keeps no minscore and no miss: %+v", n)
 	}
 }
@@ -281,8 +283,8 @@ func TestWordScoreCountsAtLeastFourTerms(t *testing.T) {
 	if got := WordScore("permission denied", "known/perm", "permission denied on /var/run"); got != 0.5 {
 		t.Fatalf("permission denied: %v", got)
 	}
-	// sampled 2026-12-10: ls /tmp/hrA/nope/app.conf
-	q := Similar("ls: cannot access '/tmp/hrA/nope/app.conf': No such file or directory")
+	// sampled: ls /tmp/ex1/nope/app.conf
+	q := Similar("ls: cannot access '/tmp/ex1/nope/app.conf': No such file or directory")
 	if got := WordScore(q, "known/app-conf-missing", "ls cannot access app.conf: no such file or directory, the deploy did not copy it"); got < DefaultMinScore {
 		t.Fatalf("%q: %v", q, got)
 	}
@@ -298,7 +300,7 @@ func TestSimilarTakesALetterOnlyHexIdOfEight(t *testing.T) {
 
 // A cosine comes as float32; widened as is, 0.7 is 0.69999998 and misses a minscore of 0.70.
 func TestScore32KeepsTheCosineAsWritten(t *testing.T) {
-	if got := Pick([]Found{{"known/x", Score32(0.7), ""}}, nil, 0.70); !slices.Equal(got, []string{"known/x"}) {
+	if got := Pick([]Found{{"known/x", Score32(0.7), ""}}, nil, 0.70, system.Roles{}); !slices.Equal(got, []string{"known/x"}) {
 		t.Fatalf("a cosine 0.7 at minscore 0.70: %v (%v)", got, Score32(0.7))
 	}
 }
@@ -320,7 +322,7 @@ func TestParseTakesMinscoreAtItsEndsAndAWindowOnADeny(t *testing.T) {
 // (Sonnet review); under a prefix the note's author chose the shelf.
 func TestPickWithNoPrefixSaysNoHookNoteOrCounter(t *testing.T) {
 	found := []Found{{"hook/on/posttool/r/miss", 0.99, ""}, {"counter/hook/fail/s1/ab", 0.98, ""}, {"global/hook/on/x", 0.97, ""}, {"known/x", 0.8, ""}}
-	if got := Pick(found, nil, 0.7); !slices.Equal(got, []string{"known/x"}) {
+	if got := Pick(found, nil, 0.7, system.Roles{}); !slices.Equal(got, []string{"known/x"}) {
 		t.Fatalf("%v", got)
 	}
 }

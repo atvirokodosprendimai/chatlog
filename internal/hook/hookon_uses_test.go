@@ -25,7 +25,7 @@ func TestRagSaysAKeyOfAUsedProjectWithItsProject(t *testing.T) {
 	}
 	for p, set := range map[string]map[string]string{
 		"projd": {"known/x": "rv unbound variable in deploy.sh"},
-		project:       {"known/y": "rv unbound variable here", store.UsesKey: "projd", "global/known/g": "rv unbound variable everywhere"},
+		project: {"known/y": "rv unbound variable here", store.UsesKey: "projd", "global/known/g": "rv unbound variable everywhere"},
 	} {
 		if _, err := st.KVWrite(ctx, p, set, nil); err != nil {
 			t.Fatal(err)

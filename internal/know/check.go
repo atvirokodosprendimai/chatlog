@@ -12,24 +12,23 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
-var ruleKey = regexp.MustCompile(`^hook/check/rule/[^/]+$`)
-
 // Checks audit the last turn when it ends. They never block: what a turn missed is printed at the next prompt.
 //
-// Built in, because chatlog owns these tools: a state change with no kv_write, a short prompt answered without a recall.
-// The user's own checks are notes: hook/check/rule/<n> = "TOOLRX :: INRX :: message" says "a call like this is a miss".
+// Built in, because chatlog owns these tools: a state change with no kv_write, a short prompt answered without a recall;
+// each is reported in the words of its text (check-unwritten, check-unrecalled), and not at all while that text is "".
+// The user's own checks are notes: <hooks>check/rule/<n> = "TOOLRX :: INRX :: message" says "a call like this is a miss".
 var (
 	// builtinSkip are prompts that are not the person's: the harness speaking.
 	builtinSkip = []string{"<system-reminder>", "<task-notification>", "<command-message>", "<command-name>"}
-	// builtinBare are answers that carry no subject to recall; hook/check/bare adds to them.
+	// builtinBare are answers that carry no subject to recall; <hooks>check/bare adds to them.
 	builtinBare = []string{"ok", "okay", "yes", "no", "y", "n", "thanks", "continue"}
 	// changeTools are the tools that change state by themselves; Cron* too. A shell command is a change only when a
-	// hook/check/change/<n> pattern says so.
+	// <hooks>check/change/<n> pattern says so.
 	changeTools = []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}
 	recallTools = []string{"chat_search", "kv_search", "kv_read"}
 )
 
-// UserRule is one hook/check/rule/<n>.
+// UserRule is one <hooks>check/rule/<n>.
 type UserRule struct {
 	Tool, In *regexp.Regexp
 	Msg      string
@@ -37,25 +36,27 @@ type UserRule struct {
 
 // Rules are the checks the notes add to the built-in ones.
 type Rules struct {
-	Skip   []string         // hook/check/skip/<n>: a prompt starting with it is not audited
-	Change []*regexp.Regexp // hook/check/change/<n>: a Bash command like this changed state
-	Bare   []string         // hook/check/bare: a comma list of answers that need no recall
+	Skip   []string         // <hooks>check/skip/<n>: a prompt starting with it is not audited
+	Change []*regexp.Regexp // <hooks>check/change/<n>: a Bash command like this changed state
+	Bare   []string         // <hooks>check/bare: a comma list of answers that need no recall
 	User   []UserRule
 }
 
-// ParseRules reads the check notes (other keys are ignored); bad names those that do not read.
-func ParseRules(kvs []store.KV) (r Rules, bad []string) {
+// ParseRules reads the check notes under Check() (other keys are ignored); bad names those that do not read.
+func (s Shelves) ParseRules(kvs []store.KV) (r Rules, bad []string) {
+	check := s.Check()
+	ruleKey := regexp.MustCompile(`^` + regexp.QuoteMeta(check) + `rule/[^/]+$`)
 	for _, e := range kvs {
 		switch {
-		case strings.HasPrefix(e.Key, CheckPrefix+"skip/"):
+		case strings.HasPrefix(e.Key, check+"skip/"):
 			r.Skip = append(r.Skip, e.Value)
-		case strings.HasPrefix(e.Key, CheckPrefix+"change/"):
+		case strings.HasPrefix(e.Key, check+"change/"):
 			if rx, err := inRX(e.Value); err == nil {
 				r.Change = append(r.Change, rx)
 			} else {
 				bad = append(bad, e.Key)
 			}
-		case e.Key == CheckPrefix+"bare":
+		case e.Key == check+"bare":
 			for _, w := range strings.Split(e.Value, ",") {
 				if w = normalize(w); w != "" {
 					r.Bare = append(r.Bare, w)
@@ -94,14 +95,14 @@ func Short(prompt string) bool {
 	return len(strings.Fields(prompt)) <= 6 || strings.Contains(prompt, ";)") || strings.Contains(prompt, ":D")
 }
 
-// Skipped says whether a prompt is not the person's, or a hook/check/skip/<n> note says it is not audited.
+// Skipped says whether a prompt is not the person's, or a <hooks>check/skip/<n> note says it is not audited.
 func (r Rules) Skipped(prompt string) bool {
 	p := strings.TrimSpace(prompt)
 	return slices.ContainsFunc(slices.Concat(builtinSkip, r.Skip), func(pre string) bool { return pre != "" && strings.HasPrefix(p, pre) })
 }
 
 // Audit returns what the turn missed, one line each; none when it is clean or when the prompt is not audited.
-func Audit(t Turn, r Rules) []string {
+func (s Shelves) Audit(t Turn, r Rules) []string {
 	p := strings.TrimSpace(t.Prompt)
 	if r.Skipped(p) {
 		return nil
@@ -130,11 +131,15 @@ func Audit(t Turn, r Rules) []string {
 			names = append(names, fmt.Sprintf("%s x%d", n, c))
 		}
 		slices.Sort(names)
-		miss = append(miss, "state changed ("+strings.Join(names, ", ")+") and no kv_write in the turn")
+		if line := s.Roles.Text("check-unwritten", map[string]string{"tools": strings.Join(names, ", ")}); line != "" {
+			miss = append(miss, line)
+		}
 	}
 	bare := slices.Contains(slices.Concat(builtinBare, r.Bare), normalize(p))
 	if Short(p) && !bare && len(t.Uses) > 0 && !recalled {
-		miss = append(miss, "a short prompt was answered with tool calls but no chat_search, kv_search or kv_read")
+		if line := s.Roles.Text("check-unrecalled", nil); line != "" {
+			miss = append(miss, line)
+		}
 	}
 	for _, ur := range r.User {
 		n := 0

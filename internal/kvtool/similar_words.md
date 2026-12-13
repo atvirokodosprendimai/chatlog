@@ -1,4 +1,4 @@
-# autolink --similar --dry: ranked pairs and clusters (task simdump, 2026-12-07)
+# autolink --similar --dry: ranked pairs and clusters
 
 Up: ../../docs/kv-autolink.md
 

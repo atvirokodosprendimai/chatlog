@@ -7,9 +7,8 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
-	"os"
+	"math/rand/v2"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -102,24 +101,37 @@ func TestVectorsMigratedRow(t *testing.T) {
 	}
 }
 
-// readF32 reads a raw little-endian float32 file (the .f32 fixtures, in the form chunks.vec holds).
-func readF32(t *testing.T, path string) ([]float32, []byte) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := make([]float32, len(b)/4)
+// madeUpVec is dim made-up floats from a fixed seed: every run, host and order sees the same vector.
+func madeUpVec(seed uint64, dim int) []float32 {
+	r := rand.New(rand.NewPCG(seed, 1))
+	v := make([]float32, dim)
 	for i := range v {
-		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+		v[i] = float32(r.NormFloat64())
 	}
-	return v, b
+	return v
 }
 
-// testdata/chunks holds real bge-m3 vectors of kv rows (kv-<rid>.f32) picked at ranks 1, 2, 3, 10, 100, 1000, 5000
-// and 20000 of a real query's (query.f32) hits in a store of 20960 notes; ranks 1-3 are one note in three projects, so
-// their vectors are equal and only the tie order tells them apart. The nearest chunks come back as the pure scan of the
-// old path (vector.Nearest: cosine high to low, ties by the lower id) orders them, with the same cosine.
+// toward is w parts of a and 1-w parts of b: the larger w, the nearer to a.
+func toward(a, b []float32, w float32) []float32 {
+	v := make([]float32, len(a))
+	for i := range v {
+		v[i] = w*a[i] + (1-w)*b[i]
+	}
+	return v
+}
+
+// vecBlob is a vector in the form chunks.vec holds: little-endian float32.
+func vecBlob(v []float32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, x := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+	}
+	return b
+}
+
+// Eight made-up kv vectors at falling nearness to a made-up query; ids 11-13 hold one vector (one note in three
+// projects), so only the tie order tells them apart. The nearest chunks come back as the pure scan of the old path
+// (vector.Nearest: cosine high to low, ties by the lower id) orders them, with the same cosine.
 func TestNearChunksAnswersTheNearestParentsInTheOrderOfThePureScan(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "c.db"))
@@ -127,26 +139,22 @@ func TestNearChunksAnswersTheNearestParentsInTheOrderOfThePureScan(t *testing.T)
 		t.Fatal(err)
 	}
 	defer st.Close()
-	query, _ := readF32(t, "testdata/chunks/query.f32")
-	files, err := filepath.Glob("testdata/chunks/kv-*.f32")
-	if err != nil || len(files) != 8 {
-		t.Fatalf("fixture: %v %v", files, err)
+	const dim = 1024
+	query := madeUpVec(1, dim)
+	tie := toward(query, madeUpVec(2, dim), 0.9)
+	notes := map[int64][]float32{13: tie, 11: tie, 12: tie}
+	for i, w := range []float32{0.7, 0.5, 0.3, 0.1, 0} {
+		notes[int64(20+i)] = toward(query, madeUpVec(uint64(10+i), dim), w)
 	}
 	var among []vector.Vec
-	for _, f := range files {
-		id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "kv-"), ".f32"), 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, raw := readF32(t, f)
-		if _, err := st.w.ExecContext(ctx, `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, 'kv', ?)`, id, raw); err != nil {
+	for id, v := range notes {
+		if _, err := st.w.ExecContext(ctx, `INSERT INTO chunks(parent_id, kind, vec) VALUES(?, 'kv', ?)`, id, vecBlob(v)); err != nil {
 			t.Fatal(err)
 		}
 		among = append(among, vector.Vec{ID: id, Unit: vector.Unit(v)})
 	}
 	// an exchange chunk with the nearest vector of all: another kind, never a kv answer
-	_, best := readF32(t, "testdata/chunks/kv-18788.f32")
-	if _, err := st.w.ExecContext(ctx, `INSERT INTO chunks(parent_id, kind, vec) VALUES(1, 'exchange', ?)`, best); err != nil {
+	if _, err := st.w.ExecContext(ctx, `INSERT INTO chunks(parent_id, kind, vec) VALUES(1, 'exchange', ?)`, vecBlob(query)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,6 +170,11 @@ func TestNearChunksAnswersTheNearestParentsInTheOrderOfThePureScan(t *testing.T)
 		if got[i].ParentID != want[i].ID || math.Abs(float64(got[i].Score-want[i].Score)) > 1e-4 {
 			t.Errorf("hit %d: got %d %.6f, want %d %.6f", i, got[i].ParentID, got[i].Score, want[i].ID, want[i].Score)
 		}
+	}
+	// the order itself, stated: the tie by the lower id, then falling nearness; a tie bug shared with Nearest fails here
+	if ids := []int64{11, 12, 13, 20, 21}; len(got) != len(ids) || got[0].ParentID != ids[0] || got[1].ParentID != ids[1] ||
+		got[2].ParentID != ids[2] || got[3].ParentID != ids[3] || got[4].ParentID != ids[4] {
+		t.Errorf("ids %+v, want %v", got, ids)
 	}
 	if got, err := st.NearChunks(ctx, NearChunksIn{Kind: "kv", Query: query, K: 0}); err != nil || len(got) != 0 {
 		t.Fatalf("K 0: %+v %v", got, err)

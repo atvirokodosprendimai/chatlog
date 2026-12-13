@@ -1,10 +1,10 @@
-# act gate autorecall: the gate does the recall itself (part E of PR "tunnel")
+# act gate autorecall: the gate does the recall itself
 
 Up: ../../docs/gates.md
 
 ## Intent
 
-Today the `act` gate refuses the first changing call of a turn (Agent, Task, Write, Edit, an `mrw write`, a `git
+Today the `act` gate refuses the first changing call of a turn (Agent, Task, Write, Edit, a `git
 commit`/`push`) when the turn made no recall. The refusal wastes the call, and the next turn repeats it (seven times by
 2026-12-11: no text reminder ever stopped it). New: when act would refuse for "no recall" and `autorecall` is on, the
 gate does the recall itself, over the action's own text, and lets the call pass with one line in its context:
@@ -18,8 +18,8 @@ gate does the recall itself, over the action's own text, and lets the call pass 
 1. No gate note, no change: act is off until `hook/gate/act = on`; autorecall is a parameter of act, so with no act note
    nothing differs from before.
 2. `hook/gate/act/autorecall = off` is today's refusal byte for byte (the same reason text, the same deny shape, the same
-   closed tool row), with one exception the owner asked for: a scout agent's start now always counts as the recall, so
-   with `agents` tuned without scout that start passes where it was refused (adversary c, 2026-12-10).
+   closed tool row), with one exception, requested: a scout agent's start now always counts as the recall, so
+   with `agents` tuned without scout that start passes where it was refused (found by an adversary review).
 3. A value of autorecall that is neither on nor off (any case, spaces trimmed) is a bad note: act stays off and the key
    is named at the next prompt, as every other bad act parameter.
 4. The gate package stays pure: it never searches. It says what to search (Decision.Recall); internal/hook searches
@@ -84,7 +84,7 @@ The transcript is already per actor and per turn.
 - Bash: the command.
 - Any other tool: the path fields `file_path`, `notebook_path`, `path`, then the content fields `content`, `new_string`,
   `new_source`, `plan`, then each `edits[].new_string`, each non-empty one on its own line. None of them: the input's
-  compact JSON (know.ToolText): an `mcp__*__mrw_write` call's fields are not known here. An input with no text at all
+  compact JSON (know.ToolText): a tool's fields not named here are not known. An input with no text at all
   (none sent): the tool's name, so Decision.Recall is never "" for an acting call that act lets pass with no recall
   (found by TestEachGateSetOffAnswersNothing: an Edit with no input passed in silence).
 - The hook cuts it to hookon.MaxQuery (2000) bytes on a rune boundary (tei.Clip): the description comes first, so it is

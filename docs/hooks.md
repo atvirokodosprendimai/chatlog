@@ -11,7 +11,7 @@ record.
 Every stored text is redacted by shape first, then cut to `hooks.max_field_bytes` (default 2000) on a rune boundary with
 a `…[+N bytes]` marker. `chatlog events` shows the records; `hooks.off` in `config.json` turns pieces off (named below).
 
-**Forwarded to the server** (task/hooksock, 2026-12-11): when `CHATLOG_SOCKET` (or the default socket) answers, `chatlog hook
+**Forwarded to the server**: when `CHATLOG_SOCKET` (or the default socket) answers, `chatlog hook
 <Event>` reads stdin whole and sends it as `POST /hook` `{event, input, project, know_hook, entrypoint}`. The server runs
 the same `hook.Run` on its own store and answers `{out}`; the client prints `out` and is done. So a fleet host's hooks
 land in the one store the server owns, as if the session were local: errors, `NEW` lines and counters are the server's.
@@ -32,33 +32,33 @@ land in the one store the server owns, as if the session were local: errors, `NE
   to its `hooks.log`: a client can not make the server read an arbitrary file. A panic in the handler answers 500.
 - The server's `config.json` (hooks.off, budgets) and its idle timer govern a forwarded hook, not the client's.
 - Not built: Pre and Post of one call split between stores leave half rows; no concurrency cap on `/hook`.
-- Measured (real binaries, scratch dirs, 2026-12-11): PostToolUseFailure through the socket printed `NEW: no memory holds
+- Measured (real binaries, scratch dirs): PostToolUseFailure through the socket printed `NEW: no memory holds
   this error`, the server's counter `counter/hook/fail/...` rose to 2 under the client's project (the repo's root commit),
   the client's data dir stayed empty; with no socket the same event ran locally. Latency: forwarded 40-51 ms, local
   42-63 ms. A `/dev/zero` transcript path: 200 in 6 ms, server RSS 26 MB, nothing ingested, logged.
 - Fleet: hooks on a fleet host forward to the server their `CHATLOG_SOCKET` names (a tunnelled socket); install with the
-  host's hooks on (`FLEET_CHATLOG_HOOKS=1`) only after this branch is installed on both ends.
+  host's hooks on only after this version is installed on both ends.
 
 
-**Named sessions** (docs/session.md, task/chsess): after the event is handled (forwarded or local), `chatlog hook` runs a
+**Named sessions** (docs/session.md): after the event is handled (forwarded or local), `chatlog hook` runs a
 session part in the hook process itself, the only place that has the session's `$TMUX_PANE`. Outside tmux, in a
 non-interactive child (`CLAUDE_CODE_ENTRYPOINT` sdk-*) or with a `$TMUX_PANE` that is not a pane id it does nothing.
 SessionStart records the tmux session name -> session id under `<data dir>/session/` (for `chatlog session restore`);
 Stop types `/compact` when `chatlog compact-now` left its marker; PreCompact with `hooks.compact` = `clear` blocks the
-compaction: the hook exits 2 with the reason on stderr and types `/clear`, then `/wakeup NAME`. With `hooks.compact`
+compaction: the hook exits 2 with the reason on stderr and types the clear command (the text `clear-command`, `/clear`), then the resume command (the text `resume-command`, none by default: nothing). With `hooks.compact`
 unset PreCompact is what it was. The part never changes what the hook printed; each tmux call is bounded at 2 s.
 
 | Event | Records (table `events`) | Injects | Pushes the transcript | Cost, measured |
 |---|---|---|---|---|
 | SessionStart | a row with `source` (startup, resume, clear, compact) | `recall`: the wake digest (`chatlog wake --kind compact` after a compaction, `clear` after /clear, `start` otherwise): the first-class rule, the notes, the latest exchanges with their tool calls, the fetch calls; capped at `hooks.wake_bytes` (24000) | yes, before the digest is made | ~20 ms + the digest's reads |
 | UserPromptSubmit | a row with the prompt | `time`: `now <UTC> UTC \| <local> <zone> \| previous prompt 3m12s ago \| CHATLOG AND ITS MCP ARE A FIRST CLASS TOOL...` (the rule's first line); then `notes` (the `hook/prompt/*` lines), the last turn's misses (`check`), the `context` meter, and `prompt` (notes found by the words, situations the words name) | yes: the previous turn closes | ~20 ms, plus the turn's read; ~60 ms with the search |
-| PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Karma` row per situation recognised, a `KarmaKey` row per linked note printed whole | `karma`: the situation, its rules by key, a linked library once a session, the linked notes whole (below); `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
+| PreToolUse | `tools`: opens the call's row: tool name, `tool_use_id`, start, input; `karma`: a `Situation` row per situation recognised, a `SituationKey` row per linked note printed whole | `karma`: the situation, its rules by key, a linked library once a session, the linked notes whole (below), in the text `situation-call`; `gate`: a refusal (`permissionDecision: deny`) or a reminder, only when a note turned a gate on (docs/gates.md); else nothing | no | ~20 ms; ~40 ms with karma |
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
 | Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
-| PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), `/clear` then `/wakeup NAME` typed (session part) | yes: nothing is lost to the compaction | as Stop |
+| PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), the clear and resume commands typed (session part) | yes: nothing is lost to the compaction | as Stop |
 | SessionEnd | a row with `reason` | nothing | yes | as Stop |
 
 **Pushing the transcript** (`ingest`) is the server's own idempotent step: read the file from its cursor, upsert each
@@ -86,7 +86,7 @@ binary adds a few ms.
 **Knowledge pieces** (`notes`, `prompt`, `karma`, `check`, `context`; the rules live in the notes, see docs/playbook.md,
 "Knowledge in kv"): `notes` and `prompt` and `context` add to the prompt's context, in the order time, notes, last
 turn's misses, context, recall; `karma` adds to `PreToolUse` when a tool call fits a situation's signature (and writes a
-`Karma` row per recognition, a `KarmaLib` row when a library is printed); `check` at `Stop` audits the turn and stores its
+`Situation` row per recognition, a `SituationLib` row when a library is printed); `check` at `Stop` audits the turn and stores its
 misses in a `Check` row, printed at the next prompt and then cleared by an empty row. Only `prompt`'s search by meaning
 needs the server: the call has a budget of 1.5 s and is skipped, and logged, past it or when the server is down. Measured
 on a 64-core Linux host, wall clock around the whole process, p50 of 40 to 100 runs, a data dir with 3900 notes of
@@ -103,22 +103,22 @@ embedder adds its own time):
 | UserPromptSubmit, prompt piece off | 35.7 ms | 44.8 ms |
 | UserPromptSubmit, all pieces, search answered | 59.7 ms | 64.2 ms |
 
-Karma's cost is reading `sit/` and compiling its patterns at each call: about 11 ms at 300 situations, in proportion to
+Karma's cost is reading the situations shelf and compiling its patterns at each call: about 11 ms at 300 situations, in proportion to
 their number (a team's own library is a few dozen). The check reads the transcript from its end, 128 KB at a time, and
 stops at the last prompt the person typed.
 
-**Karma's linked notes, whole**: when a situation matches, every key linked to it under `rule/`, `lesson/`, `known/`,
-`fact/` or `tool/` (or their `global/` forms) is printed with its value and its body (a body past 2000 bytes is cut with
+**Karma's linked notes, whole**: when a situation matches, every key linked to it under the knowledge role's prefixes or
+the tools shelf (or their `global/` forms; none set: none) is printed with its value and its body (a body past 2000 bytes is cut with
 `[body cut: kv_read <key> full 1]`), as one block after the situation lines and libraries: `linked notes, whole (each
-once a session while its value stands):` then `<key>: <value>` and the body under it. Each printed note is a `KarmaKey`
+once a session while its value stands):` then `<key>: <value>` and the body under it. Each printed note is a `SituationKey`
 row with input `<key>@<12 hex of sha256 of value and body>`: the same session with the same value gets the name only
 (the `rules:` list still names every linked key); a changed value, or a new session, prints it again; a call with no
 session id prints names only. `hooks.karma_bytes` in `config.json` (default 8192; 0 or missing is the default; a
 negative is refused) caps the printed notes: one past it is named with `kv_read keys [...] full 1` and not recorded, so
-it comes at the next match. Other linked keys (`sit/`, `legend/`, ...) stay names. An older chatlog reads `config.json`
+it comes at the next match. Other linked keys stay names. A linked key that names a library (`<library_legend><n>`, or `<library><n>` with no legend) brings every note under `<library><n>/`, once a session. An older chatlog reads `config.json`
 strictly and refuses a key it does not know: set `karma_bytes` only once every chatlog reading that file knows it.
 
-**New global knowledge at each prompt** (piece `knowledge`, task/kpush 2026-12-07): a session without a channel (`claude -p`
+**New global knowledge at each prompt** (piece `knowledge`): a session without a channel (`claude -p`
 fleet agents; docs/channel.md says what knowledge is and how the server writes it) hears each new piece of global knowledge
 once, at its next prompt, after the other prompt parts:
 ```
@@ -138,9 +138,9 @@ and N more: kv_read changed_since <RFC3339 UTC at of the first line printed>
   `sdk-cli`; an interactive session says `cli` and hears the same lines through its channel); `on` (1, true, yes) on;
   `off` (0, false, no) off; another word is off with a `hooks.log` line at each call. `hooks.off: ["knowledge"]` turns it
   off too, but an older chatlog refuses a `config.json` naming a piece it does not know: use the variable while one runs.
-**The project of a hook**: the rules a hook reads (`hook/`, `sit/`, `lib/`) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.
+**The project of a hook**: the rules a hook reads (the hooks, situations and library shelves) and the notes it prints are those of the session's project (the repository of its `cwd`, or `CHATLOG_PROJECT`) and the global ones (`global/`), so one project's karma does not fire in another. The project is found from the `cwd` by the nearest `.git`; the root commit is looked up once per repository and kept in the data dir (walking the history of a large repository takes seconds), so a hook pays two small lookups: `PreToolUse` with karma off measured p50 24 ms, p95 26.5 ms on a Linux host, a git working directory, cache warm.
 
-## Hook notes: `hook/on/<event>/<name>` (written before the code, 2026-12-10)
+## Hook notes: `hook/on/<event>/<name>`
 
 Why: hooks configurable from memory, one generic note-driven mechanism (not another hard-coded gate),
 for experiments; the first use is the fail rule below. A note does what a script hook would, and is a `kv_write`.
@@ -158,6 +158,11 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `notin`: a pattern in the same form as `in` (case-insensitive, per line, over the same text); a call or prompt
     with a line it matches skips the note: no counter move, no say, no deny, no rag, no push. Default none. Go RE2 has no
     negative lookahead, so "this, except that" is `in` plus `notin` (below, "notin").
+  - `match`: tool events only: `input` (default: `in` and `notin` read the text above) or `command` (they read the
+    command words of a Bash call: quoted text and heredoc bodies are text, not commands; below, "match command"). A
+    call with no Bash command never matches a `command` note.
+  - `lift`: a pretool deny only (not a rag): `recall` (default: a recall or a scout in the turn after the last call of
+    the same key lets the call through) or `never` (the deny refuses every call it matches; below, "lift never").
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -176,8 +181,8 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `deny`: `yes` | `no` (default), on a `pretool` `rag` note only (elsewhere bad): when the rag's best key passes
     minscore the call is refused with the keys it found and their heads (below, "rag at pretool"); else it passes.
   - `action`: `say TEXT` (added to the event's context) | `deny TEXT` (`pretool` only: the call is refused with TEXT,
-    until a recall tool or a scout agent ran in the turn after the last call of the same key; the act gate's recall
-    pattern and scout list) | `inc [KEY]` | `dec [KEY]` | `reset [KEY]`. Without KEY the note's own counter
+    until a recall tool or an agent of the `gate_helper` role ran in the turn after the last call of the same key; the act
+    gate's recall pattern and that role) | `inc [KEY]` | `dec [KEY]` | `reset [KEY]`. Without KEY the note's own counter
     `counter/hook/<counter>/<session>/<16 hex of sha256 of the key>`; with KEY that kv key (any shape, docs/kv-counter.md).
     TEXT may hold `{count}` (the counter) and `{key}` (the key text, cut to 200 bytes).
     `rag [PREFIX ...]`: a reading action (as say, with count and window): it searches memory with the failure's
@@ -195,20 +200,20 @@ for experiments; the first use is the fail rule below. A note does what a script
   and a whole note goes with its parameters in one write. A read
   or a write that fails is logged and the call passes; a session id that is not `[A-Za-z0-9-]{1,64}` has no counter and
   its counted notes pass. No `hook/on/` note on: every hook answers byte for byte what it did (the PreToolUse read of
-  `sit/` and `hook/gate/` also reads `hook/on/`; the other events read `hook/on/` once).
+  the situations shelf and `<hooks>gate/` also reads `<hooks>on/`; the other events read `<hooks>on/` once).
 - PostToolUseFailure: Claude Code (2.1.309 checked) sends a failed call (a Bash exit not 0 among them) to this event, not
   to PostToolUse, with `error`; `chatlog install` wires it and its row closes the call with the error text. A call the
-  person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before 2026-12-10 lacks
+  person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before this event was wired lacks
   the event until `chatlog install` runs again (`chatlog doctor` names it); an older binary given the event logs
   `unknown hook event` and answers nothing.
-- Decided in the code (2026-12-10): a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
+- Decided in the code: a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
   write); a `reset` and a move of the same key in one event: the reset wins; a reset of a counter that is 0 or absent
   writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
-  a recall tool or a scout call (the way out it asks for) and a recall or scout call is never the "last call of the key";
-  the recall pattern and scout list are the act gate's defaults (`hook/gate/act/recall` does not change them); a deny
+  a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
+  call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
   reads `chatlog hook/on/pretool/<name>: TEXT` and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
   gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
-- Known limits (reviews of 2026-12-10, not fixed): the counter write is not spooled (a lock held past the wait loses that
+- Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
   subagent's calls share the session's counter (its deny reads its own turn); `out` on PostToolUse is matched against the
@@ -216,15 +221,15 @@ for experiments; the first use is the fail rule below. A note does what a script
   parameter note (`/count`) counts as a turn-off write though it can make a deny stricter; the extra `hook/on/` read on
   events with no note is not measured yet.
 
-The fail rule (rule/fail-counter-gate-2113) as notes:
+An example configuration (the words are the note author's, not chatlog's): a failure counter as notes:
 
 ```
 hook/on/posttool/fail = on            /tool = Bash   /err = yes   /action = inc
 hook/on/posttool/failsay = on         /tool = Bash   /err = yes   /counter = fail   /count = 2
-                                      /action = say fail x{count}: problems_and_solutions step 1: recall this error before the next try
+                                      /action = say fail x{count}: look this error up before the next try
 hook/on/posttool/failok = on          /tool = Bash   /err = no    /counter = fail   /action = reset
 hook/on/pretool/fail = on             /tool = Bash   /count = 3
-                                      /action = deny fail x{count}: this command failed {count} times; recall (kv_search the error, chat_search) or start a scout first
+                                      /action = deny fail x{count}: this command failed {count} times; search the history for the error first
 ```
 
 A repeated failure answered with what memory holds about it, or told it holds nothing (rag, key similar, window, miss):
@@ -233,21 +238,21 @@ A repeated failure answered with what memory holds about it, or told it holds no
 hook/on/posttool/failsim = on    /tool = Bash   /err = yes   /key = similar   /action = inc
 hook/on/posttool/failrag = on    /tool = Bash   /err = yes   /key = similar   /counter = failsim
                                  /window = 1h   /count = 4   (more than 3 in an hour)
-                                 /action = rag known/ lesson/ rule/ tool/
-                                 /miss = you keep failing here ({count} times): no memory holds this error yet: stop,
-                                         recall/scout, then write the problem (known/ + problem_of) before the next try
+                                 /action = rag notes/ fixes/
+                                 /miss = you keep failing here ({count} times): nothing in memory holds this error
+                                         yet (an example text)
 hook/on/posttool/testfail = on   /tool = Bash   /err = yes   /in = \b(go|cargo)\s+test\b|pytest|npm\s+test
-                                 /key = similar /counter = failsim   /count = 2   /action = rag known/ lesson/
+                                 /key = similar /counter = failsim   /count = 2   /action = rag notes/
 ```
 
 A denial answered at the next hook (the event itself takes no context):
 
 ```
-hook/on/denied/ask = on          /action = say the classifier refused this call: ask the owner now, do not work round it
+hook/on/denied/ask = on          /action = say the classifier refused this call: ask the user now, do not work round it
 hook/on/denied/why = on          /out = Irreversible   /action = rag rule/ lesson/
 ```
 
-Run on the real binary (2026-12-10, a temp data dir, its own server, the hook fed real failures; no embedder, so words
+Run on the real binary (a temp data dir, its own server, the hook fed real failures; no embedder, so words
 only): a git error with a new unknown sha 4 times: nothing 3 times, the miss at the 4th; an `ls` of a missing file in a
 new temp dir 3 times with three notes naming it and count 3: `memory x3: known/app-conf-missing
 lesson/app-conf-missing-again tool/app-conf`; a `tar` error with only a weak note: no key, the miss; a window of 3 s and
@@ -288,7 +293,7 @@ stood at 3; `chatlog kv get counter/hook/failsim/` printed 13, the sum of every 
 - Decided: the miss is said when the word search answered though the meaning search did not (the embedder down): a
   failure that repeats is worth saying even when memory was read by words only.
 
-### rag at pretool, deny, intent (task/scribeq)
+### rag at pretool, deny, intent
 
 Why: sessions write one-liners and inline programs (`python3 -c`, heredoc scripts, shell loops) for jobs a tool they
 already have does. A Bash call carries its intent in `description`, which reaches PreToolUse in `tool_input`; before
@@ -307,7 +312,7 @@ this, a note matched `in` against the command only and a rag searched with a fai
   `chatlog hook/on/pretool/<name>: a tool for this exists: <key>: <head> | <key>: <head> ...: use it, or read a key
   named (kv_read) and run the call again` (each head its first line, cut to 200 bytes; `{keys}` names this list). When
   none passes, nothing is said and nothing is refused (a `miss` text is still said when set). The refusal is lifted as
-  `deny`'s is today: a recall tool (the act gate's recall pattern: `kv_read` of a named key is one) or a scout ran in
+  `deny`'s is today: a recall tool (the act gate's recall pattern: `kv_read` of a named key is one) or an agent of the `gate_helper` role ran in
   the turn after the last call of the same key. A call no turn can be read for passes (as a `deny` does).
 - The `HookOn` row: `deny key=<hash> count=<n> found=<k>` when it refused, `rag ... found=0` when it passed.
 - A global PREFIX is still refused on a rag (a `global/` key counts under its bare prefix): `rag tool/` reads
@@ -326,9 +331,9 @@ this, a note matched `in` against the command only and a rag searched with a fai
   ```
 - Rollback: an older chatlog names `deny` and `intent` bad and keeps the note off.
 
-### notin (task/scribeq)
+### notin
 
-Why: a guard outside chatlog refused `tail`, `head` and `sleep` everywhere. Two of its harms are real: a tool's help or
+Why (an example setup): a guard that refused `tail`, `head` and `sleep` everywhere. Two of its harms are real: a tool's help or
 instructions piped into a cut (the session reads a fifth of a manual and guesses the rest), and a local file read by
 `tail`/`head` instead of the file reader. But a pipeline that runs on a remote host (`ssh host 'cmd | tail'`) is
 legitimate: the file reader cannot reach that host. One pattern cannot say "tail, except after ssh" in RE2.
@@ -345,8 +350,8 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
 - DEFERRED, on purpose: `notin` is per line like `in`, so one matching line skips the whole call: a two-line command
   whose first line is `ssh host '...'` and whose second line is a local `cat f | tail` is skipped as a whole (a session
   could hide a local cut behind a first ssh line; the note is a reminder at the action, not a sandbox); no `notout`
-  (posttool results) yet; quoted text and heredoc bodies are still matched as text (the guard's quote awareness is not
-  here).
+  (posttool results) yet; quoted text and heredoc bodies are matched as text unless the note says `match command`
+  (below).
 - The notes (the starter set writes them off), each `pretool`, `tool = Bash`:
   ```
   helpcut  /in = (instructions|--help|-h|skills)\b[^|]*\|\s*(tail|head|grep|cut)\b
@@ -356,8 +361,9 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
   sleep    /in = (^|[;&|]\s*)sleep\b
            /action = deny no sleep: run it in the background, or wait on the event
   ```
-  A deny lifts as every deny does (a recall or a scout in the turn after the last call of the same key); `pkill` is
-  not among these: it stays a hard refusal in the guard outside chatlog.
+  A deny lifts as every deny does (a recall, or an agent of the `gate_helper` role, in the turn after the last call of the
+  same key), unless it says `lift never`; with `match command` a word inside quotes or a heredoc body no longer fires these
+  notes.
 - Rollback: an older chatlog names `notin` bad and keeps the note off.
 
 ### window DUR
@@ -381,22 +387,22 @@ legitimate: the file reader cannot reach that host. One pattern cannot say "tail
 - Known limits: Stop and SubagentStop do not print it; an owed text waits while no `denied` note is on; a subagent's
   denial is printed at the session's next hook; a text cut by the size cap drops the oldest lines unlogged.
 
-### before, when (task/tunnel, 2026-12-11)
+### before, when
 - `before = yes` (a reading note: say, deny, rag): its count is read before this event's write (inc, dec, reset), so a say
   and a reset of the same counter in one event see the count as it stood; refused on a moving note and with `window`.
 - `when = COUNTER`: the note acts only while that counter's per-session key (`key none`) is 1 or more after the write;
   needs a session id. Example, the solution reminder: `fixinc` (Bash, err yes, counter fixed, inc), `fixsay` (Bash, err
-  no, counter fixed, count 1, before yes, when pending, say `fixed? write the solution + solved_by`), `fixok` (Bash, err
+  no, counter fixed, count 1, before yes, when pending, say `fixed? note the fix`), `fixok` (Bash, err
   no, counter fixed, reset): said once when a command that failed in this session succeeds while a failure is pending.
 - Limits: the read before and the reset are two transactions (two parallel successes may both say); an older binary names
   `before`/`when` bad and keeps that note off. Words: internal/hookon/hookon_words.md, "before, when".
 
-### push PREFIX (task/scribeq)
+### push PREFIX
 
 Why: a failure the hooks see was kept only as a counter (`pending`), so the session had to tell it again, from its own
 context, to whoever files it in memory; a classifier's denial was kept only in its call's row (`[denied: <reason>]`),
 found by a free-text search. `push` keeps the failure or the denial itself as an item of a kv queue (docs/kv-queue.md);
-a reader (a memory scribe, a person, a script) claims each item and marks it done when filed. Nobody retells it, and
+a reader (an agent, a person, a script) claims each item and marks it done when filed. Nobody retells it, and
 the denials are a list of their own.
 
 - `action = push PREFIX`, on `posttool` and `denied` only (elsewhere the note is bad). PREFIX is one word, a kv prefix
@@ -450,15 +456,71 @@ the denials are a list of their own.
   hook/on/posttool/pendpush = off   /tool = Bash   /err = yes   /key = none   /action = push memo/pending
   hook/on/denied/denypush = off     /tool = .*                   /key = none   /action = push memo/denied
   ```
-  A reader: `kv_queue claim prefix memo/pending/<session8> who scribe`, files the item, then `kv_queue done` with its
-  seq (`chatlog q claim memo/pending/<session8> scribe` from a shell); `kv_queue ls prefix memo/denied/<session8>` lists
+  A reader: `kv_queue claim prefix memo/pending/<session8> who reader`, files the item, then `kv_queue done` with its
+  seq (`chatlog q claim memo/pending/<session8> reader` from a shell); `kv_queue ls prefix memo/denied/<session8>` lists
   a session's denials.
 - Rollback: an older chatlog names a push note bad and keeps it off; the items already pushed stay plain notes.
+
+### match command
+
+Why: a guard that matches the raw command also refuses text that only names a word (`echo 'sleep later'`, a commit
+message whose body says "the head of the list", a file written through a heredoc). A guard that fires on text teaches
+agents to route around it.
+
+- `match = command` on a tool event: `in` and `notin` read the command words of the call's Bash command
+  (internal/shellwords, `Words`): words outside quotes as written; a wholly quoted word is text, except as a command
+  name; mixed words joined as the shell joins them (`s'l'eep` is `sleep`); escapes and ANSI-C quotes decoded; comments
+  and heredoc bodies are text; commands inside `$(...)`, backquotes, a shell's `-c`, `eval`, and a heredoc, here-string
+  or pipe fed to a shell are read as commands, at most 4 levels deep. The contract, case by case:
+  internal/shellwords/command_words.md.
+- Only what `in` and `notin` read changes: the counter's key text, the hash, a rag's query and a deny's look back stay
+  as they are, and the look back uses the same matcher.
+- PROMISE: a word the shell would run is in the command words, written plainly or split by quotes and escapes; text that
+  is only carried (quotes, comments, heredoc bodies) cannot fire the note. A note without `match` answers as before.
+- DEFERRED: variables, aliases and functions are not expanded (`x=sleep; $x 5` passes); a program carried as text by
+  another runner (`ssh host '...'`, `xargs`, `find -exec`, `watch`, `su -c`) is text.
+- The guards above as command notes: add `/match = command` to `cut`, `sleep` and `helpcut`, and the `notin` for ssh is
+  no longer needed for a quoted remote pipeline.
+
+### lift never
+
+- `lift = never` on a pretool deny: the deny refuses every call it matches, whatever the turn holds (no recall lifts
+  it), for refusals that are never right on a host (a busy loop, a broad kill). The free check still wins: a call that
+  only turns hook notes off, or is itself a recall, is never refused, so a note cannot lock the session out of undoing it.
+- `count`, `window` and `when` still decide whether the note acts; `lift` only decides whether an acting deny can pass.
+- `lift` on another event, on a note whose action is not deny, or on a rag note (`deny yes` included) is bad.
+
+### First-use help (role `first_tools`)
+
+Why: an agent uses a tool from what it remembers of tools with the same name. The tool's own help is one command away,
+and a rule in text fades; so the hook shows the help itself at the first call that uses the tool in a session.
+
+- The registry: the role `first_tools` (docs/system.md, a prefix, off by default) names a prefix; each note under it is
+  one tool: value = its command name (one word, no `/`), body = up to 3 help lines, each the command name, exactly one
+  help word (`instructions`, `--help`, `-h`, `help`) and at most 3 options (`mytool instructions --core`). Any other line
+  is skipped and logged. No tool name is in the code.
+- At PreToolUse, for a Bash call that is not refused: a tool is used when it is the command name of a simple command of
+  the call (internal/shellwords, `Commands`; never an argument, never a lookup such as `command -v`). Its counter is per
+  session and agent (a subagent gets the help too); while it is 0, the hook runs the tool's help lines, puts their output
+  into the call's context and counts the tool; a help call the agent runs itself counts without a run.
+- The run: through a port, no shell, the call's own command word as the program when it is an absolute or `~/` path,
+  else the bare name through PATH; an environment of PATH and HOME only; empty stdin; one shared deadline of 4 s for all
+  runs of a call (Claude Code kills a hook after its hook timeout, 10 s); the process group killed at the end; the output
+  cleaned of control bytes and terminal escapes and cut to the hooks' field cap.
+- Who can write a registry note: anyone who can write notes, the session's own agent included; `chatlog kv lock` does
+  not stop a set. So a note never names a program: it only picks help words for the program the call itself runs. What
+  is left: the run happens before the call's own permission check, outside its sandbox, with the person's rights. The
+  piece is off until the person sets the role.
+- In this release the server passes no registry (the role lands with the role table): the piece is wired and tested,
+  and inert.
+- The contract: internal/hookon/firsttools_words.md.
 
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and
   names it at the next prompt.
+- An older chatlog reads a note with `match` or `lift` as bad and off, and names it at the next prompt: a deny written
+  with either stops refusing after a downgrade. Remove both from the notes before running an older binary.
 - A rag searches inside the hook: up to 1.5 s of meaning search per acting rag note (also at a denied event, whose output
   is owed); two rag notes with one query search twice. Its solutions cost one links read per project its keys live in
   and one or two head reads per project the solutions live in, on the same store, after the search.
@@ -469,7 +531,7 @@ the denials are a list of their own.
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a `block` action at `stop`, a
 key from a pattern's group, a compaction of old counter rows.
 
-## The notes near a written note: `hook/rel` (task/kvrel, 2026-12-11)
+## The notes near a written note: `hook/rel`
 
 Why: when a note is written, the notes it repeats, replaces or contradicts must be found and linked in
 the same turn (a new way invalidates the old one). It is not a hook event: it is part of the `kv_write` answer (the
@@ -493,7 +555,7 @@ server's `POST /kv/write`), so it reaches the model in the tool result, and a ho
   near: not looked up (at most 3 keys a write): rule/e rule/f
   ```
   Nothing is linked by it: the writer reads the notes and links what applies (supersedes, solved_by, problem_of,
-  see_also), and tells the owner of a contradiction.
+  see_also), and tells the user of a contradiction.
 - The bound: the note read and the nearest lookup share one deadline of 1 s from the commit; the embed call may take 3/4
   of what is left, so words still answer when the embedder does not. A failure is a line, never the write's error.
 - A hook note on it: the answer is the PostToolUse text of `mcp__chatlog__kv_write`, e.g.
@@ -503,7 +565,7 @@ server's `POST /kv/write`), so it reaches the model in the tool result, and a ho
   (14 ms the write); a burst with no vector yet, by words (35 ms); after the server's interval, by meaning (27 to 29 ms;
   a third note of one repeated lesson named both earlier ones); a `now/` key, nothing; `hook/rel = yes`, one line.
 - Why no relation label: a small classifier for the relation was built and measured the same night and taken out
-  (docs/open.md, branch task/kvrel).
+  (internal/rel/rel_words.md tells why).
 - Known limits: the meaning search queries every vector per written key (as kv_search does); a client gone mid-write
   still costs the lookup (bounded); the hook/rel note is read on every watched write, also when off (one read).
 - Rollback: an older chatlog ignores the note; a client of an older server never sees `near`.

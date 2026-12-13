@@ -15,7 +15,7 @@ import (
 func TestDayPrintsTheLogOfOneLocalDay(t *testing.T) {
 	dir, st := ownStore(t)
 	at := func(day, h, m, s int) time.Time { return time.Date(2026, 11, day, h, m, s, 0, time.UTC) }
-	long := strings.Repeat("ė", 200)
+	long := strings.Repeat("é", 200)
 	rows := []store.Row{
 		{UUID: "r1", Session: "abcdef1234567", Cwd: "/home/u/webshop", Project: "webshop", Time: at(2, 9, 0, 0), End: at(2, 9, 0, 5),
 			Words: "fix the build\nplease", Answer: "done",
@@ -36,7 +36,7 @@ func TestDayPrintsTheLogOfOneLocalDay(t *testing.T) {
 	r1 := "\n===== 09:00:00Z abcdef12 [webshop] YOU =====\nfix the build\nplease\n" +
 		"09:00:01Z abcdef12   tool Bash 09:00:01Z 2.5s error make test\n" +
 		"09:00:03Z abcdef12   tool Read 09:00:03Z\n" +
-		"09:00:04Z abcdef12   tool Edit 09:00:04Z " + strings.Repeat("ė", 129) + "\n" + // 299 bytes: the line is cut at 300 on a rune boundary
+		"09:00:04Z abcdef12   tool Edit 09:00:04Z " + strings.Repeat("é", 129) + "\n" + // 299 bytes: the line is cut at 300 on a rune boundary
 		"----- 09:00:05Z abcdef12 CLAUDE -----\ndone\n" +
 		"\n===== 10:00:00Z abcdef12 [webshop] YOU =====\nthanks\n"
 	utc := dayCmdWith(func() time.Time { return at(2, 15, 0, 0) })

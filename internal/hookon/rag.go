@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
@@ -119,12 +120,13 @@ func SolvedLine(problem string, s Solution) string {
 	return line
 }
 
-// Pick is the keys a rag says: under one of the prefixes (a global/ key read bare; none: every key), at or over
-// minscore, each key once at its largest score, best first, ties by key, at most MaxRag.
-func Pick(found []Found, prefixes []string, minscore float64) []string {
+// Pick is the keys a rag says: under one of the prefixes (a global/ key read bare; none: every key but the hook notes
+// of the roles r and the counters), at or over minscore, each key once at its largest score, best first, ties by key,
+// at most MaxRag.
+func Pick(found []Found, prefixes []string, minscore float64, r system.Roles) []string {
 	best := map[string]float64{}
 	for _, f := range found {
-		if !(f.Score >= minscore) || !under(f.Key, prefixes) {
+		if !(f.Score >= minscore) || !under(f.Key, prefixes, r.Prefix("hooks")) {
 			continue
 		}
 		if s, ok := best[f.Key]; !ok || f.Score > s {
@@ -147,12 +149,12 @@ func Pick(found []Found, prefixes []string, minscore float64) []string {
 	return keys[:min(len(keys), MaxRag)]
 }
 
-// under says whether a key is under one of the prefixes; with none, every key but the hook notes and the counters (a
-// note's own miss text or a counter is no memory).
-func under(key string, prefixes []string) bool {
+// under says whether a key is under one of the prefixes; with none, every key but the hook notes (under hooks) and the
+// counters (a note's own miss text or a counter is no memory).
+func under(key string, prefixes []string, hooks string) bool {
 	bare := strings.TrimPrefix(key, store.GlobalPrefix)
 	if len(prefixes) == 0 {
-		return !strings.HasPrefix(bare, "hook/") && !strings.HasPrefix(bare, "counter/")
+		return !strings.HasPrefix(bare, hooks) && !strings.HasPrefix(bare, "counter/")
 	}
 	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(bare, p) })
 }

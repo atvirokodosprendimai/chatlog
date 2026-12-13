@@ -326,8 +326,8 @@ func (s *Store) MarkEmbedded(ctx context.Context, items []Pending) ([]int64, err
 	return ids, nil
 }
 
-// The origin of an exchange: whose window it was typed into. A subagent's exchange carries an agent id, the user's own
-// session none, so no column says it. Reads default to main: what agents did must not fill the user's context.
+// The origin of an exchange: the session it was typed into. A subagent's exchange carries an agent id, a main session's
+// none, so no column says it. Reads default to main: what agents did must not fill a main session's context.
 const (
 	OriginMain     = "main"
 	OriginSubagent = "subagent"

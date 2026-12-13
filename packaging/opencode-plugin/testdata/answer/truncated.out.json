@@ -2,6 +2,6 @@
   "context": "",
   "deny": "",
   "log": [
-    "chatlog: SessionStart answer is not one JSON object, ignored: \"{\\\"hookSpecificOutput\\\":{\\\"additionalContext\\\":\\\"CHATLOG AND ITS MCP ARE A FIRST CLAS...\""
+    "chatlog: SessionStart answer is not one JSON object, ignored: \"{\\\"hookSpecificOutput\\\":{\\\"additionalContext\\\":\\\"Search memory before you guess, and ...\""
   ]
 }

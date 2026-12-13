@@ -118,13 +118,14 @@ func promptText(raw json.RawMessage) (string, bool) {
 }
 
 // typed is the text of a user entry the person typed: a prompt text that transcript.Injected, the one answer for every
-// reader, does not take for the harness's (a task notification, a subagent's hand-back, hook feedback).
-func typed(e entry) (string, bool) {
+// reader, does not take for the harness's (a task notification, a subagent's hand-back, hook feedback, a text opening
+// like one of machine: other harnesses' prefixes, the system text machine-prefixes).
+func typed(e entry, machine []string) (string, bool) {
 	p, ok := promptText(e.Message.Content)
 	if !ok {
 		return "", false
 	}
-	in := transcript.InjectedIn{Text: p, HasOrigin: e.Origin != nil, Scheduled: e.Scheduled != ""}
+	in := transcript.InjectedIn{Text: p, HasOrigin: e.Origin != nil, Scheduled: e.Scheduled != "", Machine: machine}
 	if e.Origin != nil {
 		in.Origin = e.Origin.Kind
 	}
@@ -139,10 +140,12 @@ func LastTurn(path string) (t Turn, ok bool, err error) {
 }
 
 // TurnIn names the transcript to read a turn from. Agent is set for a subagent's own transcript, whose every entry is
-// marked a side chain: there they are the thread, not entries to pass over.
+// marked a side chain: there they are the thread, not entries to pass over. Machine are other harnesses' text prefixes
+// (transcript.MachinePrefixes of the system text machine-prefixes): a user entry opening like one is no prompt.
 type TurnIn struct {
-	Path  string
-	Agent bool
+	Path    string
+	Agent   bool
+	Machine []string
 }
 
 // TurnOut is the last turn read; OK is false when the tail holds no prompt.
@@ -163,7 +166,7 @@ func TurnOf(in TurnIn) (TurnOut, error) {
 		}
 		switch e.Type {
 		case "user":
-			if p, isPrompt := typed(e); isPrompt {
+			if p, isPrompt := typed(e, in.Machine); isPrompt {
 				slices.Reverse(uses)
 				t, ok = Turn{Prompt: p, Uses: uses}, true
 				return true

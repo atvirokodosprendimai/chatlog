@@ -21,8 +21,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
-	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // The parts a dump adds beside the wake list when wake.json asks for them (all off at their zero value):
@@ -317,7 +317,7 @@ func WantParts(w config.Wake) []string {
 }
 
 // Loaded is the LOADED line of a dump: the list's counts, then the parts beside it when there are any: recent=N the keys
-// the recent part shows (then island-skipped=M when the island filter left M global notes out), runs=ok/all, chat=N the
+// the recent part shows (then scope-skipped=M when the scope filter left M global notes out), runs=ok/all, chat=N the
 // exchanges shown.
 func (in DumpIn) Loaded() string {
 	s := in.Report.Loaded()
@@ -328,8 +328,8 @@ func (in DumpIn) Loaded() string {
 	}
 	if in.Recent.On {
 		rc := fmt.Sprintf("recent=%d", c.RecentShown)
-		if in.Recent.IslandSkipped > 0 {
-			rc += fmt.Sprintf(" island-skipped=%d", in.Recent.IslandSkipped)
+		if in.Recent.ScopeSkipped > 0 {
+			rc += fmt.Sprintf(" scope-skipped=%d", in.Recent.ScopeSkipped)
 		}
 		extra = append(extra, rc)
 	}
@@ -450,11 +450,17 @@ func readSmall(p string, max int) ([]byte, error) {
 	return b, err
 }
 
-// DoneSet is the write that finishes the owed wakes: each group's done key, the LOADED line its value.
+// DoneSet is DoneSetFor with the default roles.
 func DoneSet(groups []string, loaded string) map[string]string {
+	return DoneSetFor(system.Roles{}, groups, loaded)
+}
+
+// DoneSetFor is the write that finishes the owed wakes: each group's done key under the situations role, the LOADED line
+// its value.
+func DoneSetFor(roles system.Roles, groups []string, loaded string) map[string]string {
 	set := map[string]string{}
 	for _, g := range slices.Compact(slices.Sorted(slices.Values(groups))) {
-		set[know.DoneKey(g)] = loaded
+		set[doneKey(roles, g)] = loaded
 	}
 	return set
 }

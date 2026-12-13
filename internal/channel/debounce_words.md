@@ -1,9 +1,8 @@
-# Knowledge debounce: words before the code (task/tunnel-G, 2026-12-10)
+# Knowledge debounce: words before the code
 
 ## Why
-A batch writer (a subagent rewriting ~100 global lesson/ keys in 4 minutes) made every `chatlog mcp` send one channel
-event per key, twice per key on a second pass: ~150 wakes of the main session, ~10% of its context
-(global/known/channel-bulk-knowledge-flood-0057).
+A batch writer (a subagent rewriting ~100 global knowledge notes in 4 minutes) made every `chatlog mcp` send one channel
+event per key, twice per key on a second pass: ~150 wakes of the main session, ~10% of its context.
 
 ## The promise
 - The first knowledge piece of a quiet session goes at once, byte for byte as before (Translate's notification).
@@ -14,7 +13,7 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
 - A key counts once per window: a key already sent at the window's opening, or already held, is not counted again;
   a held key written again keeps its first place and takes the newest notification. So a rewrite of the opener's key
   inside its window is not announced again (the session reads the note's newest value when it reads the key).
-- Every other event (queue pushes agent/..., global/core/..., a queue a user named knowledge) is sent at once, as before.
+- Every other event (queue pushes under the channel prefixes, a queue a user named knowledge) is sent at once, as before.
 - At Run's normal end (context ended, watcher failed) a held batch is sent, not dropped: the pieces were already read
   from the file past the offset, nothing else would ever send them. A batch its timer is already sending is waited
   for, so nothing is sent after Run returned. A killed process loses what it held (only a normal return flushes).
@@ -33,13 +32,15 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
 - A timer that fires after its window was closed (by Stop) does nothing: it carries its window's generation.
 
 ## The window knob
-- The global note `global/hook/channel/knowledge/window`, a Go duration (`45s`, `2m`); its first word is read, so the
+- The global note `global/<hooks>channel/knowledge/window` (`<hooks>` the prefix of the `hooks` role, docs/system.md;
+  `KnowledgeWindowNote(roles)`), a Go duration (`45s`, `2m`); its first word is read, so the
   note may say why after it. Read through the server like the wake's follow lines: at the start and at each turn until
   the server answers. Until then, and when there is no such note, the default 30s.
 - Why a note and not a flag: one write changes it for every session on the host from the next session on, without an
-  edit of each session's MCP config; the channel already reads its island filter from notes the same way.
+  edit of each session's MCP config; the channel already reads its scope filter from notes the same way.
 - A bad value (not a duration, or under the 1s minimum) is the default and one log line (stderr), never a stop: a knob
-  the server cannot read must not take the channel or the MCP server down (lesson/bool-env-flag-stops-mcp-2300). Not
+  the server cannot read must not take the channel or the MCP server down (a bool flag once refused a word and the
+  whole MCP server exited). Not
   clamped to 1s: a value that low is a mistake, and the default is the tested behaviour.
 - A window changed by the note counts from the next window opened.
 
@@ -48,14 +49,14 @@ event per key, twice per key on a second pass: ~150 wakes of the main session, ~
   readable in one glance; the count says how many there are, `kv_read prefixes` finds the rest.
 
 ## Deferred
-- No per-kind or per-island batching: one window per session for all knowledge.
+- No per-kind or per-scope batching: one window per session for all knowledge.
 - No project-level override of the window note.
 - mcp-go's 100-notification queue limit stays as it was (a batch makes it far less likely to matter).
 
 ## The code in plain English
 - channel.go: TranslateOut gets `Knowledge bool`, true only on a knowledge line it sends.
 - clock.go: `Clock` with `AfterFunc(d, f) (stop func() bool)`; `RealClock` is time.AfterFunc.
-- debounce.go: `parseWindow(v)` takes the first word; empty: the default, no warning; a positive Go duration: it; else
+- debounce.go: `parseWindow(note, v)` takes the first word; empty: the default, no warning; a positive Go duration: it; else
   the default and a warning naming the note and the value.
   `holder` has mu, clock, window, open, gen, stop, keys (set of this window's keys), held (pieces in first-seen order).
   `piece(key, n)`: under the lock: closed: open it, gen+1, keys={key}, arm the timer for gen, answer "send now";

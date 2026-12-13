@@ -54,27 +54,27 @@ func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
 func TestKVReadFollowsEdgesBothWaysAndByObject(t *testing.T) {
 	srv, st := server(t)
 	ctx := context.Background()
-	st.KVWrite(ctx, "p", map[string]string{"waits/m/image": "WAIT M", "now/jur/api": "STATE live", "fact/x": "x"}, nil)
-	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"waits/m/image","p":"blocked_by","o":"now/jur/api"},{"s":"now/jur/api","p":"applies_to","o":"island/island_d"}]}`); code != 200 || !strings.Contains(body, `"added":2`) {
+	st.KVWrite(ctx, "p", map[string]string{"waits/m/image": "WAIT M", "now/legal/api": "STATE live", "fact/x": "x"}, nil)
+	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"waits/m/image","p":"blocked_by","o":"now/legal/api"},{"s":"now/legal/api","p":"applies_to","o":"zone/legal"}]}`); code != 200 || !strings.Contains(body, `"added":2`) {
 		t.Fatalf("link: %d %s", code, body)
 	}
 	if code, body := post(t, srv, "/kv/link", `{"project":"p","add":[{"s":"fact/x","p":"causes","o":"y"}]}`); code != 400 {
 		t.Fatalf("a predicate not on the list: %d %s", code, body)
 	}
-	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["now/jur/api"],"follow":1}`)
+	_, body := post(t, srv, "/kv/read", `{"project":"p","keys":["now/legal/api"],"follow":1}`)
 	var got []store.KV
 	if err := json.Unmarshal([]byte(body), &got); err != nil || len(got) != 1 {
 		t.Fatalf("%s %v", body, err)
 	}
-	if len(got[0].Out) != 1 || got[0].Out[0] != (store.Edge{P: "applies_to", O: "island/island_d"}) ||
+	if len(got[0].Out) != 1 || got[0].Out[0] != (store.Edge{P: "applies_to", O: "zone/legal"}) ||
 		len(got[0].In) != 1 || got[0].In[0] != (store.Edge{S: "waits/m/image", P: "blocked_by"}) {
 		t.Fatalf("one hop out and in: %s", body)
 	}
-	_, body = post(t, srv, "/kv/read", `{"project":"p","linked_to":"island/island_d"}`)
-	if json.Unmarshal([]byte(body), &got); len(got) != 1 || got[0].Key != "now/jur/api" {
+	_, body = post(t, srv, "/kv/read", `{"project":"p","linked_to":"zone/legal"}`)
+	if json.Unmarshal([]byte(body), &got); len(got) != 1 || got[0].Key != "now/legal/api" {
 		t.Fatalf("linked_to: %s", body)
 	}
-	if _, body = post(t, srv, "/kv/read", `{"project":"p","linked_to":"island/none"}`); strings.TrimSpace(body) != "[]" {
+	if _, body = post(t, srv, "/kv/read", `{"project":"p","linked_to":"zone/none"}`); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("nothing linked is an empty list: %s", body)
 	}
 	if code, _ := post(t, srv, "/kv/read", `{"project":"p","keys":["fact/x"],"follow":11}`); code != 400 {
@@ -457,16 +457,19 @@ func TestArchiveFlipAcrossTheSocket(t *testing.T) {
 	}
 }
 
+// stale 1 returns only the notes gone old: here under the made-up stale prefixes the roles name, past stale_after.
 func TestKVReadStaleOneReturnsOnlyTheStaleKeys(t *testing.T) {
 	srv, st := server(t)
-	st.KVWrite(context.Background(), "p", map[string]string{"now/a": "x", "waits/b": "y", "fact/c": "z"}, nil)
-	later := time.Now().Add(store.KVStaleAfter + time.Hour).UTC().Format(time.RFC3339) // read as they stand then: now/ and waits/ went stale
-	code, body := post(t, srv, "/kv/read", `{"project":"p","prefixes":[""],"at":"`+later+`","stale":1}`)
+	st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/stale": "state/ wait/", "system/stale_after": "2h"}, nil)
+	st.KVWrite(context.Background(), "p", map[string]string{"state/a": "x", "wait/b": "y", "fact/c": "z"}, nil)
+	later := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339) // read as they stand then: state/ and wait/ went stale
+	read := `{"project":"p","prefixes":["state/","wait/","fact/"],"at":"` + later + `"`
+	code, body := post(t, srv, "/kv/read", read+`,"stale":1}`)
 	var got []store.KV
-	if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 || len(got) != 2 || got[0].Key != "now/a" || got[1].Key != "waits/b" {
+	if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 || len(got) != 2 || got[0].Key != "state/a" || got[1].Key != "wait/b" {
 		t.Fatalf("%d %s %v", code, body, err)
 	}
-	if _, body = post(t, srv, "/kv/read", `{"project":"p","prefixes":[""],"at":"`+later+`"}`); strings.Count(body, `"key"`) != 3 {
+	if _, body = post(t, srv, "/kv/read", read+`}`); strings.Count(body, `"key"`) != 3 {
 		t.Fatalf("without stale every key: %s", body)
 	}
 	if code, _ = post(t, srv, "/kv/read", `{"project":"p","prefixes":[""],"stale":2}`); code != 400 {
@@ -723,7 +726,7 @@ func TestKVLinkByOverHTTPReadBackByFollowAndWalk(t *testing.T) {
 }
 
 // The server says how many links carried a by; a server from before by answers without it, and the client then says the
-// by was dropped (the edges are written): never a silent unknown where the caller sent the owner's word.
+// by was dropped (the edges are written): never a silent unknown where the caller sent a word.
 func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 	ctx := context.Background()
 	_, st := server(t)
@@ -740,7 +743,7 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 		return NewClient(sock)
 	}
 	c := serve(Handler(&search.Service{Store: st}, nil))
-	req := KVLinkRequest{Project: "p", Add: []store.Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "m"}, {S: "rule/b", P: "see_also", O: "chat:1"}}}
+	req := KVLinkRequest{Project: "p", Add: []store.Link{{S: "rule/a", P: "see_also", O: "rule/b", By: "owner"}, {S: "rule/b", P: "see_also", O: "chat:1"}}}
 	if out, err := c.KVLink(ctx, req); err != nil || !reflect.DeepEqual(out, KVLinkResponse{Added: 2, Stated: 1}) {
 		t.Fatalf("this server: %+v %v", out, err)
 	}
@@ -755,7 +758,7 @@ func TestClientKVLinkSaysWhenAnOlderServerDroppedBy(t *testing.T) {
 		t.Fatalf("no by sent, nothing to drop: %v", err)
 	}
 	// a delete's by is not kept, so it is not counted: a new server answers stated 0 and the client takes it
-	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "m"}}}); err != nil || !reflect.DeepEqual(out, KVLinkResponse{Deleted: 1}) {
+	if out, err := c.KVLink(ctx, KVLinkRequest{Project: "p", Del: []store.Link{{S: "rule/b", P: "see_also", O: "chat:1", By: "owner"}}}); err != nil || !reflect.DeepEqual(out, KVLinkResponse{Deleted: 1}) {
 		t.Fatalf("a delete with by: %+v %v", out, err)
 	}
 }

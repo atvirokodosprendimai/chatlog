@@ -50,11 +50,11 @@ chatlog's hermes.json, beside its config.json) and restart `chatlog server`; unt
 |---|---|---|
 | data dir | `CHATLOG_DIR` env | `${XDG_DATA_HOME:-~/.local/share}/chatlog` |
 | socket | `CHATLOG_SOCKET` env | derived from data dir (as the CLI does) |
-| project | `CHATLOG_PROJECT` env → `$HERMES_HOME/chatlog.json` | `<profile>-fleet` |
+| project | `CHATLOG_PROJECT` env → `$HERMES_HOME/chatlog.json` | the profile's name (`hermes` for `~/.hermes`); the server files this profile's exchanges under the same name plus the `agent_suffix` role (none by default): with a suffix set, set `project` to match |
 | turn_notes | `CHATLOG_TURN_NOTES` env → `$HERMES_HOME/chatlog.json` `turn_notes` | `auto`: a note per turn only while the server does not read this profile's state.db; `on` always (the behaviour before), `off` never |
 
 The project isolates this profile's notes from other profiles' and from the
-fleet's shared notes; any chatlog client reads them with `kv_read project=<it>`. Recall searches all
+shared global notes; any chatlog client reads them with `kv_read project=<it>`. Recall searches all
 transcripts; notes are searched within the project.
 
 ## Verify

@@ -82,9 +82,9 @@ func TestMeterAndKnowledgePieces(t *testing.T) {
 	if h := (Hooks{}); h.Window() != DefaultContextWindow || h.SleepShare() != DefaultSleep || !h.On("notes") || !h.On("context") {
 		t.Fatalf("defaults: %d %v", h.Window(), h.SleepShare())
 	}
-	os.WriteFile(p, []byte(`{"hooks":{"context_window":1000000,"sleep":0.5,"off":["karma","check"]}}`), 0o600)
+	os.WriteFile(p, []byte(`{"hooks":{"context_window":1000000,"sleep":0.5,"off":["situation","check"]}}`), 0o600)
 	f, err := Load()
-	if err != nil || f.Hooks.Window() != 1_000_000 || f.Hooks.SleepShare() != 0.5 || f.Hooks.On("karma") || f.Hooks.On("check") || !f.Hooks.On("prompt") {
+	if err != nil || f.Hooks.Window() != 1_000_000 || f.Hooks.SleepShare() != 0.5 || f.Hooks.On(PieceSituation) || f.Hooks.On("check") || !f.Hooks.On("prompt") {
 		t.Fatalf("%+v %v", f.Hooks, err)
 	}
 	for _, bad := range []string{`{"hooks":{"sleep":1.5}}`, `{"hooks":{"sleep":-0.1}}`, `{"hooks":{"context_window":-5}}`} {
@@ -93,18 +93,18 @@ func TestMeterAndKnowledgePieces(t *testing.T) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}
-	for _, piece := range []string{"notes", "prompt", "karma", "check", "context"} {
+	for _, piece := range []string{"notes", "prompt", "situation", "karma", "check", "context"} {
 		os.WriteFile(p, []byte(`{"hooks":{"off":["`+piece+`"]}}`), 0o600)
 		if _, err := Load(); err != nil {
 			t.Errorf("%s is a piece: %v", piece, err)
 		}
 	}
-	if (Hooks{}).Karma() != DefaultKarmaBytes || (Hooks{KarmaBytes: 100}).Karma() != 100 {
-		t.Fatalf("karma cap: %d %d", (Hooks{}).Karma(), (Hooks{KarmaBytes: 100}).Karma())
+	if (Hooks{}).Linked() != DefaultLinkedBytes || (Hooks{LinkedBytes: 100}).Linked() != 100 {
+		t.Fatalf("linked cap: %d %d", (Hooks{}).Linked(), (Hooks{LinkedBytes: 100}).Linked())
 	}
-	os.WriteFile(p, []byte(`{"hooks":{"karma_bytes":-1}}`), 0o600)
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "hooks.karma_bytes is bytes") {
-		t.Errorf("a negative karma_bytes is refused: %v", err)
+	os.WriteFile(p, []byte(`{"hooks":{"linked_bytes":-1}}`), 0o600)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "hooks.linked_bytes is bytes") {
+		t.Errorf("a negative linked_bytes is refused: %v", err)
 	}
 }
 

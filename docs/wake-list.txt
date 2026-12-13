@@ -4,13 +4,7 @@
 # step = a free line, note = a key written as it is (the situation that arms the wake).
 # Edit the paths to the machine (an example; the paths below are not real).
 file ~/notes/CLAUDE.md
-file ~/notes/global/behavior.md
-file ~/notes/global/human.md
-file ~/notes/global/think/answering.md
-file ~/notes/global/think/learned.md
-file ~/notes/global/fleet.md
-file ~/notes/reference/how-we-think.md
-file ~/notes/reference/what-exists.md
+file ~/notes/rules.md
 file $PWD/CLAUDE.md
 prefix rule/
 prefix known/ fresh=72h linked=now/,waits/
@@ -21,7 +15,6 @@ prefix sit/
 prefix legend/
 prefix lib/
 step state: kv_read now/ waits/ day/<today>/ todo/future/ (stale ones: say stale, check the source)
-step skills: quality-harness:adr-write and adr-execute (Skill tool), then adr-state.mjs in both repos
 step chat: chat_tail back with next_before for the last ~250k of the day
 note sit/wake wake | load the whole wake list: chatlog wake --dump, read every page in one turn, then kv_write sit/wake/done = the LOADED line
 note sit/wake/on/1 startup|compact|clear

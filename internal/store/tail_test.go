@@ -52,9 +52,9 @@ func TestTailPagesBackFromTheEndOldestFirst(t *testing.T) {
 
 func TestTailCutsAnExchangeLargerThanTheBudget(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	put(t, s, "webshop", 1, "ąąąą")
+	put(t, s, "webshop", 1, "éééé")
 	items, _, err := s.Tail(ctx, "webshop", "", 0, 3)
-	if err != nil || len(items) != 1 || items[0].Text != "ą" || items[0].TotalBytes != 8 {
+	if err != nil || len(items) != 1 || items[0].Text != "é" || items[0].TotalBytes != 8 {
 		t.Fatalf("cut on a rune boundary, its size kept: %+v %v", items, err)
 	}
 }

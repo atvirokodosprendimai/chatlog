@@ -14,6 +14,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func kvs(pairs ...string) []store.KV {
@@ -186,6 +187,9 @@ func use(name string, input string) know.Use {
 	return know.Use{Name: name, Input: json.RawMessage(input), ID: "id-" + name}
 }
 
+// helperRoles is a made-up setup whose helper agent counts as a recall.
+var helperRoles = system.Resolve(system.ResolveIn{Notes: []system.Note{{Key: "system/gate_helper", Value: "helper"}}}).Roles
+
 func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 	say := notes(t, "hook/on/posttool/failsay", "on", "hook/on/posttool/failsay/counter", "fail", "hook/on/posttool/failsay/count", "2",
 		"hook/on/posttool/failsay/action", "say fail x{count}: {key}", "hook/on/posttool/b", "on", "hook/on/posttool/b/action", "say second")
@@ -195,10 +199,10 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 	key := "counter/hook/fail/s1/" + sha16("go test ./x")
 	pre := func(uses ...know.Use) ActIn {
 		m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(cmd), Session: "s1", Notes: deny[:1]})
-		return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix", Uses: uses}, HasTurn: true, ToolUseID: "this"}
+		return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix", Uses: uses}, HasTurn: true, ToolUseID: "this", Roles: helperRoles}
 	}
 	recall := use("mcp__chatlog__kv_search", `{}`)
-	scout := know.Use{Name: "Agent", Input: json.RawMessage(`{"subagent_type":"scout"}`)}
+	scout := know.Use{Name: "Agent", Input: json.RawMessage(`{"subagent_type":"helper"}`)}
 	same := use("Bash", `{"command":"go  test ./x"}`)
 	denied := "chatlog hook/on/pretool/fail: fail x3: recall first"
 	for _, c := range []struct {
@@ -217,7 +221,7 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 		}(), "second\nfail x2: go test ./x", "", []Fired{{"posttool", "b", "say", sha16("go test ./x"), 0}, {"posttool", "failsay", "say", sha16("go test ./x"), 2}}},
 		{"deny with no recall in the turn", pre(same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
 		{"deny passes after a recall made after the last same call", pre(same, recall), "", "", nil},
-		{"deny passes after a scout made after the last same call", pre(same, scout), "", "", nil},
+		{"deny passes after a helper agent made after the last same call", pre(same, scout), "", "", nil},
 		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
 		{"no same call in the turn: any recall passes", pre(use("Edit", `{}`), recall), "", "", nil},
 		{"this call itself in the transcript is not the last same call", pre(same, recall, know.Use{Name: "Bash", Input: json.RawMessage(cmd), ID: "this"}), "", "", nil},

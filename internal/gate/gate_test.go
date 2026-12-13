@@ -12,6 +12,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 func notes(pairs ...string) []store.KV {
@@ -22,9 +23,16 @@ func notes(pairs ...string) []store.KV {
 	return out
 }
 
+// testRoles is a made-up setup: helper agents count as a recall and pass the act gate, situations live under case/.
+var testRoles = system.Resolve(system.ResolveIn{Notes: []system.Note{
+	{Key: "system/gate_helper", Value: "helper"},
+	{Key: "system/gate_helpers", Value: "helper"},
+	{Key: "system/situations", Value: "case/"},
+}}).Roles
+
 func gates(t *testing.T, pairs ...string) Gates {
 	t.Helper()
-	p := Parse(ParseIn{KVs: notes(pairs...)})
+	p := Parse(ParseIn{KVs: notes(pairs...), Roles: testRoles})
 	if len(p.Bad) > 0 {
 		t.Fatalf("bad notes: %v", p.Bad)
 	}
@@ -82,9 +90,9 @@ func TestWakeGate(t *testing.T) {
 		{"a read", "Read", json.RawMessage(`{"file_path":"a"}`), owed, 5, false},
 		{"a read by shell", "Bash", bash("ls -la"), owed, 5, false},
 		{"the wake's own step", "Bash", bash("chatlog wake --dump /tmp/x > /tmp/out"), owed, 5, false},
-		{"writing the done key", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"sit/wake/done":"LOADED"}}`), owed, 5, false},
+		{"writing the done key", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"case/wake/done":"LOADED"}}`), owed, 5, false},
 		{"writing another note", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"now/x":"y"}}`), owed, 5, true},
-		{"a done key with a delete", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"sit/wake/done":"L"},"del":["rule/a"]}`), owed, 5, true},
+		{"a done key with a delete", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"case/wake/done":"L"},"del":["rule/a"]}`), owed, 5, true},
 	}
 	for _, c := range cases {
 		d := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Owed: c.owed, UsedPct: c.pct})
@@ -92,7 +100,7 @@ func TestWakeGate(t *testing.T) {
 			t.Errorf("%s: deny=%q, want deny %v", c.name, d.Deny, c.deny)
 		}
 	}
-	if d := g.PreToolUse(CallIn{Tool: "Edit", Owed: owed, UsedPct: 3}); !strings.Contains(d.Deny, "kv_write sit/wake/done") {
+	if d := g.PreToolUse(CallIn{Tool: "Edit", Owed: owed, UsedPct: 3}); !strings.Contains(d.Deny, "write case/wake/done") {
 		t.Fatalf("the refusal names the key that ends it: %q", d.Deny)
 	}
 	g = gates(t, "hook/gate/wake", "on", "hook/gate/wake/below", "50")
@@ -102,10 +110,10 @@ func TestWakeGate(t *testing.T) {
 }
 
 func TestActGate(t *testing.T) {
-	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/skip", "^fleet tick:")
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/skip", "^auto tick:")
 	plain := know.Turn{Prompt: "fix it", Uses: []know.Use{use("Read", `{}`)}}
 	withRecall := know.Turn{Prompt: "fix it", Uses: []know.Use{use("mcp__chatlog__kv_search", `{"query":"x"}`)}}
-	withScout := know.Turn{Prompt: "fix it", Uses: []know.Use{use("Agent", `{"subagent_type":"scout"}`)}}
+	withScout := know.Turn{Prompt: "fix it", Uses: []know.Use{use("Agent", `{"subagent_type":"helper"}`)}}
 	cases := []struct {
 		name  string
 		tool  string
@@ -115,12 +123,12 @@ func TestActGate(t *testing.T) {
 	}{
 		{"an edit before any recall", "Edit", json.RawMessage(`{}`), plain, true},
 		{"a commit on line 2 before any recall", "Bash", bash("cd /x\ngit commit -m y"), plain, true},
-		{"an agent that is not a scout", "Agent", json.RawMessage(`{"subagent_type":"general-purpose"}`), plain, true},
+		{"an agent that is not a helper", "Agent", json.RawMessage(`{"subagent_type":"general-purpose"}`), plain, true},
 		{"after a recall", "Edit", json.RawMessage(`{}`), withRecall, false},
-		{"after a scout", "Edit", json.RawMessage(`{}`), withScout, false},
+		{"after a helper", "Edit", json.RawMessage(`{}`), withScout, false},
 		{"a read", "Bash", bash("ls"), plain, false},
-		{"starting a scout", "Agent", json.RawMessage(`{"subagent_type":"scout"}`), plain, false},
-		{"a skipped prompt", "Edit", json.RawMessage(`{}`), know.Turn{Prompt: "fleet tick: x"}, false},
+		{"starting a helper", "Agent", json.RawMessage(`{"subagent_type":"helper"}`), plain, false},
+		{"a skipped prompt", "Edit", json.RawMessage(`{}`), know.Turn{Prompt: "auto tick: x"}, false},
 	}
 	for _, c := range cases {
 		d := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Turn: c.turn, HasTurn: true})
@@ -155,7 +163,7 @@ func TestLookGate(t *testing.T) {
 	if d := call(turn(3), "rg y", 10, false); !strings.Contains(d.Deny, "lookup #4") {
 		t.Fatalf("4th lookup is refused: %+v", d)
 	}
-	if d := call(turn(3, use("Agent", `{"subagent_type":"scout"}`)), "rg y", 10, false); d.Deny != "" {
+	if d := call(turn(3, use("Agent", `{"subagent_type":"helper"}`)), "rg y", 10, false); d.Deny != "" {
 		t.Fatalf("a scout ran: passes: %+v", d)
 	}
 	if d := call(turn(3), "rg --files", 10, false); d.Deny != "" {
@@ -198,7 +206,7 @@ func TestRecallGate(t *testing.T) {
 		{"a question, already blocked once", StopIn{Turn: ask, HasTurn: true, StopHookActive: true}, false},
 		{"no question", StopIn{Turn: know.Turn{Prompt: "fix it"}, HasTurn: true}, false},
 		{"a question and a recall", StopIn{Turn: know.Turn{Prompt: "why?", Uses: []know.Use{use("mcp__chatlog__chat_search", `{}`)}}, HasTurn: true}, false},
-		{"a question and a scout", StopIn{Turn: know.Turn{Prompt: "why?", Uses: []know.Use{use("Agent", `{"subagent_type":"scout"}`)}}, HasTurn: true}, false},
+		{"a question and a helper", StopIn{Turn: know.Turn{Prompt: "why?", Uses: []know.Use{use("Agent", `{"subagent_type":"helper"}`)}}, HasTurn: true}, false},
 		{"no turn read", StopIn{Turn: ask}, false},
 	}
 	for _, c := range cases {
@@ -270,11 +278,11 @@ func TestWakeGateEdges(t *testing.T) {
 	}{
 		{"a change chained after the wake's step", "Bash", bash("chatlog wake --dump /tmp/x && git commit -m y"), false, true},
 		{"a read that drops its errors", "Bash", bash("grep x f 2>/dev/null"), false, false},
-		{"a read whose pattern says write", "Bash", bash("mrw read --grep write f"), false, false},
-		{"an mrw write", "Bash", bash("mrw -C repo write plan"), false, true},
+		{"a read whose pattern says write", "Bash", bash("grep -rn write f"), false, false},
+		{"a push from another directory", "Bash", bash("git -C repo push"), false, true},
 		{"a redirect into a file", "Bash", bash("echo x > ~/f"), false, true},
 		{"an empty set", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{}}`), false, true},
-		{"a global situation key", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"global/sit/wake/done":"L"}}`), false, false},
+		{"a global situation key", "mcp__chatlog__kv_write", json.RawMessage(`{"set":{"global/case/wake/done":"L"}}`), false, false},
 		{"a subagent's edit", "Edit", json.RawMessage(`{}`), true, false},
 	} {
 		if d := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Owed: owed, UsedPct: 5, Subagent: c.sub}); (d.Deny != "") != c.deny {
@@ -287,14 +295,14 @@ func TestActGateEdges(t *testing.T) {
 	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off")
 	plain := know.Turn{Prompt: "go"}
 	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"general-purpose"}`), Turn: plain, HasTurn: true}); d.Deny == "" {
-		t.Fatal("a Task agent that is not a scout is a changing call")
+		t.Fatal("a Task agent that is not a helper is a changing call")
 	}
-	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"scout"}`), Turn: plain, HasTurn: true}); d.Deny != "" {
-		t.Fatal("a Task scout passes")
+	if d := g.PreToolUse(CallIn{Tool: "Task", Input: json.RawMessage(`{"subagent_type":"helper"}`), Turn: plain, HasTurn: true}); d.Deny != "" {
+		t.Fatal("a Task helper passes")
 	}
-	scouted := know.Turn{Prompt: "go", Uses: []know.Use{use("Task", `{"subagent_type":"scout"}`)}}
+	scouted := know.Turn{Prompt: "go", Uses: []know.Use{use("Task", `{"subagent_type":"helper"}`)}}
 	if d := g.PreToolUse(CallIn{Tool: "Edit", Turn: scouted, HasTurn: true}); d.Deny != "" {
-		t.Fatal("a Task scout counts as the recall")
+		t.Fatal("a Task helper counts as the recall")
 	}
 }
 
@@ -381,7 +389,7 @@ func TestActAutoRecallPassesTheFirstActingCall(t *testing.T) {
 		{"Bash", bash("git commit -m 'fix the deploy'"), "git commit -m 'fix the deploy'"},
 		{"Edit", json.RawMessage(`{"file_path":"a.go","old_string":"x","new_string":"y"}`), "a.go\ny"},
 		{"MultiEdit", json.RawMessage(`{"file_path":"a.go","edits":[{"new_string":"y"},{"new_string":"z"}]}`), "a.go\ny\nz"},
-		{"mcp__x__mrw_write", json.RawMessage(`{"other":"p"}`), `{"other":"p"}`},
+		{"NotebookEdit", json.RawMessage(`{"other":"p"}`), `{"other":"p"}`},
 	} {
 		t.Run("the text of "+c.tool, func(t *testing.T) {
 			if d := g.PreToolUse(CallIn{Tool: c.tool, Input: c.input, Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d != (Decision{Recall: c.want}) {
@@ -391,7 +399,7 @@ func TestActAutoRecallPassesTheFirstActingCall(t *testing.T) {
 	}
 	t.Run("autorecall off is the refusal of before", func(t *testing.T) {
 		off := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", " Off ")
-		if d := off.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d != (Decision{Deny: "chatlog gate act: recall FIRST in this turn: chat_search the user's own words and kv_search the subject (or start a scout agent), then this action (hook/gate/act = off turns this gate off)."}) {
+		if d := off.PreToolUse(CallIn{Tool: "Agent", Input: agent, Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d.Deny == "" || d.Recall != "" {
 			t.Fatalf("got %+v", d)
 		}
 	})
@@ -410,15 +418,15 @@ func TestActionTextIsCappedOnARune(t *testing.T) {
 	if len(got) > MaxActionText || !utf8.ValidString(got) || !strings.HasPrefix(got, "a.go\néé") || strings.Contains(got, "late") {
 		t.Fatalf("%d bytes, valid %v, starts %q", len(got), utf8.ValidString(got), got[:min(len(got), 10)])
 	}
-	if got := actionText("mcp__x__mrw_write", json.RawMessage(`{"plan_text":"`+big+`"}`)); len(got) > MaxActionText || !utf8.ValidString(got) {
+	if got := actionText("mcp__x__plan_write", json.RawMessage(`{"plan_text":"`+big+`"}`)); len(got) > MaxActionText || !utf8.ValidString(got) {
 		t.Fatalf("the JSON fallback is capped too: %d bytes", len(got))
 	}
 }
 
-// A scout's start is the recall act asks for, also when agents does not list scout: nothing at all is answered.
+// A helper's start is the recall act asks for, also when agents does not list it: nothing at all is answered.
 func TestActCountsAScoutStartAsTheRecall(t *testing.T) {
 	g := gates(t, "hook/gate/act", "on", "hook/gate/act/autorecall", "off", "hook/gate/act/agents", "")
-	if d := g.PreToolUse(CallIn{Tool: "Agent", Input: json.RawMessage(`{"subagent_type":"scout"}`), Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d != (Decision{}) {
+	if d := g.PreToolUse(CallIn{Tool: "Agent", Input: json.RawMessage(`{"subagent_type":"helper"}`), Turn: know.Turn{Prompt: "go"}, HasTurn: true}); d != (Decision{}) {
 		t.Fatalf("a scout start passes: %+v", d)
 	}
 }
@@ -486,12 +494,12 @@ func TestActAutoRecallPinsTheLimitARefusedEarlierCallStillMarksTheTurn(t *testin
 // The free lookup is the turn's first recall only (review 5): after a kv_read (a recall, not a lookup) nothing is free,
 // and a prompt act skips frees nothing.
 func TestTheFreeLookupIsTheTurnsFirstRecall(t *testing.T) {
-	g := gates(t, "hook/gate/act", "on", "hook/gate/act/skip", "^fleet tick:", "hook/gate/lookmcp", "on")
+	g := gates(t, "hook/gate/act", "on", "hook/gate/act/skip", "^auto tick:", "hook/gate/lookmcp", "on")
 	read := know.Turn{Prompt: "q", Uses: []know.Use{use("mcp__chatlog__kv_read", `{}`)}}
 	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_search", Turn: read, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Context, "lookup #1") {
 		t.Errorf("a recall came first: this lookup is counted: %+v", d)
 	}
-	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_search", Turn: know.Turn{Prompt: "fleet tick: x"}, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Context, "lookup #1") {
+	if d := g.PreToolUse(CallIn{Tool: "mcp__chatlog__chat_search", Turn: know.Turn{Prompt: "auto tick: x"}, HasTurn: true, UsedPct: 40}); !strings.Contains(d.Context, "lookup #1") {
 		t.Errorf("a skipped prompt: act needs no recall, nothing is free: %+v", d)
 	}
 }

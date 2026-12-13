@@ -45,20 +45,20 @@ func TestKVLinkCommandCarriesBy(t *testing.T) {
 		err := root.Run(context.Background(), append([]string{"chatlog", "--data-dir", dir, "--socket", sock, "kv", "link", "--project", "p"}, args...))
 		return out.String(), err
 	}
-	if out, err := run("--by", "m", "rule/a", "decided_by", "chat:5"); err != nil || strings.TrimSpace(out) != `{"added":1,"deleted":0,"stated":1}` {
-		t.Fatalf("by m: %v %s", err, out)
+	if out, err := run("--by", "owner", "rule/a", "decided_by", "chat:5"); err != nil || strings.TrimSpace(out) != `{"added":1,"deleted":0,"stated":1}` {
+		t.Fatalf("by owner: %v %s", err, out)
 	}
 	if out, err := run("rule/a", "see_also", "rule/b"); err != nil || !strings.Contains(out, `"added":1`) {
 		t.Fatalf("no by: %v %s", err, out)
 	}
-	if _, err := run("--by", "M", "rule/b", "see_also", "rule/a"); err == nil || !strings.Contains(err.Error(), `by "M" is not one of m, me, src`) {
-		t.Fatalf("by M: %v", err)
+	if _, err := run("--by", "OWNER", "rule/b", "see_also", "rule/a"); err == nil || !strings.Contains(err.Error(), `by "OWNER" is not one of owner, me, src`) {
+		t.Fatalf("by OWNER: %v", err)
 	}
 	if _, err := run("rule/b", "see_also"); err == nil {
 		t.Fatal("two arguments")
 	}
 	out, _, err := st.KVEdges(context.Background(), "p", []string{"rule/a", "rule/b"}, time.Time{})
-	if err != nil || !slices.Equal(out["rule/a"], []store.Edge{{P: "decided_by", O: "chat:5", By: "m"}, {P: "see_also", O: "rule/b"}}) || len(out["rule/b"]) != 0 {
+	if err != nil || !slices.Equal(out["rule/a"], []store.Edge{{P: "decided_by", O: "chat:5", By: "owner"}, {P: "see_also", O: "rule/b"}}) || len(out["rule/b"]) != 0 {
 		t.Fatalf("%+v %v", out, err)
 	}
 	if out, err := run("--del", "rule/a", "decided_by", "chat:5"); err != nil || !strings.Contains(out, `"deleted":1`) {
@@ -72,6 +72,7 @@ func TestKVLinkCommandCarriesBy(t *testing.T) {
 // `chatlog instructions` is hand text: it must name every link kind of store.KVPredicateTable and every inverse, and say
 // how to link (few and exact); `chatlog kv link --help` takes each kind's meaning from the table itself.
 func TestEveryPredicateIsNamedInTheInstructionsAndTheCommand(t *testing.T) {
+	instructions := instructionsText(instructionsIn{}).Text // the general default
 	desc := kvLinkCmd().Description
 	for _, p := range store.KVPredicateTable {
 		if !strings.Contains(instructions, p.Name) || !strings.Contains(instructions, p.Inverse) {

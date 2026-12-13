@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // A listed prefix may carry a filter: `known/ fresh=72h linked=now/,waits/` loads a key written in the last 72 hours, or
@@ -27,7 +28,7 @@ func TestAPrefixFilterParsesAndRefusesWhatItDoesNotKnow(t *testing.T) {
 		if _, _, err := ParsePrefix(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
-		if _, _, err := ParseListFile(strings.NewReader("prefix " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "line 1") {
+		if _, _, err := ParseListFile(strings.NewReader("prefix "+bad+"\n"), system.Roles{}); err == nil || !strings.Contains(err.Error(), "line 1") {
 			t.Errorf("list file line %q: %v", bad, err)
 		}
 	}

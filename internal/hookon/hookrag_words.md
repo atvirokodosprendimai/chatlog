@@ -1,4 +1,4 @@
-# hook notes: rag, similar, miss, window, in words (written before the code, 2026-12-10)
+# hook notes: rag, similar, miss, window, in words (written before the code)
 
 Why: when a failure repeats N times, show what memory already holds about it, only
 the top 3 KEYS by a very high score (a key names itself); when memory holds nothing, a counter of the SIMILAR error over a
@@ -6,12 +6,14 @@ time window says "you keep failing here" after more than 3. The contract grows d
 
 ## The example these words serve
 
+An example configuration, not a rule of chatlog: the shelves and the miss text are the note author's own words.
+
 ```
 hook/on/posttool/failsim = on    /tool = Bash  /err = yes  /key = similar  /action = inc
 hook/on/posttool/failrag = on    /tool = Bash  /err = yes  /key = similar  /counter = failsim
                                  /window = 1h  /count = 4  /minscore = <default>
-                                 /action = rag known/ lesson/ rule/ tool/
-                                 /miss = you keep failing here ({count} times): no memory holds this error yet: stop, recall/scout, then write the problem (known/ + problem_of) before the next try
+                                 /action = rag notes/ fixes/
+                                 /miss = you keep failing here ({count} times): nothing in memory holds this error yet
 ```
 
 ## Part A: action rag, key similar, param minscore, param miss
@@ -48,8 +50,8 @@ hook/on/posttool/failrag = on    /tool = Bash  /err = yes  /key = similar  /coun
   number of events of the counter's key in the last DUR, not the whole total. Bad on a moving note (inc, dec, reset)
   as `count` is: the moves stay plain incs, the window is how the count is READ.
 - An event is an inc of the key; a reset (a `0` row) starts again; a dec takes one back. The count is read from the
-  kv's own rows of the key (every inc is a row with its time already): no new table, no new column (a schema change is
-  the owner's). The time is the hook's clock (Deps.Now): tests give a fake.
+  kv's own rows of the key (every inc is a row with its time already): no new table, no new column (a schema change needs
+  the maintainer's decision). The time is the hook's clock (Deps.Now): tests give a fake.
 - The stored counter keeps its plain total: `kv_read sums` and `chatlog kv get` answer what they did (the sums stay
   right); only a note with a window reads the windowed count.
 

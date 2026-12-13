@@ -16,7 +16,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 )
 
-// A project is also named by a readable path under the workspace root (projd, projd/island_a, ../billing):
+// A project is also named by a readable path under the workspace root (app, app/web, ../lib):
 // projectpath_words.md has the words, the promise and what is deferred.
 
 // ProjectRoot is one repository root the store knows (its root cache), the project key there and the key's first alias.

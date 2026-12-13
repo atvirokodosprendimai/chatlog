@@ -14,6 +14,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // kvLinkCmd is `chatlog kv link S P O`: the MCP tool kv_link for one edge from a shell, by included. It asks the server
@@ -23,9 +24,9 @@ func kvLinkCmd() *cli.Command {
 		Name: "link", ArgsUsage: "S P O",
 		Usage: fmt.Sprintf("add (or with --del delete) one edge S -P-> O, as the MCP tool kv_link; P one of %s; --by %s says who stated it",
 			strings.Join(store.KVPredicates, ", "), strings.Join(store.KVBy, "|")),
-		Description: "P, what it means:\n  " + store.KVPredicateHelp("\n  ") + "\n" + store.KVLinkAdvice,
+		Description: "P, what it means:\n  " + store.KVPredicateHelp("\n  ") + "\n" + store.KVLinkAdvice(system.Roles{}),
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "by", Usage: "who stated the edge: m (the owner said it), me (the session's claim), src (read from a pointer); left out: unknown"},
+			&cli.StringFlag{Name: "by", Usage: "who stated the edge: the owner's word (system/owner_by, default owner: the owner said it), me (the session's claim), src (read from a pointer); left out: unknown"},
 			&cli.BoolFlag{Name: "del", Usage: "delete the edge (a tombstone: kv_read at still sees it as it stood)"},
 			&cli.StringFlag{Name: "project", Usage: "default: the project of the current directory"},
 		},

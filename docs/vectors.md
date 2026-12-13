@@ -78,10 +78,10 @@ and `chatlog doctor --fix` copies them.
 
 ## DEFERRED
 
-- Vectors only for live kv rows: today every row of a note (each older value too) keeps its vector (26461 vectors for
-  about 5000 live keys on one store). Not changed here; the table makes it a `DELETE` later.
+- Vectors only for live kv rows: today every row of a note (each older value too) keeps its vector (several vectors per
+  live key on a store whose notes change often). Not changed here; the table makes it a `DELETE` later.
 - The 5 s semantic kv search: the candidate is reading every vector, then every row of them; not measured or changed here.
-- (Done in task/kvmq: kv_search with several queries, kv-cas.md section 6.)
+- (Done: kv_search with several queries, kv-cas.md section 6.)
 - Removing the chromem directories, and the legacy read, after the two-release window.
 - Vectors of forgotten exchanges: `forget` deletes the exchange first and its vectors in the chromem directory after; if
   that second step fails, a later `doctor --fix` copies those vectors as rows with no exchange (served by nothing, but an

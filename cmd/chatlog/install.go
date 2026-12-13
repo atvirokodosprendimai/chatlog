@@ -22,7 +22,6 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
 	"github.com/atvirokodosprendimai/chatlog/internal/install"
-	"github.com/atvirokodosprendimai/chatlog/internal/playbook"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -96,31 +95,13 @@ func installCmd() *cli.Command {
 			if cmd.Bool("hermes") {
 				hermesHome, _ = filepath.Abs(config.HermesHome())
 			}
-			err := install.Run(install.Options{Bin: bin, Settings: cmd.String("settings"), ClaudeJSON: cmd.String("claude-json"), Skill: cmd.String("skill"),
-				HermesFile: config.HermesPath(), Hermes: hermesHome,
+			skillText := ""
+			if cmd.String("skill") != "" && !cmd.Bool("uninstall") { // the system text "skill", or its general default
+				skillText = cliRoles(ctx, cmd).Text("skill", nil)
+			}
+			return install.Run(install.Options{Bin: bin, Settings: cmd.String("settings"), ClaudeJSON: cmd.String("claude-json"), Skill: cmd.String("skill"),
+				SkillText: skillText, HermesFile: config.HermesPath(), Hermes: hermesHome,
 				Uninstall: cmd.Bool("uninstall"), DryRun: cmd.Bool("dry-run"), Now: time.Now(), Out: os.Stdout})
-			if err != nil || cmd.Bool("dry-run") || cmd.Bool("uninstall") {
-				return err
-			}
-			// the starter notes, so a new machine begins with the playbook in its notes (chatlog seed does the same alone)
-			st, err := openStore(cmd, 10*time.Second)
-			if err != nil {
-				return err
-			}
-			defer st.Close()
-			missing, err := missingSeeds(ctx, st)
-			if err != nil || len(missing) == 0 {
-				return err
-			}
-			set := map[string]string{}
-			for _, n := range missing {
-				set[n.Key] = n.Value
-			}
-			if _, err := st.KVWrite(ctx, store.GlobalProject, set, nil); err != nil {
-				return err
-			}
-			fmt.Printf("%d starter notes written to the history (rule/ tool/ legend/)\n", len(set))
-			return nil
 		},
 	}
 }
@@ -138,7 +119,7 @@ type doctorWarn struct{ error }
 func doctorCmd(cfg config.File) *cli.Command {
 	return &cli.Command{
 		Name:  "doctor",
-		Usage: "check the install: settings entries, skill, starter notes, database, MCP initialize, every hook and the session-start digest on synthetic events",
+		Usage: "check the install: settings entries, skill, database, MCP initialize, every hook and the session-start digest on synthetic events",
 		Flags: append(settingsFlags(),
 			&cli.BoolFlag{Name: "fix", Usage: "copy the vectors from the chromem directories into chatlog.db once, then check; refused while a server runs"}),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -225,21 +206,6 @@ func doctorCmd(cfg config.File) *cli.Command {
 						}
 					}
 					return strings.Join(bins, ", "), nil
-				}},
-				{name: "starter notes", run: func(ctx context.Context) (string, error) {
-					st, err := openStore(cmd, 5*time.Second)
-					if err != nil {
-						return "", err
-					}
-					defer st.Close()
-					missing, err := missingSeeds(ctx, st)
-					if err != nil {
-						return "", err
-					}
-					if len(missing) > 0 {
-						return "", fmt.Errorf("%d of %d absent (run chatlog seed)", len(missing), len(playbook.Seed))
-					}
-					return fmt.Sprintf("all %d there", len(playbook.Seed)), nil
 				}},
 				{name: "vectors in SQLite", run: func(ctx context.Context) (string, error) { return vectorsCheck(ctx, dataDir(cmd)) }},
 				{name: "MCP server answers initialize", run: func(ctx context.Context) (string, error) { return mcpInitialize(ctx, exe, dataDir(cmd)) }},
@@ -382,7 +348,7 @@ func hooksFire(ctx context.Context, exe string, wakeMax int) (string, error) {
 		"PreToolUse":         `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"}`,
 		"PostToolUse":        `"tool_name":"Bash","tool_use_id":"doctor-t1","tool_input":{"command":"true"},"tool_response":{"stdout":""}`,
 		"PostToolUseFailure": `"tool_name":"Bash","tool_use_id":"doctor-t2","tool_input":{"command":"false"},"error":"Exit code 1"`,
-		"PermissionDenied":   `"tool_name":"Bash","tool_use_id":"doctor-t3","tool_input":{"command":"rm -rf /doctor"},"reason":"[Irreversible Local Destruction] doctor check"`,
+		"PermissionDenied":   `"tool_name":"Bash","tool_use_id":"doctor-t3","tool_input":{"command":"rm -rf /doctor"},"reason":"denied by a rule: doctor check"`,
 		"Stop":               `"stop_hook_active":false`,
 		"SubagentStop":       `"stop_hook_active":false`,
 		"PreCompact":         `"trigger":"manual"`,
@@ -410,8 +376,8 @@ func hooksFire(ctx context.Context, exe string, wakeMax int) (string, error) {
 				} `json:"hookSpecificOutput"`
 			}
 			json.Unmarshal(out, &o)
-			if !strings.HasPrefix(o.H.Context, playbook.FirstLine) || !strings.Contains(o.H.Context, "COMPACTED") || len(o.H.Context) > wakeMax {
-				return "", fmt.Errorf("the session-start digest after a compaction lacks the rule or passes its %d-byte cap (%d bytes)", wakeMax, len(o.H.Context))
+			if o.H.Context == "" || len(o.H.Context) > wakeMax {
+				return "", fmt.Errorf("the session-start digest after a compaction is empty or passes its %d-byte cap (%d bytes)", wakeMax, len(o.H.Context))
 			}
 			digest = len(o.H.Context)
 		}

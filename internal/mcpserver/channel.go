@@ -21,17 +21,20 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-// ChannelIn turns the Claude Code channel on and says where the push events are and which prefixes this session wants;
-// Knowledge also sends the knowledge lines (new global rules, lessons, tool notes, solved gaps and their solutions; an
-// island's only when this project's wake follows it).
+// ChannelIn turns the Claude Code channel on and says where the push events are and which prefixes this session wants
+// (none given: the channel role's); Knowledge also sends the knowledge lines (new global notes under the knowledge
+// prefixes, solved gaps and their solutions; a scope's only when this project's wake follows it). Roles are the
+// resolved roles (zero: the defaults).
 type ChannelIn struct {
 	On         bool
 	EventsPath string
 	Prefixes   []string
 	Knowledge  bool
+	Roles      system.Roles
 }
 
 // ServeIn is what the stdio MCP server is started with.
@@ -99,37 +102,43 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 	if err != nil {
 		return nil, err
 	}
+	prefixes := in.Channel.Prefixes
+	if len(prefixes) == 0 {
+		prefixes = in.Channel.Roles.List("channel")
+	}
 	run := &channel.RunIn{File: channel.OSFile{Path: in.Channel.EventsPath}, Watch: w,
-		Filter: channel.Filter{Projects: []string{in.Here.Key}, Prefixes: in.Channel.Prefixes, Knowledge: in.Channel.Knowledge},
+		Filter: channel.Filter{Projects: []string{in.Here.Key}, Prefixes: prefixes, Knowledge: in.Channel.Knowledge, Roles: in.Channel.Roles},
 		Projects: func(ctx context.Context) ([]string, error) {
 			out, err := in.Client.Project(ctx, api.ProjectIn{Name: in.Here.Key})
 			return []string{out.Key}, err
 		}}
 	if in.Channel.Knowledge {
-		run.Follows = func(ctx context.Context) ([]string, error) { return followPrefixes(ctx, in.Client, in.Here.Key) }
-		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client) }
+		run.Follows = func(ctx context.Context) ([]string, error) {
+			return followPrefixes(ctx, in.Client, in.Here.Key, in.Channel.Roles)
+		}
+		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client, in.Channel.Roles) }
 	}
 	return run, nil
 }
 
-// followPrefixes reads the wake list of this project through the server (the global layer, then the project's own) and
-// returns the prefixes of its follow lines, as `chatlog wake` reads them.
-func followPrefixes(ctx context.Context, c *api.Client, project string) ([]string, error) {
-	global, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Prefixes: []string{wake.ListPrefix}})
+// followPrefixes reads the wake list of this project through the server (the global layer, then the project's own,
+// both under the wake role's prefix) and returns the prefixes of its follow lines, as `chatlog wake` reads them.
+func followPrefixes(ctx context.Context, c *api.Client, project string, roles system.Roles) ([]string, error) {
+	global, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Prefixes: []string{wake.ListPrefixFor(roles)}})
 	if err != nil {
 		return nil, err
 	}
-	own, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Prefixes: []string{wake.ProjectListPrefix}})
+	own, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Prefixes: []string{wake.ProjectListPrefixFor(roles)}})
 	if err != nil {
 		return nil, err
 	}
-	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project}).FollowPrefixes(), nil
+	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project, Roles: roles}).FollowPrefixes(), nil
 }
 
-// windowNote reads the knowledge window note (channel.KnowledgeWindowNote) through the server: its value, or "" when
-// there is no such note (the channel then keeps its default window).
-func windowNote(ctx context.Context, c *api.Client) (string, error) {
-	kvs, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Keys: []string{channel.KnowledgeWindowNote}})
+// windowNote reads the knowledge window note (channel.KnowledgeWindowNote of the roles) through the server: its value,
+// or "" when there is no such note (the channel then keeps its default window).
+func windowNote(ctx context.Context, c *api.Client, r system.Roles) (string, error) {
+	kvs, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Keys: []string{channel.KnowledgeWindowNote(r)}})
 	if err != nil || len(kvs) == 0 {
 		return "", err
 	}

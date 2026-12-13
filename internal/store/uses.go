@@ -10,14 +10,18 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
-// A project declares in its own note UsesKey which other projects it reads: a read that asks (WithUses) then also returns
-// their notes, read-only, each row marked with its project (uses_words.md: the words, the promise, what is deferred).
+// A project declares in its own uses note (its key the role uses_key) which other projects it reads: a read that asks
+// (WithUses) then also returns their notes, read-only, each row marked with its project (uses_words.md: the words, the
+// promise, what is deferred).
 
-// UsesKey is the key of a project's own note that names the projects it reads, by path under the workspace (projd,
-// ../billing; projectpath_words.md), alias, short sha or key, separated by commas or spaces.
-const UsesKey = "uses"
+// UsesKey is the key of that note at the general default of the role uses_key; a store reads its own role. The note names
+// the projects a project reads, by path under the workspace (app, ../lib; projectpath_words.md), alias, short sha or key,
+// separated by commas or spaces.
+var UsesKey = usesKeyOf(system.Roles{})
 
 // UsesIn names the project whose uses note is read.
 type UsesIn struct{ Project string }
@@ -91,10 +95,14 @@ func (s *Store) usesOf(ctx context.Context, project string) (ps []usesProject, u
 	if project == AllProjects || project == GlobalProject {
 		return nil, nil, nil
 	}
+	roles, err := s.Roles(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	var value string
 	var deleted int
 	switch err := s.r.QueryRowContext(ctx, `SELECT value, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`,
-		UsesKey, colOf(project)).Scan(&value, &deleted); {
+		usesKeyOf(roles), colOf(project)).Scan(&value, &deleted); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil, nil
 	case err != nil:

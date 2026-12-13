@@ -80,7 +80,7 @@ func TestRerankSendsClippedTexts(t *testing.T) {
 		json.NewEncoder(w).Encode(out)
 	}))
 	defer srv.Close()
-	long := strings.Repeat("žodis ", 3000)
+	long := strings.Repeat("wordé ", 3000)
 	if _, err := New(srv.URL, srv.URL).Rerank(t.Context(), "q", []string{long, "short"}); err != nil {
 		t.Fatal(err)
 	}

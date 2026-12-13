@@ -29,9 +29,21 @@ func wakeHome(t *testing.T) (*home, []string) {
 		"prefix rule/",
 		"prefix known/",
 		"step call the skill adr-write",
-		"note sit/醒 wake | load the whole list with chatlog wake --dump",
-		"note sit/醒/on/1 startup|compact|clear",
+		"note sit/example wake | load the whole list with chatlog wake --dump",
+		"note sit/example/on/1 startup|compact|clear",
 	}, "\n")+"\n")
+	// the situations role where these notes are, written before any command as a person would
+	if err := os.MkdirAll(h.path("d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(h.path("d"), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(context.Background(), store.GlobalProject, map[string]string{"system/situations": "sit/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 	return h, []string{"--data-dir", h.path("d")}
 }
 
@@ -69,7 +81,7 @@ func TestWakeLoadSeedsTheListAndWakePrintsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if kvs, _ := st.KVRead(context.Background(), "global", nil, []string{"sit/醒"}, timeZero); len(kvs) != 2 {
+	if kvs, _ := st.KVRead(context.Background(), "global", nil, []string{"sit/example"}, timeZero); len(kvs) != 2 {
 		t.Fatalf("the notes a list file wrote stay: %v", kvs)
 	}
 }
@@ -151,13 +163,13 @@ func TestTheWholeWakeThroughTheHooks(t *testing.T) {
 	}
 	hook("SessionStart", in(`,"source":"compact"`))
 	out := hook("UserPromptSubmit", in(`,"prompt":"a cron tick"`))
-	for _, w := range []string{"WAKE NOT DONE", "chatlog wake --dump", "kv_write sit/醒/done", "situation sit/醒 wake"} {
+	for _, w := range []string{"WAKE NOT DONE", "chatlog wake --dump", "kv_write sit/example/done", "situation sit/example wake"} {
 		if !strings.Contains(out, w) {
 			t.Fatalf("%q missing from %s", w, out)
 		}
 	}
 	// the owed wake is named by `chatlog wake` too
-	if o, _ := h.chatlog(d, "", "wake"); !strings.Contains(o, `kv_write sit/醒/done = "<that LOADED line>"`) {
+	if o, _ := h.chatlog(d, "", "wake"); !strings.Contains(o, `kv_write sit/example/done = "<that LOADED line>"`) {
 		t.Errorf("wake does not name the key:\n%s", o)
 	}
 	st, err := store.Open(h.path("d/chatlog.db"))
@@ -166,10 +178,10 @@ func TestTheWholeWakeThroughTheHooks(t *testing.T) {
 	}
 	defer st.Close()
 	key := project.Resolve(h.dir, st).Key
-	if _, err := st.KVWrite(context.Background(), key, map[string]string{"sit/醒/done": "LOADED files=1/2"}, nil); err != nil {
+	if _, err := st.KVWrite(context.Background(), key, map[string]string{"sit/example/done": "LOADED files=1/2"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if out := hook("UserPromptSubmit", in(`,"prompt":"after done"`)); strings.Contains(out, "WAKE NOT DONE") || strings.Contains(out, "situation sit/醒") {
+	if out := hook("UserPromptSubmit", in(`,"prompt":"after done"`)); strings.Contains(out, "WAKE NOT DONE") || strings.Contains(out, "situation sit/example") {
 		t.Fatalf("done, and still said: %s", out)
 	}
 	hook("SessionStart", in(`,"source":"clear"`))
@@ -354,10 +366,10 @@ func TestAGlobalDoneEndsTheWakeThroughTheCLIToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.KVWrite(context.Background(), "global", map[string]string{"sit/醒/done": "LOADED"}, nil); err != nil {
+	if _, err := st.KVWrite(context.Background(), "global", map[string]string{"sit/example/done": "LOADED"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := h.chatlog(d, "", "wake"); strings.Contains(out, "kv_write sit/醒/done") && !strings.Contains(out, "sit/<g>/done") {
+	if out, _ := h.chatlog(d, "", "wake"); strings.Contains(out, "kv_write sit/example/done") && !strings.Contains(out, "sit/<g>/done") {
 		t.Fatalf("the wake is done, the outline still names it owed:\n%s", out)
 	}
 }
@@ -379,7 +391,7 @@ func TestTheHookAndTheCLIAgreeOnADirectoryReachedThroughALink(t *testing.T) {
 	c := exec.Command(built, append(append([]string{}, d...), "wake")...)
 	c.Env, c.Dir = h.env, real
 	out, err := c.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), `kv_write sit/醒/done = "<that LOADED line>"`) {
+	if err != nil || !strings.Contains(string(out), `kv_write sit/example/done = "<that LOADED line>"`) {
 		t.Fatalf("the CLI in the real dir does not see what the hook armed through the link: %v\n%s", err, out)
 	}
 }

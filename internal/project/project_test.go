@@ -75,9 +75,9 @@ func TestWithoutARepositoryTheRootPathIsTheKey(t *testing.T) {
 }
 
 func TestTheOverrideWinsAndIsLeftForTheStoreToResolve(t *testing.T) {
-	t.Setenv("CHATLOG_PROJECT", " webshop-fleet ")
+	t.Setenv("CHATLOG_PROJECT", " example-alt ")
 	r := repo(t, filepath.Join(t.TempDir(), "x"), "a")
-	if got := Resolve(r, nil); got != (ID{Key: "webshop-fleet", Name: "webshop-fleet", Env: true}) {
+	if got := Resolve(r, nil); got != (ID{Key: "example-alt", Name: "example-alt", Env: true}) {
 		t.Fatalf("%+v", got)
 	}
 }

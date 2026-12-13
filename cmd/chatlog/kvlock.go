@@ -25,7 +25,7 @@ func kvLockCmd(name string) *cli.Command {
 	}[name]
 	return &cli.Command{
 		Name: name, ArgsUsage: "PREFIX", Usage: usage,
-		Description: "PREFIX is island or island/ (one trailing / is dropped). A lock key holds only \"append\"; the MCP tool\n" +
+		Description: "PREFIX is a or a/ (one trailing / is dropped). A lock key holds only \"append\"; the MCP tool\n" +
 			"kv_write never removes a lock or sets one to another value: this command is the way. docs/kv-lock.md has the rules.",
 		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "lock in this project only (lock/<p>); default: a global note, written from the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

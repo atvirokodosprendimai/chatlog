@@ -4,12 +4,13 @@
 // Package knowpush decides which kv writes are new global knowledge every live session should hear of, and makes the
 // line the server appends for each to the events file the channel and the prompt hook read (queue-events.jsonl).
 //
-// Knowledge is a global note that is a rule (rule/), a lesson (lesson/), a known gap or a checked fact with a solution
-// (known/ or fact/ with a solved_by edge out), or a solution itself (any note a solved_by edge points at). A tool note
-// (tool/) never is: a session gets it at the action, when it calls that tool. A note that applies_to an island node
-// (island/<name>, island/common) is that island's: only sessions that follow the node hear it. A counter note
-// (<note key>/sightings, raised by kv_write inc) is never knowledge, whatever shelf it sits under: its value changes on
-// every inc.
+// Which shelves hold knowledge is the memory's say (docs/system.md): knowledge is a global note under a prefix of the
+// knowledge role, and when that prefix is also one of knowledge_solved, only once a solved_by edge leads out of it; or
+// a solution itself (any note a solved_by edge points at). A note under the tools prefix never is: a session gets it at
+// the action, when it calls that tool. A note linked by the scope_edge word to a scope node (<scope><name>) is that
+// scope's: only sessions that follow the node hear it; with no scope role no note is scoped. A counter note (<note
+// key>/sightings, raised by kv_write inc) is never knowledge, whatever shelf it sits under: its value changes on every
+// inc.
 //
 // Classify is the pure step; Collect joins it to the store (edges and heads, read once per write) and the clock.
 package knowpush
@@ -23,29 +24,17 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/system"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
 // Prefix is the prefix of a knowledge line in the events file: no queue is named so, and an older channel reader, whose
 // prefix list does not hold it, skips the line.
 const Prefix = "knowledge"
 
-// IslandNode is the prefix of an island's node key (island/common is one more node, followed as any other).
-const IslandNode = "island/"
-
-// The kinds a knowledge line carries in its meta.
-const (
-	KindRule     = "rule"
-	KindLesson   = "lesson"
-	KindKnown    = "known"
-	KindFact     = "fact"
-	KindSolution = "solution"
-)
-
-// ToolShelf is the first key segment of a tool note (tool/<name>): how a tool is used. It is never knowledge, neither
-// when its value changes nor when a solved_by points at it: tool notes are written for the tools one session works on,
-// and every other session heard each change as noise; the session that calls the tool gets its note then, from the
-// pretool rag hook. The problem a solved_by names is still sent, as known or fact.
-const ToolShelf = "tool"
+// KindSolution is the kind of a note a solved_by edge points at; any other knowledge line's kind is its shelf, the
+// knowledge prefix it sits under without its last "/".
+const KindSolution = "solution"
 
 // Note is one written note as Classify sees it: its key as stored (no global/), whether it is a global note, its head
 // (the value), and its live edges one hop out and in.
@@ -56,45 +45,50 @@ type Note struct {
 	Out, In []store.Edge
 }
 
-// ClassifyOut is whether the note is knowledge to push, its kind, and the islands it belongs to (none: every session);
+// ClassifyOut is whether the note is knowledge to push, its kind, and the scopes it belongs to (none: every session);
 // Skip says why not when Send is false.
 type ClassifyOut struct {
-	Send    bool
-	Kind    string
-	Islands []string
-	Skip    string
+	Send   bool
+	Kind   string
+	Scopes []string
+	Skip   string
 }
 
-// Classify says whether a written note is new global knowledge. The caller has already kept only notes whose value or
-// solution edge is new: a note rewritten with the value it holds never reaches it.
-func Classify(n Note) ClassifyOut {
+// Classify says whether a written note is new global knowledge under the roles r. The caller has already kept only notes
+// whose value or solution edge is new: a note rewritten with the value it holds never reaches it.
+func Classify(r system.Roles, n Note) ClassifyOut {
 	if Counter(n.Key) {
 		return ClassifyOut{Skip: "a counter"}
 	}
 	if !n.Global {
 		return ClassifyOut{Skip: "a project's note"}
 	}
-	first, _, _ := strings.Cut(n.Key, "/")
-	if first == ToolShelf {
+	if tools := r.Prefix("tools"); tools != "" && strings.HasPrefix(n.Key, tools) {
 		return ClassifyOut{Skip: "a tool note: it reaches a session when it calls the tool, never on the channel"}
 	}
-	solvedOut := slices.ContainsFunc(n.Out, solved)
 	kind := ""
-	switch first {
-	case KindRule, KindLesson:
-		kind = first
-	case KindKnown, KindFact:
-		if solvedOut {
-			kind = first
-		}
+	if shelf := shelfOf(r.List("knowledge"), n.Key); shelf != "" &&
+		(!r.HasPrefix("knowledge_solved", n.Key) || slices.ContainsFunc(n.Out, solved)) {
+		kind = strings.TrimSuffix(shelf, "/")
 	}
 	if kind == "" && slices.ContainsFunc(n.In, solved) {
 		kind = KindSolution
 	}
 	if kind == "" {
-		return ClassifyOut{Skip: "not a rule, lesson, solved known or fact, or a solution"}
+		return ClassifyOut{Skip: "not under a knowledge prefix (with a solution where one is needed), nor a solution"}
 	}
-	return ClassifyOut{Send: true, Kind: kind, Islands: Islands(n.Out)}
+	return ClassifyOut{Send: true, Kind: kind, Scopes: Scopes(r, n.Out)}
+}
+
+// shelfOf is the longest of the prefixes key starts with, "" when none.
+func shelfOf(prefixes []string, key string) string {
+	shelf := ""
+	for _, p := range prefixes {
+		if strings.HasPrefix(key, p) && len(p) > len(shelf) {
+			shelf = p
+		}
+	}
+	return shelf
 }
 
 // solved says the edge is a solved_by (or its older name fixed_by).
@@ -105,7 +99,7 @@ func solved(e store.Edge) bool { return store.KVRelation(e.P) == store.KVSolvedB
 const CounterSegment = "sightings"
 
 // Counter says the key names a counter note: its last segment is CounterSegment and what it counts is itself a key
-// with a shelf (lesson/x/sightings). tool/sightings (a note about a tool of that name) and lesson/x-sightings are not.
+// with a shelf (memo/x/sightings). A one-segment shelf's note of that name (kit/sightings) and memo/x-sightings are not.
 func Counter(key string) bool {
 	note, last, ok := cutLast(key)
 	return ok && last == CounterSegment && strings.Contains(note, "/")
@@ -120,32 +114,27 @@ func cutLast(key string) (before, last string, ok bool) {
 	return key[:i], key[i+1:], true
 }
 
-// Islands are the island names the note applies_to (island/<name> or global/island/<name>), sorted, each once.
-func Islands(out []store.Edge) []string {
-	var names []string
-	for _, e := range out {
-		if e.P != "applies_to" {
-			continue
-		}
-		rest, ok := strings.CutPrefix(strings.TrimPrefix(e.O, store.GlobalPrefix), IslandNode)
-		name, _, _ := strings.Cut(rest, "/")
-		if ok && name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
+// Scopes are the scope names the note links to by the scope_edge word (<scope><name> or global/<scope><name>), sorted,
+// each once; none when the scope role holds no prefix. The nodes are the wake's (wake.ScopeNodes): one filter for the
+// wake and the channel.
+func Scopes(r system.Roles, out []store.Edge) []string {
+	nodes := wake.ScopeNodes(out, r)
+	if len(nodes) == 0 {
+		return nil
 	}
-	slices.Sort(names)
+	names := make([]string, len(nodes))
+	for i, node := range nodes {
+		names[i] = strings.TrimPrefix(node, r.Prefix("scope"))
+	}
 	return names
 }
 
-// Followed says a session whose wake follows these prefixes (follow lines: island/island_a, island/ for all; a global/
-// spelling is the same) follows the island: the node island/<name> starts with one of them, as a follow line's prefix
-// takes the keys it starts. An empty prefix follows nothing.
-func Followed(follows []string, island string) bool {
-	node := IslandNode + island
-	return slices.ContainsFunc(follows, func(p string) bool {
-		p = strings.TrimPrefix(p, store.GlobalPrefix)
-		return p != "" && strings.HasPrefix(node, p)
-	})
+// Followed says a session whose wake follows these prefixes (follow lines such as <scope><name>, or <scope> for all; a
+// global/ spelling is the same) follows the scope name: the wake's test (wake.Followed) on the node <scope><name>. With
+// no scope role there is no node to follow.
+func Followed(r system.Roles, follows []string, name string) bool {
+	scope := r.Prefix("scope")
+	return scope != "" && wake.Followed(follows, scope+name)
 }
 
 // LineMax bounds a line's item in bytes, as a queue push bounds its item.
@@ -165,10 +154,10 @@ func Line(key, head string) string {
 	return s[:cut] + "…"
 }
 
-// Event is the events-file line of one note classified as knowledge.
+// Event is the events-file line of one note classified as knowledge (kvq.Event.Scopes; its JSON key stays islands).
 func Event(n Note, c ClassifyOut, at time.Time) kvq.Event {
 	return kvq.Event{Project: store.GlobalProject, Prefix: Prefix, Key: n.Key, Item: Line(n.Key, n.Head),
-		Kind: c.Kind, Islands: c.Islands, At: at}
+		Kind: c.Kind, Scopes: c.Scopes, At: at}
 }
 
 // Store is what Collect reads: the edges of the notes and their heads (store.Store has both).
@@ -178,11 +167,12 @@ type Store interface {
 }
 
 // CollectIn is one write's candidates: global keys as stored (no global/) whose value changed or that gained a solved_by
-// edge, and the time the events carry.
+// edge, the time the events carry, and the roles that say which shelves are knowledge (zero: the defaults).
 type CollectIn struct {
 	Store Store
 	Keys  []string
 	At    time.Time
+	Roles system.Roles
 }
 
 // NewLink is one link a kv_link added that was not live before: its predicate, subject (as stored, no global/), object
@@ -194,16 +184,16 @@ type NewLink struct {
 }
 
 // LinkCandidates are the notes a link call may have made knowledge: for each new global solved_by (or fixed_by), its
-// subject when that is a known/ or fact/ (a rule or lesson was knowledge already, when written) and its object
-// (the solution; Collect skips it when it names no global note). An object in another project (OProject) is no global
-// note of that name: it is not a candidate.
-func LinkCandidates(links []NewLink) []string {
+// subject when that sits under a knowledge_solved prefix (any other knowledge note was knowledge already, when written)
+// and its object (the solution; Collect skips it when it names no global note). An object in another project (OProject)
+// is no global note of that name: it is not a candidate.
+func LinkCandidates(r system.Roles, links []NewLink) []string {
 	var keys []string
 	for _, l := range links {
 		if !l.Global || store.KVRelation(l.P) != store.KVSolvedBy {
 			continue
 		}
-		if first, _, _ := strings.Cut(l.S, "/"); first == KindKnown || first == KindFact {
+		if r.HasPrefix("knowledge_solved", l.S) {
 			keys = append(keys, l.S)
 		}
 		if l.OProject == "" {
@@ -251,7 +241,7 @@ func Collect(ctx context.Context, in CollectIn) ([]kvq.Event, error) {
 		}
 		n := Note{Key: k, Global: true, Head: head, Out: out[k],
 			In: append(slices.Clone(inEdges[k]), inEdges[store.GlobalPrefix+k]...)}
-		if c := Classify(n); c.Send {
+		if c := Classify(in.Roles, n); c.Send {
 			events = append(events, Event(n, c, in.At))
 		}
 	}
