@@ -5,7 +5,8 @@ instructions are one command away, and a rule in text ("read the help first") fa
 shows the help itself, at the first call that uses the tool in a session, and never again in that session.
 
 This is not a hook note (`hook/on/...`): a note reads a count after the event's write, and here what is written depends
-on what was read. It is a piece of its own in the PreToolUse hook, beside the notes, in three pure steps around one port.
+on what was read. It is a piece of its own in the PreToolUse hook, beside the notes, in three pure steps on the server;
+the port that runs the help is the `chatlog hook` client on the caller's host (internal/helprun), with its own PATH and HOME.
 
 ## The registry
 
@@ -53,18 +54,18 @@ on what was read. It is a piece of its own in the PreToolUse hook, beside the no
 
 ## Decide (pure): what to run and count
 
-`Decide(DecideIn{Plan, Counts, Denied, Home}) DecideOut{Runs, Moves, Rows}`
-- `Run{Tool, Argv, NotRun}`: the tool's name, one argv per help line, and why it is not run ("" when it is).
-  `Row{Tool, Input}`: one `HookOn` row.
+`Decide(DecideIn{Plan, Counts, Denied}) DecideOut{Runs, Moves, Rows}`
+- `Run{Tool, Argv, NotRun}`: the tool's name, one argv per help line, and why it is not run ("" when it is: Decide
+  always leaves it "", the client sets it for a line it does not start). `Row{Tool, Input}`: one `HookOn` row.
 - Counts are read before any write of this piece (one sum read). A call another note or a gate refused never reaches
   the piece: the hook does not call it, so no registry is read and nothing is summed, run or counted (the help is
   shown with the call that goes on). `Denied` stays Decide's own guard of the same rule.
 - A help call: its counter goes up by one; nothing is run.
 - A use whose counter is 0: a run, and its counter goes up by one. The program of each line: the command name as
-  written when it is absolute, or starts with `~/` (made `Home`; with no `Home`, or a home directory the hook could not
-  find, which it logs, the tool is not run, said as such, and not counted, so a later call with a home runs it);
-  else (a bare name, or a relative path such as `./mytool` or `sub/mytool`) the tool's bare word, found through
-  PATH. Then the line's other words.
+  written when it is absolute, or starts with `~/` (kept as written: the client that runs it makes `~/` its own HOME,
+  so the server never needs a home directory and such a use always runs and counts); else (a bare name, or a relative
+  path such as `./mytool` or `sub/mytool`) the tool's bare word, found through the client's PATH. Then the line's
+  other words.
 - A use counted already: nothing. At most 3 tools are run for one call, each at most 3 lines (3 x 3 runs at most): the
   rest wait for their next call (counter left at 0). A line cut by the deadline (below) stays counted: accepted, the
   help is not shown again in that session.
@@ -72,19 +73,25 @@ on what was read. It is a piece of its own in the PreToolUse hook, beside the no
 
 ## The run (the port) and Say (pure)
 
-- Order: the counter moves are written first, then the runs, then the text is said. A hook that dies between them loses
-  the help for that session (accepted: the next session shows it). A failed registry read, sum read or counter write
-  runs nothing.
+- Order: the server writes the counter moves first, then answers the runs (`hook.Answer.Runs`, over the socket
+  `first_runs`, internal/api.FirstRun), then the client runs them and says the text. A hook that dies between them
+  loses the help for that session (accepted: the next session shows it). A failed registry read, sum read or counter
+  write answers no runs.
 - Two calls of one session at once can both read 0 and both run: the help shows twice (accepted; never zero times).
-- The port (Deps.Run, a Real and a Fake) runs words as given: no shell, the event's cwd when it exists, stdin empty,
-  an environment of PATH and HOME only, its own process group killed when time runs out. `RunIn{Argv, Dir, Deadline}`,
-  `RunOut{Output, Exit, NotFound, Timeout}`. All runs of one call share one deadline, 4 seconds after the hook's clock
-  read: Claude Code kills a hook at 10 seconds (internal/install.HookTimeout), and the notes' own searches take up to
-  1.5 seconds of it, so a slow help never gets the whole hook killed (a note's deny with it). The real port kills the
-  group a little before the deadline so its wait for the output ends inside it, and kills the group again after the
-  wait whatever came of it (a help that left a child behind holding the output). A line whose turn comes after the
-  deadline is not run, never started.
-- `Say(SayIn{Results, Cap}) SayOut{Context}`; `Result{Tool, Argv, Output, Exit, NotFound, Timeout, NotRun}`. Per run
+- The server never starts a program. The port is the client's (internal/helprun, in `chatlog hook` on the caller's
+  host, a Real and a Fake): it runs words as given, no shell, the event's cwd when it exists, stdin empty, an
+  environment of its own PATH and HOME only, a leading `~/` made its own HOME, its own process group killed when time
+  runs out. All runs of one call share one deadline, 4 seconds after the client's clock read: Claude Code kills a hook
+  at 10 seconds (internal/install.HookTimeout), and the server's notes take up to 1.5 seconds of it, so a slow help
+  never gets the whole hook killed (a note's deny with it). The real port kills the group a little before the deadline
+  so its wait for the output ends inside it, and kills the group again after the wait whatever came of it (a help that
+  left a child behind holding the output). A line whose turn comes after the deadline is not run, never started.
+- Versions: an older client ignores `first_runs` (its JSON decode drops an unknown field): no help is shown, the call
+  goes on (fail-open). An older server sends none: its `out` already holds the help it ran itself.
+- The server's printed answer (`out`) holds no help text: the client adds the said text to the context of what it
+  prints (internal/helprun). `hook.Run`, which prints and returns nothing more, drops the runs: a caller that prints
+  through it alone (the local path with no server) shows no help.
+- `Say(SayIn{Results, Cap}) SayOut{Context}` (the client calls it); `Result{Tool, Argv, Output, Exit, NotFound, Timeout, NotRun}`. Per run
   `first use of <name> in this session: <words>` then its output (stdout and stderr as one, many tools print their
   help on stderr); an exit not 0 keeps the output under the line, the line ending ` (exit N)` (many tools print their
   help and exit 2); an empty output, not found, a timeout or not run is one line naming the command and why. The whole

@@ -121,8 +121,8 @@ func TestDecide(t *testing.T) {
 	run := func(written string) Use {
 		return Use{Name: "runcheck", Word: "run-check.sh", Written: written, Key: "k", Hash: "h", Lines: runLines}
 	}
-	ran := func(argv0, notRun string) DecideOut {
-		return DecideOut{Runs: []Run{{Tool: "runcheck", Argv: [][]string{{argv0, "-h"}}, NotRun: notRun}},
+	ran := func(argv0 string) DecideOut {
+		return DecideOut{Runs: []Run{{Tool: "runcheck", Argv: [][]string{{argv0, "-h"}}}},
 			Moves: map[string]int64{"k": 1}, Rows: []Row{{Tool: "first/runcheck", Input: "run key=h"}}}
 	}
 	for _, c := range []struct {
@@ -133,12 +133,11 @@ func TestDecide(t *testing.T) {
 		{"a first use runs each help line, the bare word through PATH, and counts", DecideIn{Plan: plan(mytoolUse("mytool", false))},
 			DecideOut{Runs: []Run{{Tool: "mytool", Argv: [][]string{{"mytool", "instructions"}, {"mytool", "--help"}}}},
 				Moves: map[string]int64{key: 1}, Rows: []Row{{Tool: "first/mytool", Input: "run key=" + hash}}}},
-		{"a relative path runs the bare word", DecideIn{Plan: plan(run("./run-check.sh"))}, ran("run-check.sh", "")},
-		{"a relative path in a directory runs the bare word", DecideIn{Plan: plan(run("sub/run-check.sh"))}, ran("run-check.sh", "")},
-		{"an absolute path runs as written", DecideIn{Plan: plan(run("/opt/bin/run-check.sh"))}, ran("/opt/bin/run-check.sh", "")},
-		{"a leading ~/ is the home directory", DecideIn{Plan: plan(run("~/bin/run-check.sh")), Home: "/home/user"}, ran("/home/user/bin/run-check.sh", "")},
-		{"a leading ~/ with no home directory is not run, and not counted", DecideIn{Plan: plan(run("~/bin/run-check.sh"))},
-			DecideOut{Runs: []Run{{Tool: "runcheck", Argv: [][]string{{"~/bin/run-check.sh", "-h"}}, NotRun: "no home directory"}}}},
+		{"a relative path runs the bare word", DecideIn{Plan: plan(run("./run-check.sh"))}, ran("run-check.sh")},
+		{"a relative path in a directory runs the bare word", DecideIn{Plan: plan(run("sub/run-check.sh"))}, ran("run-check.sh")},
+		{"an absolute path runs as written", DecideIn{Plan: plan(run("/opt/bin/run-check.sh"))}, ran("/opt/bin/run-check.sh")},
+		// the server does not expand ~/: the client that runs the line makes it its own HOME, so the use always runs and counts
+		{"a leading ~/ runs as written, and counts", DecideIn{Plan: plan(run("~/bin/run-check.sh"))}, ran("~/bin/run-check.sh")},
 		{"a use counted already does nothing", DecideIn{Plan: plan(mytoolUse("mytool", false)), Counts: map[string]int64{key: 1}}, DecideOut{}},
 		{"a help call counts and runs nothing", DecideIn{Plan: plan(mytoolUse("mytool", true))},
 			DecideOut{Moves: map[string]int64{key: 1}, Rows: []Row{{Tool: "first/mytool", Input: "count key=" + hash}}}},

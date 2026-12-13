@@ -17,7 +17,8 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 )
 
-// The first-use help (firsttools_words.md): three pure steps, Plan, Decide and Say, around the hook's one port.
+// The first-use help (firsttools_words.md): three pure steps, Plan, Decide and Say; the client of the hook runs the help
+// between Decide and Say on its own host (internal/helprun), the server never starts a program.
 
 const (
 	firstCounter = "counter/hook/first-tools/" // + sha16(session + NUL + agent) + "/" + sha16(word)
@@ -173,16 +174,16 @@ func helpCall(words, line []string) bool {
 	return len(words) == len(line) && path.Base(words[0]) == path.Base(line[0]) && slices.Equal(words[1:], line[1:])
 }
 
-// DecideIn is a plan, the counts of its keys read before any write, whether another note or a gate refused the call,
-// and the home directory a leading ~/ stands for ("" none).
+// DecideIn is a plan, the counts of its keys read before any write, and whether another note or a gate refused the
+// call. A leading ~/ is not made a home here: the client that runs the help expands it with its own HOME.
 type DecideIn struct {
 	Plan   PlanOut
 	Counts map[string]int64
 	Denied bool
-	Home   string
 }
 
-// Run is one tool's help to run: each argv is one help line; NotRun says why it is not run, "" when it is.
+// Run is one help of a tool to run: each argv is one help line; NotRun says why it is not run, "" when it is (Decide
+// always leaves it ""; the client that runs the lines sets it, a line past its deadline).
 type Run struct {
 	Tool   string
 	Argv   [][]string
@@ -221,32 +222,25 @@ func Decide(in DecideIn) DecideOut {
 			move(u, "count")
 		case in.Counts[u.Key] > 0 || len(out.Runs) == maxRuns:
 		default:
-			prog, notRun := program(u, in.Home)
-			r := Run{Tool: u.Name, NotRun: notRun}
+			prog := program(u)
+			r := Run{Tool: u.Name}
 			for _, l := range u.Lines {
 				r.Argv = append(r.Argv, append([]string{prog}, l[1:]...))
 			}
 			out.Runs = append(out.Runs, r)
-			if notRun == "" {
-				move(u, "run") // a tool not run (no home directory) is not counted: a later call with a home runs it
-			}
+			move(u, "run")
 		}
 	}
 	return out
 }
 
-// program is the program a use runs: the command name as written when it is absolute, or starts with ~/ (made home;
-// with no home it is not run, and why); else the tool's bare word, found through PATH.
-func program(u Use, home string) (string, string) {
-	switch rest, tilde := strings.CutPrefix(u.Written, "~/"); {
-	case tilde && home == "":
-		return u.Written, "no home directory"
-	case tilde:
-		return strings.TrimSuffix(home, "/") + "/" + rest, ""
-	case strings.HasPrefix(u.Written, "/"):
-		return u.Written, ""
+// program is the program a use runs: the command name as written when it is absolute, or starts with ~/ (the client
+// that runs it makes the ~/ its own HOME); else the bare word of the tool, found through PATH.
+func program(u Use) string {
+	if strings.HasPrefix(u.Written, "/") || strings.HasPrefix(u.Written, "~/") {
+		return u.Written
 	}
-	return u.Word, ""
+	return u.Word
 }
 
 // Result is one help line run: the tool, its argv, and what came of it.
