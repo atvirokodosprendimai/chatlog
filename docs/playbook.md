@@ -128,7 +128,8 @@ that needs another's knowledge says so once in its note `uses` (a path such as `
 note with `o_project`; never copy the notes. `chatlog project ls` lists the projects with their aliases, and an alias, a short sha, the
 key or a path goes wherever a project is named; any other word is refused naming the aliases, so a typo never makes a new project.
 A fleet agent working in `~/work/x` for the project `y` sets `CHATLOG_PROJECT=y-fleet` (a new name is accepted as a caller's own default):
-its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`.
+its notes stay out of `y`'s wake digest and recall, and `kv_read project=y-fleet` reads them from `y`. The first `kv_write` that
+creates `y-fleet` returns the warning `new project y-fleet`, so a typo in the name shows at once.
 
 ## Waking up
 

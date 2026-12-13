@@ -134,7 +134,8 @@ Set `StreamLocalBindUnlink yes` in the remote host's `sshd_config`, or a socket 
 the next `-R`. On the remote host only the `chatlog` binary is needed (no `chatlog install`); register the MCP server with
 its environment: `CHATLOG_SOCKET=/tmp/chatlog.sock CHATLOG_AUTOSTART=0 CHATLOG_PROJECT=<project>-fleet`, command
 `chatlog mcp`. The agent's notes then stay in the project `<project>-fleet`, out of the wake digest and recall of
-`<project>`, and `kv_read project=<project>-fleet` reads them from there. No hook runs on that host, so nothing is
+`<project>`, and `kv_read project=<project>-fleet` reads them from there. The first `kv_write` that creates that project
+returns the warning `new project <project>-fleet`, so a typo in the name shows at once. No hook runs on that host, so nothing is
 ingested from it: what the agent should leave behind it writes with `kv_write`.
 
 ## Roll back
