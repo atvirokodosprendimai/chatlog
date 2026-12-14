@@ -5,13 +5,14 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // DefaultAttentionRows is how many rows AttentionRows reads when its Limit is not set.
-const DefaultAttentionRows = 2000
+const DefaultAttentionRows = domain.AttentionDefaultRows
 
 // AttentionRowsIn names a session, how many of its newest rows to read (<= 0: DefaultAttentionRows), and the marks a
 // tool call's output must begin with to be read (exact, case-sensitive; none: no tool row is read).
@@ -35,20 +36,15 @@ func (s *Store) AttentionRows(ctx context.Context, in AttentionRowsIn) (Attentio
 	if in.Session == "" {
 		return out, nil
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = DefaultAttentionRows
-	}
+	plan := domain.AttentionPlan(domain.AttentionPlanIn{Limit: in.Limit, Marks: in.Marks})
 	args := []any{in.Session}
-	marks := []string{"0"}
 	for _, m := range in.Marks {
-		marks = append(marks, fmt.Sprintf("substr(output, 1, %d)=?", len([]rune(m))))
 		args = append(args, m)
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT event, input, output FROM events WHERE session=? AND (
 		event IN ('UserPromptSubmit','Stop')
-		OR (event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied') AND (`+strings.Join(marks, " OR ")+`)))
-		ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+		OR (event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied') AND (`+strings.Join(plan.Conds, " OR ")+`)))
+		ORDER BY id DESC LIMIT ?`, append(args, plan.Limit)...)
 	if err != nil {
 		return out, err
 	}

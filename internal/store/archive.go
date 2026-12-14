@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // An archived exchange is one that is kept and found only when asked for: old, and maybe no longer true. Every read hides
@@ -42,13 +44,11 @@ type Restored struct {
 // that row only; the answer lists the archived rows that share a link with it (the same source drawer, the same entity of a
 // fact, a replaced version), up to NeighbourMax, best linked first, for the caller to read and restore one by one.
 func (s *Store) SetArchived(ctx context.Context, id int64, archived bool, why string) (Restored, error) {
-	why = strings.TrimSpace(why)
-	if !archived && why == "" {
-		return Restored{}, refuse("restoring an archived row needs a why: what you checked that says it still holds")
+	w := domain.ArchiveWhy(domain.ArchiveWhyIn{Why: why, Archived: archived})
+	if w.Err != "" {
+		return Restored{}, refuse("%s", w.Err)
 	}
-	if len(why) > 500 {
-		return Restored{}, refuse("why: at most 500 bytes")
-	}
+	why = w.Why
 	out := Restored{ID: id}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
@@ -108,10 +108,4 @@ func (s *Store) neighbours(ctx context.Context, id int64) ([]Neighbour, int, err
 	return out, more, rows.Err()
 }
 
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 160 {
-		s = strings.ToValidUTF8(s[:160], "") + "…"
-	}
-	return s
-}
+func oneLine(s string) string { return domain.ArchiveLine(domain.ArchiveLineIn{Text: s}).Line }

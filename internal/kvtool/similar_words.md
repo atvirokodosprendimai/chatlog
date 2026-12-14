@@ -20,6 +20,8 @@ connected components.
 - Clusters order: more keys first, then higher max score, then first key. Inside a cluster keys in key order.
 
 ## The code in words
+These live in the pure T internal/kvtool/domain (DryReport with its unexported rankPairs and clusterPairs); the shell
+internal/kvtool only finds the neighbours and maps the store's values in (translate.go).
 rankPairs(cands, min): keep each candidate whose score >= min; sort by score high to low, then s, then o.
 clusterPairs(pairs): union-find over the keys; each pair joins its two keys; group keys by root; each group
 records its size, the highest and lowest pair score inside it; sort as above.

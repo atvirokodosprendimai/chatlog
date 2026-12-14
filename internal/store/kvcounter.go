@@ -12,26 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // A counter is a note whose value is a base-10 integer (docs/kv-counter.md): no type, no table of its own. An inc writes
 // the new value as a new row, so the history keeps every step.
 
-// kvInt reads a value as a counter: a base-10 64-bit integer, spaces round it allowed.
-func kvInt(v string) (int64, error) {
-	return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-}
-
 // CheckKey says whether k can be written as a kv key ("global/" first names the global notes): the one check every write
 // makes, for a caller that keeps a key to write later (a hook note's inc KEY).
 func CheckKey(k string) error {
 	return kvKey(strings.TrimPrefix(k, GlobalPrefix))
-}
-
-// addInt adds b to a; ok is false when the sum passes 64 bits.
-func addInt(a, b int64) (sum int64, ok bool) {
-	sum = a + b
-	return sum, !(b > 0 && sum < a || b < 0 && sum > a)
 }
 
 // kvIncTx adds each delta of inc to its key's value in the key's scope, inside tx after the conditions passed: an absent
@@ -44,27 +35,16 @@ func (s *Store) kvIncTx(ctx context.Context, tx *sql.Tx, project string, inc map
 	res.Counters = map[string]int64{}
 	var fails []string
 	for _, k := range slices.Sorted(maps.Keys(inc)) {
-		d := inc[k]
-		verb := "inc"
-		if d < 0 {
-			verb = "dec"
-		}
 		r, err := s.heldIn(ctx, tx, project, k)
 		if err != nil {
 			return err
 		}
-		var old int64
-		if r.live {
-			if old, err = kvInt(r.value); err != nil {
-				fails = append(fails, fmt.Sprintf("%s %q: value %q is not a number, %s", verb, k, r.value, r.by("written")))
-				continue
-			}
-		}
-		n, ok := addInt(old, d)
-		if !ok {
-			fails = append(fails, fmt.Sprintf("%s %q: %d %+d is past 64 bits", verb, k, old, d))
+		step := domain.KvInc(domain.KvIncIn{Key: k, Delta: inc[k], Held: r})
+		if step.Fail != "" {
+			fails = append(fails, step.Fail)
 			continue
 		}
+		n := step.New
 		col, stored := scoped(project, k)
 		body, err := liveBody(ctx, tx, col, stored)
 		if err != nil {
@@ -83,7 +63,7 @@ func (s *Store) kvIncTx(ctx context.Context, tx *sql.Tx, project string, inc map
 }
 
 // KVSumLevels is how many levels one prefix's sum names at most; past it the deepest are cut first.
-const KVSumLevels = 500
+const KVSumLevels = domain.KvSumLevels
 
 // KVSumIn names what KVSum adds up: Paths in Project's notes, as they stood at At (zero: now). A path that is "" or ends
 // in "/" is a prefix, any other one key.
@@ -139,59 +119,15 @@ func (s *Store) kvSumPrefix(ctx context.Context, in KVSumIn, path string) (KVSum
 	if err != nil {
 		return KVSumOf{}, err
 	}
-	read, _ := strings.CutPrefix(path, GlobalPrefix) // the prefix as the returned keys carry it
-	of := KVSumOf{Levels: map[string]int64{path: 0}}
-	for _, e := range kv {
-		n, err := kvInt(e.Value)
-		if err != nil {
-			of.Skipped++
-			continue
-		}
-		of.Counters++
-		var ok bool
-		if of.Total, ok = addInt(of.Total, n); !ok {
-			return KVSumOf{}, refuse("sum %q: past 64 bits", path)
-		}
-		rest := strings.TrimPrefix(e.Key, read)
-		for _, l := range kvLevels(path, rest) {
-			if of.Levels[l], ok = addInt(of.Levels[l], n); !ok {
-				return KVSumOf{}, refuse("sum %q: %q past 64 bits", path, l)
-			}
-		}
+	entries := make([]domain.KvSumEntry, len(kv))
+	for i, e := range kv {
+		entries[i] = domain.KvSumEntry{Key: e.Key, Value: e.Value}
 	}
-	of.LevelsCut = cutLevels(of.Levels, KVSumLevels)
-	return of, nil
-}
-
-// kvLevels is the prefix and every folder of rest below it, each ending in "/".
-func kvLevels(prefix, rest string) []string {
-	out := []string{prefix}
-	for i := range len(rest) {
-		if rest[i] == '/' {
-			out = append(out, prefix+rest[:i+1])
-		}
+	o := domain.KvSumPrefix(domain.KvSumPrefixIn{Path: path, Entries: entries})
+	if o.Reason != "" {
+		return KVSumOf{}, refuse("%s", o.Reason)
 	}
-	return out
-}
-
-// cutLevels deletes the deepest levels (the most "/"; among equals, the last by name) until at most max remain, and
-// returns how many it deleted.
-func cutLevels(levels map[string]int64, limit int) int {
-	n := len(levels) - limit
-	if n <= 0 {
-		return 0
-	}
-	names := slices.Collect(maps.Keys(levels))
-	slices.SortFunc(names, func(a, b string) int {
-		if d := strings.Count(b, "/") - strings.Count(a, "/"); d != 0 {
-			return d
-		}
-		return strings.Compare(b, a)
-	})
-	for _, k := range names[:n] {
-		delete(levels, k)
-	}
-	return n
+	return KVSumOf(o.Of), nil
 }
 
 // kvSumKey is one key's value as a counter: 0 when absent or deleted. Several rows only for every project ("*"): summed.
@@ -200,19 +136,15 @@ func (s *Store) kvSumKey(ctx context.Context, in KVSumIn, path string) (KVSumOf,
 	if err != nil {
 		return KVSumOf{}, err
 	}
-	var of KVSumOf
-	for _, e := range kv {
-		n, err := kvInt(e.Value)
-		if err != nil {
-			return KVSumOf{}, refuse("get %q: value %q is not a number, written %s in project %s", path, e.Value, e.Time.UTC().Format(kvStamp), e.Project)
-		}
-		var ok bool
-		if of.Total, ok = addInt(of.Total, n); !ok {
-			return KVSumOf{}, refuse("sum %q: past 64 bits", path)
-		}
-		of.Counters++
+	rows := make([]domain.KvSumRow, len(kv))
+	for i, e := range kv {
+		rows[i] = domain.KvSumRow{Value: e.Value, Time: e.Time, Project: e.Project}
 	}
-	return of, nil
+	o := domain.KvSumKey(domain.KvSumKeyIn{Path: path, Rows: rows})
+	if o.Reason != "" {
+		return KVSumOf{}, refuse("%s", o.Reason)
+	}
+	return KVSumOf(o.Of), nil
 }
 
 // KVRowsSince is one key's rows in the scope a write of it lands in (a global/ key the global notes, any other

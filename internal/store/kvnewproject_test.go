@@ -9,29 +9,6 @@ import (
 	"time"
 )
 
-func TestNewProjectWarning(t *testing.T) {
-	const want = "new project my-fleet: no alias, key or path knew it; created as this caller's own (chatlog project ls)"
-	cases := []struct {
-		name string
-		in   newProjectIn
-		want string
-	}{
-		{"an own word nothing knew, a note lands there", newProjectIn{Name: classifyProject("my-fleet"), Lands: true}, want},
-		{"the same word once a note is there", newProjectIn{Name: classifyProject("my-fleet"), KnownBefore: true, Lands: true}, ""},
-		{"an alias (its key is known)", newProjectIn{Name: classifyProject("chatlog"), KnownBefore: true, Lands: true}, ""},
-		{"a new repository's root-commit key", newProjectIn{Name: classifyProject("0f178bac102e51d99f89cc135d5e2d3c9a58dd7e"), Lands: true}, ""},
-		{"a path: key", newProjectIn{Name: classifyProject("path:/home/u/scratch"), Lands: true}, ""},
-		{"a short sha spelled own", newProjectIn{Name: classifyProject("526abcd"), Lands: true}, ""},
-		{"a path", newProjectIn{Name: classifyProject("work/sub"), Lands: true}, ""},
-		{"a write of global/ keys only", newProjectIn{Name: classifyProject("my-fleet")}, ""},
-	}
-	for _, c := range cases {
-		if got := newProjectWarning(c.in).Warning; got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 func TestKVWriteWarnsOnceWhenItCreatesTheCallersOwnProject(t *testing.T) {
 	s := open(t)
 	write := func(ctx context.Context, p KVPlan) []string {

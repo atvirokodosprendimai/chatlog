@@ -4,16 +4,15 @@
 package kvtool
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/kvtool/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -32,10 +31,8 @@ const (
 )
 
 const (
-	similarChunk   = 256 // notes looked at between two progress checks, side by side in Workers lanes
-	similarShown   = 30  // pairs a dry run prints
-	similarHeadCut = 120 // characters of each head a dry run prints
-	edgesChunk     = 400 // keys per edge read: each is bound twice, far under SQLite's limit
+	similarChunk = 256 // notes looked at between two progress checks, side by side in Workers lanes
+	edgesChunk   = 400 // keys per edge read: each is bound twice, far under SQLite's limit
 )
 
 // Vectors is the port to the stored head vectors: the vector of each rid that has one. *vector.Index is the real one.
@@ -75,14 +72,10 @@ type SimilarOut struct {
 	Failed                                  int
 }
 
-type candidate struct {
-	s, o  string
-	score float32
-}
-
 // Similar reads the notes, their links and their stored vectors, finds the nearest neighbours of each under-linked note
 // and writes (note see_also neighbour) in batches. A pair is written once, by the note first in key order. The link
-// counts are those before the run, so the run's own edges change nothing of whom it picks.
+// counts are those before the run, so the run's own edges change nothing of whom it picks. The vector look is the
+// shell's (the index is a port); who is looked at, the pairs, the header and the dry view are the pure T in domain.
 func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	var out SimilarOut
 	prog := newProgress(in.Progress, in.Now)
@@ -137,18 +130,14 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 	prog.say("read the links of %d notes", len(subjects))
 	// who is looked at: under MinLinks and with a vector; then their nearest, side by side, each lane writing only its own
 	// slots; then one pass in key order that keeps each pair once, so the result does not depend on the lanes
-	var look []int
+	subs := make([]domain.Subject, len(subjects))
 	for i, h := range subjects {
-		if len(linked[h.Key]) >= minLinks {
-			continue
-		}
-		out.Under++
-		if _, ok := unit[h.Rid]; !ok {
-			out.NoVector++
-			continue
-		}
-		look = append(look, i)
+		_, has := unit[h.Rid]
+		subs[i] = domain.Subject{Links: len(linked[h.Key]), HasVector: has}
 	}
+	lk := domain.Look(domain.LookIn{Subjects: subs, MinLinks: minLinks})
+	out.Under, out.NoVector = lk.Under, lk.NoVector
+	look := lk.Idx
 	near := make([][]vector.Hit, len(look))
 	for from := 0; from < len(look); from += similarChunk {
 		prog.say("looked at %d of %d notes", from, len(look))
@@ -160,31 +149,24 @@ func Similar(ctx context.Context, in SimilarIn) (SimilarOut, error) {
 			}})
 		})
 	}
-	var cands []candidate
-	seen := map[[2]string]bool{}
+	looked := make([]domain.Looked, len(look))
 	for j, i := range look {
-		h := subjects[i]
-		for _, n := range near[j] {
-			o := keyOf[n.ID]
-			pair := [2]string{min(h.Key, o), max(h.Key, o)}
-			if seen[pair] {
-				out.Both++
-				continue
-			}
-			seen[pair] = true
-			cands = append(cands, candidate{s: h.Key, o: o, score: n.Score})
+		l := domain.Looked{Key: subjects[i].Key, Near: make([]domain.Neighbour, len(near[j]))}
+		for x, n := range near[j] {
+			l.Near[x] = domain.Neighbour{Key: keyOf[n.ID], Score: n.Score}
 		}
+		looked[j] = l
 	}
-	out.Candidates = len(cands)
-	for _, c := range cands {
-		if float64(c.score) >= in.MinScore {
-			out.Links = append(out.Links, store.Link{S: c.s, P: "see_also", O: c.o, By: SimilarBy})
-		}
-	}
-	fmt.Fprintf(in.Out, "keys %d, with fewer than %d links: %d, no_vector %d, candidate edges %d (score >= %.2f: %d), pairs found from both ends %d\n",
-		out.Keys, minLinks, out.Under, out.NoVector, out.Candidates, in.MinScore, len(out.Links), out.Both)
+	pairs := domain.Pairs(domain.PairsIn{Looked: looked, MinScore: in.MinScore, By: SimilarBy})
+	out.Candidates, out.Both, out.Links = len(pairs.Cands), pairs.Both, linksOut(pairs.Links)
+	fmt.Fprint(in.Out, domain.Header(domain.HeaderIn{Keys: out.Keys, MinLinks: minLinks, Under: out.Under, NoVector: out.NoVector,
+		Candidates: out.Candidates, Links: len(out.Links), Both: out.Both, MinScore: in.MinScore}).Line)
 	if in.Dry {
-		printSimilar(in.Out, dryView{k: k, minScore: in.MinScore, all: in.All, clusters: in.Clusters}, cands, heads)
+		hs := make([]domain.Head, len(heads))
+		for i, h := range heads {
+			hs[i] = domain.Head{Key: h.Key, Value: h.Value}
+		}
+		fmt.Fprint(in.Out, domain.DryReport(domain.DryIn{K: k, MinScore: in.MinScore, All: in.All, Clusters: in.Clusters, Cands: pairs.Cands, Heads: hs}).Text)
 		return out, nil
 	}
 	out.Failed = writeLinks(ctx, in.Store, in.Project, out.Links, in.Batch, in.Out, prog)
@@ -204,145 +186,11 @@ func neighbours(ctx context.Context, st Notes, project string, subjects []store.
 		if err != nil {
 			return nil, err
 		}
-		for _, key := range keys {
-			for _, e := range eo[key] {
-				o := e.O
-				if e.OProject != "" {
-					o += "@" + e.OProject // a link all the same, but not to this project's key of the name
-				}
-				out[key] = append(out[key], o)
-			}
-			for _, e := range ei[key] {
-				out[key] = append(out[key], e.S)
-			}
+		for key, os := range domain.Neighbours(chunkIn(keys, eo, ei)).ByKey {
+			out[key] = append(out[key], os...)
 		}
 	}
 	return out, nil
-}
-
-// dryView is what a dry run prints: k for the histogram title, the pairs at minScore or above, every one when all
-// (else the similarShown highest), and with clusters their connected components.
-type dryView struct {
-	k             int
-	minScore      float64
-	all, clusters bool
-}
-
-// printSimilar is a dry run's view for picking --min-score and finding notes that say the same: the candidates'
-// scores in steps of 0.05, high to low, then the pairs at minScore or above, highest first, with both heads, then
-// (clusters) the groups those pairs join.
-func printSimilar(w io.Writer, v dryView, cands []candidate, heads []store.KVHead) {
-	fmt.Fprintf(w, "scores of the top %d per key, before --min-score:\n", v.k)
-	bins := map[int]int{}
-	for _, c := range cands {
-		bins[int(math.Floor(float64(c.score)*20))]++ // no rounding up: a bin holds only what --min-score at its floor writes
-	}
-	keys := make([]int, 0, len(bins))
-	for b := range bins {
-		keys = append(keys, b)
-	}
-	slices.Sort(keys)
-	for _, b := range slices.Backward(keys) {
-		fmt.Fprintf(w, "%.2f\t%d\n", float64(b)/20, bins[b])
-	}
-	value := make(map[string]string, len(heads))
-	for _, h := range heads {
-		value[h.Key] = h.Value
-	}
-	pairs := rankPairs(cands, v.minScore)
-	for _, c := range pairs[:shown(len(pairs), v.all)] {
-		fmt.Fprintf(w, "%.3f\t%s\t%s\n\t%s: %s\n\t%s: %s\n", c.score, c.s, c.o, c.s, cut(value[c.s], similarHeadCut), c.o, cut(value[c.o], similarHeadCut))
-	}
-	if !v.clusters {
-		return
-	}
-	groups := clusterPairs(pairs)
-	fmt.Fprintf(w, "clusters of the pairs above: %d\n", len(groups))
-	for i, g := range groups[:shown(len(groups), v.all)] {
-		fmt.Fprintf(w, "cluster %d: %d keys, scores %.3f..%.3f\n", i+1, len(g.keys), g.max, g.min)
-		for _, key := range g.keys {
-			fmt.Fprintf(w, "\t%s: %s\n", key, cut(value[key], similarHeadCut))
-		}
-	}
-}
-
-// shown is how many of n a dry run prints: all of them, or at most similarShown.
-func shown(n int, all bool) int {
-	if all {
-		return n
-	}
-	return min(n, similarShown)
-}
-
-// rankPairs returns the candidates whose score is at least minScore (the ones the header counts), highest score
-// first; equal scores by subject, then object, so the order never depends on how they were found.
-func rankPairs(cands []candidate, minScore float64) []candidate {
-	var out []candidate
-	for _, c := range cands {
-		if float64(c.score) >= minScore {
-			out = append(out, c)
-		}
-	}
-	slices.SortFunc(out, func(a, b candidate) int {
-		if a.score != b.score {
-			return cmp.Compare(b.score, a.score)
-		}
-		return cmp.Or(strings.Compare(a.s, b.s), strings.Compare(a.o, b.o))
-	})
-	return out
-}
-
-// cluster is one connected component of pairs: its keys in key order and the highest and lowest pair score inside.
-type cluster struct {
-	keys     []string
-	max, min float32
-}
-
-// clusterPairs joins the two keys of each pair (union-find) and returns the components: more keys first, then the
-// higher max score, then the first key.
-func clusterPairs(pairs []candidate) []cluster {
-	parent := map[string]string{}
-
-	root := func(k string) string {
-		for parent[k] != k {
-			parent[k] = parent[parent[k]] // path halving
-			k = parent[k]
-		}
-		return k
-	}
-	for _, p := range pairs {
-		for _, k := range []string{p.s, p.o} {
-			if _, ok := parent[k]; !ok {
-				parent[k] = k
-			}
-		}
-		if a, b := root(p.s), root(p.o); a != b {
-			parent[max(a, b)] = min(a, b)
-		}
-	}
-	byRoot := map[string]*cluster{}
-	for _, p := range pairs {
-		r := root(p.s)
-		g, ok := byRoot[r]
-		if !ok {
-			g = &cluster{max: p.score, min: p.score}
-			byRoot[r] = g
-		}
-		g.max, g.min = max(g.max, p.score), min(g.min, p.score)
-	}
-	for k := range parent {
-		g := byRoot[root(k)]
-		g.keys = append(g.keys, k)
-	}
-	out := make([]cluster, 0, len(byRoot))
-	for _, g := range byRoot {
-		slices.Sort(g.keys)
-		out = append(out, *g)
-	}
-	slices.SortFunc(out, func(a, b cluster) int {
-		return cmp.Or(cmp.Compare(len(b.keys), len(a.keys)), cmp.Compare(b.max, a.max), strings.Compare(a.keys[0], b.keys[0]))
-	})
-	return out
 }
 
 // writeLinks writes links in batches of size (LinkBatch when 0), one report line per batch; a refused batch is reported
@@ -367,14 +215,6 @@ func writeLinks(ctx context.Context, st Notes, project string, links []store.Lin
 
 func hasPrefix(key string, prefixes []string) bool {
 	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) })
-}
-
-// cut returns s cut to n characters, an ellipsis marking the cut.
-func cut(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
 }
 
 // lanes runs f(0) .. f(n-1) in workers goroutines (1 when fewer), lane w taking w, w+workers, ...; it returns when all

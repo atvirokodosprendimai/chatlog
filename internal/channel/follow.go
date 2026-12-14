@@ -4,11 +4,12 @@
 package channel
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/channel/domain"
 )
 
 // File is the events file as the emitter reads it: its length now and the bytes from an offset. OSFile is the real one.
@@ -20,7 +21,7 @@ type File interface {
 }
 
 // ReadMax bounds one read of the file: what was appended past it is read on the next turn of the loop.
-const ReadMax = 1 << 20
+const ReadMax = domain.ReadMax
 
 // Follower remembers how far the file was read and the part of a line that was not finished yet.
 type Follower struct {
@@ -34,44 +35,31 @@ func NewFollower(off int64) *Follower { return &Follower{off: off} }
 // LinesOut is what one read found: the finished lines, More when the read stopped at ReadMax with more to read, and
 // Dropped, the bytes of an unfinished line thrown away because it grew past ReadMax without a newline (no push writes
 // such a line; the rest of it, when its newline comes, is read as a line that is not an event and skipped).
-type LinesOut struct {
-	Lines   [][]byte
-	More    bool
-	Dropped int
-}
+type LinesOut = domain.LinesOut
 
 // Lines reads what was appended since the last call and returns the finished lines; an unfinished last line waits for
 // its newline. A file shorter than the offset was replaced (rotated, removed and made again): it is read from its start.
+// The file is the port; where the lines end is the domain's (Plan, Split).
 func (f *Follower) Lines(file File) (LinesOut, error) {
 	size, err := file.Size()
 	if err != nil {
 		return LinesOut{}, err
 	}
-	if size < f.off {
-		f.off, f.partial = 0, nil
+	p := domain.Plan(domain.PlanIn{Off: f.off, Size: size})
+	f.off = p.Off
+	if p.Reset {
+		f.partial = nil
 	}
-	if size == f.off {
+	if !p.Read {
 		return LinesOut{}, nil
 	}
 	data, err := file.ReadFrom(f.off, ReadMax)
 	if err != nil {
 		return LinesOut{}, err
 	}
-	f.off += int64(len(data))
-	buf := append(f.partial, data...)
-	end := bytes.LastIndexByte(buf, '\n')
-	var out LinesOut
-	if end >= 0 {
-		for line := range bytes.SplitSeq(buf[:end], []byte{'\n'}) {
-			out.Lines = append(out.Lines, line)
-		}
-	}
-	f.partial = bytes.Clone(buf[end+1:]) // end is -1 without a newline: all of buf
-	if len(f.partial) > ReadMax {
-		out.Dropped, f.partial = len(f.partial), nil
-	}
-	out.More = f.off < size
-	return out, nil
+	s := domain.Split(domain.SplitIn{Off: f.off, Partial: f.partial, Data: data, Size: size})
+	f.off, f.partial = s.Off, s.Partial
+	return s.Lines, nil
 }
 
 // OSFile is the real File: the path on disk, opened per read, so a replaced file is the new one.

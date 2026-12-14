@@ -6,11 +6,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
@@ -54,11 +56,12 @@ func kvLinkCmd() *cli.Command {
 // kvLinkRequest makes the request of one edge from S P O; the server judges the by (store.KVBy), as it does for MCP.
 func kvLinkRequest(args []string, by string, del bool) (api.KVLinkRequest, error) {
 	var req api.KVLinkRequest
-	if len(args) != 3 {
-		return req, fmt.Errorf("chatlog kv link S P O: %d argument(s) given", len(args))
+	o := domain.KVLinkArgs(domain.KVLinkArgsIn{Args: args, By: by, Del: del})
+	if o.Err != "" {
+		return req, errors.New(o.Err)
 	}
-	l := store.Link{S: args[0], P: args[1], O: args[2], By: by}
-	if del {
+	l := store.Link{S: o.Edge.S, P: o.Edge.P, O: o.Edge.O, By: o.Edge.By}
+	if o.Del {
 		req.Del = []store.Link{l}
 	} else {
 		req.Add = []store.Link{l}

@@ -11,56 +11,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvq"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-// The words CHATLOG_KNOW_HOOK takes; empty is KnowAuto.
+// The words CHATLOG_KNOW_HOOK takes; empty is KnowAuto (the switch is read by domain.KnowMode).
 const (
-	KnowAuto = "auto" // on only in a session the SDK started (claude -p): an interactive one hears each line through its channel
-	KnowOn   = "on"
-	KnowOff  = "off"
+	KnowAuto = domain.KnowAuto
+	KnowOn   = domain.KnowOn
+	KnowOff  = domain.KnowOff
 )
 
 // KnowMax is the most knowledge lines one prompt prints; the rest are counted, with the read that lists them.
-const KnowMax = 10
+const KnowMax = domain.KnowMax
 
 // KnowHeader opens the knowledge part of a prompt.
-const KnowHeader = "new global knowledge since your start:"
+const KnowHeader = domain.KnowHeader
 
 // KnowCursorDir is where the prompt hook keeps each session's cursor into the events file: one file per session id,
 // holding a byte offset.
 func KnowCursorDir(dataDir string) string { return filepath.Join(dataDir, "know-cursor") }
-
-// knowModeIn is the switch as the caller read it from the environment: CHATLOG_KNOW_HOOK and CLAUDE_CODE_ENTRYPOINT.
-type knowModeIn struct{ Word, Entrypoint string }
-
-// knowModeOut is whether the knowledge lines are printed; Unknown holds a word that is none of the switch's (On is false).
-type knowModeOut struct {
-	On      bool
-	Unknown string
-}
-
-// knowMode reads the switch. auto (or nothing) is on only when the entrypoint starts with "sdk": claude -p says sdk-cli,
-// an interactive session says cli. An unknown word turns the lines off; it is said in the log, it never stops the hook.
-func knowMode(in knowModeIn) knowModeOut {
-	switch strings.ToLower(strings.TrimSpace(in.Word)) {
-	case "", KnowAuto:
-		return knowModeOut{On: strings.HasPrefix(in.Entrypoint, "sdk")}
-	case KnowOn, "1", "true", "yes":
-		return knowModeOut{On: true}
-	case KnowOff, "0", "false", "no":
-		return knowModeOut{}
-	}
-	return knowModeOut{Unknown: in.Word}
-}
 
 // knowTextIn is the event lines read since the cursor, the prefixes of the project's wake follow lines, and the roles
 // (the scope role decides which scoped lines a follow line lets through).
@@ -75,31 +50,22 @@ type knowTextIn struct {
 func knowText(in knowTextIn) string {
 	f := channel.Filter{Knowledge: true, Follows: in.Follows, Roles: in.Roles}
 	seen := map[string]bool{}
-	var items []string
-	var first time.Time
+	var out domain.KnowTextIn
 	for _, line := range in.Lines {
 		o := channel.Translate(channel.TranslateIn{Line: line, Filter: f})
 		if !o.Send || seen[o.Note.Meta["key"]] {
 			continue
 		}
 		seen[o.Note.Meta["key"]] = true
-		if len(items) == 0 {
+		if len(out.Items) == 0 {
 			var e kvq.Event
 			if err := json.Unmarshal(line, &e); err == nil { // Translate read it already: it is an event line
-				first = e.At
+				out.First = e.At
 			}
 		}
-		items = append(items, o.Note.Content)
+		out.Items = append(out.Items, o.Note.Content)
 	}
-	if len(items) == 0 {
-		return ""
-	}
-	shown := items[:min(len(items), KnowMax)]
-	s := KnowHeader + "\n" + strings.Join(shown, "\n")
-	if n := len(items) - len(shown); n > 0 {
-		s += fmt.Sprintf("\nand %d more: kv_read changed_since %s", n, first.UTC().Format(time.RFC3339))
-	}
-	return s
+	return domain.KnowText(out).Text
 }
 
 // knowledge keeps this session's cursor into the events file: SessionStart sets it to the file's end when there is none,
@@ -120,7 +86,7 @@ func (d Deps) knowledge(ctx context.Context, in Input) (string, error) {
 	if !d.Config.Hooks.On(config.PieceKnowledge) {
 		return "", nil
 	}
-	if m := knowMode(knowModeIn{Word: d.KnowHook, Entrypoint: d.Entrypoint}); !m.On {
+	if m := domain.KnowMode(domain.KnowModeIn{Word: d.KnowHook, Entrypoint: d.Entrypoint}); !m.On {
 		if m.Unknown != "" {
 			return "", fmt.Errorf("CHATLOG_KNOW_HOOK=%q is not auto, on or off: the knowledge lines are off", m.Unknown)
 		}
@@ -164,17 +130,7 @@ func (d Deps) knowledge(ctx context.Context, in Input) (string, error) {
 }
 
 // validSession says a session id may name a file: letters, digits and '-', as Claude Code's UUIDs are.
-func validSession(id string) bool {
-	if id == "" || len(id) > 128 {
-		return false
-	}
-	for _, c := range id {
-		if !(c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-			return false
-		}
-	}
-	return true
-}
+func validSession(id string) bool { return domain.ValidSession(domain.ValidSessionIn{ID: id}).OK }
 
 // spanFile is the events file with its last size and read remembered, so the cursor can stop at the end of the last
 // finished line: the follower keeps an unfinished line in memory, which a hook, one process per event, does not keep.
@@ -201,17 +157,11 @@ func (s *spanFile) ReadFrom(off int64, max int) ([]byte, error) {
 // off, or shorter (replaced, 0 now). A full read with no finished line in it is skipped whole: no push writes such a line,
 // and the rest of it reads as a line that is not an event.
 func (s *spanFile) next(off int64, lo channel.LinesOut) int64 {
-	if !s.read {
-		return min(off, s.size)
+	lens := make([]int, len(lo.Lines))
+	for i, l := range lo.Lines {
+		lens[i] = len(l)
 	}
-	if len(lo.Lines) == 0 && s.n >= channel.ReadMax {
-		return s.from + int64(s.n)
-	}
-	n := s.from
-	for _, l := range lo.Lines {
-		n += int64(len(l)) + 1
-	}
-	return n
+	return domain.Next(domain.NextIn{Off: off, Size: s.size, From: s.from, N: s.n, Read: s.read, LineLens: lens, ReadMax: channel.ReadMax}).Next
 }
 
 // errBadCursor is a cursor file that holds no offset: it is set again to the file's end, and said in the log.
@@ -226,11 +176,11 @@ func readCursor(p string) (off int64, ok bool, err error) {
 	if err != nil {
 		return 0, false, err
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil || n < 0 {
+	c := domain.ParseCursor(domain.CursorIn{Text: string(b)})
+	if !c.OK {
 		return 0, false, fmt.Errorf("%s: %q: %w", p, b, errBadCursor)
 	}
-	return n, true, nil
+	return c.Off, true, nil
 }
 
 // writeCursor writes a cursor file whole or not at all: a temporary file renamed over it.
@@ -243,7 +193,7 @@ func writeCursor(p string, off int64) error {
 	if err != nil {
 		return err
 	}
-	_, werr := f.WriteString(strconv.FormatInt(off, 10) + "\n")
+	_, werr := f.WriteString(domain.CursorText(off))
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return errors.Join(err, os.Remove(f.Name()))
 	}

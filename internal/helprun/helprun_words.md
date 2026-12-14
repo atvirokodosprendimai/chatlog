@@ -8,6 +8,10 @@ run (hookon.Plan and hookon.Decide, the counters, the rows), and the `chatlog ho
 caller's host as the caller, runs the planned argv and adds the text to what the hook prints. This package is that
 client-side piece. It does not import internal/hook: the server and the client meet only in hookon's types.
 
+Shape. The logic is the pure T in internal/helprun/domain (Deadline, Turn, Merge: one In and one Out each, table
+tests). internal/helprun is the thin shell with the same exported API: it holds the port (Real), reads the clock, runs
+each planned argv the T lets through and says the results; translate.go maps hookon's values into the T's In.
+
 ## Exec (the port): one program run
 
 `Exec func(ctx, ExecIn{Argv, Dir, Deadline}) ExecOut{Output, Exit, NotFound, Timeout}`; `Real(Env{Path, Home}) Exec`

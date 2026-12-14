@@ -158,7 +158,7 @@ func (in *Ingester) hermesSession(ctx context.Context, r *hermes.Reader, db herm
 	out := hermes.Build(hermes.BuildIn{Source: skey, Session: sess, From: sc.Offset, Messages: msgs})
 	var rows []store.Row
 	keep := func(e transcript.Exchange) {
-		if in.Since.IsZero() || e.Time.IsZero() || !e.Time.Before(in.Since) {
+		if in.keeps(e) {
 			row := in.ToRow(e)
 			if e.Cwd == "" { // no directory to name a repository: the profile's project, where its notes are
 				row.Project, row.PKey = db.Project, ""

@@ -7,17 +7,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
+	"github.com/atvirokodosprendimai/chatlog/internal/mcpserver/domain"
 )
 
 // ToolsIn is what the MCP server's tool table is built from.
@@ -43,11 +42,7 @@ type CallIn struct {
 
 // CallOut is the answer to one line: one NDJSON line with no newline, whether it is an error, and whether the error is
 // that the table has no such tool.
-type CallOut struct {
-	Line    string
-	Failed  bool
-	Unknown bool
-}
+type CallOut = domain.AnswerOut
 
 // Call runs one line through the tool's MCP handler, as a client's tools/call would. The answer is the result's text
 // compacted to one line when it is a JSON object or array, else {"text": "..."}; a tool error, a handler error or
@@ -59,9 +54,7 @@ func Call(in CallIn) (out CallOut) {
 	}
 	t, ok := in.Tools[name]
 	if !ok {
-		out = failed(fmt.Sprintf("unknown tool %q: chatlog call --list names the tools", name))
-		out.Unknown = true
-		return out
+		return domain.Unknown(domain.UnknownIn{Name: name})
 	}
 	ctx := in.Ctx
 	if ctx == nil {
@@ -83,21 +76,7 @@ func Call(in CallIn) (out CallOut) {
 	if res == nil {
 		return failed(name + ": no result")
 	}
-	text := resultText(res)
-	if res.IsError {
-		if text == "" {
-			text = name + ": an error with no text"
-		}
-		return failed(text)
-	}
-	// only an object or an array is printed as itself: a bare scalar ("42", "null") would not be a JSON object line
-	if trimmed := strings.TrimSpace(text); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		var buf bytes.Buffer
-		if json.Compact(&buf, []byte(text)) == nil {
-			return CallOut{Line: buf.String()}
-		}
-	}
-	return CallOut{Line: oneField("text", text)}
+	return domain.Answer(domain.AnswerIn{Name: name, Text: resultText(res), IsError: res.IsError})
 }
 
 // CallLineMax is the longest line CallLines holds in memory (64 MiB): the store refuses a far smaller request anyway,
@@ -131,11 +110,11 @@ func CallLines(in CallLinesIn) (CallLinesOut, error) {
 	}
 	br := bufio.NewReader(in.In)
 	for {
-		raw, over, rerr := readLine(br, max)
-		if line := bytes.TrimSpace(raw); len(line) > 0 || over {
+		rl := domain.ReadLine(domain.ReadLineIn{R: br, Max: max})
+		if line := bytes.TrimSpace(rl.Line); len(line) > 0 || rl.Over {
 			out.Lines++
 			ans := failed(fmt.Sprintf("line %d is longer than %d bytes: not run", out.Lines, max))
-			if !over {
+			if !rl.Over {
 				ans = Call(CallIn{Ctx: in.Ctx, Tools: in.Tools, Tool: in.Tool, Line: line})
 			}
 			if ans.Failed {
@@ -145,65 +124,19 @@ func CallLines(in CallLinesIn) (CallLinesOut, error) {
 				return out, err
 			}
 		}
-		if errors.Is(rerr, io.EOF) {
+		if errors.Is(rl.Err, io.EOF) {
 			return out, nil
 		}
-		if rerr != nil {
-			return out, fmt.Errorf("stdin after %d lines: %w", out.Lines, rerr)
+		if rl.Err != nil {
+			return out, fmt.Errorf("stdin after %d lines: %w", out.Lines, rl.Err)
 		}
 	}
 }
 
-// readLine reads up to and including the next newline; over is set, and nothing past max bytes kept, when the line is
-// longer than max.
-func readLine(br *bufio.Reader, max int) (line []byte, over bool, err error) {
-	for {
-		frag, err := br.ReadSlice('\n')
-		if !over && len(line)+len(frag) <= max {
-			line = append(line, frag...)
-		} else {
-			over, line = true, nil
-		}
-		if !errors.Is(err, bufio.ErrBufferFull) {
-			return line, over, err
-		}
-	}
-}
-
-// callArgs reads the tool name and its arguments from a line, numbers as float64 as a real client's JSON decodes them.
+// callArgs reads the tool name and its arguments from a line (domain.ParseLine).
 func callArgs(tool string, line []byte) (string, map[string]any, error) {
-	var v any
-	if err := json.Unmarshal(line, &v); err != nil {
-		return "", nil, fmt.Errorf("line is not JSON: %w", err)
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return "", nil, fmt.Errorf("line is not a JSON object")
-	}
-	if tool != "" {
-		// no MCP tool takes an argument named tool: such a line is the {"tool", "args"} form sent to one tool, which
-		// a tool that ignores unknown arguments would run with its defaults
-		if _, has := m["tool"]; has {
-			return "", nil, fmt.Errorf("line has \"tool\": with TOOL given a line is that tool's arguments; drop TOOL to run {\"tool\": \"NAME\", \"args\": {...}} lines")
-		}
-		return tool, m, nil
-	}
-	for k := range m {
-		if k != "tool" && k != "args" {
-			return "", nil, fmt.Errorf("line has %q: with no tool argument a line is {\"tool\": \"NAME\", \"args\": {...}}", k)
-		}
-	}
-	name, _ := m["tool"].(string)
-	if name == "" {
-		return "", nil, fmt.Errorf("line names no tool: {\"tool\": \"NAME\", \"args\": {...}}")
-	}
-	switch a := m["args"].(type) {
-	case nil:
-		return name, map[string]any{}, nil
-	case map[string]any:
-		return name, a, nil
-	}
-	return "", nil, fmt.Errorf("args is not a JSON object")
+	p, err := domain.ParseLine(domain.ParseLineIn{Tool: tool, Line: line})
+	return p.Name, p.Args, err
 }
 
 // resultText is the text content of a result, its text parts joined by newlines.
@@ -217,22 +150,9 @@ func resultText(res *mcp.CallToolResult) string {
 	return strings.Join(parts, "\n")
 }
 
-func failed(msg string) CallOut {
-	return CallOut{Line: oneField("error", msg), Failed: true}
-}
-
-// oneField is the JSON object {key: value} on one line.
-func oneField(key, value string) string {
-	b, _ := json.Marshal(map[string]string{key: value}) // a map of strings always marshals
-	return string(b)
-}
+func failed(msg string) CallOut { return domain.Fail(domain.FailIn{Msg: msg}) }
 
 // List is one line per tool, "name<TAB>description" (a newline in a description becomes a space), sorted by name.
 func List(tools map[string]*server.ServerTool) []string {
-	out := make([]string, 0, len(tools))
-	for name, t := range tools {
-		out = append(out, name+"\t"+strings.ReplaceAll(t.Tool.Description, "\n", " "))
-	}
-	slices.Sort(out)
-	return out
+	return domain.List(listIn(tools)).Lines
 }

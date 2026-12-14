@@ -10,12 +10,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -33,21 +32,20 @@ import (
 
 const (
 	// KVSoft is the length a value should stay under: past it the write is kept and a warning names the key.
-	KVSoft = 200
+	KVSoft = domain.KvSoft
 	// KVHard is the length no value may pass: the whole write is refused.
-	KVHard = 500
+	KVHard = domain.KvHard
 	// KVBodyMax is the size of a body, the long text that may go with a head (the `set` value): over it the whole write is refused.
-	KVBodyMax = 8192
+	KVBodyMax = domain.KvBodyMax
 	// KVDepth is how many segments, split by "/", a key may have: the depth of the notes tree.
-	KVDepth  = 5
-	kvKeyMax = 128
+	KVDepth = domain.KvDepth
 	// kvStamp has a fixed width, so the stamps compare as text in time order; RFC3339Nano drops trailing zeros and would not.
-	kvStamp = "2006-01-02T15:04:05.000000000Z"
+	kvStamp = domain.KvStamp
 	// GlobalPrefix on a key written or read means the global scope; GlobalProject names that scope as a project.
-	GlobalPrefix  = "global/"
-	GlobalProject = "global"
+	GlobalPrefix  = domain.KvGlobalPrefix
+	GlobalProject = domain.KvGlobalProject
 	// AllProjects, as the project of a read, reads every project's notes.
-	AllProjects = "*"
+	AllProjects = domain.KvAllProjects
 )
 
 // ErrRefused marks a request the store will not take, as opposed to one it failed to carry out.
@@ -86,54 +84,27 @@ type KV struct {
 // prefix as the roles say (staleRule: under a stale prefix it goes old after stale_after). A deleted note is not stale:
 // it is history.
 func (e *KV) mark(ref time.Time, expires string, stale staleRule) {
-	e.HasBody = e.BodyLen > 0
-	e.Age = kvAge(ref.Sub(e.Time))
-	if expires != "" {
-		if t, err := time.Parse(kvStamp, expires); err == nil {
-			e.ExpiresAt = &t
-		}
+	m := domain.KvMark(domain.KvMarkIn{
+		Ref: ref, Time: e.Time, Expires: expires, Deleted: e.DeletedAt != nil, BodyLen: e.BodyLen,
+		RuleStale: stale.old(e.Key, ref.Sub(e.Time)),
+	})
+	e.HasBody, e.Age = m.HasBody, m.Age
+	if m.ExpiresAt != nil {
+		e.ExpiresAt = m.ExpiresAt
 	}
-	if e.DeletedAt != nil {
-		return
+	if e.DeletedAt == nil {
+		e.Stale = m.Stale
 	}
-	if e.ExpiresAt != nil {
-		e.Stale = ref.After(*e.ExpiresAt)
-		return
-	}
-	e.Stale = stale.old(e.Key, ref.Sub(e.Time))
 }
-
-// kvSpanDays bounds a span in days: 100 years, far under the 292 a time.Duration holds, so a huge number is refused, not wrapped.
-const kvSpanDays = 36500
 
 // ParseWhen reads a moment given as a span ("12h", "7d") from now, forward or back, or as an RFC3339 time. A span back from
 // now is positive and at most kvSpanDays; going forward a span of zero or less parses and the caller says it is not in the future.
 func ParseWhen(v string, now time.Time, forward bool) (time.Time, error) {
-	bad := fmt.Errorf("%q is not a span (12h, 7d) or an RFC3339 time", v)
-	var span time.Duration
-	if d, ok := strings.CutSuffix(v, "d"); ok {
-		n, err := strconv.Atoi(d)
-		if err != nil {
-			return time.Time{}, bad
-		}
-		if n > kvSpanDays || n < -kvSpanDays {
-			return time.Time{}, fmt.Errorf("%q is over %d days", v, kvSpanDays)
-		}
-		span = time.Duration(n) * 24 * time.Hour
-	} else if dur, err := time.ParseDuration(v); err == nil {
-		span = dur
-	} else if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return t, nil
-	} else {
-		return time.Time{}, bad
+	w := domain.KvWhen(domain.KvWhenIn{V: v, Now: now, Forward: forward})
+	if w.Err != "" {
+		return time.Time{}, errors.New(w.Err)
 	}
-	if forward {
-		return now.Add(span), nil
-	}
-	if span <= 0 {
-		return time.Time{}, fmt.Errorf("%q: a span back from now is positive", v)
-	}
-	return now.Add(-span), nil
+	return w.T, nil
 }
 
 // Changed is when the key last changed: its last write, or its delete.
@@ -144,44 +115,13 @@ func (e KV) Changed() time.Time {
 	return e.Time
 }
 
-// kvExpiry reads an expiry as a span from now ("12h", "7d") or as an RFC3339 time, and refuses one not in the future.
-func kvExpiry(k, v string, now time.Time) (string, error) {
-	t, err := ParseWhen(v, now, true)
-	if err != nil {
-		return "", refuse("expires.%s: %s", k, err)
-	}
-	if !t.After(now) {
-		return "", refuse("expires.%s: %q is not in the future", k, v)
-	}
-	return t.UTC().Format(kvStamp), nil
-}
-
 func refuse(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrRefused}, a...)...)
 }
 
 func kvKey(k string) error {
-	switch {
-	case k == "" || len(k) > kvKeyMax:
-		return refuse("key %q: 1 to %d bytes", k, kvKeyMax)
-	case strings.ContainsAny(k, " \t\r\n"):
-		return refuse("key %q: no spaces", k)
-	case strings.Count(k, "/") >= KVDepth:
-		return refuse("key %q: at most %d segments", k, KVDepth)
-	case slices.Contains(strings.Split(k, "/"), ""):
-		return refuse("key %q: an empty segment", k)
-	}
-	return nil
-}
-
-func kvValue(k, v string) error {
-	switch {
-	case v == "":
-		return refuse("key %q: an empty value; a key goes with del", k)
-	case len(v) > KVHard:
-		return refuse("key %q: %d bytes, over %d: keep a pointer (am:, chat:, file:line, sha), not the payload", k, len(v), KVHard)
-	case strings.ContainsAny(v, "\r\n"):
-		return refuse("key %q: one line", k)
+	if r := domain.KvKey(domain.KvKeyIn{Key: k}).Reason; r != "" {
+		return refuse("%s", r)
 	}
 	return nil
 }
@@ -189,19 +129,12 @@ func kvValue(k, v string) error {
 // scoped splits a key as a caller wrote it: the project column it lives under (project is the caller's own, already a key,
 // or GlobalProject) and the key as stored.
 func scoped(project, key string) (col, stored string) {
-	if k, ok := strings.CutPrefix(key, GlobalPrefix); ok {
-		return "", k
-	}
-	return colOf(project), key
+	s := domain.KvScope(domain.KvScopeIn{Project: project, Key: key})
+	return s.Col, s.Stored
 }
 
 // colOf is the value of the project column for a project key: global is stored as ”.
-func colOf(project string) string {
-	if project == GlobalProject {
-		return ""
-	}
-	return project
-}
+func colOf(project string) string { return domain.KvCol(domain.KvColIn{Project: project}).Col }
 
 // label is a project column as a reader sees it.
 func label(col string) string {
@@ -288,88 +221,15 @@ func (s *Store) kvWrite(ctx context.Context, p KVPlan, res *KVWriteResult) ([]st
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
+	// every entry is checked before any is written: the domain judges the plan, the first refusal wins
+	chk := domain.KvPlanCheck(domain.KvPlanIn{
+		Project: project, Set: set, Expires: p.Expires, IfValue: p.IfValue, Body: p.Body,
+		Del: del, IfAbsent: p.IfAbsent, Inc: p.Inc, LockRoot: kvlock.Root, Now: time.Now().UTC(),
+	})
+	if len(chk.Reasons) > 0 {
+		return nil, refusalOf(chk.Reasons, chk.Prefix, chk.Joined)
 	}
-	slices.Sort(keys)
-	var warn []string
-	for _, k := range keys {
-		_, stored := scoped(project, k)
-		if err := errors.Join(kvKey(stored), kvValue(k, set[k])); err != nil {
-			return nil, err
-		}
-		if n := len(set[k]); n > KVSoft {
-			warn = append(warn, fmt.Sprintf("%s: %d bytes, over %d: split it, or point to where it lies", k, n, KVSoft))
-		}
-	}
-	setScopes := map[string]bool{} // where each set key lands: the same key set and deleted under two spellings is still both
-	for _, k := range keys {
-		if setScopes[colOf2(project, k)] {
-			return nil, refuse("key %q: the same note as another key of set (one spelling with global/, one without); name it once", k)
-		}
-		setScopes[colOf2(project, k)] = true
-	}
-	delScopes := map[string]bool{}
-	for _, k := range del {
-		if _, stored := scoped(project, k); kvKey(stored) != nil {
-			return nil, kvKey(stored)
-		}
-		if setScopes[colOf2(project, k)] {
-			return nil, refuse("key %q: both set and deleted", k)
-		}
-		delScopes[colOf2(project, k)] = true
-	}
-	for k, d := range p.Inc {
-		if _, stored := scoped(project, k); kvKey(stored) != nil {
-			return nil, fmt.Errorf("inc: %w", kvKey(stored))
-		}
-		if d == 0 {
-			return nil, refuse("inc %q: a delta of 0 changes nothing", k)
-		}
-		if setScopes[colOf2(project, k)] || delScopes[colOf2(project, k)] {
-			return nil, refuse("key %q: both counted (inc or dec) and set or deleted; a reset is a set", k)
-		}
-	}
-	for k, b := range p.Body {
-		if _, ok := set[k]; !ok {
-			return nil, refuse("body.%s: the key is not in set; a body goes with a head (the set value, what a reader and the search see)", k)
-		}
-		switch {
-		case b == "": // an explicit drop: the key keeps its head and loses its body
-		case len(b) > KVBodyMax:
-			return nil, refuse("body.%s: %d bytes, over %d: keep the rest where it lies and point to it", k, len(b), KVBodyMax)
-		case !utf8.ValidString(b) || strings.ContainsRune(b, 0):
-			return nil, refuse("body.%s: not valid text (UTF-8, no NUL)", k)
-		}
-	}
-	exp := map[string]string{}
-	for k, v := range p.Expires {
-		if _, ok := set[k]; !ok {
-			return nil, refuse("expires.%s: the key is not in set", k)
-		}
-		if _, stored := scoped(project, k); strings.HasPrefix(stored, kvlock.Root+"/") {
-			return nil, refuse("expires.%s: a lock note never goes stale (docs/kv-lock.md); remove it with chatlog kv unlock", k)
-		}
-		stamp, err := kvExpiry(k, v, time.Now().UTC())
-		if err != nil {
-			return nil, err
-		}
-		exp[k] = stamp
-	}
-	for _, k := range p.IfAbsent {
-		if _, stored := scoped(project, k); kvKey(stored) != nil {
-			return nil, fmt.Errorf("if_absent: %w", kvKey(stored))
-		}
-	}
-	for k, v := range p.IfValue {
-		if _, stored := scoped(project, k); kvKey(stored) != nil {
-			return nil, fmt.Errorf("if_value: %w", kvKey(stored))
-		}
-		if v == "" {
-			return nil, refuse("if_value.%s: the expected value is empty; a key that must not exist goes in if_absent", k)
-		}
-	}
+	keys, warn, exp := chk.Keys, chk.Warnings, chk.Expires
 	tx, err := s.w.BeginTx(ctx, nil) // IMMEDIATE (see OpenWith): the conditions below and the inserts are one step, also against another process
 	if err != nil {
 		return nil, err
@@ -466,47 +326,25 @@ func globalLive(ctx context.Context, tx *sql.Tx, stored string) (bool, error) {
 	return err == nil && gone == 0, err
 }
 
-// kvHeld is a key's last row in one scope as a refusal names it.
-type kvHeld struct {
-	found, live      bool
-	value, at, whose string
-}
-
-// by says when and in which project the row was written ("deleted", for a delete).
-func (r kvHeld) by(verb string) string {
-	return fmt.Sprintf("%s %s in project %s", verb, r.at, r.whose)
-}
+// kvHeld is a key's last row in one scope as a refusal names it (the domain's KvHeld).
+type kvHeld = domain.KvHeld
 
 // kvConditions checks IfAbsent and IfValue against each key's last row in its scope, inside tx (the writer's own
 // transaction: a parallel claim cannot pass between the check and the insert), and names every key that fails with its
 // current value, time and project (the scope the row lives in: the caller's own, or global).
 func (s *Store) kvConditions(ctx context.Context, tx *sql.Tx, project string, p KVPlan) error {
-	var fails []string
-	current := func(k string) (kvHeld, error) { return s.heldIn(ctx, tx, project, k) }
-	for _, k := range slices.Sorted(slices.Values(p.IfAbsent)) {
-		r, err := current(k)
+	held := map[string]kvHeld{}
+	for _, k := range slices.Concat(p.IfAbsent, slices.Collect(maps.Keys(p.IfValue))) {
+		if _, done := held[k]; done {
+			continue
+		}
+		r, err := s.heldIn(ctx, tx, project, k)
 		if err != nil {
 			return err
 		}
-		if r.live {
-			fails = append(fails, fmt.Sprintf("if_absent %q: exists, value %q, %s", k, r.value, r.by("written")))
-		}
+		held[k] = r
 	}
-	for _, k := range slices.Sorted(maps.Keys(p.IfValue)) {
-		r, err := current(k)
-		if err != nil {
-			return err
-		}
-		switch {
-		case !r.found:
-			fails = append(fails, fmt.Sprintf("if_value %q: expected %q, but the key was never written", k, p.IfValue[k]))
-		case !r.live:
-			fails = append(fails, fmt.Sprintf("if_value %q: expected %q, but the key was %s", k, p.IfValue[k], r.by("deleted")))
-		case r.value != p.IfValue[k]:
-			fails = append(fails, fmt.Sprintf("if_value %q: expected %q, current value %q, %s", k, p.IfValue[k], r.value, r.by("written")))
-		}
-	}
-	if len(fails) > 0 {
+	if fails := domain.KvConditions(domain.KvCondIn{IfAbsent: p.IfAbsent, IfValue: p.IfValue, Held: held}).Fails; len(fails) > 0 {
 		return fmt.Errorf("%w: %w, nothing written: %s", ErrRefused, ErrCondition, strings.Join(fails, "; "))
 	}
 	return nil
@@ -518,12 +356,12 @@ func (s *Store) heldIn(ctx context.Context, tx *sql.Tx, project, k string) (kvHe
 	col, stored := scoped(project, k)
 	var r kvHeld
 	var del int
-	err := tx.QueryRowContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&r.value, &r.at, &del)
+	err := tx.QueryRowContext(ctx, `SELECT value, time, deleted FROM kv WHERE key = ? AND project = ? ORDER BY rid DESC LIMIT 1`, stored, col).Scan(&r.Value, &r.At, &del)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}
-	r.whose = s.projectName(ctx, col)
-	r.found, r.live = true, del == 0
+	r.Whose = s.projectName(ctx, col)
+	r.Found, r.Live = true, del == 0
 	return r, err
 }
 
@@ -583,21 +421,10 @@ func (s *Store) KVReadFull(ctx context.Context, project string, keys, prefixes [
 	if err != nil {
 		return nil, err
 	}
-	var plain, global kvSel
-	for _, k := range keys {
-		if g, ok := strings.CutPrefix(k, GlobalPrefix); ok {
-			global.keys = append(global.keys, g)
-		} else {
-			plain.keys = append(plain.keys, k)
-		}
-	}
-	for _, p := range prefixes {
-		if g, ok := strings.CutPrefix(p, GlobalPrefix); ok {
-			global.prefixes = append(global.prefixes, g)
-		} else {
-			plain.prefixes = append(plain.prefixes, p)
-		}
-	}
+	keySplit := domain.KvSplitGlobal(domain.KvSplitIn{Names: keys})
+	prefixSplit := domain.KvSplitGlobal(domain.KvSplitIn{Names: prefixes})
+	plain := kvSel{keys: keySplit.Plain, prefixes: prefixSplit.Plain}
+	global := kvSel{keys: keySplit.Stripped, prefixes: prefixSplit.Stripped}
 	out := []KV{} // no notes is an empty list, not null
 	for _, q := range []struct {
 		sel        kvSel
@@ -968,6 +795,5 @@ func (s *Store) KVHas(ctx context.Context, project string, keys []string) (map[s
 
 // colOf2 names where a key lands: its project column and its stored key.
 func colOf2(project, key string) string {
-	col, stored := scoped(project, key)
-	return col + "\x00" + stored
+	return domain.KvScopeKey(domain.KvScopeIn{Project: project, Key: key}).Key
 }

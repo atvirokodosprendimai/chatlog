@@ -13,6 +13,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
@@ -130,8 +131,8 @@ func (d Deps) recall(ctx context.Context, in Input, kvs []store.KV, printed map[
 		}
 	}
 	badG := gate.Parse(gate.ParseIn{KVs: kvs, Roles: d.roles}).Bad
-	if bad := append(append(append(append(append(badW, badS...), badC...), badO...), badG...), onBad...); len(bad) > 0 {
-		parts = append(parts, "kv rules NOT read (a pattern Go's regexp rejects, or the wrong shape; fix or delete): "+strings.Join(bad, " "))
+	if line := domain.BadRules(domain.BadRulesIn{Bad: append(append(append(append(append(badW, badS...), badC...), badO...), badG...), onBad...)}).Line; line != "" {
+		parts = append(parts, line)
 	}
 	return parts, errs
 }
@@ -143,9 +144,6 @@ func (d Deps) situation(ctx context.Context, in Input, kvs []store.KV, g string)
 	return "situation " + k.Situation(g, value(kvs, k.Sit()+g), linked), err
 }
 
-// linkedMax is the most linked notes a fired situation prints with their values.
-const linkedMax = 10
-
 // linkedNotes is what the notes linked to obj say, values and all, for a situation that names obj in <situations><g>/recall:
 // what is known about the thing the prompt named arrives before the first act. "" when nothing is linked to it.
 func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, error) {
@@ -153,11 +151,8 @@ func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, er
 	if err != nil || len(keys) == 0 {
 		return "", err
 	}
-	more := ""
-	if len(keys) > linkedMax {
-		more = fmt.Sprintf("\n(+%d more: kv_read linked_to %s)", len(keys)-linkedMax, obj)
-		keys = keys[:linkedMax]
-	}
+	c := domain.LinkedCap(domain.LinkedCapIn{Keys: keys, Obj: obj})
+	keys, more := c.Keys, c.More
 	rows, err := d.Store.KVRead(ctx, d.project(in), keys, nil, time.Time{})
 	if err != nil || len(rows) == 0 {
 		return "", err

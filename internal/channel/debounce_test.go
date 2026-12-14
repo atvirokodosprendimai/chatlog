@@ -235,16 +235,6 @@ func TestDebounceAHeldBatchIsSentWhenRunEnds(t *testing.T) {
 // The window note: empty is the default; a Go duration (its first word) is the window; a bad one is the default and a
 // warning naming the value, never a stop.
 func TestDebounceTheWindowNote(t *testing.T) {
-	for v, want := range map[string]struct {
-		d    time.Duration
-		warn bool
-	}{"": {30 * time.Second, false}, "45s": {45 * time.Second, false}, " 2m note 01-01": {2 * time.Minute, false}, "1s": {time.Second, false},
-		"abc": {30 * time.Second, true}, "0": {30 * time.Second, true}, "-5s": {30 * time.Second, true}, "500ms": {30 * time.Second, true}} {
-		d, warn := parseWindow("the-note", v)
-		if d != want.d || (warn != "") != want.warn || (want.warn && !strings.Contains(warn, v)) {
-			t.Errorf("%q: %v %q, want %v warn=%v", v, d, warn, want.d, want.warn)
-		}
-	}
 	for raw, end := range map[string]time.Duration{"10s": 10 * time.Second, "bogus": 30 * time.Second} {
 		r := startKnow(t, func(context.Context) (string, error) { return raw, nil })
 		r.push(know("memo/a", "h"), know("memo/b", "h"))

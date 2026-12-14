@@ -218,23 +218,23 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 		{"at the threshold: said, with the count and the key, in name order", func() ActIn {
 			m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: json.RawMessage(cmd), Failed: true, Session: "s1", Notes: say})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 2}}
-		}(), "second\nfail x2: go test ./x", "", []Fired{{"posttool", "b", "say", sha16("go test ./x"), 0}, {"posttool", "failsay", "say", sha16("go test ./x"), 2}}},
-		{"deny with no recall in the turn", pre(same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
+		}(), "second\nfail x2: go test ./x", "", []Fired{fired("posttool", "b", "say", sha16("go test ./x"), 0), fired("posttool", "failsay", "say", sha16("go test ./x"), 2)}},
+		{"deny with no recall in the turn", pre(same), "", denied, []Fired{fired("pretool", "fail", "deny", sha16("go test ./x"), 3)}},
 		{"deny passes after a recall made after the last same call", pre(same, recall), "", "", nil},
 		{"deny passes after a helper agent made after the last same call", pre(same, scout), "", "", nil},
-		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
+		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{fired("pretool", "fail", "deny", sha16("go test ./x"), 3)}},
 		{"no same call in the turn: any recall passes", pre(use("Edit", `{}`), recall), "", "", nil},
 		{"this call itself in the transcript is not the last same call", pre(same, recall, know.Use{Name: "Bash", Input: json.RawMessage(cmd), ID: "this"}), "", "", nil},
 		{"no turn read: the deny passes", func() ActIn { a := pre(); a.HasTurn = false; return a }(), "", "", nil},
 		{"the first deny by name wins", func() ActIn {
 			m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(cmd), Session: "s1", Notes: deny})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix"}, HasTurn: true}
-		}(), "", denied, []Fired{{"pretool", "fail", "deny", sha16("go test ./x"), 3}}},
+		}(), "", denied, []Fired{fired("pretool", "fail", "deny", sha16("go test ./x"), 3)}},
 		{"a move is a row with the count after it", func() ActIn {
 			m := Match(MatchIn{Event: "posttool", Tool: "Bash", Input: json.RawMessage(cmd), Failed: true, Session: "s1",
 				Notes: notes(t, "hook/on/posttool/fail", "on", "hook/on/posttool/fail/action", "inc")})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 4}}
-		}(), "", "", []Fired{{"posttool", "fail", "inc", sha16("go test ./x"), 4}}},
+		}(), "", "", []Fired{fired("posttool", "fail", "inc", sha16("go test ./x"), 4)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Act(c.in)
@@ -311,7 +311,7 @@ func TestActPushesAPushHitThatActs(t *testing.T) {
 	m := Match(in)
 	got := Act(ActIn{Hits: m.Hits, Counts: map[string]int64{"counter/hook/later/s1/" + sha16(""): 1}})
 	if len(got.Pushes) != 1 || got.Pushes[0].Note.Name != "pend" || got.Pushes[0].Note.Text != "memo/pending" || got.Context != "" ||
-		!reflect.DeepEqual(got.Fired, []Fired{{"posttool", "pend", "push", sha16(""), 0}}) {
+		!reflect.DeepEqual(got.Fired, []Fired{fired("posttool", "pend", "push", sha16(""), 0)}) {
 		t.Fatalf("pushes %+v context %q fired %+v", got.Pushes, got.Context, got.Fired)
 	}
 	in.Session = ""

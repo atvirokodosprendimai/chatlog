@@ -6,6 +6,8 @@ package store
 import (
 	"context"
 	"slices"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // Tailed is one exchange of a tail: the row and its whole text, cut at the page's end only when it alone is larger.
@@ -45,20 +47,14 @@ func (s *Store) Tail(ctx context.Context, project, origin string, before int64, 
 		if err != nil {
 			return nil, 0, err
 		}
-		if len(items) > 0 && used+len(text) > budget {
+		pick := domain.TailPick(domain.TailPickIn{Text: text, Budget: budget, Have: len(items), Used: used})
+		if pick.Stop {
 			next = items[len(items)-1].ID
 			break
 		}
-		t := Tailed{Row: r, Text: text, TotalBytes: len(text)}
+		t := Tailed{Row: r, Text: pick.Text, TotalBytes: len(text)}
 		t.Words, t.Answer = "", "" // both are inside the text; sending them twice would spend the budget twice
-		if len(text) > budget {
-			end := budget
-			for end > 0 && text[end]&0xC0 == 0x80 {
-				end--
-			}
-			t.Text = text[:end]
-		}
-		used += len(t.Text)
+		used = pick.Used
 		items = append(items, t)
 	}
 	if err := rows.Err(); err != nil {

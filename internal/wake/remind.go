@@ -9,11 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake/domain"
 )
 
 // MaxReminders is how many owed situations a prompt names; the rest are counted.
@@ -23,32 +22,7 @@ const MaxReminders = 3
 // (under the situations role). It says in a line what Report.Outline and Answer say in full (read every page, answer with
 // the LOADED line, write the done key).
 func Reminder(roles system.Roles, a know.Arm, dir string) string {
-	return fmt.Sprintf("WAKE NOT DONE (%s, since %s): run chatlog wake --dump %s, read EVERY page in ONE turn in parallel, then kv_write %s = its LOADED line, tell the user.",
-		plain(a.Source, 16), a.Since.UTC().Format(time.RFC3339), shellQuote(dir), doneKey(roles, a.Group))
-}
-
-// plain is free text cut to max bytes with anything but letters, digits and . _ - turned into ?: it is the hook's input,
-// and a newline in it would be a line of its own in the prompt.
-func plain(s string, max int) string {
-	if len(s) > max {
-		s = s[:max]
-	}
-	return strings.Map(func(r rune) rune {
-		if r == '.' || r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			return r
-		}
-		return '?'
-	}, s)
-}
-
-// shellQuote leaves a plain path alone and single-quotes any other.
-func shellQuote(s string) string {
-	for _, r := range s {
-		if !(r == '/' || r == '.' || r == '_' || r == '-' || r == '+' || r == '=' || r == ',' || r == '@' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
-			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-		}
-	}
-	return s
+	return domain.Reminder(domain.ReminderIn{Arm: armOf(roles, a), Dir: dir}).Line
 }
 
 // Reminders is RemindersFor with the default roles.
@@ -57,15 +31,11 @@ func Reminders(arms []know.Arm, dir string) string { return RemindersFor(system.
 // RemindersFor is the lines for the owed situations, the first MaxReminders, then a count of the rest; "" when nothing is
 // owed.
 func RemindersFor(roles system.Roles, arms []know.Arm, dir string) string {
-	var lines []string
-	for i, a := range arms {
-		if i == MaxReminders {
-			lines = append(lines, fmt.Sprintf("(+%d more owed: kv_read prefix %s and look for /armed)", len(arms)-MaxReminders, roles.Prefix("situations")))
-			break
-		}
-		lines = append(lines, Reminder(roles, a, dir))
+	in := domain.RemindersIn{Dir: dir, SituationsPrefix: roles.Prefix("situations"), Max: MaxReminders}
+	for _, a := range arms {
+		in.Arms = append(in.Arms, armOf(roles, a))
 	}
-	return strings.Join(lines, "\n")
+	return domain.Reminders(in).Text
 }
 
 // DumpDir is where `chatlog wake --dump` puts a project's pages, and where the reminder tells the session to look: one per

@@ -4,12 +4,13 @@
 package hermes
 
 import (
-	"encoding/json"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/hermes/domain"
 )
 
 // DB is one Hermes state.db to read: its file, the profile home it belongs to and that profile's chatlog project,
@@ -56,7 +57,7 @@ func Find(in FindIn) []DB {
 	if fi, err := fs.Stat(fsys, rel(filepath.Join(home, "state.db"))); err == nil && fi.Mode().IsRegular() {
 		out = append(out, DB{Path: filepath.Join(home, "state.db"), Home: home, Project: profileProject(fsys, rel(home), home, in.Suffix)})
 	}
-	found, _ := fs.Glob(fsys, path.Join(globEscape(rel(home)), "profiles/*/state.db"))
+	found, _ := fs.Glob(fsys, path.Join(domain.GlobEscape(domain.GlobEscapeIn{Path: rel(home)}).Path, "profiles/*/state.db"))
 	for _, f := range found {
 		abs := filepath.FromSlash("/" + path.Dir(f))
 		out = append(out, DB{Path: filepath.Join(abs, "state.db"), Home: abs, Project: profileProject(fsys, path.Dir(f), abs, in.Suffix)})
@@ -64,32 +65,13 @@ func Find(in FindIn) []DB {
 	return out
 }
 
-// globEscape quotes the glob characters of a literal path.
-func globEscape(p string) string {
-	var b strings.Builder
-	for _, r := range p {
-		if strings.ContainsRune(`*?[\`, r) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// profileProject is the project the Hermes provider writes this profile's notes under, the rule its initialize() keeps
-// (packaging/hermes-plugin/chatlog/__init__.py; a change there changes this): $HERMES_HOME/chatlog.json "project", else
-// the profile's name and suffix, hermes and suffix for the default home ~/.hermes.
+// profileProject is the project the Hermes provider writes this profile's notes under: the rule is domain.Project, the
+// chatlog.json it reads and the directory name come from here.
 func profileProject(fsys fs.FS, dir, abs, suffix string) string {
-	if b, err := fs.ReadFile(fsys, path.Join(dir, "chatlog.json")); err == nil {
-		var cfg struct {
-			Project string `json:"project"`
-		}
-		if json.Unmarshal(b, &cfg) == nil && cfg.Project != "" {
-			return cfg.Project
-		}
+	cfg, _ := fs.ReadFile(fsys, path.Join(dir, "chatlog.json")) // no file, no config
+	base := filepath.Base(abs)
+	if base == string(filepath.Separator) {
+		base = "/"
 	}
-	if base := filepath.Base(abs); base != ".hermes" && base != "." && base != string(filepath.Separator) {
-		return base + suffix
-	}
-	return "hermes" + suffix
+	return domain.Project(domain.ProjectIn{Config: cfg, Base: base, Suffix: suffix}).Name
 }

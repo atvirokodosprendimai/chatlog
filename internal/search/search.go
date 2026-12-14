@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/tei"
 	"github.com/atvirokodosprendimai/chatlog/internal/vector"
@@ -34,7 +35,6 @@ const (
 )
 
 const (
-	rrfK           = 60
 	pool           = 50
 	rerankPool     = 6    // a reranker sharing a GPU with the embedder: 10 texts took 11-20 s of rerankWait 15 s, 50 never fit
 	vectorFetch    = 5000 // filters (archive, origin, project) are applied after: a wide list keeps them from emptying the pool
@@ -125,61 +125,14 @@ func (s *Service) KVSearch(ctx context.Context, project, q, prefix string, limit
 	return s.kvSearchMany(ctx, KVSearchManyIn{Project: project, Prefix: prefix, Limit: limit, WithDeleted: withDeleted}, []string{q})
 }
 
-// Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats.
-func Fuse(lists ...[]int64) []int64 {
-	score := map[int64]float64{}
-	for _, l := range lists {
-		for i, id := range l {
-			score[id] += 1 / float64(rrfK+i+1)
-		}
-	}
-	out := make([]int64, 0, len(score))
-	for id := range score {
-		out = append(out, id)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if score[out[i]] != score[out[j]] {
-			return score[out[i]] > score[out[j]]
-		}
-		return out[i] < out[j]
-	})
-	return out
-}
+// Fuse is reciprocal rank fusion, pure: ids by the sum of 1/(k+rank), ties by id so a run repeats
+// (internal/search/domain.Fuse).
+func Fuse(lists ...[]int64) []int64 { return domain.Fuse(domain.FuseIn{Lists: lists}).IDs }
 
-// Window returns the n bytes of text holding the most occurrences of terms; empty when none occurs.
+// Window returns the n bytes of text holding the most occurrences of terms; empty when none occurs
+// (internal/search/domain.Window).
 func Window(text string, terms []string, n int) string {
-	lower := strings.ToLower(text)
-	var pos []int
-	for _, t := range terms {
-		t = strings.ToLower(t)
-		if len(t) < 2 {
-			continue
-		}
-		for from := 0; ; {
-			i := strings.Index(lower[from:], t)
-			if i < 0 {
-				break
-			}
-			pos = append(pos, from+i)
-			from += i + len(t)
-		}
-	}
-	if len(pos) == 0 {
-		return ""
-	}
-	sort.Ints(pos)
-	best, bestAt, lo := 0, pos[0], 0
-	for hi, p := range pos {
-		for p-pos[lo] >= n {
-			lo++
-		}
-		if hi-lo+1 > best {
-			best, bestAt = hi-lo+1, pos[lo]
-		}
-	}
-	start := max(0, bestAt-n/8)
-	end := min(len(lower), start+n)
-	return strings.ToValidUTF8(lower[start:end], "")
+	return domain.Window(domain.WindowIn{Text: text, Terms: terms, N: n}).Text
 }
 
 type candidate struct {
@@ -296,10 +249,7 @@ func (s *Service) Search(ctx context.Context, r Request) (Response, error) {
 	if err != nil {
 		return resp, err
 	}
-	scores := make(map[int64]float64, len(ids))
-	for i, id := range ids {
-		scores[id] = 1 / float64(rrfK+i+1)
-	}
+	scores := domain.RankScores(domain.RankScoresIn{IDs: ids}).Scores
 	if mode == ModeRerank && len(ids) > 0 {
 		head := ids[:min(len(ids), rerankPool)] // the tail keeps its fused order after the reranked head
 		if err := s.rerank(ctx, r, form, head, rows, scores); err != nil {

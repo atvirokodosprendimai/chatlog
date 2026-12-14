@@ -123,23 +123,6 @@ func TestSweepSkipsTheKeysAWriteWouldHoldAndCountsThem(t *testing.T) {
 	}
 }
 
-func TestSweepLineNamesTheSkippedOnlyWhenThereAreSome(t *testing.T) {
-	one := []ProjectKeys{{Project: "p", Keys: []string{"now/a"}}}
-	for _, c := range []struct {
-		out  SweepOut
-		want string
-	}{
-		{SweepOut{N: 1, Projects: one}, "swept 1 p: 1"},
-		{SweepOut{N: 1, Projects: one, Skipped: 2}, "swept 1 p: 1 skipped 2 held (a lock or live children)"},
-		{SweepOut{Dry: true}, "dry 0 "},
-		{SweepOut{Dry: true, Skipped: 1}, "dry 0 skipped 1 held (a lock or live children)"},
-	} {
-		if got := c.out.String(); got != c.want {
-			t.Fatalf("got %q, want %q", got, c.want)
-		}
-	}
-}
-
 // A child written between the sweep's question and its write holds the parent in the write's own transaction: the
 // sweep asks again, leaves the parent out and counts it, never failing on it.
 func TestSweepWriteAsksAgainWhenTheWriteIsHeld(t *testing.T) {

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package domain
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Arm is an owed wake situation: the hook's source text, since when it is owed, and the key that finishes it (already
+// spelled under the situations role by the shell).
+type Arm struct {
+	Source  string
+	Since   time.Time
+	DoneKey string
+}
+
+// ReminderIn is one owed situation and the dump directory the reminder points at.
+type ReminderIn struct {
+	Arm Arm
+	Dir string
+}
+
+// ReminderOut is the line an owed situation puts on a prompt.
+type ReminderOut struct{ Line string }
+
+// Reminder is the line an owed situation puts on a prompt: short, naming the command that loads and the key that
+// finishes. The source is the hook's input and the dir free text, so the source is cut and cleaned and the dir quoted.
+func Reminder(in ReminderIn) ReminderOut {
+	a := in.Arm
+	return ReminderOut{Line: fmt.Sprintf("WAKE NOT DONE (%s, since %s): run chatlog wake --dump %s, read EVERY page in ONE turn in parallel, then kv_write %s = its LOADED line, tell the user.",
+		plain(a.Source, 16), a.Since.UTC().Format(time.RFC3339), shellQuote(in.Dir), a.DoneKey)}
+}
+
+// plain is free text cut to max bytes with anything but letters, digits and . _ - turned into ?: it is the hook's input,
+// and a newline in it would be a line of its own in the prompt.
+func plain(s string, max int) string {
+	if len(s) > max {
+		s = s[:max]
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '.' || r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '?'
+	}, s)
+}
+
+// shellQuote leaves a plain path alone and single-quotes any other.
+func shellQuote(s string) string {
+	for _, r := range s {
+		if !(r == '/' || r == '.' || r == '_' || r == '-' || r == '+' || r == '=' || r == ',' || r == '@' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
+}
+
+// RemindersIn is the owed situations, the dump directory, the situations prefix (for the count line) and how many
+// reminders one prompt names.
+type RemindersIn struct {
+	Arms             []Arm
+	Dir              string
+	SituationsPrefix string
+	Max              int
+}
+
+// RemindersOut is the lines joined by newlines; "" when nothing is owed.
+type RemindersOut struct{ Text string }
+
+// Reminders is the lines for the owed situations, the first Max, then a count of the rest.
+func Reminders(in RemindersIn) RemindersOut {
+	var lines []string
+	for i, a := range in.Arms {
+		if i == in.Max {
+			lines = append(lines, fmt.Sprintf("(+%d more owed: kv_read prefix %s and look for /armed)", len(in.Arms)-in.Max, in.SituationsPrefix))
+			break
+		}
+		lines = append(lines, Reminder(ReminderIn{Arm: a, Dir: in.Dir}).Line)
+	}
+	return RemindersOut{Text: strings.Join(lines, "\n")}
+}
