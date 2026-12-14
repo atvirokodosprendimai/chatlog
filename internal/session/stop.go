@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/session/domain"
 )
 
 // onStop is the Stop: with the compact-now marker of pane's session, removes it and types /compact into pane after
@@ -41,10 +43,11 @@ func onStop(in HookIn, pane string) (HookOut, error) {
 		}
 		return HookOut{}, err
 	}
-	if age := in.Now.Sub(fi.ModTime()); !in.Now.IsZero() && age > in.Settings.Fresh() {
+	s := domain.Stop(domain.StopIn{Now: in.Now, ModTime: fi.ModTime(), Fresh: in.Settings.Fresh(), Delay: in.Settings.Compact()})
+	if s.Stale {
 		return HookOut{}, nil
 	}
-	if err := in.Tmux.TypeLater(TypeIn{Target: pane, Lines: []Line{{After: in.Settings.Compact(), Text: "/compact"}}}); err != nil {
+	if err := in.Tmux.TypeLater(TypeIn{Target: pane, Lines: s.Lines}); err != nil {
 		return HookOut{}, errors.Join(err, writeWhole(p, nil))
 	}
 	return HookOut{}, nil

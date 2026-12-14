@@ -6,9 +6,9 @@ package hook
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/attention"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -24,14 +24,11 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 	}
 	notes := make([]attention.Note, 0, len(kvs))
 	for _, e := range kvs {
-		key := strings.TrimPrefix(strings.TrimPrefix(e.Key, store.GlobalPrefix), attention.Prefix)
+		key := domain.NoteKey(domain.NoteKeyIn{Key: e.Key, GlobalPrefix: store.GlobalPrefix, Prefix: attention.Prefix}).Key
 		notes = append(notes, attention.Note{Key: key, Value: e.Value})
 	}
 	p := attention.ParseNotes(attention.NotesIn{Notes: notes})
-	var bad []string
-	for _, k := range p.Bad {
-		bad = append(bad, attention.Prefix+k)
-	}
+	bad := domain.BadKeys(domain.BadKeysIn{Prefix: attention.Prefix, Keys: p.Bad}).Keys
 	got, err := d.Store.AttentionRows(ctx, store.AttentionRowsIn{Session: in.SessionID, Marks: attention.Marks})
 	if err != nil {
 		return nil, bad, fmt.Errorf("attention: rows not read, nothing said: %w", err)
@@ -40,11 +37,8 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 	for _, e := range got.Rows {
 		rows = append(rows, attention.Row{Event: e.Event, Input: e.Input, Output: e.Output})
 	}
-	switch in.Event {
-	case "UserPromptSubmit":
-		rows = append(rows, attention.Row{Event: in.Event, Input: Field(in.Prompt, d.Config.Hooks.Max())})
-	case "Stop":
-		rows = append(rows, attention.Row{Event: in.Event, Input: Field(answer, d.Config.Hooks.Max())})
+	if r := domain.RowInput(domain.RowInputIn{Event: in.Event, Prompt: in.Prompt, Answer: answer}); r.Has {
+		rows = append(rows, attention.Row{Event: in.Event, Input: Field(r.Input, d.Config.Hooks.Max())})
 	}
 	ev := attention.FromRows(attention.RowsIn{Rows: rows})
 	lines := attention.Lines(attention.Score(attention.In{Events: ev.Events, Points: p.Points, Src: p.Src, Turn: ev.Turn}))

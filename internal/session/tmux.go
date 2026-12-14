@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/session/domain"
 )
 
 // Tmux is the one port to tmux: nothing else in chatlog runs it. Real runs the binary; Fake records the calls.
@@ -35,30 +35,16 @@ type Tmux interface {
 
 // NewIn is a session to start: Name, the directory it runs in, the program and its arguments, the environment added to
 // the caller's.
-type NewIn struct {
-	Name string
-	Dir  string
-	Argv []string
-	Env  map[string]string
-}
+type NewIn = domain.NewIn
 
 // AttachIn is the session to put the terminal on; Inside says the caller already runs in tmux ($TMUX set).
-type AttachIn struct {
-	Name   string
-	Inside bool
-}
+type AttachIn = domain.AttachIn
 
 // Line is one line to type: after a pause from the line before (the first: from the call).
-type Line struct {
-	After time.Duration
-	Text  string
-}
+type Line = domain.Line
 
 // TypeIn is where to type (a pane id such as %7, or =NAME for a session's active pane) and what.
-type TypeIn struct {
-	Target string
-	Lines  []Line
-}
+type TypeIn = domain.TypeIn
 
 // shortWait bounds every tmux call but Attach: an OS wait, so wall time (tmux answers in milliseconds).
 const shortWait = 2 * time.Second
@@ -100,9 +86,6 @@ func (r Real) SessionOf(pane string) (string, error) {
 	return r.run("display-message", "-p", "-t", pane, "#S")
 }
 
-// noSession is what tmux 3.x prints on stderr, exit 1, when the session or the server is not there.
-var noSession = []string{"can't find session", "no server running", "error connecting to"}
-
 // Has is true when the session runs, false when tmux says it or its server is not there; any other failure (a
 // timeout, a tmux that cannot run) is an error, so a caller never takes "cannot tell" for "none runs".
 func (r Real) Has(name string) (bool, error) {
@@ -111,12 +94,8 @@ func (r Real) Has(name string) (bool, error) {
 		return true, nil
 	}
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 {
-		for _, s := range noSession {
-			if strings.Contains(string(ee.Stderr), s) {
-				return false, nil
-			}
-		}
+	if errors.As(err, &ee) && ee.ExitCode() == 1 && domain.NoSession(string(ee.Stderr)) {
+		return false, nil
 	}
 	return false, err
 }
@@ -151,15 +130,7 @@ func (r Real) TypeLater(in TypeIn) error {
 	if err := checkType(in); err != nil || len(in.Lines) == 0 {
 		return err
 	}
-	var steps []string
-	args := []string{"-c", "", "sh", r.bin(), in.Target}
-	for i, l := range in.Lines {
-		steps = append(steps, "sleep "+strconv.FormatFloat(l.After.Seconds(), 'f', 3, 64),
-			fmt.Sprintf(`"$1" send-keys -t "$2" -l -- "$%d"`, i+3), `"$1" send-keys -t "$2" Enter`)
-		args = append(args, l.Text)
-	}
-	args[1] = strings.Join(steps, " && ")
-	c := exec.Command("sh", args...)
+	c := exec.Command("sh", domain.TypeArgs(r.bin(), in)...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return fmt.Errorf("typing into %s: %w", in.Target, err)
@@ -168,43 +139,8 @@ func (r Real) TypeLater(in TypeIn) error {
 }
 
 // checkType says what in TypeIn tmux could not type as given, nil when nothing; Real and Fake both judge by it.
-func checkType(in TypeIn) error {
-	if in.Target == "" && len(in.Lines) > 0 {
-		return errors.New("typing: no target pane or session")
-	}
-	for _, l := range in.Lines {
-		if strings.HasSuffix(l.Text, ";") || strings.ContainsAny(l.Text, "\n\r") {
-			return fmt.Errorf("typing %q: a line may not end in ; or hold a line break", l.Text)
-		}
-	}
-	return nil
-}
+func checkType(in TypeIn) error { return domain.CheckType(in) }
 
 // ShellLine is the shell command tmux runs for a session: `exec env K=V... PROGRAM ARGS...`, each word quoted, the
 // variables in key order (the same input gives the same line).
-func ShellLine(argv []string, env map[string]string) string {
-	words := []string{"exec"}
-	if len(env) > 0 {
-		words = append(words, "env")
-		keys := make([]string, 0, len(env))
-		for k := range env {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			words = append(words, quote(k+"="+env[k]))
-		}
-	}
-	for _, a := range argv {
-		words = append(words, quote(a))
-	}
-	return strings.Join(words, " ")
-}
-
-// quote is s as one POSIX shell word: bare when it holds only safe characters, else in single quotes.
-func quote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func ShellLine(argv []string, env map[string]string) string { return domain.ShellLine(argv, env) }

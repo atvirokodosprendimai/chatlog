@@ -26,5 +26,13 @@ internal/sqldb/domain
 internal/store/domain
 internal/testenv/domain
 internal/redact/domain
+internal/gate/domain
+internal/helprun/domain
+internal/hook/domain
+internal/hookon/domain
+internal/install/domain
+internal/playbook/domain
+internal/session/domain
+internal/system/domain
 internal/rel/domain
 internal/score/domain

@@ -9,11 +9,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -22,23 +21,12 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-// agentID is the shape of a subagent's id that may name a file: nothing that could climb out of the subagents directory.
-var agentID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
 // actorTranscript is the transcript of whoever makes the call: the subagent's own when the call is a subagent's (the
 // hook is given the main session's), else the main one. "" when a subagent's own cannot be named: its gates then pass,
-// rather than judge it by the main thread's turn.
+// rather than judge it by the main thread's turn (domain.Actor).
 func actorTranscript(in Input) (path string, agent bool) {
-	if in.AgentID == "" {
-		return in.TranscriptPath, false
-	}
-	if in.AgentTranscriptPath != "" {
-		return in.AgentTranscriptPath, true
-	}
-	if in.TranscriptPath == "" || !agentID.MatchString(in.AgentID) {
-		return "", true
-	}
-	return filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents", "agent-"+in.AgentID+".jsonl"), true
+	a := domain.Actor(domain.ActorIn{AgentID: in.AgentID, TranscriptPath: in.TranscriptPath, AgentTranscriptPath: in.AgentTranscriptPath})
+	return a.Path, a.Agent
 }
 
 // turnOf reads the actor's turn. A main transcript that is not there is no turn; a subagent's that is not there is no turn
@@ -75,10 +63,10 @@ func (d Deps) usedPct(in Input) (int, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return -1, nil
 	}
-	if err != nil || used <= 0 {
+	if err != nil {
 		return -1, err
 	}
-	return used * 100 / d.Config.Hooks.Window(), nil
+	return domain.UsedPct(domain.UsedPctIn{Used: used, Window: d.Config.Hooks.Window()}).Pct, nil
 }
 
 // preGates answers the PreToolUse gates the notes kvs turned on (kvs: the call's read of the situations shelf and <hooks>gate/). A call no
@@ -120,16 +108,12 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 }
 
 // ActRecallLine opens the line the act gate's autorecall injects (internal/gate/autorecall_words.md).
-const ActRecallLine = "memory (act gate recall): "
+const ActRecallLine = domain.ActRecallLine
 
 // actRecallPrefixes are the shelves the act gate's autorecall searches: the knowledge role's and the tools shelf; none
 // set: every shelf (the words are searched once with no prefix, the pick keeps every shelf but the hook notes).
 func (d Deps) actRecallPrefixes() []string {
-	p := d.roles.List("knowledge")
-	if t := d.roles.Prefix("tools"); t != "" {
-		p = append(p, t)
-	}
-	return p
+	return domain.RecallPrefixes(domain.RecallPrefixesIn{Knowledge: d.roles.List("knowledge"), Tools: d.roles.Prefix("tools")}).Prefixes
 }
 
 // searchKey carries the search context one event's searches share (withSearch, searchCtx).
@@ -199,17 +183,10 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 	}
 	err := errors.Join(errs...)
 	if !answered {
-		reason := "no words in the action"
-		if len(reasons) > 0 {
-			reason = tei.Clip(reasons[0], 100)
-		}
-		return ActRecallLine + "not searched (" + reason + ")", err
+		return domain.RecallLine(domain.RecallLineIn{Reasons: reasons}).Line, err
 	}
 	keys := hookon.Pick(found, prefixes, hookon.DefaultMinScore, d.roles)
-	if len(keys) == 0 {
-		return ActRecallLine + "none found for this action", err
-	}
-	return ActRecallLine + strings.Join(keys, " "), err
+	return domain.RecallLine(domain.RecallLineIn{Answered: true, Keys: keys}).Line, err
 }
 
 // stopGates answers the Stop gates: a reason to block the turn's end, or "".
