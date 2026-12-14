@@ -71,7 +71,7 @@ func TestABlockNoteRefusesTheStopOnceWhenItsConditionsHold(t *testing.T) {
 		fired []Fired
 	}{
 		{"tool called and the answer lacks the lines: blocked", filter, stopIn{prompt: "take issue 7", tools: tracker, answer: "I fixed it."}, blocked,
-			[]Fired{{"stop", "intentfilter", "block", sha16("take issue 7"), 0}}},
+			[]Fired{fired("stop", "intentfilter", "block", sha16("take issue 7"), 0)}},
 		{"tool not called: passes", filter, stopIn{prompt: "take issue 7", tools: []string{"Bash", "Edit"}, answer: "I fixed it."}, "", nil},
 		{"no tool called at all: passes", filter, stopIn{prompt: "hi", answer: "hello"}, "", nil},
 		{"a tool whose name only holds the pattern inside: the whole name must match", filter, stopIn{prompt: "x", tools: []string{"Xmcp__tracker__get"}, answer: "ok"}, "", nil},
@@ -79,13 +79,13 @@ func TestABlockNoteRefusesTheStopOnceWhenItsConditionsHold(t *testing.T) {
 		{"one of the lines is enough for notanswer (per line)", filter, stopIn{prompt: "take issue 7", tools: tracker, answer: "Need: a fix"}, "", nil},
 		{"stop_hook_active: passes, never twice in a row", filter, stopIn{prompt: "take issue 7", tools: tracker, answer: "I fixed it.", active: true}, "", nil},
 		{"answer matches: blocked", done, stopIn{prompt: "go", answer: "Working.\nAll done."}, "chatlog hook/on/stop/done: show the proof first",
-			[]Fired{{"stop", "done", "block", sha16("go"), 0}}},
+			[]Fired{fired("stop", "done", "block", sha16("go"), 0)}},
 		{"answer does not match: passes", done, stopIn{prompt: "go", answer: "All done, proof: rc=0"}, "", nil},
 		{"in over the turn's prompt: blocked", asked, stopIn{prompt: "why did it fail?", answer: "x"}, "chatlog hook/on/stop/asked: answer the question",
-			[]Fired{{"stop", "asked", "block", sha16("why did it fail?"), 0}}},
+			[]Fired{fired("stop", "asked", "block", sha16("why did it fail?"), 0)}},
 		{"notin over the turn's prompt: passes", asked, stopIn{prompt: "op why?", answer: "x"}, "", nil},
 		{"two block notes: the first by name", append(slices.Clone(done), filter...), stopIn{prompt: "p", tools: tracker, answer: "all done"},
-			"chatlog hook/on/stop/done: show the proof first", []Fired{{"stop", "done", "block", sha16("p"), 0}}},
+			"chatlog hook/on/stop/done: show the proof first", []Fired{fired("stop", "done", "block", sha16("p"), 0)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := stop(t, c.pairs, c.in)
