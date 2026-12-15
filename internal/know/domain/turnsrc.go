@@ -58,7 +58,7 @@ func TurnFrom(in TurnFromIn) TurnFromOut {
 	var out TurnFromOut
 	switch {
 	case in.PreferRows && usable, !in.PreferRows && !in.Transcript.OK && usable:
-		out = storeTurn(in.Rows)
+		out = storeTurn(in.Rows, in.Transcript)
 	case in.Transcript.OK:
 		out = TurnFromOut{Turn: in.Transcript.Turn, Source: SourceTranscript, OK: true}
 	default:
@@ -71,11 +71,13 @@ func TurnFrom(in TurnFromIn) TurnFromOut {
 	return out
 }
 
-// storeTurn is the session's rows after its last Stop row: every prompt row in order, every tool row as a use.
-func storeTurn(rows []Row) TurnFromOut {
+// storeTurn is the session's rows after its last unblocked Stop row (a blocked stop ends no turn): every prompt row in
+// order, every tool row as a use. Its Prompt is the transcript's when it holds a turn (it passes over harness-injected
+// entries, a row prompt is the raw text), else the last prompt row.
+func storeTurn(rows []Row, tr TurnOut) TurnFromOut {
 	start := 0
 	for i, r := range rows {
-		if r.Event == "Stop" {
+		if r.Event == "Stop" && !r.Blocked {
 			start = i + 1
 		}
 	}
@@ -90,6 +92,9 @@ func storeTurn(rows []Row) TurnFromOut {
 				out.Turn.Uses = append(out.Turn.Uses, Use{Name: r.Tool, ID: r.ToolUseID, Input: storedInput(r.Input)})
 			}
 		}
+	}
+	if tr.OK {
+		out.Turn.Prompt = tr.Turn.Prompt
 	}
 	return out
 }

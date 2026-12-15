@@ -13,6 +13,7 @@ const tsTracker = "mcp__tracker__issue_get"
 
 func tsPrompt(s string) Row { return Row{Event: "UserPromptSubmit", Input: s} }
 func tsStop() Row           { return Row{Event: "Stop"} }
+func tsBlocked() Row        { return Row{Event: "Stop", Blocked: true} }
 func tsTool(event, tool, id, in string) Row {
 	return Row{Event: event, Tool: tool, ToolUseID: id, Input: in}
 }
@@ -36,13 +37,13 @@ func TestTurnFrom(t *testing.T) {
 		{
 			name: "F2a no prompt row at all, transcript lags, rows win",
 			in:   TurnFromIn{Session: "s1", Rows: []Row{trackerRow}, RowsRead: true, Transcript: tsLag, PreferRows: true},
-			want: TurnFromOut{Turn: Turn{Uses: []Use{trackerUse}}, Answer: "old answer", Source: SourceStore, OK: true},
+			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{trackerUse}}, Answer: "old answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "F2b own rows hold the call but no prompt row",
 			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsLag, PreferRows: true,
 				Rows: []Row{{Event: "SessionStart"}, tsTool("PostToolUse", tsTracker, "t1", `{"id":"X-1"}`)}},
-			want: TurnFromOut{Turn: Turn{Uses: []Use{trackerUse}}, Answer: "old answer", Source: SourceStore, OK: true},
+			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{trackerUse}}, Answer: "old answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "F2d tools piece off, transcript lags: the transcript is the limit",
@@ -53,14 +54,14 @@ func TestTurnFrom(t *testing.T) {
 			name: "F3 queued second prompt row after the tracker row, no Stop between",
 			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsLag, PreferRows: true,
 				Rows: []Row{tsPrompt("first"), trackerRow, tsPrompt("second")}},
-			want: TurnFromOut{Turn: Turn{Prompt: "second", Uses: []Use{trackerUse}}, Prompts: []string{"first", "second"},
+			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{trackerUse}}, Prompts: []string{"first", "second"},
 				Answer: "old answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "F4 turn 2 prompt row never written, only the Edit of turn 2",
 			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsLag, PreferRows: true,
 				Rows: []Row{tsPrompt("one"), trackerRow, tsStop(), tsTool("PreToolUse", "Edit", "e1", `{"file_path":"a.go"}`)}},
-			want: TurnFromOut{Turn: Turn{Uses: []Use{tsUse("Edit", "e1", `{"file_path":"a.go"}`)}},
+			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{tsUse("Edit", "e1", `{"file_path":"a.go"}`)}},
 				Answer: "old answer", Source: SourceStore, OK: true},
 		},
 		{
@@ -68,6 +69,34 @@ func TestTurnFrom(t *testing.T) {
 			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: true,
 				Rows: []Row{tsPrompt("one"), trackerRow, tsStop()}},
 			want: TurnFromOut{Source: SourceStore, OK: true},
+		},
+		{
+			name: "the last row is a blocked Stop: the turn goes on, it keeps its rows",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: true,
+				Rows: []Row{tsPrompt("one"), trackerRow, tsBlocked()}},
+			want: TurnFromOut{Turn: Turn{Prompt: "one", Uses: []Use{trackerUse}}, Prompts: []string{"one"}, Source: SourceStore, OK: true},
+		},
+		{
+			name: "a blocked Stop between the tracker call and an Edit ends no turn: both uses and the prompt stay",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: true,
+				Rows: []Row{tsPrompt("one"), trackerRow, tsBlocked(), tsTool("PreToolUse", "Edit", "e1", `{"file_path":"a.go"}`)}},
+			want: TurnFromOut{Turn: Turn{Prompt: "one", Uses: []Use{trackerUse, tsUse("Edit", "e1", `{"file_path":"a.go"}`)}},
+				Prompts: []string{"one"}, Source: SourceStore, OK: true},
+		},
+		{
+			name: "a blocked Stop after an unblocked one: only what follows the unblocked one stays",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: true,
+				Rows: []Row{tsPrompt("old"), trackerRow, tsStop(), tsPrompt("new"), tsTool("PreToolUse", "Edit", "e1", `{"file_path":"a.go"}`),
+					tsBlocked(), tsTool("PreToolUse", "Bash", "b1", `{"command":"ls"}`)}},
+			want: TurnFromOut{Turn: Turn{Prompt: "new", Uses: []Use{tsUse("Edit", "e1", `{"file_path":"a.go"}`), tsUse("Bash", "b1", `{"command":"ls"}`)}},
+				Prompts: []string{"new"}, Source: SourceStore, OK: true},
+		},
+		{
+			name: "rows win and the transcript holds a turn: Prompt from the transcript, Uses from the rows",
+			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: true,
+				Rows: []Row{tsPrompt("<task-notification>raw frame</task-notification>"), trackerRow}},
+			want: TurnFromOut{Turn: Turn{Prompt: "from file", Uses: []Use{trackerUse}},
+				Prompts: []string{"<task-notification>raw frame</task-notification>"}, Answer: "file answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "F9a empty session id, no transcript",
@@ -94,7 +123,7 @@ func TestTurnFrom(t *testing.T) {
 		{
 			name: "rows win when preferred even if the transcript holds a turn",
 			in:   TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: true, Rows: []Row{tsPrompt("row prompt")}},
-			want: TurnFromOut{Turn: Turn{Prompt: "row prompt"}, Prompts: []string{"row prompt"}, Answer: "file answer", Source: SourceStore, OK: true},
+			want: TurnFromOut{Turn: Turn{Prompt: "from file"}, Prompts: []string{"row prompt"}, Answer: "file answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "a session with no rows: the transcript",

@@ -10,16 +10,20 @@ prompt row was never written, and the deny notes and gates had no turn at all wi
 
 ## The one rule
 TurnFrom(TurnFromIn) TurnFromOut is pure: one value in, one out.
-- The store turn is the session's rows after its LAST Stop row (the Stop row of the running stop is written after the
-  verdict, so the last one is the previous turn's end). Every prompt row inside is part of the turn. Rows of other
-  events (SessionStart, PreCompact, hook marks) are passed over.
+- The store turn is the session's rows after its last UNBLOCKED Stop row (the Stop row of the running stop is written
+  after the verdict, so the last one is the previous turn's end). A Stop row of a stop a hook blocked (Row.Blocked) ends
+  no turn: the model goes on in the same turn, so at its next stop the turn still holds the calls and prompts before the
+  blocked one. Every prompt row inside is part of the turn. Rows of other events (SessionStart, PreCompact, hook marks)
+  are passed over.
 - The store turn is usable when the session id is not empty, the rows were read (RowsRead), and the session has at
   least one row (a session the hook never recorded has none: then only the transcript knows it).
 - PreferRows (a stop note's tools): the store turn when usable, else the transcript's turn when it has one, else none.
 - Otherwise (gates, deny notes): the transcript's turn when it has one (it knows the main thread from a subagent's
   calls; the rows carry no agent), else the store turn when usable, else none.
 - Source says which: store, transcript or none; OK = Source is not none. Answer is always the transcript's.
-- A store turn's Prompt is its last prompt row ("" when it has none); Prompts are all of them, in order. Its Uses are
+- A store turn's Prompt is the transcript's prompt when the transcript holds a turn (it passes over harness-injected
+  entries such as a task notification; a row prompt is the raw text, often a harness frame), else its last prompt row
+  ("" when it has none). Prompts are every prompt row, in order. Its Uses are
   the tool rows (PreToolUse, PostToolUse, PostToolUseFailure, PermissionDenied with a tool name), in order: Name = the
   tool, ID = the tool_use_id, Input = the stored input when it is valid JSON, else that text as a JSON string (a cut
   input stays readable and never breaks a reader).
@@ -36,6 +40,8 @@ row does not lose it. OK false means nothing could be read, and the caller decid
   missed one).
 - The tools piece off writes no tool rows: then only the transcript can tell, and a lagging one still lags.
 - The rows carry no agent: a store turn counts a subagent's calls too (as the stop note's tools always did).
+- A stop whose Stop row was never written (the hook timed out) leaves its calls in the next turn (an extra block, never
+  a missed one).
 - The pop note's mark (store.TurnInput) stays cut at the prompt row: its mark is written before the turn's first Stop
   row, so a Stop cut would lose it.
 
@@ -45,6 +51,6 @@ row does not lose it. OK false means nothing could be read, and the caller decid
 3. if not PreferRows and Transcript.OK: return the transcript's. if not PreferRows and usable: return the store turn.
 4. else return Source none, OK false.
 5. Note = "no session id" when Session == "" (whatever the source).
-6. store turn: start = index after the last row whose Event is "Stop" (0 when none); for each row from start, in order:
-   UserPromptSubmit -> append its Input to Prompts; a tool event with Tool != "" -> append a Use; anything else -> skip.
-   Prompt = the last of Prompts.
+6. store turn: start = index after the last row whose Event is "Stop" and whose Blocked is false (0 when none); for each
+   row from start, in order: UserPromptSubmit -> append its Input to Prompts; a tool event with Tool != "" -> append a
+   Use; anything else -> skip. Prompt = the transcript's prompt when Transcript.OK, else the last of Prompts.
