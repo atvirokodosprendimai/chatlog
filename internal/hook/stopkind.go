@@ -53,28 +53,37 @@ func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stop
 }
 
 // kindCalls is the turn's calls as the kind check reads them: a kv_read's keys, a kv_write's set and del keys, a
-// kv_link's added links; any other call, or an input that does not parse, only by its tool name.
+// kv_link's added links; any other call, or an input that does not parse, only by its tool name. A tool is a kv tool by
+// the suffix _kv_read, _kv_write or _kv_link, whatever the server's name (mcp__chatlog__kv_read, chatlog_kv_read).
 func kindCalls(uses []know.Use) []stopkind.Call {
 	out := make([]stopkind.Call, len(uses))
 	for i, u := range uses {
 		c := stopkind.Call{Tool: u.Name}
 		switch {
-		case strings.HasSuffix(u.Name, "__kv_read"):
+		case strings.HasSuffix(u.Name, "_kv_read"):
 			var v struct {
 				Keys []string `json:"keys"`
 			}
 			if json.Unmarshal(u.Input, &v) == nil {
 				c.Read = v.Keys
 			}
-		case strings.HasSuffix(u.Name, "__kv_write"):
+		case strings.HasSuffix(u.Name, "_kv_write"):
+			// set and del are decoded apart: one that does not parse leaves the keys of the other
 			var v struct {
-				Set map[string]json.RawMessage `json:"set"`
-				Del []string                   `json:"del"`
+				Set json.RawMessage `json:"set"`
+				Del json.RawMessage `json:"del"`
 			}
 			if json.Unmarshal(u.Input, &v) == nil {
-				c.Wrote = append(slices.Sorted(maps.Keys(v.Set)), v.Del...)
+				var set map[string]json.RawMessage
+				if json.Unmarshal(v.Set, &set) == nil {
+					c.Wrote = slices.Sorted(maps.Keys(set))
+				}
+				var del []string
+				if json.Unmarshal(v.Del, &del) == nil {
+					c.Wrote = append(c.Wrote, del...)
+				}
 			}
-		case strings.HasSuffix(u.Name, "__kv_link"):
+		case strings.HasSuffix(u.Name, "_kv_link"):
 			var v struct {
 				Add []struct {
 					S string `json:"s"`
