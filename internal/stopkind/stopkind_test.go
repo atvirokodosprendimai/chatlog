@@ -379,6 +379,17 @@ func TestJudge(t *testing.T) {
 		{"head cut: a rune starting at byte SolHead is dropped",
 			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {{Key: "rule/s-h", Head: strings.Repeat("y", SolHead) + "é"}}}},
 			blocked(hdrSols + "\n  - rule/s-h: " + strings.Repeat("y", SolHead))},
+		// custom lead, repeated keys
+		{"custom Lead: its prefix is a lead, not a block", In{Answer: "hi: there\nneutral: x", Lead: []string{"hi:"}}, Out{}},
+		{"custom Lead: a default prefix is a block of kind none", In{Answer: "attention: a\nneutral: x", Lead: []string{"hi:"}}, blocked(noKind)},
+		{"the same problem key in two blocks gives two findings",
+			In{Answer: "problem: " + prob + "\nproblem: " + prob},
+			blocked(missRead, "block 2 problem: known/made-up-x was neither kv_read nor kv_written in this turn")},
+		{"the same problem key in two blocks, each carries the solutions",
+			In{Answer: "problem: " + prob + "\nproblem: " + prob, Solutions: one},
+			blocked(hdrSols+"\n  - rule/s-one: the cure",
+				"block 2 problem: known/made-up-x has known solutions, answer with them:\n  - rule/s-one: the cure")},
+		{"no findings: the reason is empty and the count 0", In{Answer: "neutral: a\nneutral: b", Calls: reads(prob)}, Out{Block: false, Reason: "", Count: 0}},
 		// solution
 		{"solution 0 sols: no link, no proof", In{Answer: "solution: " + solu + " done"}, blocked(missLink, missProv)},
 		{"solution: link solved_by and proof", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, Out{}},
