@@ -328,7 +328,7 @@ func Evidence(text string) bool {
 }
 
 var (
-	shaRe   = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	shaRe   = regexp.MustCompile(`(?i)\b[0-9a-f]{7,40}\b`)
 	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+/\d+\b|\brun #?\d|#\d`)
 )
 
