@@ -102,10 +102,12 @@ func kindCalls(uses []know.Use) []stopkind.Call {
 	return out
 }
 
-// kindMaxSolutions is how many solutions of one problem key kindSolutions reads: the check ranks them and says the top
-// stopkind.MaxSolutions (3), so it needs more than 3 to rank, but a key with hundreds of links must not make every Stop
-// read hundreds of notes and link counts.
-const kindMaxSolutions = 20
+// kindMaxSolutions is how many solutions of one problem key kindSolutions reads. The bound is applied before the
+// ranking, and the ranking needs every solution a key has (the best, a proven or the newest, can be any of them), so
+// the bound is generous: 100 bounds a key with hundreds of links without making every Stop read them. It bounds rows,
+// not calls: the edges of the keys, the heads of the solutions and their link counts are each read in one batched call
+// per scope.
+const kindMaxSolutions = 100
 
 // kindSolutions is the known solutions of each key, by the key: the solved_by (fixed_by) edges out of it (the solution is
 // the object, said O@label when the edge names a project) and into it (the solution is the subject), each solution once,
