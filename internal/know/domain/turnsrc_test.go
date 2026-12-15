@@ -54,7 +54,7 @@ func TestTurnFrom(t *testing.T) {
 			name: "F3 queued second prompt row after the tracker row, no Stop between",
 			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsLag, PreferRows: true,
 				Rows: []Row{tsPrompt("first"), trackerRow, tsPrompt("second")}},
-			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{trackerUse}}, Prompts: []string{"first", "second"},
+			want: TurnFromOut{Turn: Turn{Prompt: "second", Uses: []Use{trackerUse}}, Prompts: []string{"first", "second"},
 				Answer: "old answer", Source: SourceStore, OK: true},
 		},
 		{
@@ -94,7 +94,7 @@ func TestTurnFrom(t *testing.T) {
 		{
 			name: "rows win and the transcript holds a turn: Prompt from the transcript, Uses from the rows",
 			in: TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: true,
-				Rows: []Row{tsPrompt("<task-notification>raw frame</task-notification>"), trackerRow}},
+				Rows: []Row{{Event: "UserPromptSubmit", Input: "<task-notification>raw frame</task-notification>", Injected: true}, trackerRow}},
 			want: TurnFromOut{Turn: Turn{Prompt: "from file", Uses: []Use{trackerUse}},
 				Prompts: []string{"<task-notification>raw frame</task-notification>"}, Answer: "file answer", Source: SourceStore, OK: true},
 		},
@@ -116,14 +116,19 @@ func TestTurnFrom(t *testing.T) {
 				Source: SourceStore, OK: true},
 		},
 		{
-			name: "transcript wins when rows are not preferred and it holds a turn",
+			name: "a typed prompt row makes the rows win though they are not preferred: Prompt is the row's, the transcript's is not at this turn",
 			in:   TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: false, Rows: []Row{tsPrompt("row prompt")}},
+			want: TurnFromOut{Turn: Turn{Prompt: "row prompt"}, Prompts: []string{"row prompt"}, Answer: "file answer", Source: SourceStore, OK: true},
+		},
+		{
+			name: "transcript wins when rows are not preferred, hold no typed prompt row and it holds a turn",
+			in:   TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: false, Rows: []Row{trackerRow}},
 			want: TurnFromOut{Turn: tsFull.Turn, Answer: "file answer", Source: SourceTranscript, OK: true},
 		},
 		{
-			name: "rows win when preferred even if the transcript holds a turn",
+			name: "rows win when preferred even if the transcript holds a turn: the typed prompt row is the Prompt",
 			in:   TurnFromIn{Session: "s1", RowsRead: true, Transcript: tsFull, PreferRows: true, Rows: []Row{tsPrompt("row prompt")}},
-			want: TurnFromOut{Turn: Turn{Prompt: "from file"}, Prompts: []string{"row prompt"}, Answer: "file answer", Source: SourceStore, OK: true},
+			want: TurnFromOut{Turn: Turn{Prompt: "row prompt"}, Prompts: []string{"row prompt"}, Answer: "file answer", Source: SourceStore, OK: true},
 		},
 		{
 			name: "a session with no rows: the transcript",
@@ -176,6 +181,51 @@ func TestTurnFrom(t *testing.T) {
 			name: "the answer is the transcript's when the store turn wins",
 			in:   TurnFromIn{Session: "s1", RowsRead: true, PreferRows: false, Rows: []Row{tsPrompt("a")}, Transcript: TurnOut{Answer: "only an answer"}},
 			want: TurnFromOut{Turn: Turn{Prompt: "a"}, Prompts: []string{"a"}, Answer: "only an answer", Source: SourceStore, OK: true},
+		},
+		{
+			name: "order check: a gate's typed prompt row wins over a transcript behind holding the previous turn's recall",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: false, TranscriptPromptRow: "take issue 7",
+				Rows: []Row{tsPrompt("rename the file")},
+				Transcript: TurnOut{OK: true, Answer: "old",
+					Turn: Turn{Prompt: "take issue 7", Uses: []Use{tsUse("kv_search", "k1", `{"query":"issue 7"}`)}}}},
+			want: TurnFromOut{Turn: Turn{Prompt: "rename the file"}, Prompts: []string{"rename the file"}, Answer: "old", Source: SourceStore, OK: true},
+		},
+		{
+			name: "a gate with the transcript at this turn keeps its full prompt and reads the rows' calls",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: false, TranscriptPromptRow: "do it",
+				Rows: []Row{tsPrompt("do it"), tsTool("PreToolUse", "Edit", "e1", `{"file_path":"a.go"}`)},
+				Transcript: TurnOut{OK: true, Answer: "file answer",
+					Turn: Turn{Prompt: "do it", Uses: []Use{tsUse("Bash", "tb1", `{"command":"ls"}`)}}}},
+			want: TurnFromOut{Turn: Turn{Prompt: "do it", Uses: []Use{tsUse("Edit", "e1", `{"file_path":"a.go"}`)}},
+				Prompts: []string{"do it"}, Answer: "file answer", Source: SourceStore, OK: true},
+		},
+		{
+			name: "a turn begun by a harness frame alone reads the transcript first (gate)",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: false, Transcript: tsFull,
+				Rows: []Row{{Event: "UserPromptSubmit", Input: "<task-notification>frame</task-notification>", Injected: true}}},
+			want: TurnFromOut{Turn: tsFull.Turn, Answer: "file answer", Source: SourceTranscript, OK: true},
+		},
+		{
+			name: "a stop note with a transcript behind takes the typed prompt row, not the previous prompt",
+			in: TurnFromIn{Session: "s1", RowsRead: true, PreferRows: true, Transcript: tsLag, TranscriptPromptRow: "do it",
+				Rows: []Row{tsPrompt("new ask"), trackerRow}},
+			want: TurnFromOut{Turn: Turn{Prompt: "new ask", Uses: []Use{trackerUse}}, Prompts: []string{"new ask"},
+				Answer: "old answer", Source: SourceStore, OK: true},
+		},
+		{
+			name: "limit F2d tools piece off: no rows read, a lagging transcript still answers",
+			in:   TurnFromIn{Session: "s1", RowsRead: false, Transcript: tsLag, PreferRows: true, TranscriptPromptRow: "do it"},
+			want: TurnFromOut{Turn: tsLag.Turn, Answer: "old answer", Source: SourceTranscript, OK: true},
+		},
+		{
+			name: "limit F9 variant: no session id and a lagging transcript",
+			in:   TurnFromIn{Session: "", Rows: []Row{tsPrompt("new ask"), trackerRow}, RowsRead: true, Transcript: tsLag, TranscriptPromptRow: "do it"},
+			want: TurnFromOut{Turn: tsLag.Turn, Answer: "old answer", Source: SourceTranscript, OK: true, Note: "no session id"},
+		},
+		{
+			name: "limit opencode no rows no transcript: none, the caller passes",
+			in:   TurnFromIn{Session: "s1", RowsRead: false, PreferRows: false},
+			want: TurnFromOut{Source: SourceNone},
 		},
 	}
 	for _, tc := range tests {
