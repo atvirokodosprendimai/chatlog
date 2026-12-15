@@ -97,6 +97,8 @@ func TestAct(t *testing.T) {
 			ActIn{Kind: &Kind{Reason: "answer blocks: block 1: no kind", Count: 1}, StopHookActive: true}, nil, "", "", "", nil, nil, 0},
 		{"a block note by name wins over a kind block: the kind is a miss", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "block first", "hook/on/stop/b", "on", "hook/on/stop/b/action", "kind", "hook/on/stop/b/mode", "block"},
 			MatchIn{Event: "stop", Text: "hi", Session: "s1"}, ActIn{Kind: &Kind{Reason: "answer blocks: block 1: no kind", Count: 1}}, nil, "", "", "chatlog hook/on/stop/a: first", []firedRow{{"a", "block", 0}, {"b", "kind-miss", 1}}, nil, 0},
+		{"a kind block by name wins over a block note: the block note is silent, no row", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/mode", "block", "hook/on/stop/b", "on", "hook/on/stop/b/action", "block second"},
+			MatchIn{Event: "stop", Text: "hi", Session: "s1"}, ActIn{Kind: &Kind{Reason: "answer blocks: block 1: no kind", Count: 1}}, nil, "", "", "chatlog hook/on/stop/a: answer blocks: block 1: no kind", []firedRow{{"a", "block", 1}}, nil, 0},
 		{"a push that acts is queued and is a row", []string{"hook/on/posttool/pend", "on", "hook/on/posttool/pend/key", "none", "hook/on/posttool/pend/action", "push memo/pending"}, post, ActIn{}, nil,
 			"", "", "", []firedRow{{"pend", "push", 0}}, nil, 1},
 		{"a say's line ends with its seen count by the fixed text before its first var", []string{"hook/on/posttool/tell", "on", "hook/on/posttool/tell/action", "say careful with {key} at {count}"}, post,

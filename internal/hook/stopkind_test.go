@@ -243,3 +243,38 @@ func TestKindReadsAtMostKindMaxSolutions(t *testing.T) {
 		t.Fatalf("the solutions said are not the first %d ranked: %s", kindMaxSolutions, got)
 	}
 }
+
+// A solution linked both ways (the problem solved_by it and it solved_by the problem) is said once.
+func TestKindSaysASolutionLinkedBothWaysOnce(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	r.kv("known/made-both", "the made-up problem", "rule/fix-both", "fix both: the first line")
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{
+		{S: "known/made-both", P: "solved_by", O: "rule/fix-both"},
+		{S: "rule/fix-both", P: "solved_by", O: "known/made-both"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tp := r.transcript(userLine)
+	got := r.kindStop(tp, "problem: known/made-both it fails again", false)
+	if n := strings.Count(got, "rule/fix-both"); n != 1 || !strings.Contains(got, `"decision":"block"`) {
+		t.Fatalf("the solution is said %d times, want 1: %s", n, got)
+	}
+}
+
+// A fixed_by edge is a solution, as solved_by is.
+func TestKindCountsAFixedByEdgeAsASolution(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	r.kv("known/made-fixed", "the made-up problem", "rule/fix-d", "fix d: the first line")
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{{S: "known/made-fixed", P: "fixed_by", O: "rule/fix-d"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tp := r.transcript(userLine)
+	got := r.kindStop(tp, "problem: known/made-fixed it fails again", false)
+	for _, want := range []string{`"decision":"block"`, "rule/fix-d", "fix d: the first line"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the stop lacks %q: %s", want, got)
+		}
+	}
+}
