@@ -424,6 +424,9 @@ func handle(ctx context.Context, in Input, d Deps) (Out, error) {
 		if block == "" {
 			block = on.Block
 		}
+		if block != "" {
+			ev.Output = know.StopBlockedMark // the Stop row says this stop ended no turn: know.TurnFrom passes over it
+		}
 	case "SubagentStop":
 		on, err := d.hookOn(ctx, in, nil, false)
 		errs = append(errs, err)

@@ -236,8 +236,10 @@ type SessionTailIn struct {
 	Limit   int
 }
 
-// SessionTail reads the session's latest Limit rows of those events, oldest first, every column as Events reads it. A
-// Limit under 1 or no events is an error: a tail is never silently all of the session.
+// SessionTail reads the session's latest Limit rows of those events, oldest first, every column as Events reads it,
+// except the output: only a Stop row's output is read (a hook marks a blocked stop there); a tool row's comes back
+// empty, since it can be large and the turn never reads it. A Limit under 1 or no events is an error: a tail is never
+// silently all of the session.
 func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, error) {
 	if in.Limit <= 0 {
 		return nil, errors.New("session tail: limit must be above 0")
@@ -251,7 +253,8 @@ func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, err
 		args = append(args, e)
 	}
 	args = append(args, in.Limit)
-	rows, err := s.r.QueryContext(ctx, `SELECT * FROM (SELECT id, `+eventCols+`
+	rows, err := s.r.QueryContext(ctx, `SELECT * FROM (SELECT id, time, event, session, cwd, tool, tool_use_id, duration_ms, input,
+		CASE WHEN event='Stop' THEN output ELSE '' END
 		FROM events WHERE session=? AND event IN (`+marks+`) ORDER BY id DESC LIMIT ?) ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
