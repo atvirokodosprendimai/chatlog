@@ -295,17 +295,17 @@ func judgeSolution(in In, b Block, n string) []string {
 	return finds
 }
 
-// firstLine is the first line of s, trimmed, cut to max bytes at a rune start.
-func firstLine(s string, max int) string {
+// firstLine is the first line of s, trimmed, cut to n bytes, backed up to a rune start.
+func firstLine(s string, n int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
 	s = strings.TrimSpace(s)
-	if len(s) > max {
-		s = s[:max]
-		for len(s) > 0 && !utf8.ValidString(s) {
-			s = s[:len(s)-1]
+	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
 		}
+		s = s[:n]
 	}
 	return s
 }
