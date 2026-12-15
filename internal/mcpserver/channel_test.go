@@ -219,6 +219,18 @@ func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
 			t.Fatalf("%s: %+v %v", c.name, ch, err)
 		}
 	}
+	// Knowledge on: the wake follows, the window note and the mode note are wired (read through the server when the
+	// channel runs, so only set here); knowledge off: none of the three.
+	know := ChannelIn{On: true, Knowledge: true, EventsPath: events, Roles: roles}
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: know, Here: here}); err != nil || ch == nil ||
+		ch.Follows == nil || ch.Window == nil || ch.Mode == nil || !ch.Filter.Knowledge {
+		t.Fatalf("knowledge on: %+v %v", ch, err)
+	}
+	plain := ChannelIn{On: true, EventsPath: events, Roles: roles}
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: plain, Here: here}); err != nil || ch == nil ||
+		ch.Follows != nil || ch.Window != nil || ch.Mode != nil || ch.Filter.Knowledge {
+		t.Fatalf("knowledge off: %+v %v", ch, err)
+	}
 	on := ChannelIn{On: true, EventsPath: filepath.Join(dir, "no-such-dir", "queue-events.jsonl"), Prefixes: []string{"team/"}}
 	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here}); ch != nil || err == nil {
 		t.Fatalf("a data dir that does not exist: %v %v", ch, err)
