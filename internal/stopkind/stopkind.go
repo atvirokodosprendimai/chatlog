@@ -63,13 +63,10 @@ func Split(in SplitIn) SplitOut {
 	var leadLines []string
 	var heads []Block
 	var bodies [][]string
-	fence := false
-	for _, line := range strings.Split(in.Answer, "\n") {
-		isFence := strings.HasPrefix(strings.TrimSpace(line), "```")
-		if isFence {
-			fence = !fence
-		}
-		if !isFence && !fence {
+	lines := strings.Split(in.Answer, "\n")
+	hidden := fencedLines(lines)
+	for i, line := range lines {
+		if !hidden[i] {
 			if kind, rest, ok := kindLine(line); ok {
 				b := Block{Kind: kind}
 				if kind != Neutral {
@@ -96,6 +93,27 @@ func Split(in SplitIn) SplitOut {
 		blocks = append(blocks, b)
 	}
 	return SplitOut{Blocks: blocks}
+}
+
+// fencedLines marks the lines of every closed fenced code block, fence lines included. Fence lines pair up in order
+// (first with second, third with fourth); a last fence line with no partner opens nothing and marks nothing.
+func fencedLines(lines []string) []bool {
+	hidden := make([]bool, len(lines))
+	open := -1
+	for i, l := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(l), "```") {
+			continue
+		}
+		if open < 0 {
+			open = i
+			continue
+		}
+		for j := open; j <= i; j++ {
+			hidden[j] = true
+		}
+		open = -1
+	}
+	return hidden
 }
 
 // kindLine reads a kind line: its kind and the text after the colon.

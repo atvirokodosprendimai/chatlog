@@ -65,6 +65,24 @@ func TestSplit(t *testing.T) {
 		{"fence in the lead hides its kind line",
 			SplitIn{Answer: "```\nproblem: known/x\n```"},
 			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "```\nproblem: known/x\n```"}}}},
+		{"fence: an unclosed fence opens nothing, a later kind line is read",
+			SplitIn{Answer: "neutral: a\n```\nproblem: known/x"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```"},
+				{N: 2, Kind: Problem, Key: "known/x", Text: "problem: known/x"},
+			}}},
+		{"fence: two fences pair and still hide",
+			SplitIn{Answer: "```\nproblem: known/x\n```\nneutral: b"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "```\nproblem: known/x\n```"},
+				{N: 2, Kind: Neutral, Text: "neutral: b"},
+			}}},
+		{"fence: three fences, the third has no partner and opens nothing",
+			SplitIn{Answer: "neutral: a\n```\nproblem: known/x\n```\n```\nproblem: known/y"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```\nproblem: known/x\n```\n```"},
+				{N: 2, Kind: Problem, Key: "known/y", Text: "problem: known/y"},
+			}}},
 		{"key cut: backticks and trailing dot",
 			SplitIn{Answer: "problem: `known/x`."},
 			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: `known/x`."}}}},
@@ -317,6 +335,15 @@ func TestJudge(t *testing.T) {
 		{"solution no key", In{Answer: "solution: no key rc=0"}, blocked("block 1 solution: no key")},
 		// several blocks
 		{"two good blocks pass", In{Answer: "problem: " + prob + "\nsolution: " + solu + " rc=0", Calls: append(reads(prob), links(prob, "solved_by", solu)...)}, Out{}},
+		{"fence: an unclosed fence before a later solution is judged",
+			In{Answer: "neutral: a\n```\nsolution: " + solu + " done"},
+			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+		{"fence: a closed pair still hides a solution", In{Answer: "neutral: a\n```\nsolution: " + solu + " done\n```"}, Out{}},
+		{"fence: three fences, the solution after the third is judged",
+			In{Answer: "neutral: a\n```\nx\n```\n```\nsolution: " + solu + " done"},
+			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
