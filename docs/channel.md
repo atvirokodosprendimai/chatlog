@@ -84,6 +84,10 @@ A new piece of global knowledge reaches every live session, not only the next wa
   the project key; until then no scoped line is sent). A follow line changed mid-session counts from the next session.
 - A scope link added after the note was sent does not send it again: the first line went to every session.
 - The roles reach the channel as `mcpserver.ChannelIn.Roles` (read once when `chatlog mcp` starts; zero: the defaults).
+- Knowledge mode `scoped` (the mode note below): a session takes only the knowledge lines scoped to its OWN node, a follow
+  line of its project's own wake list (never the global layer's) that is exactly `zone/<name>` (`global/` and a trailing `/`
+  are the same). An unscoped line, another node's line and a line of a node only the global layer follows are skipped; a
+  follow line of the whole scope (`zone/`) or of a path below the node is not the node. The rest reaches it through its wake.
 
 ## Knobs
 - `chatlog mcp --channel off` or `CHATLOG_CHANNEL=off` (also 0, false, no): off (no capability, no watcher). Default on.
@@ -96,10 +100,17 @@ A new piece of global knowledge reaches every live session, not only the next wa
   counts from the next window. No note: 30s. A bad value (not a duration, or under the 1s minimum): 30s and one stderr
   line (not clamped to 1s).
   A note, not a flag: one write changes every session's window, no MCP config edited per session.
+- The knowledge mode: the note `<hooks>channel/knowledge/mode` (`channel.KnowledgeModeNote(roles)`), its first word `all`
+  or `scoped` in any case (the rest may say why). Read for the session's project: its own note, else the note of a project
+  it uses, else the global `global/<hooks>channel/knowledge/mode`; at the start and at each turn until the server
+  answers, then kept for the session. No note: `all` (every unscoped line and a followed scope's, as above). Another
+  word: `all` and one stderr line, never a stop. Queue pushes are never affected by the mode.
 - `--channel-prefixes` / `CHATLOG_CHANNEL_PREFIXES` (comma separated): overrides the `channel` role.
 - Not Linux: no inotify here, the channel is off and the server says so once on stderr; never a poll in its place.
 
 ## Known limits
+- In scoped mode a shared node the project's own wake follows by an exact line (a node every scope's project follows) counts
+  as the own node too: follow such a node by another line form, or leave the project in mode `all`.
 - mcp-go queues 100 notifications for its stdout writer and drops past that, silently: a burst that large is read from the
   queue itself (kv_queue read) anyway.
 - Pushes made while no session runs are not replayed; a session's wake reads the queues (kv_queue read with its cursor).

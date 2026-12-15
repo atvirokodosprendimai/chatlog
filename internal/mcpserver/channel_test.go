@@ -219,6 +219,18 @@ func TestChannelForMakesThePortsOrSaysWhyNot(t *testing.T) {
 			t.Fatalf("%s: %+v %v", c.name, ch, err)
 		}
 	}
+	// Knowledge on: the wake follows, the window note and the mode note are wired (read through the server when the
+	// channel runs, so only set here); knowledge off: none of the three.
+	know := ChannelIn{On: true, Knowledge: true, EventsPath: events, Roles: roles}
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: know, Here: here}); err != nil || ch == nil ||
+		ch.Follows == nil || ch.Window == nil || ch.Mode == nil || !ch.Filter.Knowledge {
+		t.Fatalf("knowledge on: %+v %v", ch, err)
+	}
+	plain := ChannelIn{On: true, EventsPath: events, Roles: roles}
+	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: plain, Here: here}); err != nil || ch == nil ||
+		ch.Follows != nil || ch.Window != nil || ch.Mode != nil || ch.Filter.Knowledge {
+		t.Fatalf("knowledge off: %+v %v", ch, err)
+	}
 	on := ChannelIn{On: true, EventsPath: filepath.Join(dir, "no-such-dir", "queue-events.jsonl"), Prefixes: []string{"team/"}}
 	if ch, err := channelFor(channelForIn{Ctx: t.Context(), Channel: on, Here: here}); ch != nil || err == nil {
 		t.Fatalf("a data dir that does not exist: %v %v", ch, err)
@@ -261,10 +273,82 @@ func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{"global/boot/follow/1": "zone/north 0"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Contains(got, "zone/north") {
-		t.Fatalf("follow lines under boot/: %q %v", got, err)
+	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Contains(got.All, "zone/north") || len(got.Own) != 0 {
+		t.Fatalf("follow lines under boot/: the global line is in All and never in Own: %+v %v", got, err)
 	}
-	if got, err := followPrefixes(t.Context(), c, "p", system.Roles{}); err != nil || slices.Contains(got, "zone/north") {
-		t.Fatalf("the default wake prefix holds no such line: %q %v", got, err)
+	// the project's own follow line is in both lists; the own list holds only it
+	if _, err := st.KVWrite(store.WithOwn(t.Context(), "p"), "p", map[string]string{"boot/follow/2": "zone/south 0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Equal(got.All, []string{"zone/north", "zone/south"}) || !slices.Equal(got.Own, []string{"zone/south"}) {
+		t.Fatalf("follow lines of both layers, and the project's own alone: %+v %v", got, err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", system.Roles{}); err != nil || slices.Contains(got.All, "zone/north") || len(got.Own) != 0 {
+		t.Fatalf("the default wake prefix holds no such line: %+v %v", got, err)
+	}
+}
+
+// The knowledge mode note is read in the session's project first, then in a project it uses, then the global one; no
+// note anywhere is "" (the channel's default, all). The session names its project by the full key (as hereOf resolves
+// it) while the store marks the project's own rows by a shorter label; the used project's label sorts before it, so a
+// pick by row order or by label would take the used note over the own one.
+func TestModeNoteReadsOwnThenUsedThenGlobal(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	ctx := t.Context()
+	keyP := "ffff444" + strings.Repeat("0", 33)
+	if err := st.AddAlias(ctx, keyP, "p"); err != nil {
+		t.Fatal(err)
+	}
+	c := api.NewClient(sock)
+	c.Own = keyP
+	roles := channelRoles(map[string]string{"hooks": "ctl/"})
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{"rule/p": "a note of p"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, keyP, roles); v != "" || err != nil {
+		t.Fatalf("no note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{"global/ctl/channel/knowledge/mode": "all global"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, keyP, roles); v != "all global" || err != nil {
+		t.Fatalf("the global note: %q %v", v, err)
+	}
+	keyLib := "bbbb222" + strings.Repeat("0", 33)
+	if err := st.AddAlias(ctx, keyLib, "ALib"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "ALib"), "ALib", map[string]string{"ctl/channel/knowledge/mode": "scoped lib"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, keyP, roles); v != "all global" || err != nil {
+		t.Fatalf("a project p does not use is not read: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{store.UsesKey: "ALib"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, keyP, roles); v != "scoped lib" || err != nil {
+		t.Fatalf("the used project's note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(ctx, "p"), "p", map[string]string{"ctl/channel/knowledge/mode": "all own"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := modeNote(ctx, c, keyP, roles); v != "all own" || err != nil {
+		t.Fatalf("the own note: %q %v", v, err)
+	}
+	if v, err := modeNote(ctx, c, keyP, system.Roles{}); v != "" || err != nil {
+		t.Fatalf("the default hooks prefix holds no note: %q %v", v, err)
 	}
 }

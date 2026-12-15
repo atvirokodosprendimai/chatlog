@@ -107,26 +107,33 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 			return []string{out.Key}, err
 		}}
 	if in.Channel.Knowledge {
-		run.Follows = func(ctx context.Context) ([]string, error) {
+		run.Follows = func(ctx context.Context) (channel.FollowsOut, error) {
 			return followPrefixes(ctx, in.Client, in.Here.Key, in.Channel.Roles)
 		}
 		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client, in.Channel.Roles) }
+		run.Mode = func(ctx context.Context) (string, error) {
+			return modeNote(ctx, in.Client, in.Here.Key, in.Channel.Roles)
+		}
 	}
 	return run, nil
 }
 
 // followPrefixes reads the wake list of this project through the server (the global layer, then the project's own,
-// both under the wake role's prefix) and returns the prefixes of its follow lines, as `chatlog wake` reads them.
-func followPrefixes(ctx context.Context, c *api.Client, project string, roles system.Roles) ([]string, error) {
+// both under the wake role's prefix) and returns the prefixes of its follow lines, as `chatlog wake` reads them: All
+// those of both layers, Own those of the project's own layer alone (the same layering with no global rows), which is
+// where the session's own node comes from.
+func followPrefixes(ctx context.Context, c *api.Client, project string, roles system.Roles) (channel.FollowsOut, error) {
 	global, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Prefixes: []string{wake.ListPrefixFor(roles)}})
 	if err != nil {
-		return nil, err
+		return channel.FollowsOut{}, err
 	}
 	own, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Prefixes: []string{wake.ProjectListPrefixFor(roles)}})
 	if err != nil {
-		return nil, err
+		return channel.FollowsOut{}, err
 	}
-	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project, Roles: roles}).FollowPrefixes(), nil
+	all := wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project, Roles: roles}).FollowPrefixes()
+	mine := wake.Layer(wake.LayerIn{Own: own, Project: project, Roles: roles}).FollowPrefixes()
+	return channel.FollowsOut{All: all, Own: mine}, nil
 }
 
 // windowNote reads the knowledge window note (channel.KnowledgeWindowNote of the roles) through the server: its value,
@@ -137,6 +144,29 @@ func windowNote(ctx context.Context, c *api.Client, r system.Roles) (string, err
 		return "", err
 	}
 	return kvs[0].Value, nil
+}
+
+// modeNote reads the knowledge mode note (channel.KnowledgeModeNote of the roles) through the server: the session's
+// project's own note, else the note of a project it uses (the read kv_read does for a project with a uses note), else the
+// global one; "" when none has it (the channel then keeps ModeAll). Two reads, because a row does not say over the wire
+// whether it is the project's own or a used project's (both carry a label, not the key the session names its project
+// by): the plain read answers only the own row or, where the project has none, the global row; the read with uses adds
+// the used projects' rows.
+func modeNote(ctx context.Context, c *api.Client, project string, r system.Roles) (string, error) {
+	req := api.KVReadRequest{Project: project, Keys: []string{channel.KnowledgeModeNote(r)}}
+	own, err := c.KVRead(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	if o := domain.OwnRow(domain.OwnRowIn{Rows: rowsOf(own), GlobalProject: store.GlobalProject}); o.Found {
+		return o.Value, nil
+	}
+	req.Uses = true
+	used, err := c.KVReadWithUses(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return domain.PickMode(domain.PickModeIn{Plain: rowsOf(own), WithUses: rowsOf(used.Keys), GlobalProject: store.GlobalProject}).Value, nil
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.

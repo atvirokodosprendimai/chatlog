@@ -19,11 +19,12 @@ type RunIn struct {
 	Send func(Notification) error
 	// Filter is this session's. Projects, when set, is asked for more names of this project (the key the server resolves
 	// it to) after Ready, and again at each turn until it answers: a server down at the start must not keep the key out
-	// of the filter for the session's life. Follows, when set, is asked the same way for the prefixes of the project's
-	// wake follow lines (the scopes whose knowledge this session hears).
+	// of the filter for the session's life. Follows, when set, is asked the same way for the project's wake follow lines
+	// (FollowsOut): the prefixes of both layers' lines (the scopes whose knowledge this session hears) and of the
+	// project's own layer alone (the session's own node).
 	Filter   Filter
 	Projects func(context.Context) ([]string, error)
-	Follows  func(context.Context) ([]string, error)
+	Follows  func(context.Context) (FollowsOut, error)
 	// Ready is closed when the client has finished initializing; nothing is read or sent before it. nil: at once.
 	Ready <-chan struct{}
 	// Log takes one line about what went wrong (stderr in the server); nil drops it.
@@ -32,6 +33,10 @@ type RunIn struct {
 	// it answers, and when it is empty or bad, the window is 30s. Clock times the window; nil: RealClock.
 	Window func(context.Context) (string, error)
 	Clock  Clock
+	// Mode, when set, is asked like Window for the raw value of the knowledge mode note (KnowledgeModeNote: the session's
+	// project first, then the projects it uses, then the global one; "" when there is none); until it answers, and when it
+	// is empty or a word it does not know, the mode is ModeAll.
+	Mode func(context.Context) (string, error)
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
@@ -73,6 +78,7 @@ func Run(ctx context.Context, in RunIn) error {
 	resolve, said := in.Projects, false
 	follows, saidFollows := in.Follows, false
 	window, saidWindow := in.Window, false
+	mode, saidMode := in.Mode, false
 	for {
 		if resolve != nil {
 			names, err := resolve(ctx)
@@ -86,10 +92,11 @@ func Run(ctx context.Context, in RunIn) error {
 			}
 		}
 		if follows != nil {
-			prefixes, err := follows(ctx)
+			got, err := follows(ctx)
 			switch {
 			case err == nil:
-				filter.Follows = append(slices.Clone(filter.Follows), prefixes...)
+				filter.Follows = append(slices.Clone(filter.Follows), got.All...)
+				filter.OwnFollows = append(slices.Clone(filter.OwnFollows), got.Own...)
 				follows = nil
 			case !saidFollows:
 				log("channel: this project's wake follow lines are not known yet (" + err.Error() + "); until they are, scoped knowledge is not sent")
@@ -109,6 +116,21 @@ func Run(ctx context.Context, in RunIn) error {
 			case !saidWindow:
 				log("channel: the knowledge window note " + KnowledgeWindowNote(filter.Roles) + " is not known yet (" + err.Error() + "); until it is, the window is " + defaultWindow.String())
 				saidWindow = true
+			}
+		}
+		if mode != nil {
+			raw, err := mode(ctx)
+			switch {
+			case err == nil:
+				m, warn := ParseMode(KnowledgeModeNote(filter.Roles), raw)
+				if warn != "" {
+					log(warn)
+				}
+				filter.Mode = m
+				mode = nil
+			case !saidMode:
+				log("channel: the knowledge mode note " + KnowledgeModeNote(filter.Roles) + " is not known yet (" + err.Error() + "); until it is, the mode is " + string(ModeAll))
+				saidMode = true
 			}
 		}
 		for more := true; more; {

@@ -32,12 +32,25 @@ type Filter struct {
 	Projects []string
 	// Prefixes are queue prefixes; "team/" takes team/x and team/x/y, never teamx.
 	Prefixes []string
-	// Knowledge takes the knowledge lines; Follows are the prefixes of the project's wake follow lines (<scope><name>).
+	// Knowledge takes the knowledge lines; Follows are the prefixes of the wake follow lines of both layers, the global
+	// one and the project's (<scope><name>): the scopes whose knowledge this session hears in ModeAll.
 	Knowledge bool
 	Follows   []string
+	// OwnFollows are the prefixes of the project's OWN wake follow lines alone, never the global layer's: the session's
+	// own node is the scope node one of them names exactly (<scope><name>; a global/ spelling or a trailing / is the
+	// same), and it is all that decides in ModeScoped. A shared node (a common one) that the project's own wake follows
+	// exactly counts as own too: a known limit, for the owner to decide.
+	OwnFollows []string
+	// Mode is the knowledge mode (mode.go): ModeScoped takes only the lines scoped to this session's own node (OwnFollows),
+	// whether or not Follows reaches it; any other value, the zero one too, is ModeAll (every line as above).
+	Mode Mode
 	// Roles say which prefix is the scope node's and where the knowledge window note sits (zero: the defaults).
 	Roles system.Roles
 }
+
+// FollowsOut is what the question about the wake's follow lines answers: All the prefixes of both layers' lines (the
+// filter's Follows), Own those of the project's own layer alone (the filter's OwnFollows).
+type FollowsOut struct{ All, Own []string }
 
 // Notification is the params of one notifications/claude/channel: Content is the body of the <channel> tag, each Meta
 // entry an attribute (keys are identifiers: letters, digits and underscores).
