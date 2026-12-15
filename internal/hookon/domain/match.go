@@ -72,6 +72,8 @@ func Match(in MatchIn) MatchOut {
 		kt := keyText(n, in.Tool, text, q)
 		h := Hit{Note: n, KeyText: kt, Hash: hash(kt), Query: Similar(Clip(q, MaxQuery))}
 		switch {
+		case n.Action == "pop":
+			// a pop keeps no counter: what it reads is the agent's queue, after the hook's own match
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
 		case n.Action == "attention":

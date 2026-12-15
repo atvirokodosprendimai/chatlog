@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Atviro kodo sprendimai
 
-package hookon
+package domain
 
 import (
 	"slices"
 	"testing"
-
-	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // A pop note reads only at stop, with one prefix whose urgent list <prefix>/now still fits the store's key depth once
@@ -27,7 +25,7 @@ func TestPopNoteParse(t *testing.T) {
 		{"a subagent's stop: deferred", "substop", "pop task/{agent}", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := Parse(ParseIn{KVs: []store.KV{{Key: "hook/on/" + c.event + "/q", Value: "on"}, {Key: "hook/on/" + c.event + "/q/action", Value: c.action}}})
+			p := parse("hook/on/"+c.event+"/q", "on", "hook/on/"+c.event+"/q/action", c.action)
 			on := len(p.Notes) == 1 && p.Notes[0].Action == "pop"
 			if on != c.on || on == slices.Contains(p.Bad, "hook/on/"+c.event+"/q/action") {
 				t.Fatalf("on %v (want %v), bad %v", on, c.on, p.Bad)
@@ -43,7 +41,7 @@ func TestPopNoteParse(t *testing.T) {
 func TestActHandsPopsToTheHook(t *testing.T) {
 	n := Note{Event: "stop", Name: "q", Action: "pop", Text: "task/{agent}"}
 	for _, active := range []bool{false, true} {
-		out := Act(ActIn{Hits: []Hit{{Note: n}}, StopHookActive: active})
+		out := Act(ActIn{Hits: []Hit{{Note: n}}, StopHookActive: active, Fill: fillText})
 		if len(out.Pops) != 1 || out.Block != "" || len(out.Fired) != 0 {
 			t.Fatalf("active %v: %+v", active, out)
 		}

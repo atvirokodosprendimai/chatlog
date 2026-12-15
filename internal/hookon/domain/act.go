@@ -78,6 +78,9 @@ type ActOut struct {
 	Found map[string]int
 	// Pushes are the push hits that acted, in name order: the hook queues one item for each (docs/hooks.md, "push PREFIX").
 	Pushes []Hit
+	// Pops are the pop hits that matched (stop), in name order: the hook reads the queue of the first and may block with
+	// its next item (docs/hooks.md, "pop PREFIX"); Act itself neither blocks for them nor records them as fired.
+	Pops []Hit
 }
 
 // CountIn is a hit's count: the events of its window when the note has one (windowed, by key and window), else the
@@ -203,6 +206,9 @@ func Act(in ActIn) ActOut {
 			}
 		case "push":
 			out.Pushes = append(out.Pushes, h)
+		case "pop":
+			out.Pops = append(out.Pops, h)
+			continue // fired only when it blocks: the hook writes that row (its cursors), not every stop that passes
 		}
 		out.Fired = append(out.Fired, Fired{Event: h.Note.Event, Name: h.Note.Name, Action: action, Hash: h.Hash, Count: count})
 	}

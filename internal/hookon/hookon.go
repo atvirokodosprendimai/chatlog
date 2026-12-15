@@ -53,7 +53,26 @@ type (
 	Fired = domain.Fired
 	// ActOut is what the hits answer.
 	ActOut = domain.ActOut
+	// PopItem is one item of a kv_queue list as the pop reads it.
+	PopItem = domain.PopItem
+	// PopList is one list: its prefix, its live items and the reader's cursor on it.
+	PopList = domain.PopList
+	// PopMark is where the list stood at a pop's block.
+	PopMark = domain.PopMark
+	// PopIn is the lists and the reader a pop decides over.
+	PopIn = domain.PopIn
+	// PopOut is what a pop answers.
+	PopOut = domain.PopOut
 )
+
+// PopAgent is the word a pop's prefix may hold for the agent's name; the hook fills it from the event.
+const PopAgent = domain.PopAgent
+
+// Pop is the Stop pop over an agent's plan and urgent queues.
+func Pop(in PopIn) PopOut { return domain.Pop(in) }
+
+// ParseMark reads a PopMark from its text.
+func ParseMark(s string) (PopMark, bool) { return domain.ParseMark(s) }
 
 // ParseIn is the notes a hook read (any keys; only those under PrefixOf(Roles) are looked at) and the roles.
 type ParseIn struct {

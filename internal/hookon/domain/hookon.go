@@ -29,8 +29,8 @@ type Note struct {
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
-	Action        string         // say, deny, inc, dec, reset, rag or push
-	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix
+	Action        string         // say, deny, inc, dec, reset, rag, push or pop
+	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix; pop: the plan's prefix, {agent} in it filled at the event
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
 	Before        bool           // a reading note: its count is read before the event's write (hookon_words.md, "before, when")
@@ -145,6 +145,10 @@ var (
 
 // maxCount is the largest threshold, the largest inc of a counter (docs/kv-counter.md).
 const maxCount = 1000000000
+
+// PopAgent is the word a pop's prefix may hold for the agent's name; the hook fills it from the event (docs/hooks.md,
+// "pop PREFIX").
+const PopAgent = "{agent}"
 
 // ToolEvent says whether an event word is one of a call: its text is the call's, not a prompt.
 func ToolEvent(e string) bool { return e == "pretool" || e == "posttool" || e == "denied" }
@@ -273,6 +277,8 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		}
 	case word == "push" && (event == "posttool" || event == "denied") && pushPrefix(rest, syn):
 		n.Action, n.Text = word, strings.TrimSuffix(rest, "/")
+	case word == "pop" && event == "stop" && pushPrefix(strings.ReplaceAll(rest, PopAgent, "agent"), syn):
+		n.Action, n.Text = word, strings.TrimSuffix(rest, "/") // its urgent list <prefix>/now must fit the store's depth too
 	default:
 		bad = append(bad, key("action"))
 	}

@@ -315,6 +315,17 @@ Known limits (found in review, accepted):
 - The item of a denial (PermissionDenied) keeps the classifier's rule, the text of the reason's leading `[...]`, apart
   from the rest of the reason; a reason that does not open with `[` or never closes it has no rule and is all reason.
 
+## pop PREFIX (docs/hooks.md, "pop PREFIX")
+
+- Parse: `action = pop PREFIX` reads only at stop, with exactly one word after pop that is a push's prefix once `{agent}`
+  in it is read as one segment (so the urgent list `PREFIX/now` fits the store's depth too): one trailing `/` is dropped,
+  and the note's Text is the prefix with `{agent}` kept for the hook to fill. Anything else, or any other event (substop
+  included), names `/action` bad.
+- Match: a pop note hits with no counter and no session needed: what it reads is the agent's queue, after the hook's own
+  match.
+- Act: a pop hit that matches says nothing, blocks nothing and is no Fired row; it goes into Pops, in name order. The
+  hook reads the queue of the first and may block with its next item, and writes the row itself when it does.
+
 ## rag at pretool, deny, intent (docs/hooks.md, "rag at pretool, deny, intent")
 
 - Parse: `intent` is a pattern in the gates' input form, on pretool only (elsewhere bad). `deny` is yes or no, on a
