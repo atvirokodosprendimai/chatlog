@@ -225,7 +225,7 @@ func TestActSaysDeniesAndNamesWhatActed(t *testing.T) {
 		{"a recall before the last same call does not count", pre(recall, same), "", denied, []Fired{fired("pretool", "fail", "deny", sha16("go test ./x"), 3)}},
 		{"no same call in the turn: any recall passes", pre(use("Edit", `{}`), recall), "", "", nil},
 		{"this call itself in the transcript is not the last same call", pre(same, recall, know.Use{Name: "Bash", Input: json.RawMessage(cmd), ID: "this"}), "", "", nil},
-		{"no turn read: the deny passes", func() ActIn { a := pre(); a.HasTurn = false; return a }(), "", "", nil},
+		{"no turn read (no rows, no transcript): the deny passes", func() ActIn { a := pre(); a.HasTurn = false; return a }(), "", "", nil},
 		{"the first deny by name wins", func() ActIn {
 			m := Match(MatchIn{Event: "pretool", Tool: "Bash", Input: json.RawMessage(cmd), Session: "s1", Notes: deny})
 			return ActIn{Hits: m.Hits, Counts: map[string]int64{key: 3}, Turn: know.Turn{Prompt: "fix"}, HasTurn: true}

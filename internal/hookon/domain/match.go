@@ -15,19 +15,20 @@ import (
 // package: Text is the call's text (the prompt for a prompt event), Command a Bash call's command and Words its command
 // words (read only when a note matches command with an in), Free that a deny never refuses this call.
 type MatchIn struct {
-	Event       string
-	Tool        string // tool events: the tool name
-	Text        string // tool events: the call's text; prompt, stop, substop: the prompt
-	Result      string // posttool: the result text, or the failure's error; denied: the classifier's reason
-	Failed      bool   // posttool: the call failed
-	Description string // a Bash call's description, "" none
-	Tools       []string
-	Answer      string
-	Command     string
-	Words       string
-	Session     string
-	Notes       []Note
-	Free        bool
+	Event        string
+	Tool         string // tool events: the tool name
+	Text         string // tool events: the call's text; prompt, stop, substop: the prompt
+	Result       string // posttool: the result text, or the failure's error; denied: the classifier's reason
+	Failed       bool   // posttool: the call failed
+	Description  string // a Bash call's description, "" none
+	Tools        []string
+	ToolsUnknown bool // stop: the turn could not be read; a note's tool then holds
+	Answer       string
+	Command      string
+	Words        string
+	Session      string
+	Notes        []Note
+	Free         bool
 }
 
 // Hit is one note that matched: its key text, the text's hash, the kv key it reads or moves ("" none), and the query a
@@ -131,8 +132,10 @@ func (n Note) matches(in MatchIn) bool {
 	text := in.Text
 	switch {
 	case n.Event == "stop":
-		if n.Tool != nil && !slices.ContainsFunc(in.Tools, n.Tool.MatchString) {
-			return false // at stop the tool is one the turn called, any of them
+		// at stop the tool is one the turn called, any of them; a turn that could not be read (ToolsUnknown) holds the
+		// note's tool: a verdict, never a silent pass
+		if n.Tool != nil && !in.ToolsUnknown && !slices.ContainsFunc(in.Tools, n.Tool.MatchString) {
+			return false
 		}
 	case n.Tool != nil && !n.Tool.MatchString(in.Tool):
 		return false

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
@@ -136,7 +137,8 @@ func (s *Store) LastInput(ctx context.Context, session, event string) (input str
 }
 
 // TurnInput is the input of a session's latest record of that event in its current turn: after its last UserPromptSubmit
-// row (all its rows when it has none), the turn TurnTools reads; ok is false when the turn has none.
+// row (all its rows when it has none); ok is false when the turn has none. The pop note's mark is read so: it is written
+// before the turn's first Stop row, so the turn verdicts' cut (after the last Stop row, know.TurnFrom) would lose it.
 func (s *Store) TurnInput(ctx context.Context, session, event string) (input string, ok bool, err error) {
 	err = s.r.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? AND id > (SELECT coalesce(max(id), 0)
 		FROM events WHERE session=? AND event='UserPromptSubmit') ORDER BY id DESC LIMIT 1`, session, event, session).Scan(&input)
@@ -227,44 +229,50 @@ func (s *Store) TakeInput(ctx context.Context, e Event) (string, error) {
 	return in, nil
 }
 
-// TurnToolsIn names a session.
-type TurnToolsIn struct {
+// SessionTailIn names a session, the events to read and how many of its latest such rows.
+type SessionTailIn struct {
 	Session string
+	Events  []string
+	Limit   int
 }
 
-// TurnToolsOut is the session's turn as its own hook rows hold it: HasPrompt is false when the session has no
-// UserPromptSubmit row (the hooks were installed mid-session, or the rows were never written): then there is no turn
-// here to read. Tools are the names of the tool calls recorded after that row, in order (a call is one row:
-// PreToolUse, or PostToolUse, PostToolUseFailure or PermissionDenied when no PreToolUse row opened it).
-type TurnToolsOut struct {
-	Tools     []string
-	HasPrompt bool
-}
-
-// TurnTools reads the tool calls a session's hooks recorded since its last UserPromptSubmit row. The rows carry no
-// agent: a subagent's calls, recorded under the same session, are in it too.
-func (s *Store) TurnTools(ctx context.Context, in TurnToolsIn) (TurnToolsOut, error) {
-	var out TurnToolsOut
-	var last sql.NullInt64
-	if err := s.r.QueryRowContext(ctx, `SELECT max(id) FROM events WHERE session=? AND event='UserPromptSubmit'`, in.Session).Scan(&last); err != nil {
-		return out, err
+// SessionTail reads the session's latest Limit rows of those events, oldest first, every column as Events reads it,
+// except the output: only a Stop row's output is read (a hook marks a blocked stop there); a tool row's comes back
+// empty, since it can be large and the turn never reads it. A Limit under 1 or no events is an error: a tail is never
+// silently all of the session.
+func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, error) {
+	if in.Limit <= 0 {
+		return nil, errors.New("session tail: limit must be above 0")
 	}
-	if !last.Valid {
-		return out, nil
+	if len(in.Events) == 0 {
+		return nil, errors.New("session tail: no events named")
 	}
-	out.HasPrompt = true
-	rows, err := s.r.QueryContext(ctx, `SELECT tool FROM events WHERE session=? AND id>? AND tool<>''
-		AND event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied') ORDER BY id`, in.Session, last.Int64)
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(in.Events)), ",")
+	args := []any{in.Session}
+	for _, e := range in.Events {
+		args = append(args, e)
+	}
+	args = append(args, in.Limit)
+	rows, err := s.r.QueryContext(ctx, `SELECT * FROM (SELECT id, time, event, session, cwd, tool, tool_use_id, duration_ms, input,
+		CASE WHEN event='Stop' THEN output ELSE '' END
+		FROM events WHERE session=? AND event IN (`+marks+`) ORDER BY id DESC LIMIT ?) ORDER BY id`, args...)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	defer rows.Close()
+	var out []Event
 	for rows.Next() {
-		var tool string
-		if err := rows.Scan(&tool); err != nil {
-			return out, err
+		var e Event
+		var t string
+		var ms sql.NullInt64
+		if err := rows.Scan(&e.ID, &t, &e.Event, &e.Session, &e.Cwd, &e.Tool, &e.ToolUseID, &ms, &e.Input, &e.Output); err != nil {
+			return nil, err
 		}
-		out.Tools = append(out.Tools, tool)
+		e.Time, _ = time.Parse(eventStamp, t)
+		if ms.Valid {
+			e.DurationMs = &ms.Int64
+		}
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

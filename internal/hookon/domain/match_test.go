@@ -62,6 +62,8 @@ func TestMatch(t *testing.T) {
 			MatchIn{Event: "stop", Text: "go", Tools: []string{"Bash", "Edit"}, Session: "s1"}, []string{"s"}, nil, nil, []string{ckey("s", "s1", "go")}},
 		{"a stop note's tool the turn did not call", []string{"hook/on/stop/s", "on", "hook/on/stop/s/tool", "Edit", "hook/on/stop/s/action", "say x"},
 			MatchIn{Event: "stop", Text: "go", Tools: []string{"Bash"}, Session: "s1"}, nil, nil, nil, nil},
+		{"a stop note's tool holds when the turn could not be read: a verdict, never a silent pass", []string{"hook/on/stop/s", "on", "hook/on/stop/s/tool", "Edit", "hook/on/stop/s/action", "say x"},
+			MatchIn{Event: "stop", Text: "go", ToolsUnknown: true, Session: "s1"}, []string{"s"}, nil, nil, []string{ckey("s", "s1", "go")}},
 		{"a stop note's answer", []string{"hook/on/stop/s", "on", "hook/on/stop/s/notanswer", "^done", "hook/on/stop/s/action", "say x"},
 			MatchIn{Event: "stop", Text: "go", Answer: "done: yes", Session: "s1"}, nil, nil, nil, nil},
 		{"an intent note reads a Bash call's description", []string{"hook/on/pretool/i", "on", "hook/on/pretool/i/intent", "^run tests", "hook/on/pretool/i/action", "say x"},

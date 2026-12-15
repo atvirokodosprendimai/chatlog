@@ -100,6 +100,8 @@ func TestStopReadsTheTurnsCallsFromTheStoreNotOnlyTheTranscript(t *testing.T) {
 			hook("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"mcp__tracker__issue_get","tool_use_id":"t1","tool_input":{"id":7},"transcript_path":%q}`, tp))
 			hook("PostToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"mcp__tracker__issue_get","tool_use_id":"t1","tool_input":{"id":7},"tool_response":"x","transcript_path":%q}`, tp))
 			if c.turn2 {
+				hook("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q,"last_assistant_message":"I fixed it."}`, tp)) // a real turn ends with a Stop
+				hook("Stop", fmt.Sprintf(`{"session_id":"s1","transcript_path":%q,"last_assistant_message":"I fixed it.","stop_hook_active":true}`, tp)) // that stop was blocked: the model's next stop passes and ends the turn
 				hook("UserPromptSubmit", fmt.Sprintf(`{"session_id":"s1","prompt":"thanks, now rename the file","transcript_path":%q}`, tp))
 				hook("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Edit","tool_use_id":"t2","tool_input":{"file_path":"a"},"transcript_path":%q}`, tp))
 				hook("PostToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Edit","tool_use_id":"t2","tool_input":{"file_path":"a"},"tool_response":"ok","transcript_path":%q}`, tp))

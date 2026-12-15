@@ -56,7 +56,8 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - For each hit in name order: count = Counts[key] (0 when absent).
 - A hit with a threshold N acts only when count >= N.
 - say: the TEXT with `{count}` and `{key}` (key text cut to 200 bytes) replaced; the texts are joined with a newline.
-- deny: only while no deny is chosen yet. It passes (does not act) when the turn was not read (HasTurn false: like the
+- deny: only while no deny is chosen yet. It passes (does not act) when the turn was not read (HasTurn false: no
+  transcript turn and no hook rows of the session, know.TurnFrom's Source none; like the
   gates, no turn no judgement), or when a recall tool (the act gate's default recall pattern) or a scout agent ran in
   the turn after the last same-key call of the turn; with no same-key call in the turn, any recall in the turn passes.
   A same-key call is a call of the turn, not this one (its id is not ToolUseID), that the note's tool and in match and

@@ -222,7 +222,8 @@ for experiments; the first use is the fail rule below. A note does what a script
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
   call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
   reads `chatlog hook/on/pretool/<name>: TEXT` (the hooks prefix, `hook/` by default) and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
-  gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
+  gate refused reaches no note; a deny passes when no turn can be read: no transcript turn and no hook rows of the
+  session (as the gates do; where the turn is read from: docs/gates.md).
 - Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
@@ -550,14 +551,15 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   this turn shows that nothing moved since (below, "pop PREFIX").
 - The parameters at `stop` (stop only; at `substop` each of them is bad):
   - `tool`: a pattern over the whole tool name (the gates' tool form): the note acts only when the turn called a tool
-    whose name matches. Where the turn is read from: this session's own hook rows (the `tools` rows, docs above),
-    every call recorded since the session's last UserPromptSubmit row. This hook wrote them before Stop runs, so a
-    transcript that is missing, empty or behind the hook can neither hide this turn's call nor lend an older turn's
-    (the turn's boundary is the store's prompt row, not the transcript's). The rows carry no agent, so a subagent's
-    calls under the same session count too. The transcript's turn (main-thread calls since the person's last typed
-    prompt, where an Agent call is the tool `Agent`) is used only when the store holds no prompt row for the session
-    (hooks installed mid-session), when the `tools` piece is off, or when the read fails (logged). Not both at once: a
-    lagging transcript would bring an older turn's call back.
+    whose name matches. Where the turn is read from (`know.TurnFrom`, docs/gates.md): this session's own hook rows
+    (the `tools` rows, docs above), every call recorded after the session's last Stop row that was not blocked. This hook
+    wrote them before Stop runs and writes this stop's own row after the verdict (marked `[stop blocked]` when a hook
+    blocked it, so the model's next stop still sees the whole turn), so a transcript that is missing, empty or behind
+    can neither hide this turn's call nor lend an older turn's, a queued prompt in the middle of the turn does not cut
+    it, and a prompt row never written does not lose it. The rows carry no agent, so a subagent's calls under the same
+    session count too. The transcript's turn (main-thread calls since the person's last typed prompt) is used only when
+    the session has no rows (hooks installed mid-session), the `tools` piece is off, the session id is empty (logged),
+    or the read fails (logged). When neither can be read, a note with `tool` acts: a verdict, never a silent pass.
   - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
     the note acts only when a line matches.
   - `notanswer`: the same form: the note acts only when NO line of the answer matches. An empty answer (a turn that
@@ -565,7 +567,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
     `notanswer` acts on it.
   - The last answer: Claude Code's `last_assistant_message` field of the Stop input when it sends one; else the text
     blocks of the transcript's assistant entries after the turn's last tool call.
-  - `in` and `notin` keep their meaning at `stop`: the turn's prompt.
+  - `in` and `notin` keep their meaning at `stop`: the turn's prompt (the transcript's when it holds a turn, since it
+    passes over the entries the harness puts in the person's role; else the turn's last prompt row).
   - Warning: a block note with none of `tool`, `answer`, `notanswer` and `in` acts at every stop (once in a row, by the
     rule above). Give it at least one.
 - `say` and `block` may both sit at `stop`; a say at `stop` is unchanged.
@@ -575,7 +578,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   answer line that `answer` matches, no answer line that `notanswer` matches, the prompt's `in` and `notin`), at most
   once in a row, and never over a Stop gate's own block; with no `stop` note on, Stop answers as before.
 - DEFERRED, on purpose: `block`, `answer` and `notanswer` at `substop`; `in`/`notin` and the fallback answer still read
-  the transcript, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in` off such notes); a
+  the transcript when it holds a turn, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in`
+  off such notes); a stop whose own row was never written (a hook that timed out) leaves its calls in the next turn; a
   check that ALL of several lines exist in one note. The block-kind gate (answer blocks of kind `problem:` and
   `solution:` whose keys are checked in kv) is a later user of this action.
 - `notanswer` is per line: a note acts when NO line matches, so one note over `(need|spec|how)` passes as soon as ANY
@@ -632,7 +636,8 @@ step and the ack that marks it done; when nothing is left, the turn ends as befo
   `HookOnPop`, tool `stop/<name>`, input the mark `<prefix> plan=<n> now=<m> top=<t>` (the plan prefix, the two cursors
   and the highest seq of the urgent list's live items at that block). A stop that a Stop hook already blocked
   (`stop_hook_active`) reads the latest mark of THIS turn: the session's rows after its last `UserPromptSubmit` row (all
-  its rows when it has none), the turn `tool` at stop reads too (store.TurnInput). It passes only when that mark names
+  its rows when it has none; store.TurnInput: the mark is written before the turn's first Stop row, so the verdicts'
+  Stop-row cut would lose it). It passes only when that mark names
   the same prefix and nothing moved: neither cursor is past the mark's and no urgent item above its top was pushed.
   Else it blocks: no mark this turn (another block won the first stop, or the mark is an earlier turn's), a mark of
   another prefix, an ack since, or new urgent work (urgent work never waits a turn). Every repeat block needs an ack or

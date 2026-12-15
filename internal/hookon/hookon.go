@@ -99,11 +99,13 @@ type MatchIn struct {
 	Description string
 	// Tools are the names of the turn's calls (stop: every main-thread call since the person's last prompt, in order) and
 	// Answer the turn's last answer (stop): what a stop note's tool, answer and notanswer read.
-	Tools   []string
-	Answer  string
-	Session string
-	Notes   []Note
-	Roles   system.Roles
+	Tools []string
+	// ToolsUnknown (stop): the turn could not be read (no rows, no transcript); a stop note's tool then holds.
+	ToolsUnknown bool
+	Answer       string
+	Session      string
+	Notes        []Note
+	Roles        system.Roles
 }
 
 // Match finds the notes that match one event.
@@ -119,7 +121,7 @@ func Match(in MatchIn) MatchOut {
 		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: act.Recall, Scouts: act.Scouts}))
 	cmd := know.BashCommand(in.Tool, in.Input)
 	return domain.Match(domain.MatchIn{Event: in.Event, Tool: in.Tool, Text: text, Result: in.Result, Failed: in.Failed,
-		Description: in.Description, Tools: in.Tools, Answer: in.Answer, Command: cmd, Words: wordsOf(cmd, in.Notes, in.Event),
+		Description: in.Description, Tools: in.Tools, ToolsUnknown: in.ToolsUnknown, Answer: in.Answer, Command: cmd, Words: wordsOf(cmd, in.Notes, in.Event),
 		Session: in.Session, Notes: in.Notes, Free: free})
 }
 
