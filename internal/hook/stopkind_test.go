@@ -114,13 +114,21 @@ func TestKindPassesAProblemTheTurnRead(t *testing.T) {
 	}
 }
 
-// (iv) A stop a hook already blocked this turn is not judged twice.
+// (iv) End to end: the first Stop of a turn with a no-kind answer blocks; the second Stop of the same turn, which the
+// harness marks stop_hook_active, passes with the same answer: it is not judged twice.
 func TestKindJudgesOncePerTurn(t *testing.T) {
 	r := newRig(t)
 	r.kindNotes("block")
+	const answer = "a plain answer with no kind line"
 	tp := r.transcript(userLine)
-	if got := r.kindStop(tp, "a plain answer with no kind line", true); strings.Contains(got, "block") {
-		t.Fatalf("blocked twice: %s", got)
+	first := r.kindStop(tp, answer, false) // the transcript now ends with the answer, as it does at the second Stop
+	for _, want := range []string{`"decision":"block"`, "block 1"} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("the first stop lacks %q: %s", want, first)
+		}
+	}
+	if second := r.raw("Stop", r.kindEvent(tp, answer, true)); second != "" {
+		t.Fatalf("blocked twice: %s", second)
 	}
 }
 
