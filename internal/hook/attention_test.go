@@ -175,13 +175,13 @@ func TestAttentionSkipsHarnessFramesInPrompts(t *testing.T) {
 func TestAttentionGoesOnWhenTheScoreMarksDoNotRead(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("log")
-	r.kv("global/hooks/score/marks", "(")
+	r.kv("global/hook/score/marks", "(")
 	r.turnOne()
 	got, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "attention: 79 cut-out") || !strings.Contains(got, "hooks/score/marks") {
+	if !strings.Contains(got, "attention: 79 cut-out") || !strings.Contains(got, "hook/score/marks") {
 		t.Fatalf("attention silent or the broken note not named: %q", got)
 	}
 }
@@ -207,7 +207,7 @@ func TestAttentionSkipsTheOtherDefaultFrames(t *testing.T) {
 func TestAttentionMatchesAMultiLineFrameAsOneLine(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("log")
-	r.kv("global/hooks/score/skip", `^\[subagent hand-back\] line one line two$`)
+	r.kv("global/hook/score/skip", `^\[subagent hand-back\] line one line two$`)
 	for i := 0; i < 2; i++ {
 		r.raw("UserPromptSubmit", `{"session_id":"s5","prompt":"[subagent hand-back] line one\nline two"}`)
 	}
@@ -220,11 +220,11 @@ func TestAttentionMatchesAMultiLineFrameAsOneLine(t *testing.T) {
 	}
 }
 
-// A hooks/score/skip note replaces the role: its frame is skipped and the default frames are now counted.
+// A hook/score/skip note replaces the role: its frame is skipped and the default frames are now counted.
 func TestAttentionSkipNoteReplacesTheRole(t *testing.T) {
 	r := newRig(t)
 	r.attentionNotes("log")
-	r.kv("global/hooks/score/skip", "^made-up-frame:")
+	r.kv("global/hook/score/skip", "^made-up-frame:")
 	for i := 0; i < 2; i++ {
 		r.raw("UserPromptSubmit", `{"session_id":"s6","prompt":"made-up-frame: x"}`)
 		r.raw("UserPromptSubmit", `{"session_id":"s6","prompt":"[subagent hand-back] made-up report"}`)
