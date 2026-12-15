@@ -22,16 +22,18 @@ Judge is pure: no clock, store, file or process; the shell reads, Judge decides.
 ## Split (the blocks of an answer)
 
 - Lines are split on "\n". A line inside a fenced code block (between two lines whose trimmed text starts with three
-  backticks) is never a kind line.
+  backticks) is never a kind line. A fence line with no closing fence line after it opens nothing: it and the lines
+  after it are read as plain lines (an answer cut mid-fence cannot hide a later block).
 - A kind line is a line whose text, after trimming spaces, cutting one leading `- ` or `* ` and the markdown bold marks
   `**` around the word, starts with `problem:`, `solution:` or `neutral:` (case-insensitive). Forms taken: `problem: k`,
   `- problem: k`, `**problem:** k`, `**problem**: k`.
 - Each kind line starts a new block; the block holds its lines up to the next kind line.
 - The lines before the first kind line are the lead. A lead whose every non-blank line starts (trimmed, lowercased) with
-  one of Lead (default DefaultLead: `attention:`, `neglected:`, `sit/`) is no block. Any other non-blank lead is block 1
-  with Kind "".
-- Key: for problem and solution, the first word after the kind's colon, with backticks, `*` and a trailing `.`, `,`,
-  `;` or `:` cut, then Norm. A word with no `/` is no key (Key ""). Neutral has no key.
+  one of Lead (nil: DefaultLead `attention:`, `neglected:`, `sit/`; an empty prefix in Lead is skipped, never a match
+  for every line; an empty non-nil Lead allows nothing) is no block. Any other non-blank lead is block 1 with Kind "".
+- Key: for problem and solution, the first word after the kind's colon, with backticks, `*`, quotes (`"`, `'`) and
+  brackets (`(`, `[`, `{`) cut from its front and those plus `)`, `]`, `}`, `.`, `,`, `;`, `:` cut from its end; a word
+  with no `/` then is no key (Key ""); else Key = Norm(word). Neutral has no key.
 - N is the block's place, from 1, counting the lead block when there is one.
 - An answer that is empty or only spaces has no blocks.
 
@@ -42,8 +44,9 @@ and `known/x@proj` are one key.
 
 ## Evidence (a proof in text)
 
-True when the text holds any of: a hex word of 7 to 40 characters with at least one digit and one letter a-f (a sha);
-`rc=N` or `rc N`; `exit N` or `exit code N`; `N/M` (a count); `run N` or `run #N`; `#N` (a PR or an issue). Dates
+True when the text holds any of: a hex word of 7 to 40 characters, any case, with at least one digit and one letter a-f
+(a sha); `rc=N` or `rc N`; `exit N` or `exit code N`; `N/M` (a count; a slash date such as `12/15` reads as one too, on
+purpose: the count form cannot tell them apart); `run N` or `run #N`; `#N` (a PR or an issue). Dashed dates
 (`2026-12-15`, `12-15`) are none of these.
 
 ## Rank (the solutions of one problem)
@@ -67,8 +70,10 @@ For each block:
   is K, else `block N solution: no kv_link solved_by for K in this turn`; and Evidence(block text), else
   `block N solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block`.
 
-Out: Count = the number of findings; Block = Count > 0; Reason = "answer blocks: " + the findings joined by "\n".
-In.Calls and In.Solutions may be nil.
+Out: Count = the number of findings (a solutions finding with its lines is one); Block = Count > 0; Reason = "answer
+blocks: " + the findings joined by "\n" when Count > 0, else "" (a pass says nothing). The same key in two blocks is
+judged in each (two findings). In.Calls and In.Solutions may be nil. In.Solutions is looked up by Norm(key): Judge
+reads a map keyed `global/known/x` or `known/x@p` as `known/x` (lists of one normalised key are joined).
 
 ## PROMISE
 
