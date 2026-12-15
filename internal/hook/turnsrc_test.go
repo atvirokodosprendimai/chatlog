@@ -5,8 +5,11 @@ package hook
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
 // The one turn reader (know.TurnFrom, internal/know/domain/turnsrc_words.md) through the real hook entries: the four
@@ -100,6 +103,31 @@ func TestStopNoteReadsOneTurnFromTheRowsInItsFourEdges(t *testing.T) {
 		r.kv(tsNote...)
 		if got := r.tsStop("", ""); !strings.Contains(got, `"decision":"block"`) {
 			t.Fatalf("want block, got %q", got)
+		}
+	})
+	t.Run("F1 a say note's tool still sees the turn's call after a block note refused the first stop", func(t *testing.T) {
+		r := newRig(t)
+		r.kv(tsNote...)
+		r.kv("hook/on/stop/seen", "on", "hook/on/stop/seen/tool", "mcp__tracker__.*", "hook/on/stop/seen/action", "say tracker call seen")
+		r.tsPrompt("s1", "", "take issue 7")
+		r.tsTool("s1", "", "mcp__tracker__issue_get", "t1", `{"id":7}`)
+		if got := r.tsStop("s1", r.transcript(tsAsk, tsCall, tsResult, tsSaid)); !blocked(got) {
+			t.Fatalf("the first stop is blocked by the block note, got %q", got)
+		}
+		r.tsTool("s1", "", "Edit", "t2", `{"file_path":"a"}`)
+		second := r.tsHook("Stop", "s1", r.transcript(tsAsk, tsCall, tsResult, tsSaid), `"stop_hook_active":true,"last_assistant_message":"I fixed it."`)
+		if !strings.Contains(second, "tracker call seen") {
+			t.Fatalf("the blocked stop ended no turn: the tracker call is still in it and the say note says, got %q", second)
+		}
+		var stops []store.Event
+		for _, e := range r.events() {
+			if e.Event == "Stop" {
+				stops = append(stops, e)
+			}
+		}
+		sort.Slice(stops, func(i, j int) bool { return stops[i].ID < stops[j].ID })
+		if len(stops) != 2 || stops[0].Output != "[stop blocked]" || stops[1].Output != "" {
+			t.Fatalf("the blocked stop's row is marked, the unblocked one's is not: %+v", stops)
 		}
 	})
 }

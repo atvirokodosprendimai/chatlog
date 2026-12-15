@@ -62,7 +62,8 @@ const turnRowsLimit = 2000
 // turn (turnOf) and, when the tools piece is on, the session's own hook rows. The rows are read when they win
 // (preferRows: a stop note's tools) or when the transcript holds no turn (missing, empty or no path: opencode); a
 // subagent's call is judged by its own transcript only, the rows carry no agent. A read that fails is returned for the
-// log and the turn then comes from the transcript alone; so is a row source that was not used when preferRows wanted it.
+// log and the turn then comes from the transcript alone. Nothing else is logged but TurnFrom's Note (an empty session
+// id), and only when preferRows wanted the rows: a turn that comes from the transcript is not logged.
 func (d Deps) turn(ctx context.Context, in Input, preferRows bool) (know.TurnFromOut, error) {
 	tr, err := d.turnOf(in)
 	errs := []error{err}
@@ -76,7 +77,9 @@ func (d Deps) turn(ctx context.Context, in Input, preferRows bool) (know.TurnFro
 		} else {
 			read = true
 			for _, e := range evs {
-				rows = append(rows, know.Row{Event: e.Event, Tool: e.Tool, ToolUseID: e.ToolUseID, Input: e.Input})
+				// a Stop row whose stop a hook blocked ended no turn: the hook marked its output
+				rows = append(rows, know.Row{Event: e.Event, Tool: e.Tool, ToolUseID: e.ToolUseID, Input: e.Input,
+					Blocked: e.Event == "Stop" && e.Output == know.StopBlockedMark})
 			}
 		}
 	}

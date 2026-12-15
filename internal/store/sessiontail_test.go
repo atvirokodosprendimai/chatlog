@@ -22,7 +22,7 @@ func TestSessionTailReadsTheLatestNamedRowsOfOneSession(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	add := func(session, event, tool string) {
 		t.Helper()
-		if _, err := st.AddEvent(ctx, Event{Time: at, Event: event, Session: session, Tool: tool, Input: event + ":" + tool}); err != nil {
+		if _, err := st.AddEvent(ctx, Event{Time: at, Event: event, Session: session, Tool: tool, Input: event + ":" + tool, Output: "out:" + event + ":" + tool}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,6 +57,9 @@ func TestSessionTailReadsTheLatestNamedRowsOfOneSession(t *testing.T) {
 	}
 	if rows[0].ID >= rows[1].ID || rows[1].Session != "s1" || rows[1].Tool != "Bash" || !rows[1].Time.Equal(at) {
 		t.Fatalf("every column is read as Events reads it: %+v", rows[1])
+	}
+	if rows[1].Output != "" || rows[2].Output != "out:Stop:" {
+		t.Fatalf("a tool row comes back with no output, a Stop row with its output: %q %q", rows[1].Output, rows[2].Output)
 	}
 	if got, want := inputs(tail("s1", 2, all...)), []string{"UserPromptSubmit:", "PostToolUse:Read"}; !slices.Equal(got, want) {
 		t.Fatalf("the limit keeps the newest, still oldest first: %v want %v", got, want)
