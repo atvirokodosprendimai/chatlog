@@ -475,6 +475,15 @@ func TestJudge(t *testing.T) {
 			In{Answer: "1. problem: k/x\n## problem: k/y"},
 			blocked("block 1 problem: k/x was neither kv_read nor kv_written in this turn",
 				"block 2 problem: k/y was neither kv_read nor kv_written in this turn")},
+		{"solution: a key that looks like a sha is not its own proof",
+			In{Answer: "solution: known/p-a1b2c3d", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			blocked("block 1 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+		{"solution: a sha after the key is a proof",
+			In{Answer: "solution: known/p-a1b2c3d fixed in 3f2a9c1", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			Out{}},
+		{"solution: a proof on a later line of the block counts",
+			In{Answer: "solution: known/p-a1b2c3d\nrc=0", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			Out{}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

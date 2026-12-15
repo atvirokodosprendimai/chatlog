@@ -317,10 +317,24 @@ func judgeSolution(in In, b Block, n string) []string {
 	if !linked {
 		finds = append(finds, "block "+n+" solution: no kv_link solved_by for "+b.Key+" in this turn")
 	}
-	if !Evidence(b.Text) {
+	if !Evidence(proofText(b.Text)) {
 		finds = append(finds, "block "+n+" solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")
 	}
 	return finds
+}
+
+// proofText is a solution block's text with its kind word and its key cut from the first line: what a proof is looked
+// for in (a key that looks like a sha is not its own proof).
+func proofText(text string) string {
+	first, tail, more := strings.Cut(text, "\n")
+	_, rest, _ := kindLine(first)
+	if f := strings.Fields(rest); len(f) > 0 {
+		rest = rest[strings.Index(rest, f[0])+len(f[0]):]
+	}
+	if more {
+		return rest + "\n" + tail
+	}
+	return rest
 }
 
 // firstLine is the first line of s, trimmed, cut to n bytes, backed up to a rune start.
