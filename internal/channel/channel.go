@@ -26,6 +26,10 @@ const Capability = "claude/channel"
 // CoordNotePrefix is the key prefix of the kv note that names the session coordinating an agent (fleet/coord/<name>).
 const CoordNotePrefix = domain.CoordNotePrefix
 
+// bornOnError is what a coordinator session's start is read as when the server cannot say: a clear, so the push is
+// sent (a push is never lost on a doubt).
+const bornOnError = "clear"
+
 // Filter is what this session wants: its own project's events and the global ones, under one of the prefixes; and, when
 // Knowledge is on, the knowledge lines (package knowpush): every one that names no scope, and a scope's only when the
 // session's wake follows its node.
@@ -70,6 +74,9 @@ type TranslateIn struct {
 	// only for an agent/<name> line that passed the prefix and project checks and only when Filter.Session is set; nil:
 	// no coordinator.
 	Coord func(project, agent string) string
+	// Born is asked for the SessionStart source of the coordinator session ("" when unknown), only when the coordinator
+	// is not this session; nil: "" (see domain.Deliver).
+	Born func(session string) string
 }
 
 // TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false). Knowledge says

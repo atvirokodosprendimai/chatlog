@@ -353,11 +353,10 @@ func TestModeNoteReadsOwnThenUsedThenGlobal(t *testing.T) {
 	}
 }
 
-// An agent's push reaches the session its coordinator note names and not another: through the stdio server, with the
-// coordinator read by a fake port (made-up agents and session ids). The other session's push comes first in the file, so
-// the first notification being the own one shows the other was not sent.
-func TestStdioServerSendsAnAgentPushOnlyToItsCoordinator(t *testing.T) {
-	const own, other = "11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002"
+// stdioFirstChannelNote serves run (its File and Watch are set here) through the stdio server, appends lines to the
+// events file once the emitter has sized it, and returns the params of the first notification the client receives.
+func stdioFirstChannelNote(t *testing.T, run *channel.RunIn, lines string) map[string]any {
+	t.Helper()
 	events := filepath.Join(t.TempDir(), "queue-events.jsonl")
 	if err := os.WriteFile(events, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -369,18 +368,10 @@ func TestStdioServerSendsAnAgentPushOnlyToItsCoordinator(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	file := &sizedFile{OSFile: channel.OSFile{Path: events}, sized: make(chan struct{})}
-	coords := map[string]string{"crewa": own, "crewb": other}
+	run.File, run.Watch = file, wake
 	go func() {
 		done <- serve(ctx, stdioIn{Server: newServerFor(nil, "test", project.ID{Key: "KEY", Name: "x"}), Stdin: inR, Stdout: outW,
-			Log: func(s string) { t.Log(s) },
-			Channel: &channel.RunIn{File: file, Watch: wake,
-				Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}, Session: own},
-				Coord: func(_ context.Context, project, agent string) (string, error) {
-					if project != "KEY" {
-						t.Errorf("the coordinator is read in the event's project: %q", project)
-					}
-					return coords[agent], nil
-				}}})
+			Log: func(s string) { t.Log(s) }, Channel: run})
 	}()
 	out := bufio.NewScanner(outR)
 	send := func(s string) {
@@ -408,19 +399,108 @@ func TestStdioServerSendsAnAgentPushOnlyToItsCoordinator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"project":"KEY","prefix":"agent/crewb","seq":1,"key":"agent/crewb/000001","item":"for the other"}` + "\n" +
-		`{"project":"KEY","prefix":"agent/crewa","seq":2,"key":"agent/crewa/000002","item":"for me"}` + "\n"); err != nil {
+	if _, err := f.WriteString(lines); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
 	wake <- struct{}{}
 	params, _ := next()["params"].(map[string]any)
-	if params["content"] != "agent/crewa 2 for me" {
-		t.Fatalf("the own agent's push comes first (the other session's agent is not sent): %v", params)
-	}
 	inW.Close()
 	if err := <-done; err != nil {
 		t.Fatalf("serve: %v", err)
+	}
+	return params
+}
+
+// An agent's push reaches the session its coordinator note names and not another: through the stdio server, with the
+// coordinator read by a fake port (made-up agents and session ids). The other session's push comes first in the file, so
+// the first notification being the own one shows the other was not sent.
+func TestStdioServerSendsAnAgentPushOnlyToItsCoordinator(t *testing.T) {
+	const own, other = "11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002"
+	coords := map[string]string{"crewa": own, "crewb": other}
+	params := stdioFirstChannelNote(t, &channel.RunIn{
+		Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}, Session: own},
+		Coord: func(_ context.Context, project, agent string) (string, error) {
+			if project != "KEY" {
+				t.Errorf("the coordinator is read in the event's project: %q", project)
+			}
+			return coords[agent], nil
+		}},
+		`{"project":"KEY","prefix":"agent/crewb","seq":1,"key":"agent/crewb/000001","item":"for the other"}`+"\n"+
+			`{"project":"KEY","prefix":"agent/crewa","seq":2,"key":"agent/crewa/000002","item":"for me"}`+"\n")
+	if params["content"] != "agent/crewa 2 for me" {
+		t.Fatalf("the own agent's push comes first (the other session's agent is not sent): %v", params)
+	}
+}
+
+// After a /clear the coordinator session has a new id while this server keeps the old one from its env: a push whose
+// coordinator differs but began by clear is sent, one whose coordinator began by startup is not (made-up ids). The
+// startup coordinator's push comes first, so the first notification being the successor's shows it was not sent.
+func TestStdioServerSendsAnAgentPushOfASuccessorCoordinator(t *testing.T) {
+	const own, other, successor = "11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002", "33333333-aaaa-4bbb-8ccc-000000000003"
+	coords := map[string]string{"crewb": other, "crewc": successor}
+	born := map[string]string{other: "startup", successor: "clear"}
+	var mu sync.Mutex
+	var asked []string
+	params := stdioFirstChannelNote(t, &channel.RunIn{
+		Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}, Session: own},
+		Coord:  func(_ context.Context, _, agent string) (string, error) { return coords[agent], nil },
+		Born: func(_ context.Context, session string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, session)
+			return born[session], nil
+		}},
+		`{"project":"KEY","prefix":"agent/crewb","seq":1,"key":"agent/crewb/000001","item":"for the other"}`+"\n"+
+			`{"project":"KEY","prefix":"agent/crewc","seq":2,"key":"agent/crewc/000002","item":"after the clear"}`+"\n")
+	if params["content"] != "agent/crewc 2 after the clear" {
+		t.Fatalf("the successor's push comes first (the startup coordinator's is not sent): %v", params)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(asked, []string{other, successor}) {
+		t.Fatalf("how each coordinator began is asked once per push: %v", asked)
+	}
+}
+
+// A start that cannot be read is a doubt: the push is sent (a push is never lost).
+func TestStdioServerSendsAnAgentPushWhenTheCoordinatorsStartIsNotReadable(t *testing.T) {
+	const own, other = "11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002"
+	params := stdioFirstChannelNote(t, &channel.RunIn{
+		Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}, Session: own},
+		Coord:  func(context.Context, string, string) (string, error) { return other, nil },
+		Born: func(context.Context, string) (string, error) {
+			return "", errors.New("a server from before /session/born")
+		}},
+		`{"project":"KEY","prefix":"agent/crewb","seq":1,"key":"agent/crewb/000001","item":"unknown start"}`+"\n")
+	if params["content"] != "agent/crewb 1 unknown start" {
+		t.Fatalf("the push is sent: %v", params)
+	}
+}
+
+// The client asks the server how a session began: the source of its earliest SessionStart row, "" for none.
+func TestBornReadsHowASessionBeganThroughTheServer(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.AddEvent(t.Context(), store.Event{Event: "SessionStart", Session: "s1", Input: "clear"}); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	c := api.NewClient(sock)
+	for session, want := range map[string]string{"s1": "clear", "s2": ""} {
+		if out, err := c.Born(t.Context(), api.BornIn{Session: session}); err != nil || out.Source != want {
+			t.Errorf("session %s: %+v %v, want source %q", session, out, err, want)
+		}
 	}
 }
 

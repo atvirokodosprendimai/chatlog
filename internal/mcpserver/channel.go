@@ -114,6 +114,10 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 		run.Coord = func(ctx context.Context, project, agent string) (string, error) {
 			return coordNote(ctx, in.Client, project, agent)
 		}
+		run.Born = func(ctx context.Context, session string) (string, error) {
+			out, err := in.Client.Born(ctx, api.BornIn{Session: session})
+			return out.Source, err
+		}
 	}
 	if in.Channel.Knowledge {
 		run.Follows = func(ctx context.Context) (channel.FollowsOut, error) {

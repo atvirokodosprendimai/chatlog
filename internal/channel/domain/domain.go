@@ -62,9 +62,11 @@ type TranslateIn struct {
 	KnowledgeLine func(key string) string
 	// Session is this session's own id ("" when the server does not know it); Coord is asked for the id of the session
 	// that coordinates agent <name> in a project (the note CoordNotePrefix+name; "" when none), only for an agent/ line
-	// that passed the prefix and project checks; nil: no coordinator (see Deliver).
+	// that passed the prefix and project checks; nil: no coordinator (see Deliver). Born is asked for the SessionStart
+	// source of that coordinator session ("" when unknown), only when the coordinator differs from Session; nil: "".
 	Session string
 	Coord   func(project, agent string) string
+	Born    func(session string) string
 }
 
 // TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false). Knowledge says
@@ -105,7 +107,12 @@ func Translate(in TranslateIn) TranslateOut {
 	if name, ok := agentName(e.Prefix); ok && in.Coord != nil && strings.TrimSpace(in.Session) != "" {
 		coord = in.Coord(e.Project, name)
 	}
-	if d := Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session}); !d.Send {
+	d := Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session})
+	if !d.Send && in.Born != nil {
+		// a mismatch: the coordinator may be this session's successor after a clear or compaction, so ask how it began
+		d = Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session, CoordBorn: in.Born(strings.TrimSpace(coord))})
+	}
+	if !d.Send {
 		return TranslateOut{Skip: d.Skip}
 	}
 	item := e.Item

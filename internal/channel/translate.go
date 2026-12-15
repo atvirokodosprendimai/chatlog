@@ -29,6 +29,7 @@ func translateIn(in TranslateIn) domain.TranslateIn {
 		OwnNode:         func(scope string) bool { return ownNode(f.Roles, f.OwnFollows, scope) },
 		Session:         f.Session,
 		Coord:           in.Coord,
+		Born:            in.Born,
 	}
 }
 

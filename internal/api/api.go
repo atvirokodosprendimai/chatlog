@@ -496,6 +496,7 @@ func Serve(in ServeIn) http.Handler {
 		}
 		reply(w, Tail{Items: items, Next: next}, err)
 	})
+	mux.HandleFunc("GET "+BornPath, bornRoute(svc))
 	mux.HandleFunc("POST "+HookPath, func(w http.ResponseWriter, r *http.Request) {
 		// no handler: the answer of a server from before /hook, whatever the body, so the client handles the event itself
 		if in.Hook == nil {
