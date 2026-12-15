@@ -65,6 +65,24 @@ func TestSplit(t *testing.T) {
 		{"fence in the lead hides its kind line",
 			SplitIn{Answer: "```\nproblem: known/x\n```"},
 			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "```\nproblem: known/x\n```"}}}},
+		{"fence: an unclosed fence opens nothing, a later kind line is read",
+			SplitIn{Answer: "neutral: a\n```\nproblem: known/x"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```"},
+				{N: 2, Kind: Problem, Key: "known/x", Text: "problem: known/x"},
+			}}},
+		{"fence: two fences pair and still hide",
+			SplitIn{Answer: "```\nproblem: known/x\n```\nneutral: b"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "```\nproblem: known/x\n```"},
+				{N: 2, Kind: Neutral, Text: "neutral: b"},
+			}}},
+		{"fence: three fences, the third has no partner and opens nothing",
+			SplitIn{Answer: "neutral: a\n```\nproblem: known/x\n```\n```\nproblem: known/y"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```\nproblem: known/x\n```\n```"},
+				{N: 2, Kind: Problem, Key: "known/y", Text: "problem: known/y"},
+			}}},
 		{"key cut: backticks and trailing dot",
 			SplitIn{Answer: "problem: `known/x`."},
 			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: `known/x`."}}}},
@@ -77,6 +95,27 @@ func TestSplit(t *testing.T) {
 		{"key cut: semicolon",
 			SplitIn{Answer: "problem: known/x;"},
 			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: known/x;"}}}},
+		{"key cut: parentheses",
+			SplitIn{Answer: "problem: (known/x)"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: (known/x)"}}}},
+		{"key cut: closing bracket",
+			SplitIn{Answer: "problem: known/x]"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: known/x]"}}}},
+		{"key cut: double quotes",
+			SplitIn{Answer: "problem: \"known/x\""},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: \"known/x\""}}}},
+		{"key cut: single quotes and comma",
+			SplitIn{Answer: "solution: 'rule/y',"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Solution, Key: "rule/y", Text: "solution: 'rule/y',"}}}},
+		{"key cut: square and curly brackets",
+			SplitIn{Answer: "problem: [known/x]\nproblem: {known/z}"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Problem, Key: "known/x", Text: "problem: [known/x]"},
+				{N: 2, Kind: Problem, Key: "known/z", Text: "problem: {known/z}"},
+			}}},
+		{"key cut: global/ is cut by Norm after the trim",
+			SplitIn{Answer: "problem: global/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "x", Text: "problem: global/x"}}}},
 		{"key is normalised: global/ and @label",
 			SplitIn{Answer: "problem: global/known/x@proj"},
 			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: global/known/x@proj"}}}},
@@ -103,6 +142,18 @@ func TestSplit(t *testing.T) {
 			}}},
 		{"empty non-nil lead allows nothing",
 			SplitIn{Answer: "attention: a\nneutral: x", Lead: []string{}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "attention: a"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+		{"an empty prefix in lead is skipped, it never matches every line",
+			SplitIn{Answer: "hello\nneutral: x", Lead: []string{"", "hi:"}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "hello"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+		{"a lead of only an empty prefix allows nothing",
+			SplitIn{Answer: "attention: a\nneutral: x", Lead: []string{""}},
 			SplitOut{Blocks: []Block{
 				{N: 1, Kind: "", Text: "attention: a"},
 				{N: 2, Kind: Neutral, Text: "neutral: x"},
@@ -145,6 +196,13 @@ func TestEvidence(t *testing.T) {
 		{"fixed in 3f2a9c1", true},
 		{"commit d314f9387 ok", true},
 		{"abcdef0", true},
+		{"fixed in 3F2A9C1", true},
+		{"ABCDEF0", true},
+		{"DEADBEEF", false},
+		{strings.Repeat("a1", 20), true},
+		{strings.Repeat("A1", 20), true},
+		{"12/15", true},
+		{"on 12/15 it", true},
 		{"abcde0", false},
 		{"deadbeef", false},
 		{"1234567", false},
@@ -300,6 +358,38 @@ func TestJudge(t *testing.T) {
 		{"problem 5 sols: calls present change nothing",
 			In{Answer: "problem: " + prob, Calls: writes(prob), Solutions: sols5()},
 			blocked(hdrSols + "\n  - rule/s-b: fixed in 3f2a9c1\n  - rule/s-a: fixed, rc=0\n  - rule/s-c: maybe")},
+		{"problem: solutions are looked up by Norm, whatever the spelling of their key",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{
+				"global/" + prob: {{Key: "rule/s-g", Head: "from global", Time: 1}},
+				prob + "@p":      {{Key: "rule/s-p", Head: "from p", Time: 2}},
+			}},
+			blocked(hdrSols + "\n  - rule/s-p: from p\n  - rule/s-g: from global")},
+		{"problem: solutions under a spelled key do not count for another problem",
+			In{Answer: "problem: known/made-up-z", Solutions: map[string][]Sol{"global/" + prob: {{Key: "rule/s-g"}}}},
+			blocked("block 1 problem: known/made-up-z was neither kv_read nor kv_written in this turn")},
+		{"head cut: a 2-byte rune straddling byte SolHead is dropped whole",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {{Key: "rule/s-h", Head: strings.Repeat("y", SolHead-1) + "é tail"}}}},
+			blocked(hdrSols + "\n  - rule/s-h: " + strings.Repeat("y", SolHead-1))},
+		{"head cut: a 3-byte rune straddling byte SolHead is dropped whole",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {{Key: "rule/s-h", Head: strings.Repeat("y", SolHead-2) + "€ tail"}}}},
+			blocked(hdrSols + "\n  - rule/s-h: " + strings.Repeat("y", SolHead-2))},
+		{"head cut: a rune that ends exactly at SolHead stays",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {{Key: "rule/s-h", Head: strings.Repeat("y", SolHead-2) + "é tail"}}}},
+			blocked(hdrSols + "\n  - rule/s-h: " + strings.Repeat("y", SolHead-2) + "é")},
+		{"head cut: a rune starting at byte SolHead is dropped",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {{Key: "rule/s-h", Head: strings.Repeat("y", SolHead) + "é"}}}},
+			blocked(hdrSols + "\n  - rule/s-h: " + strings.Repeat("y", SolHead))},
+		// custom lead, repeated keys
+		{"custom Lead: its prefix is a lead, not a block", In{Answer: "hi: there\nneutral: x", Lead: []string{"hi:"}}, Out{}},
+		{"custom Lead: a default prefix is a block of kind none", In{Answer: "attention: a\nneutral: x", Lead: []string{"hi:"}}, blocked(noKind)},
+		{"the same problem key in two blocks gives two findings",
+			In{Answer: "problem: " + prob + "\nproblem: " + prob},
+			blocked(missRead, "block 2 problem: known/made-up-x was neither kv_read nor kv_written in this turn")},
+		{"the same problem key in two blocks, each carries the solutions",
+			In{Answer: "problem: " + prob + "\nproblem: " + prob, Solutions: one},
+			blocked(hdrSols+"\n  - rule/s-one: the cure",
+				"block 2 problem: known/made-up-x has known solutions, answer with them:\n  - rule/s-one: the cure")},
+		{"no findings: the reason is empty and the count 0", In{Answer: "neutral: a\nneutral: b", Calls: reads(prob)}, Out{Block: false, Reason: "", Count: 0}},
 		// solution
 		{"solution 0 sols: no link, no proof", In{Answer: "solution: " + solu + " done"}, blocked(missLink, missProv)},
 		{"solution: link solved_by and proof", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, Out{}},
@@ -317,6 +407,15 @@ func TestJudge(t *testing.T) {
 		{"solution no key", In{Answer: "solution: no key rc=0"}, blocked("block 1 solution: no key")},
 		// several blocks
 		{"two good blocks pass", In{Answer: "problem: " + prob + "\nsolution: " + solu + " rc=0", Calls: append(reads(prob), links(prob, "solved_by", solu)...)}, Out{}},
+		{"fence: an unclosed fence before a later solution is judged",
+			In{Answer: "neutral: a\n```\nsolution: " + solu + " done"},
+			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+		{"fence: a closed pair still hides a solution", In{Answer: "neutral: a\n```\nsolution: " + solu + " done\n```"}, Out{}},
+		{"fence: three fences, the solution after the third is judged",
+			In{Answer: "neutral: a\n```\nx\n```\n```\nsolution: " + solu + " done"},
+			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -358,5 +457,16 @@ func TestJudgeDoesNotChangeInput(t *testing.T) {
 	Judge(in)
 	if !reflect.DeepEqual(in.Solutions[prob], before) {
 		t.Fatalf("Judge reordered the caller's solutions: %v", in.Solutions[prob])
+	}
+}
+
+func TestJudgeKeepsSolutionsMap(t *testing.T) {
+	m := map[string][]Sol{
+		"global/" + prob: {{Key: "rule/s-g", Time: 1}},
+		prob + "@p":      {{Key: "rule/s-p", Time: 2}},
+	}
+	Judge(In{Answer: "problem: " + prob, Solutions: m})
+	if len(m) != 2 || len(m["global/"+prob]) != 1 || len(m[prob+"@p"]) != 1 || m[prob] != nil {
+		t.Fatalf("Judge changed the caller's map: %v", m)
 	}
 }

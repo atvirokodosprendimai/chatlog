@@ -7,6 +7,7 @@ package stopkind
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -63,13 +64,10 @@ func Split(in SplitIn) SplitOut {
 	var leadLines []string
 	var heads []Block
 	var bodies [][]string
-	fence := false
-	for _, line := range strings.Split(in.Answer, "\n") {
-		isFence := strings.HasPrefix(strings.TrimSpace(line), "```")
-		if isFence {
-			fence = !fence
-		}
-		if !isFence && !fence {
+	lines := strings.Split(in.Answer, "\n")
+	hidden := fencedLines(lines)
+	for i, line := range lines {
+		if !hidden[i] {
 			if kind, rest, ok := kindLine(line); ok {
 				b := Block{Kind: kind}
 				if kind != Neutral {
@@ -98,6 +96,27 @@ func Split(in SplitIn) SplitOut {
 	return SplitOut{Blocks: blocks}
 }
 
+// fencedLines marks the lines of every closed fenced code block, fence lines included. Fence lines pair up in order
+// (first with second, third with fourth); a last fence line with no partner opens nothing and marks nothing.
+func fencedLines(lines []string) []bool {
+	hidden := make([]bool, len(lines))
+	open := -1
+	for i, l := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(l), "```") {
+			continue
+		}
+		if open < 0 {
+			open = i
+			continue
+		}
+		for j := open; j <= i; j++ {
+			hidden[j] = true
+		}
+		open = -1
+	}
+	return hidden
+}
+
 // kindLine reads a kind line: its kind and the text after the colon.
 func kindLine(line string) (kind, rest string, ok bool) {
 	t := strings.TrimSpace(line)
@@ -124,7 +143,7 @@ func keyOf(rest string) string {
 	if len(f) == 0 {
 		return ""
 	}
-	w := strings.TrimRight(strings.TrimLeft(f[0], "`*"), "`*.,;:")
+	w := strings.TrimRight(strings.TrimLeft(f[0], "`*\"'([{"), "`*\"'([{)]}.,;:")
 	if !strings.Contains(w, "/") {
 		return ""
 	}
@@ -140,6 +159,9 @@ func leadIsBlock(lines, lead []string) bool {
 		}
 		allowed := false
 		for _, p := range lead {
+			if p == "" {
+				continue
+			}
 			if strings.HasPrefix(t, strings.ToLower(p)) {
 				allowed = true
 				break
@@ -194,6 +216,7 @@ type Out struct {
 // Judge checks every block of the answer (stopkind_words.md, "Judge").
 func Judge(in In) Out {
 	var finds []string
+	in.Solutions = normSols(in.Solutions)
 	for _, b := range Split(SplitIn{Answer: in.Answer, Lead: in.Lead}).Blocks {
 		n := strconv.Itoa(b.N)
 		switch b.Kind {
@@ -209,6 +232,17 @@ func Judge(in In) Out {
 		return Out{}
 	}
 	return Out{Block: true, Reason: "answer blocks: " + strings.Join(finds, "\n"), Count: len(finds)}
+}
+
+// normSols is the solutions keyed by Norm(key): the lists of keys that read as one are joined, in key order. The
+// input map and its lists are not changed.
+func normSols(m map[string][]Sol) map[string][]Sol {
+	out := make(map[string][]Sol, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		nk := Norm(k)
+		out[nk] = append(out[nk], m[k]...)
+	}
+	return out
 }
 
 func judgeProblem(in In, b Block, n string) []string {
@@ -261,17 +295,17 @@ func judgeSolution(in In, b Block, n string) []string {
 	return finds
 }
 
-// firstLine is the first line of s, trimmed, cut to max bytes at a rune start.
-func firstLine(s string, max int) string {
+// firstLine is the first line of s, trimmed, cut to n bytes, backed up to a rune start.
+func firstLine(s string, n int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
 	s = strings.TrimSpace(s)
-	if len(s) > max {
-		s = s[:max]
-		for len(s) > 0 && !utf8.ValidString(s) {
-			s = s[:len(s)-1]
+	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
 		}
+		s = s[:n]
 	}
 	return s
 }
@@ -307,7 +341,7 @@ func Evidence(text string) bool {
 }
 
 var (
-	shaRe   = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	shaRe   = regexp.MustCompile(`(?i)\b[0-9a-f]{7,40}\b`)
 	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+/\d+\b|\brun #?\d|#\d`)
 )
 
