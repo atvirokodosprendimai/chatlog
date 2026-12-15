@@ -106,6 +106,7 @@ const (
 	SourceNone       = domain.SourceNone
 	SourceStore      = domain.SourceStore
 	SourceTranscript = domain.SourceTranscript
+	StopBlockedMark  = domain.StopBlockedMark
 )
 
 // TurnFrom picks the turn a verdict judges from the session's rows and the transcript's turn.

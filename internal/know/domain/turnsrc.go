@@ -13,7 +13,11 @@ type Row struct {
 	Tool      string // a tool row's tool name
 	ToolUseID string // a tool row's tool_use_id
 	Input     string // a prompt row's prompt; a tool row's input as stored (JSON text, maybe cut)
+	Blocked   bool   // a Stop row of a stop a hook blocked: the turn goes on, so it ends no turn
 }
+
+// StopBlockedMark is the output of a Stop row whose stop a hook blocked (Row.Blocked): such a stop ends no turn.
+const StopBlockedMark = "[stop blocked]"
 
 // TurnSource says where a turn was read.
 type TurnSource string
