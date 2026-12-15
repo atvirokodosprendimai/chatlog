@@ -138,11 +138,11 @@ func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedScopesKnowledge(t *testing
 	go func() {
 		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
 			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned},
-			Follows: func(context.Context) ([]string, error) {
+			Follows: func(context.Context) (FollowsOut, error) {
 				if asked++; asked == 1 {
-					return nil, errors.New("server down")
+					return FollowsOut{}, errors.New("server down")
 				}
-				return []string{"zone/north"}, nil
+				return FollowsOut{All: []string{"zone/north"}}, nil
 			},
 			Send: func(n Notification) error { calls <- n; return nil }})
 	}()
@@ -154,6 +154,38 @@ func TestRunAsksForTheFollowLinesAndSendsOnlyAFollowedScopesKnowledge(t *testing
 	wake <- struct{}{}
 	if n := <-calls; n.Meta["key"] != "memo/b" {
 		t.Fatalf("only the followed scope's line: %+v", n)
+	}
+	select {
+	case n := <-calls:
+		t.Fatalf("one line only, got another: %+v", n)
+	default:
+	}
+}
+
+// In scoped mode the own node comes from the project's own follow lines (FollowsOut.Own), not from the lines of both
+// layers (All): a line of a node only All follows is not sent.
+func TestRunTakesTheOwnNodeFromTheOwnFollowLinesOnly(t *testing.T) {
+	file := newMemFile("")
+	wake := make(chan struct{})
+	calls := make(chan Notification, 10)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	know := func(key, scope string) string {
+		return `{"project":"global","prefix":"knowledge","key":"` + key + `","item":"knowledge: ` + key + ` - h","kind":"memo","islands":["` + scope + `"]}` + "\n"
+	}
+	go func() {
+		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(string) {},
+			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned, Mode: ModeScoped},
+			Follows: func(context.Context) (FollowsOut, error) {
+				return FollowsOut{All: []string{"zone/north", "zone/south"}, Own: []string{"zone/north"}}, nil
+			},
+			Send: func(n Notification) error { calls <- n; return nil }})
+	}()
+	<-file.sized
+	file.append(know("memo/a", "south") + know("memo/b", "north"))
+	wake <- struct{}{}
+	if n := <-calls; n.Meta["key"] != "memo/b" {
+		t.Fatalf("only the own node's line: %+v", n)
 	}
 	select {
 	case n := <-calls:
@@ -177,7 +209,7 @@ func TestRunAsksForTheModeAndInScopedModeSendsOnlyTheOwnNodesKnowledge(t *testin
 	}
 	go func() {
 		_ = Run(ctx, RunIn{File: file, Watch: chanWatcher{wake}, Log: func(s string) { logs <- s },
-			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned, Follows: []string{"zone/north"}},
+			Filter: Filter{Projects: []string{"KEY"}, Knowledge: true, Roles: zoned, OwnFollows: []string{"zone/north"}},
 			Mode: func(context.Context) (string, error) {
 				if asked++; asked == 1 {
 					return "", errors.New("server down")

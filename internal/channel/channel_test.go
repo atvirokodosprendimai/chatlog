@@ -107,7 +107,7 @@ func TestTranslateScopedModeSendsOnlyTheOwnNodesKnowledge(t *testing.T) {
 		return s + "}"
 	}
 	with := func(mode Mode, follows ...string) Filter {
-		return Filter{Projects: []string{"0a1b2c3d"}, Knowledge: true, Roles: zoned, Follows: follows, Mode: mode}
+		return Filter{Projects: []string{"0a1b2c3d"}, Knowledge: true, Roles: zoned, Follows: follows, OwnFollows: follows, Mode: mode}
 	}
 	for _, c := range []struct {
 		name   string
@@ -124,6 +124,8 @@ func TestTranslateScopedModeSendsOnlyTheOwnNodesKnowledge(t *testing.T) {
 		{"scoped: a follow line of every scope does not widen it", line(`"north"`), with(ModeScoped, "zone/"), false},
 		{"scoped: a follow line under the node is not the node", line(`"north"`), with(ModeScoped, "zone/north/sub"), false},
 		{"scoped: no follow lines, nothing", line(`"north"`), with(ModeScoped), false},
+		{"scoped: the global layer's follow line alone is not the own node", line(`"north"`), Filter{Projects: []string{"0a1b2c3d"}, Knowledge: true, Roles: zoned, Follows: []string{"zone/north"}, Mode: ModeScoped}, false},
+		{"scoped: a follow line with a trailing slash is the own node", line(`"north"`), with(ModeScoped, "zone/north/"), true},
 		{"all: an unscoped line is sent", line(""), with(ModeAll, "zone/north"), true},
 		{"all: the common node's line goes to a follower of every scope", line(`"common"`), with(ModeAll, "zone/"), true},
 		{"zero mode is all", line(""), with("", "zone/north"), true},
@@ -134,8 +136,8 @@ func TestTranslateScopedModeSendsOnlyTheOwnNodesKnowledge(t *testing.T) {
 			t.Errorf("%s: send %v, want %v (skip %q)", c.name, out.Send, c.send, out.Skip)
 			continue
 		}
-		if !c.send && out.Skip == "" {
-			t.Errorf("%s: skipped without a reason", c.name)
+		if !c.send && !strings.HasPrefix(out.Skip, "knowledge mode scoped:") {
+			t.Errorf("%s: skip %q does not say the mode skipped it", c.name, out.Skip)
 		}
 	}
 }
