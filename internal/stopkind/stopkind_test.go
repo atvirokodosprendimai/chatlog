@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package stopkind
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestSplit(t *testing.T) {
+	rows := []struct {
+		name string
+		in   SplitIn
+		want SplitOut
+	}{
+		{"empty answer", SplitIn{Answer: ""}, SplitOut{}},
+		{"only spaces", SplitIn{Answer: "  \n\t\n "}, SplitOut{}},
+		{"lead of attention neglected sit lines is no block",
+			SplitIn{Answer: "attention: a\nneglected: b\n\nSit/x y"}, SplitOut{}},
+		{"lead lines then a block: lead is no block, block is 1",
+			SplitIn{Answer: "attention: a\nproblem: known/made-up-x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/made-up-x", Text: "problem: known/made-up-x"}}}},
+		{"other lead is block 1 kind empty",
+			SplitIn{Answer: "hello\nneutral: x"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "hello"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+		{"mixed lead (one allowed, one not) is a block with both lines",
+			SplitIn{Answer: "attention: a\nhello"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "attention: a\nhello"}}}},
+		{"plain text only is block 1 kind empty",
+			SplitIn{Answer: "just words"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "just words"}}}},
+		{"kind word inside a line is not a kind line",
+			SplitIn{Answer: "see problem: known/a"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "see problem: known/a"}}}},
+		{"all forms, case-insensitive, one block each",
+			SplitIn{Answer: "- problem: known/a\n**problem:** known/b\n**problem**: known/c\nPROBLEM: known/d\n* Solution: rule/e\nNeutral: f"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Problem, Key: "known/a", Text: "- problem: known/a"},
+				{N: 2, Kind: Problem, Key: "known/b", Text: "**problem:** known/b"},
+				{N: 3, Kind: Problem, Key: "known/c", Text: "**problem**: known/c"},
+				{N: 4, Kind: Problem, Key: "known/d", Text: "PROBLEM: known/d"},
+				{N: 5, Kind: Solution, Key: "rule/e", Text: "* Solution: rule/e"},
+				{N: 6, Kind: Neutral, Text: "Neutral: f"},
+			}}},
+		{"block holds its lines up to the next kind line",
+			SplitIn{Answer: "neutral: a\nmore a\n\nsolution: rule/x\nline"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\nmore a\n"},
+				{N: 2, Kind: Solution, Key: "rule/x", Text: "solution: rule/x\nline"},
+			}}},
+		{"kind line inside a fence is not one",
+			SplitIn{Answer: "neutral: a\n```\nproblem: known/x\n```\nafter"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Neutral, Text: "neutral: a\n```\nproblem: known/x\n```\nafter"}}}},
+		{"kind line after a closed fence is one again",
+			SplitIn{Answer: "neutral: a\n  ```go\nx\n```\nproblem: known/y"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n  ```go\nx\n```"},
+				{N: 2, Kind: Problem, Key: "known/y", Text: "problem: known/y"},
+			}}},
+		{"fence in the lead hides its kind line",
+			SplitIn{Answer: "```\nproblem: known/x\n```"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "```\nproblem: known/x\n```"}}}},
+		{"key cut: backticks and trailing dot",
+			SplitIn{Answer: "problem: `known/x`."},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: `known/x`."}}}},
+		{"key cut: comma then more words",
+			SplitIn{Answer: "solution: rule/y, done"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Solution, Key: "rule/y", Text: "solution: rule/y, done"}}}},
+		{"key cut: bold stars and colon",
+			SplitIn{Answer: "problem: **known/x**:"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: **known/x**:"}}}},
+		{"key cut: semicolon",
+			SplitIn{Answer: "problem: known/x;"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: known/x;"}}}},
+		{"key is normalised: global/ and @label",
+			SplitIn{Answer: "problem: global/known/x@proj"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: global/known/x@proj"}}}},
+		{"word without a slash is no key",
+			SplitIn{Answer: "problem: nokey here"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "", Text: "problem: nokey here"}}}},
+		{"placeholder braces are no key",
+			SplitIn{Answer: "solution: {key} text"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Solution, Key: "", Text: "solution: {key} text"}}}},
+		{"kind with nothing after the colon has no key",
+			SplitIn{Answer: "problem:"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "", Text: "problem:"}}}},
+		{"neutral has no key even with a slash word",
+			SplitIn{Answer: "neutral: known/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Neutral, Key: "", Text: "neutral: known/x"}}}},
+		{"custom lead replaces the default",
+			SplitIn{Answer: "hi: there\nneutral: x", Lead: []string{"hi:"}},
+			SplitOut{Blocks: []Block{{N: 1, Kind: Neutral, Text: "neutral: x"}}}},
+		{"custom lead: a default prefix is no longer allowed",
+			SplitIn{Answer: "attention: a\nneutral: x", Lead: []string{"hi:"}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "attention: a"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+		{"empty non-nil lead allows nothing",
+			SplitIn{Answer: "attention: a\nneutral: x", Lead: []string{}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "attention: a"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			got := Split(r.in)
+			if !reflect.DeepEqual(got, r.want) {
+				t.Fatalf("Split(%+v)\n got %#v\nwant %#v", r.in, got, r.want)
+			}
+		})
+	}
+}
+
+func TestNorm(t *testing.T) {
+	rows := []struct{ in, want string }{
+		{"known/x", "known/x"},
+		{"global/known/x", "known/x"},
+		{"known/x@proj", "known/x"},
+		{"global/known/x@proj", "known/x"},
+		{"global/global/x", "global/x"},
+		{"x@y", "x"},
+		{"a@b/c", "a@b/c"},
+		{"known/a@b@c", "known/a@b"},
+		{"", ""},
+	}
+	for _, r := range rows {
+		if got := Norm(r.in); got != r.want {
+			t.Errorf("Norm(%q) = %q, want %q", r.in, got, r.want)
+		}
+	}
+}
+
+func TestEvidence(t *testing.T) {
+	rows := []struct {
+		in   string
+		want bool
+	}{
+		{"fixed in 3f2a9c1", true},
+		{"commit d314f9387 ok", true},
+		{"abcdef0", true},
+		{"abcde0", false},
+		{"deadbeef", false},
+		{"1234567", false},
+		{"20261215", false},
+		{strings.Repeat("a", 20) + strings.Repeat("1", 21), false},
+		{"2026-12-15", false},
+		{"on 12-15 it", false},
+		{"rc=0", true},
+		{"rc 3", true},
+		{"rc=", false},
+		{"exit 1", true},
+		{"exit code 2", true},
+		{"exit", false},
+		{"37/37", true},
+		{"run 190", true},
+		{"run #190", true},
+		{"PR #14", true},
+		{"it works now, plain words", false},
+		{"", false},
+	}
+	for _, r := range rows {
+		if got := Evidence(r.in); got != r.want {
+			t.Errorf("Evidence(%q) = %v, want %v", r.in, got, r.want)
+		}
+	}
+}
+
+func keysOf(sols []Sol) []string {
+	var k []string
+	for _, s := range sols {
+		k = append(k, s.Key)
+	}
+	return k
+}
+
+func TestRank(t *testing.T) {
+	const proof = "rc=0"
+	rows := []struct {
+		name string
+		in   []Sol
+		want []string
+	}{
+		{"proven before unproven, even when the unproven is newer and linked",
+			[]Sol{{Key: "u", Head: "idea", Time: 900, Links: 9}, {Key: "p", Head: proof, Time: 1, Links: 0}},
+			[]string{"p", "u"}},
+		{"newest proven first, links do not matter",
+			[]Sol{{Key: "old", Head: proof, Time: 10, Links: 9}, {Key: "new", Head: proof, Time: 20, Links: 0}},
+			[]string{"new", "old"}},
+		{"proven with the same time: more links first",
+			[]Sol{{Key: "a", Head: proof, Time: 10, Links: 1}, {Key: "b", Head: proof, Time: 10, Links: 5}},
+			[]string{"b", "a"}},
+		{"unproven: links before time",
+			[]Sol{{Key: "new", Head: "x", Time: 20, Links: 1}, {Key: "old", Head: "x", Time: 10, Links: 4}},
+			[]string{"old", "new"}},
+		{"unproven with the same links: newer first",
+			[]Sol{{Key: "old", Head: "x", Time: 10, Links: 2}, {Key: "new", Head: "x", Time: 20, Links: 2}},
+			[]string{"new", "old"}},
+		{"everything equal: key ascending",
+			[]Sol{{Key: "c", Time: 5, Links: 1}, {Key: "a", Time: 5, Links: 1}, {Key: "b", Time: 5, Links: 1}},
+			[]string{"a", "b", "c"}},
+		{"empty", nil, nil},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			got := keysOf(Rank(r.in))
+			if !reflect.DeepEqual(got, r.want) {
+				t.Fatalf("Rank order = %v, want %v", got, r.want)
+			}
+		})
+	}
+}
+
+func TestRankInputUnchanged(t *testing.T) {
+	in := []Sol{{Key: "u", Head: "idea", Time: 1}, {Key: "p", Head: "rc=0", Time: 2}}
+	before := append([]Sol(nil), in...)
+	got := Rank(in)
+	if !reflect.DeepEqual(in, before) {
+		t.Fatalf("Rank changed its input: %v", in)
+	}
+	if got[0].Key != "p" {
+		t.Fatalf("Rank did not sort the copy: %v", got)
+	}
+}
+
+const (
+	noKind   = "block 1: no kind (problem:, solution: or neutral:)"
+	prob     = "known/made-up-x"
+	solu     = "rule/fix-y"
+	missRead = "block 1 problem: known/made-up-x was neither kv_read nor kv_written in this turn"
+	missLink = "block 1 solution: no kv_link solved_by for rule/fix-y in this turn"
+	missProv = "block 1 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block"
+	hdrSols  = "block 1 problem: known/made-up-x has known solutions, answer with them:"
+)
+
+func blocked(findings ...string) Out {
+	return Out{Block: true, Reason: "answer blocks: " + strings.Join(findings, "\n"), Count: len(findings)}
+}
+
+func reads(keys ...string) []Call  { return []Call{{Tool: "kv_read", Read: keys}} }
+func writes(keys ...string) []Call { return []Call{{Tool: "kv_write", Wrote: keys}} }
+func links(s, p, o string) []Call {
+	return []Call{{Tool: "kv_link", Links: []Link{{S: s, P: p, O: o}}}}
+}
+
+func sols5() map[string][]Sol {
+	return map[string][]Sol{prob: {
+		{Key: "rule/s-d", Head: "", Time: 50, Links: 2},
+		{Key: "rule/s-a", Head: "fixed, rc=0", Time: 100, Links: 1},
+		{Key: "rule/s-e", Head: "idea", Time: 400, Links: 1},
+		{Key: "rule/s-b", Head: "fixed in 3f2a9c1", Time: 200, Links: 0},
+		{Key: "rule/s-c", Head: "maybe", Time: 300, Links: 9},
+	}}
+}
+
+func TestJudge(t *testing.T) {
+	one := map[string][]Sol{prob: {{Key: "rule/s-one", Head: "the cure", Time: 1}}}
+	oneBare := map[string][]Sol{prob: {{Key: "rule/s-one", Head: "", Time: 1}}}
+	long := map[string][]Sol{prob: {{Key: "rule/s-long", Head: strings.Repeat("y", 250) + "\nsecond line", Time: 1}}}
+	proven := "solution: rule/fix-y done, rc=0"
+	rows := []struct {
+		name string
+		in   In
+		want Out
+	}{
+		// kind none
+		{"none: no calls", In{Answer: "just text"}, blocked(noKind)},
+		{"none: calls present do not help", In{Answer: "just text", Calls: reads(prob)}, blocked(noKind)},
+		{"none: solutions do not help", In{Answer: "just text", Solutions: sols5()}, blocked(noKind)},
+		{"empty answer passes", In{Answer: ""}, Out{}},
+		{"lead only passes", In{Answer: "attention: a\nneglected: b"}, Out{}},
+		// neutral
+		{"neutral: no calls", In{Answer: "neutral: hello"}, Out{}},
+		{"neutral: with calls and solutions", In{Answer: "neutral: hello", Calls: reads(prob), Solutions: sols5()}, Out{}},
+		// problem, no solutions
+		{"problem 0 sols: no calls", In{Answer: "problem: " + prob}, blocked(missRead)},
+		{"problem 0 sols: nil calls entry empty", In{Answer: "problem: " + prob, Calls: []Call{{Tool: "Bash"}}}, blocked(missRead)},
+		{"problem 0 sols: kv_read of the key", In{Answer: "problem: " + prob, Calls: reads(prob)}, Out{}},
+		{"problem 0 sols: kv_write of the key", In{Answer: "problem: " + prob, Calls: writes(prob)}, Out{}},
+		{"problem 0 sols: read of another key", In{Answer: "problem: " + prob, Calls: reads("known/made-up-z")}, blocked(missRead)},
+		{"problem 0 sols: read with global/ and label spelling", In{Answer: "problem: " + prob, Calls: reads("a/b", "global/known/made-up-x@proj")}, Out{}},
+		{"problem 0 sols: answer spelling is normalised too", In{Answer: "problem: global/" + prob + "@p", Calls: reads(prob)}, Out{}},
+		{"problem 0 sols: empty solutions slice is none", In{Answer: "problem: " + prob, Solutions: map[string][]Sol{prob: {}}}, blocked(missRead)},
+		{"problem 0 sols: solutions of another key", In{Answer: "problem: " + prob, Solutions: map[string][]Sol{"known/made-up-z": {{Key: "rule/q"}}}}, blocked(missRead)},
+		{"problem no key", In{Answer: "problem: nokey", Calls: reads(prob)}, blocked("block 1 problem: no key")},
+		// problem, solutions
+		{"problem 1 sol: no calls", In{Answer: "problem: " + prob, Solutions: one}, blocked(hdrSols + "\n  - rule/s-one: the cure")},
+		{"problem 1 sol: calls present change nothing", In{Answer: "problem: " + prob, Calls: reads(prob), Solutions: one}, blocked(hdrSols + "\n  - rule/s-one: the cure")},
+		{"problem 1 sol: empty head is the key only", In{Answer: "problem: " + prob, Solutions: oneBare}, blocked(hdrSols + "\n  - rule/s-one")},
+		{"problem 1 sol: head cut to SolHead on the first line", In{Answer: "problem: " + prob, Solutions: long}, blocked(hdrSols + "\n  - rule/s-long: " + strings.Repeat("y", SolHead))},
+		{"problem 5 sols: only 3 lines, ranked",
+			In{Answer: "problem: " + prob, Solutions: sols5()},
+			blocked(hdrSols + "\n  - rule/s-b: fixed in 3f2a9c1\n  - rule/s-a: fixed, rc=0\n  - rule/s-c: maybe")},
+		{"problem 5 sols: calls present change nothing",
+			In{Answer: "problem: " + prob, Calls: writes(prob), Solutions: sols5()},
+			blocked(hdrSols + "\n  - rule/s-b: fixed in 3f2a9c1\n  - rule/s-a: fixed, rc=0\n  - rule/s-c: maybe")},
+		// solution
+		{"solution 0 sols: no link, no proof", In{Answer: "solution: " + solu + " done"}, blocked(missLink, missProv)},
+		{"solution: link solved_by and proof", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, Out{}},
+		{"solution: link fixed_by and proof", In{Answer: proven, Calls: links(prob, "fixed_by", solu)}, Out{}},
+		{"solution: link in reverse (S is the solution)", In{Answer: proven, Calls: links(solu, "solved_by", prob)}, Out{}},
+		{"solution: link in reverse with fixed_by", In{Answer: proven, Calls: links(solu, "fixed_by", prob)}, Out{}},
+		{"solution: link with another predicate is absent", In{Answer: proven, Calls: links(prob, "see_also", solu)}, blocked(missLink)},
+		{"solution: link of another key is absent", In{Answer: proven, Calls: links(prob, "solved_by", "rule/other")}, blocked(missLink)},
+		{"solution: link with global/ and label spelling", In{Answer: proven, Calls: links("global/"+prob, "solved_by", "global/"+solu+"@p")}, Out{}},
+		{"solution: link but no proof", In{Answer: "solution: " + solu + " done", Calls: links(prob, "solved_by", solu)}, blocked(missProv)},
+		{"solution: proof but no link", In{Answer: proven}, blocked(missLink)},
+		{"solution: sha is a proof", In{Answer: "solution: " + solu + " in 3f2a9c1", Calls: links(prob, "solved_by", solu)}, Out{}},
+		{"solution 5 sols: solutions do not stand in for the link", In{Answer: "solution: " + solu + " done", Solutions: sols5()}, blocked(missLink, missProv)},
+		{"solution 1 sol: solutions do not stand in for the link", In{Answer: proven, Solutions: one}, blocked(missLink)},
+		{"solution no key", In{Answer: "solution: no key rc=0"}, blocked("block 1 solution: no key")},
+		// several blocks
+		{"two good blocks pass", In{Answer: "problem: " + prob + "\nsolution: " + solu + " rc=0", Calls: append(reads(prob), links(prob, "solved_by", solu)...)}, Out{}},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			got := Judge(r.in)
+			if !reflect.DeepEqual(got, r.want) {
+				t.Fatalf("Judge\n got %#v\nwant %#v", got, r.want)
+			}
+		})
+	}
+}
+
+func TestJudgeReasonWhole(t *testing.T) {
+	in := In{
+		Answer: "Some lead text\n" +
+			"problem: known/made-up-x\n" +
+			"solution: rule/fix-y done\n" +
+			"neutral: fine\n" +
+			"problem: known/made-up-z\n",
+		Solutions: map[string][]Sol{"known/made-up-z": {
+			{Key: "rule/s-a", Head: "fixed, rc=0", Time: 100, Links: 1},
+			{Key: "rule/s-b", Head: "fixed in 3f2a9c1", Time: 200, Links: 0},
+		}},
+	}
+	want := Out{Block: true, Count: 5, Reason: "answer blocks: block 1: no kind (problem:, solution: or neutral:)\n" +
+		"block 2 problem: known/made-up-x was neither kv_read nor kv_written in this turn\n" +
+		"block 3 solution: no kv_link solved_by for rule/fix-y in this turn\n" +
+		"block 3 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block\n" +
+		"block 5 problem: known/made-up-z has known solutions, answer with them:\n" +
+		"  - rule/s-b: fixed in 3f2a9c1\n" +
+		"  - rule/s-a: fixed, rc=0"}
+	if got := Judge(in); got != want {
+		t.Fatalf("Judge\n got %q\nwant %q", got.Reason, want.Reason)
+	}
+}
+
+func TestJudgeDoesNotChangeInput(t *testing.T) {
+	in := In{Answer: "problem: " + prob, Solutions: sols5()}
+	before := append([]Sol(nil), in.Solutions[prob]...)
+	Judge(in)
+	if !reflect.DeepEqual(in.Solutions[prob], before) {
+		t.Fatalf("Judge reordered the caller's solutions: %v", in.Solutions[prob])
+	}
+}
