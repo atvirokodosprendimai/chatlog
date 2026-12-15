@@ -64,3 +64,12 @@ func linksOf(in []domain.Link) []store.Link {
 	}
 	return out
 }
+
+// rowsOf maps the store's rows of a read to the domain's (label and value).
+func rowsOf(in []store.KV) []domain.Row {
+	out := make([]domain.Row, len(in))
+	for i, kv := range in {
+		out[i] = domain.Row{Project: kv.Project, Value: kv.Value}
+	}
+	return out
+}

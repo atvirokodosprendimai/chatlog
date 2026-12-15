@@ -154,42 +154,15 @@ func modeNote(ctx context.Context, c *api.Client, project string, r system.Roles
 	if err != nil {
 		return "", err
 	}
-	if v, ok := ownRow(own); ok {
-		return v, nil
+	if o := domain.OwnRow(domain.OwnRowIn{Rows: rowsOf(own), GlobalProject: store.GlobalProject}); o.Found {
+		return o.Value, nil
 	}
 	req.Uses = true
 	used, err := c.KVReadWithUses(ctx, req)
 	if err != nil {
 		return "", err
 	}
-	return pickMode(own, used.Keys), nil
-}
-
-// ownRow is the value of the project's own row in a plain read (any row that is not the global one).
-func ownRow(rows []store.KV) (string, bool) {
-	for _, kv := range rows {
-		if kv.Project != store.GlobalProject {
-			return kv.Value, true
-		}
-	}
-	return "", false
-}
-
-// pickMode is the mode note's value from the plain read (own, else global) and the read with uses: the own row, else
-// the first used project's row, else the global row, else "".
-func pickMode(plain, withUses []store.KV) string {
-	if v, ok := ownRow(plain); ok {
-		return v
-	}
-	if v, ok := ownRow(withUses); ok {
-		return v
-	}
-	for _, kv := range plain {
-		if kv.Project == store.GlobalProject {
-			return kv.Value
-		}
-	}
-	return ""
+	return domain.PickMode(domain.PickModeIn{Plain: rowsOf(own), WithUses: rowsOf(used.Keys), GlobalProject: store.GlobalProject}).Value, nil
 }
 
 // stdioIn is the stdio server joined to its streams and, when Channel is set, to the emitter.
