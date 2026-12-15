@@ -137,7 +137,8 @@ func (s *Store) LastInput(ctx context.Context, session, event string) (input str
 }
 
 // TurnInput is the input of a session's latest record of that event in its current turn: after its last UserPromptSubmit
-// row (all its rows when it has none), the turn TurnTools reads; ok is false when the turn has none.
+// row (all its rows when it has none); ok is false when the turn has none. The pop note's mark is read so: it is written
+// before the turn's first Stop row, so the turn verdicts' cut (after the last Stop row, know.TurnFrom) would lose it.
 func (s *Store) TurnInput(ctx context.Context, session, event string) (input string, ok bool, err error) {
 	err = s.r.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? AND id > (SELECT coalesce(max(id), 0)
 		FROM events WHERE session=? AND event='UserPromptSubmit') ORDER BY id DESC LIMIT 1`, session, event, session).Scan(&input)
@@ -269,48 +270,6 @@ func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, err
 			e.DurationMs = &ms.Int64
 		}
 		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// TurnToolsIn names a session.
-type TurnToolsIn struct {
-	Session string
-}
-
-// TurnToolsOut is the session's turn as its own hook rows hold it: HasPrompt is false when the session has no
-// UserPromptSubmit row (the hooks were installed mid-session, or the rows were never written): then there is no turn
-// here to read. Tools are the names of the tool calls recorded after that row, in order (a call is one row:
-// PreToolUse, or PostToolUse, PostToolUseFailure or PermissionDenied when no PreToolUse row opened it).
-type TurnToolsOut struct {
-	Tools     []string
-	HasPrompt bool
-}
-
-// TurnTools reads the tool calls a session's hooks recorded since its last UserPromptSubmit row. The rows carry no
-// agent: a subagent's calls, recorded under the same session, are in it too.
-func (s *Store) TurnTools(ctx context.Context, in TurnToolsIn) (TurnToolsOut, error) {
-	var out TurnToolsOut
-	var last sql.NullInt64
-	if err := s.r.QueryRowContext(ctx, `SELECT max(id) FROM events WHERE session=? AND event='UserPromptSubmit'`, in.Session).Scan(&last); err != nil {
-		return out, err
-	}
-	if !last.Valid {
-		return out, nil
-	}
-	out.HasPrompt = true
-	rows, err := s.r.QueryContext(ctx, `SELECT tool FROM events WHERE session=? AND id>? AND tool<>''
-		AND event IN ('PreToolUse','PostToolUse','PostToolUseFailure','PermissionDenied') ORDER BY id`, in.Session, last.Int64)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var tool string
-		if err := rows.Scan(&tool); err != nil {
-			return out, err
-		}
-		out.Tools = append(out.Tools, tool)
 	}
 	return out, rows.Err()
 }
