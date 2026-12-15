@@ -124,6 +124,26 @@ func TestKindJudgesOncePerTurn(t *testing.T) {
 	}
 }
 
+// With stop_hook_active the turn is not read for the kind check, and nothing is said: Act would discard the verdict, so
+// the read is not made. A read of a lagging transcript is observable: it returns the log's error, which a stop with
+// stop_hook_active must not (the same stop without it does).
+func TestKindDoesNotReadTheTurnOnAStopAHookBlocked(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	tp := r.transcript(userLine, kindText("an older answer"))
+	ev := func(active bool) string { return r.kindEvent(tp, "a plain answer with no kind line", active) }
+	if _, err := r.run("Stop", ev(false)); err == nil || !strings.Contains(err.Error(), "lags") {
+		t.Fatalf("the stop with no stop_hook_active reads the turn (a lagging transcript says so), err=%v", err)
+	}
+	got, err := r.run("Stop", ev(true))
+	if err != nil || strings.Contains(got, "block") {
+		t.Fatalf("a stop a hook already blocked read the turn or blocked: %q, err=%v", got, err)
+	}
+	if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
+		t.Fatalf("rows on a stop a hook already blocked: %q", rows)
+	}
+}
+
 // (v) In mode log the stop passes and the verdict is the HookOn row.
 func TestKindInModeLogRecordsAndPasses(t *testing.T) {
 	r := newRig(t)
