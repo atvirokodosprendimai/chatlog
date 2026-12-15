@@ -370,7 +370,7 @@ func Evidence(text string) bool {
 
 var (
 	shaRe   = regexp.MustCompile(`(?i)\b[0-9a-f]{7,40}\b`)
-	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+/\d+\b|\brun #?\d|#\d`)
+	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+(/\d+)? (passed|failed|ok|green|red|tests|rows|cases|killed)\b|\brun #?\d|#\d`)
 )
 
 // Rank is the solutions in the order a reason gives them (stopkind_words.md, "Rank"), a sorted copy.
