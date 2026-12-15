@@ -60,6 +60,11 @@ type TranslateIn struct {
 	OwnNode func(scope string) bool
 	// KnowledgeLine is the line of a knowledge note of this key with no head.
 	KnowledgeLine func(key string) string
+	// Session is this session's own id ("" when the server does not know it); Coord is asked for the id of the session
+	// that coordinates agent <name> in a project (the note CoordNotePrefix+name; "" when none), only for an agent/ line
+	// that passed the prefix and project checks; nil: no coordinator (see Deliver).
+	Session string
+	Coord   func(project, agent string) string
 }
 
 // TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false). Knowledge says
@@ -94,6 +99,14 @@ func Translate(in TranslateIn) TranslateOut {
 	// an empty project names no project: a filter that holds "" (a resolver that answered nothing) never takes it
 	if !global && (e.Project == "" || !slices.Contains(in.Filter.Projects, e.Project)) {
 		return TranslateOut{Skip: "another project's event (" + e.Project + ")"}
+	}
+	// an agent's push goes to the session that coordinates the agent; the note is read only when this session knows its id
+	coord := ""
+	if name, ok := agentName(e.Prefix); ok && in.Coord != nil && strings.TrimSpace(in.Session) != "" {
+		coord = in.Coord(e.Project, name)
+	}
+	if d := Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session}); !d.Send {
+		return TranslateOut{Skip: d.Skip}
 	}
 	item := e.Item
 	if item == "" {

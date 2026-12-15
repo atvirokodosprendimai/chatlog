@@ -37,6 +37,9 @@ type RunIn struct {
 	// project first, then the projects it uses, then the global one; "" when there is none); until it answers, and when it
 	// is empty or a word it does not know, the mode is ModeAll.
 	Mode func(context.Context) (string, error)
+	// Coord, when set, reads the note CoordNotePrefix+<agent> of a project (the id of the session that coordinates the
+	// agent; "" when there is none). An error is the same as no note (the push is sent as before) and is logged once.
+	Coord func(ctx context.Context, project, agent string) (string, error)
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
@@ -79,6 +82,21 @@ func Run(ctx context.Context, in RunIn) error {
 	follows, saidFollows := in.Follows, false
 	window, saidWindow := in.Window, false
 	mode, saidMode := in.Mode, false
+	var coord func(project, agent string) string
+	if in.Coord != nil {
+		saidCoord := false
+		coord = func(project, agent string) string {
+			v, err := in.Coord(ctx, project, agent)
+			if err != nil && !saidCoord {
+				log("channel: the coordinator note of agent " + agent + " is not readable (" + err.Error() + "); its pushes are sent as before")
+				saidCoord = true
+			}
+			if err != nil {
+				return ""
+			}
+			return v
+		}
+	}
 	for {
 		if resolve != nil {
 			names, err := resolve(ctx)
@@ -143,7 +161,7 @@ func Run(ctx context.Context, in RunIn) error {
 				log("channel: dropped " + strconv.Itoa(got.Dropped) + " bytes of a line with no newline")
 			}
 			for _, line := range got.Lines {
-				out := Translate(TranslateIn{Line: line, Filter: filter})
+				out := Translate(TranslateIn{Line: line, Filter: filter, Coord: coord})
 				if !out.Send {
 					continue
 				}

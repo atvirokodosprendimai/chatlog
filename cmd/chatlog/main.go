@@ -535,7 +535,10 @@ func mcpCmd() *cli.Command {
 			roles := clientRoles(ctx, c, os.Stderr)
 			hint(os.Stderr, channelHint(on, cmd.StringSlice("channel-prefixes"), roles))
 			return mcpserver.Serve(mcpserver.ServeIn{Client: c, Version: version, Channel: mcpserver.ChannelIn{On: on, Knowledge: know,
-				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes"), Roles: roles}})
+				EventsPath: filepath.Join(dataDir(cmd), kvq.EventsFile), Prefixes: cmd.StringSlice("channel-prefixes"), Roles: roles,
+				// Claude Code puts its session id into the env of every MCP child; empty (an older Claude Code, a hand start)
+				// is no own session: an agent's push is sent as before
+				Session: strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID"))}})
 		},
 	}
 }

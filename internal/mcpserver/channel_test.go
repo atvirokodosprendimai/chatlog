@@ -352,3 +352,112 @@ func TestModeNoteReadsOwnThenUsedThenGlobal(t *testing.T) {
 		t.Fatalf("the default hooks prefix holds no note: %q %v", v, err)
 	}
 }
+
+// An agent's push reaches the session its coordinator note names and not another: through the stdio server, with the
+// coordinator read by a fake port (made-up agents and session ids). The other session's push comes first in the file, so
+// the first notification being the own one shows the other was not sent.
+func TestStdioServerSendsAnAgentPushOnlyToItsCoordinator(t *testing.T) {
+	const own, other = "11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002"
+	events := filepath.Join(t.TempDir(), "queue-events.jsonl")
+	if err := os.WriteFile(events, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wake := wakeWatcher(make(chan struct{}))
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	file := &sizedFile{OSFile: channel.OSFile{Path: events}, sized: make(chan struct{})}
+	coords := map[string]string{"crewa": own, "crewb": other}
+	go func() {
+		done <- serve(ctx, stdioIn{Server: newServerFor(nil, "test", project.ID{Key: "KEY", Name: "x"}), Stdin: inR, Stdout: outW,
+			Log: func(s string) { t.Log(s) },
+			Channel: &channel.RunIn{File: file, Watch: wake,
+				Filter: channel.Filter{Projects: []string{"KEY"}, Prefixes: []string{"agent/"}, Session: own},
+				Coord: func(_ context.Context, project, agent string) (string, error) {
+					if project != "KEY" {
+						t.Errorf("the coordinator is read in the event's project: %q", project)
+					}
+					return coords[agent], nil
+				}}})
+	}()
+	out := bufio.NewScanner(outR)
+	send := func(s string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, s+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() map[string]any {
+		t.Helper()
+		if !out.Scan() {
+			t.Fatalf("stdout ended: %v", out.Err())
+		}
+		var m map[string]any
+		if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+			t.Fatalf("%s: %v", out.Bytes(), err)
+		}
+		return m
+	}
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`)
+	next()
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	<-file.sized
+	f, err := os.OpenFile(events, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"project":"KEY","prefix":"agent/crewb","seq":1,"key":"agent/crewb/000001","item":"for the other"}` + "\n" +
+		`{"project":"KEY","prefix":"agent/crewa","seq":2,"key":"agent/crewa/000002","item":"for me"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	wake <- struct{}{}
+	params, _ := next()["params"].(map[string]any)
+	if params["content"] != "agent/crewa 2 for me" {
+		t.Fatalf("the own agent's push comes first (the other session's agent is not sent): %v", params)
+	}
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+}
+
+// The coordinator note is the project's own fleet/coord/<agent> row, read through the server: no note is "", and a
+// global row of that key is not the project's.
+func TestCoordNoteReadsTheProjectsOwnNote(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chatlog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sock := filepath.Join(testenv.SockDir(t), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: api.Handler(&search.Service{Store: st}, nil)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	c := api.NewClient(sock)
+	c.Own = "p"
+	if v, err := coordNote(t.Context(), c, "p", "crewa"); v != "" || err != nil {
+		t.Fatalf("no note: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{"global/fleet/coord/crewa": "99999999-aaaa-4bbb-8ccc-000000000009"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := coordNote(t.Context(), c, "p", "crewa"); v != "" || err != nil {
+		t.Fatalf("a global row is not the project's: %q %v", v, err)
+	}
+	if _, err := st.KVWrite(store.WithOwn(t.Context(), "p"), "p", map[string]string{"fleet/coord/crewa": "11111111-aaaa-4bbb-8ccc-000000000001"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := coordNote(t.Context(), c, "p", "crewa"); v != "11111111-aaaa-4bbb-8ccc-000000000001" || err != nil {
+		t.Fatalf("the project's note: %q %v", v, err)
+	}
+	if v, err := coordNote(t.Context(), c, "p", "crewb"); v != "" || err != nil {
+		t.Fatalf("another agent has no note: %q %v", v, err)
+	}
+}

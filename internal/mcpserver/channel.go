@@ -34,6 +34,9 @@ type ChannelIn struct {
 	Prefixes   []string
 	Knowledge  bool
 	Roles      system.Roles
+	// Session is this session's own id, from the env CLAUDE_CODE_SESSION_ID that Claude Code gives its MCP children ("" when
+	// it is not set: an agent's push is then sent whoever coordinates the agent).
+	Session string
 }
 
 // ServeIn is what the stdio MCP server is started with.
@@ -106,6 +109,12 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 			out, err := in.Client.Project(ctx, api.ProjectIn{Name: in.Here.Key})
 			return []string{out.Key}, err
 		}}
+	if in.Channel.Session != "" {
+		run.Filter.Session = in.Channel.Session
+		run.Coord = func(ctx context.Context, project, agent string) (string, error) {
+			return coordNote(ctx, in.Client, project, agent)
+		}
+	}
 	if in.Channel.Knowledge {
 		run.Follows = func(ctx context.Context) (channel.FollowsOut, error) {
 			return followPrefixes(ctx, in.Client, in.Here.Key, in.Channel.Roles)
@@ -144,6 +153,16 @@ func windowNote(ctx context.Context, c *api.Client, r system.Roles) (string, err
 		return "", err
 	}
 	return kvs[0].Value, nil
+}
+
+// coordNote reads the note that names the session coordinating an agent (channel.CoordNotePrefix + agent) in the project
+// through the server: its value, or "" when the project has no such note (a global row of that key is not the project's).
+func coordNote(ctx context.Context, c *api.Client, project, agent string) (string, error) {
+	kvs, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Keys: []string{channel.CoordNotePrefix + agent}})
+	if err != nil {
+		return "", err
+	}
+	return domain.OwnRow(domain.OwnRowIn{Rows: rowsOf(kvs), GlobalProject: store.GlobalProject}).Value, nil
 }
 
 // modeNote reads the knowledge mode note (channel.KnowledgeModeNote of the roles) through the server: the session's
