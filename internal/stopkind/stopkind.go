@@ -142,7 +142,7 @@ func keyOf(rest string) string {
 	if len(f) == 0 {
 		return ""
 	}
-	w := strings.TrimRight(strings.TrimLeft(f[0], "`*"), "`*.,;:")
+	w := strings.TrimRight(strings.TrimLeft(f[0], "`*\"'([{"), "`*\"'([{)]}.,;:")
 	if !strings.Contains(w, "/") {
 		return ""
 	}
