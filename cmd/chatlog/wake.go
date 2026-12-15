@@ -107,6 +107,9 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		return err
 	}
 	rep.Session = know.SessionSeg(session) // the done keys the answer names are this session's
+	if n := noSessionNote(roles.Prefix("situations"), session); n != "" {
+		fmt.Fprintln(errOut(cmd), n) // the owed list below is the legacy keys' only
+	}
 	groups, err := owedGroups(ctx, st, p, roles, session)
 	if err != nil {
 		return err
@@ -137,6 +140,24 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 func owedGroups(ctx context.Context, st *store.Store, p string, roles system.Roles, session string) ([]string, error) {
 	owed, err := owedArms(ctx, st, p, roles, session)
 	return armGroups(owed), err
+}
+
+// noSessionNote is the one line said when the session id is not in the environment (empty, or not hex: no segment), so
+// only the legacy per-project keys are seen and a per-session wake (<sit><g>/armed/<S>) is not; "" when the session has a
+// segment. It names the done key to write by hand.
+func noSessionNote(sit, session string) string {
+	if know.SessionSeg(session) != "" {
+		return ""
+	}
+	return fmt.Sprintf("chatlog: the session id is not in the environment (%s is empty or not hex), so a per-session wake (%s<g>/armed/<S>) cannot be seen; to finish one write %s<g>/done/<first 8 of the session id> by hand", sessionEnv, sit, sit)
+}
+
+// errOut is where a command's notes to the person go: the root's error writer, else the process's stderr.
+func errOut(cmd *cli.Command) io.Writer {
+	if w := cmd.Root().ErrWriter; w != nil {
+		return w
+	}
+	return os.Stderr
 }
 
 func armGroups(arms []know.Arm) []string {
@@ -237,6 +258,11 @@ func wakeDoneCmd(cfg config.File, env func(string) string) *cli.Command {
 			}
 			if len(groups) == 0 {
 				fmt.Println("no wake is owed for this project: nothing written")
+				if len(arms) == 0 {
+					if n := noSessionNote(roles.Prefix("situations"), session); n != "" {
+						fmt.Fprintln(errOut(cmd), n)
+					}
+				}
 			} else {
 				done := wake.DoneSetSession(wake.DoneSetSessionIn{Roles: roles, Session: session, Groups: groups, Loaded: loaded})
 				set := done.Set
