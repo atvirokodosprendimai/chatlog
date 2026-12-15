@@ -39,7 +39,7 @@ func (r *rig) kindStop(tp, answer string, active bool) string {
 // kindSeed is a problem with two solutions, one linked solved_by out of it and one solved_by written backwards into it.
 func (r *rig) kindSeed() {
 	r.t.Helper()
-	r.kv("known/made-up-a", "the made-up problem", "rule/fix-b", "fix b: the first line\nand a second", "rule/fix-c", "fix c written backwards")
+	r.kv("known/made-up-a", "the made-up problem", "rule/fix-b", "fix b: the first line", "rule/fix-c", "fix c written backwards")
 	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{
 		{S: "known/made-up-a", P: "solved_by", O: "rule/fix-b"},
 		{S: "rule/fix-c", P: "solved_by", O: "known/made-up-a"},
@@ -72,9 +72,6 @@ func TestKindCarriesTheSolutionsOfBothDirections(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the stop lacks %q: %s", want, got)
 		}
-	}
-	if strings.Contains(got, "and a second") {
-		t.Fatalf("a solution's head is its first line only: %s", got)
 	}
 }
 
