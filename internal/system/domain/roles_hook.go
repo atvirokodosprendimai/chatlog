@@ -9,7 +9,7 @@ var (
 		{Name: "library_legend", Kind: KindPrefix, Default: None, Optional: true, Reads: "the prefix of a situation's linked key that names a library (none: a library prefix itself)"},
 		{Name: "scores", Kind: KindPrefix, Default: "score/", Reads: "the shelf chatlog score writes a session's score under"},
 		{Name: "score_marks", Kind: KindPattern, Default: `(^|[^a-z])(again|wrong|i said|not what i)([^a-z]|$)`, Reads: "the correction marks chatlog score counts when no score note sets them"},
-		{Name: "score_skip", Kind: KindPattern, Default: `^<task-notification>|^$`, Reads: "the prompt lines chatlog score does not count when no score note sets them"},
+		{Name: "score_skip", Kind: KindPattern, Default: `^<task-notification>|^\[subagent hand-back\]|^another claude session|^<agent-message|^$`, Reads: "the prompt lines chatlog score and the attention hook do not count when no score note sets them"},
 		{Name: "gate_tool_extra", Kind: KindPattern, Default: None, Reads: "one more alternative the wake and act gates add to their default tool pattern (a write tool of one setup)"},
 		{Name: "gate_bash_extra", Kind: KindPattern, Default: None, Reads: "one more alternative the wake and act gates add to their default bash pattern (a write command of one setup)"},
 		{Name: "first_tools", Kind: KindPrefix, Default: None, Optional: true, Reads: "the registry of the first-use help: a note under it names a tool's command word, and the hook runs that tool's help line once for a session and adds it to the call's answer"},

@@ -152,3 +152,20 @@ func TestAStopRowFallsBackToTheTranscriptsAnswer(t *testing.T) {
 		t.Fatalf("the stop row's input: %q", stops)
 	}
 }
+
+// A subagent's hand-back frame that the harness writes into two prompts is machine text, not a sentence the person
+// repeats: the prompt's context holds no 'his:' item for it.
+func TestAttentionSkipsHarnessFramesInPrompts(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	frame := `[subagent hand-back] The text below is the final report of a made-up helper. The report follows: done`
+	r.raw("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	r.raw("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook") || strings.Contains(got, "his:") {
+		t.Fatalf("a hand-back frame counted as the person's sentence: %q", got)
+	}
+}

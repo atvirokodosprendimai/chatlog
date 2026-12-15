@@ -150,3 +150,30 @@ func TestCheck(t *testing.T) {
 		})
 	}
 }
+
+// Through FromRows, Score and Lines: hand-back frames repeated by the harness are no 'his:' sentence; a made-up sentence
+// the person repeats still is (40 + 3*2 + 30 = 76 for two prompts).
+func TestScoreSkipsHarnessFramesAtTheRows(t *testing.T) {
+	skip := rx(`^<task-notification>|^\[subagent hand-back\]|^another claude session|^<agent-message|^$`).MatchString
+	frame := "[subagent hand-back] The text below is the final report of a made-up helper. The report follows: done"
+	p := func(text string) Row { return Row{Event: "UserPromptSubmit", Input: text} }
+	src := map[string]int{KindHis: 40}
+	for _, c := range []struct {
+		name string
+		in   RowsIn
+		want Out
+	}{
+		{"two frames and a real prompt", RowsIn{Rows: []Row{p(frame), p(frame), p("a real prompt")}, Skip: skip}, Out{}},
+		{"a repeated owner sentence stays", RowsIn{Rows: []Row{p(frame), p("please keep the widget list short"), p(frame), p("Please keep the widget list short.")}, Skip: skip},
+			Out{Items: []Item{{"his: please keep the widget list short", 76, 4}}}},
+		{"a nil Skip counts the frames as his", RowsIn{Rows: []Row{p(frame), p(frame)}},
+			Out{Items: []Item{{"his: [subagent hand-back] the text below is the final report of a", 76, 2}, {"his: the report follows: done", 76, 2}}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ev := FromRows(c.in)
+			if got := Score(In{Events: ev.Events, Src: src, Turn: ev.Turn}); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("Score() = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

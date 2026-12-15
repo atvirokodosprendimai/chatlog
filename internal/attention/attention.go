@@ -98,9 +98,11 @@ type Row struct {
 	Output string
 }
 
-// RowsIn is the session's rows, oldest first.
+// RowsIn is the session's rows, oldest first, and Skip, which says a prompt is machine text (the harness's own words, not
+// the person's): nil skips none. The shell builds it from the pattern chatlog score skips, so there is one list.
 type RowsIn struct {
 	Rows []Row
+	Skip func(prompt string) bool
 }
 
 // RowsOut is the events the rows hold and the turn the last of them is in.

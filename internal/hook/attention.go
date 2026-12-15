@@ -9,6 +9,8 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/attention"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
+	"github.com/atvirokodosprendimai/chatlog/internal/score"
+	scoredomain "github.com/atvirokodosprendimai/chatlog/internal/score/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
 
@@ -40,7 +42,16 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 	if r := domain.RowInput(domain.RowInputIn{Event: in.Event, Prompt: in.Prompt, Answer: answer}); r.Has {
 		rows = append(rows, attention.Row{Event: in.Event, Input: Field(r.Input, d.Config.Hooks.Max())})
 	}
-	ev := attention.FromRows(attention.RowsIn{Rows: rows})
+	pat, err := score.ReadPatternsWith(ctx, d.Store, d.roles)
+	if err != nil {
+		return nil, bad, fmt.Errorf("attention: skip not read, nothing said: %w", err)
+	}
+	// The translator between the two contexts: the pattern and the line a prompt is matched as are the score's.
+	var skip func(prompt string) bool
+	if pat.Skip != nil {
+		skip = func(prompt string) bool { return pat.Skip.MatchString(scoredomain.PromptLine(prompt)) }
+	}
+	ev := attention.FromRows(attention.RowsIn{Rows: rows, Skip: skip})
 	lines := attention.Lines(attention.Score(attention.In{Events: ev.Events, Points: p.Points, Src: p.Src, Turn: ev.Turn}))
 	return &lines, bad, nil
 }
