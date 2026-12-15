@@ -7,6 +7,7 @@ package stopkind
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -215,6 +216,7 @@ type Out struct {
 // Judge checks every block of the answer (stopkind_words.md, "Judge").
 func Judge(in In) Out {
 	var finds []string
+	in.Solutions = normSols(in.Solutions)
 	for _, b := range Split(SplitIn{Answer: in.Answer, Lead: in.Lead}).Blocks {
 		n := strconv.Itoa(b.N)
 		switch b.Kind {
@@ -230,6 +232,17 @@ func Judge(in In) Out {
 		return Out{}
 	}
 	return Out{Block: true, Reason: "answer blocks: " + strings.Join(finds, "\n"), Count: len(finds)}
+}
+
+// normSols is the solutions keyed by Norm(key): the lists of keys that read as one are joined, in key order. The
+// input map and its lists are not changed.
+func normSols(m map[string][]Sol) map[string][]Sol {
+	out := make(map[string][]Sol, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		nk := Norm(k)
+		out[nk] = append(out[nk], m[k]...)
+	}
+	return out
 }
 
 func judgeProblem(in In, b Block, n string) []string {

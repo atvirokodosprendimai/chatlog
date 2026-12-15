@@ -358,6 +358,15 @@ func TestJudge(t *testing.T) {
 		{"problem 5 sols: calls present change nothing",
 			In{Answer: "problem: " + prob, Calls: writes(prob), Solutions: sols5()},
 			blocked(hdrSols + "\n  - rule/s-b: fixed in 3f2a9c1\n  - rule/s-a: fixed, rc=0\n  - rule/s-c: maybe")},
+		{"problem: solutions are looked up by Norm, whatever the spelling of their key",
+			In{Answer: "problem: " + prob, Solutions: map[string][]Sol{
+				"global/" + prob: {{Key: "rule/s-g", Head: "from global", Time: 1}},
+				prob + "@p":      {{Key: "rule/s-p", Head: "from p", Time: 2}},
+			}},
+			blocked(hdrSols + "\n  - rule/s-p: from p\n  - rule/s-g: from global")},
+		{"problem: solutions under a spelled key do not count for another problem",
+			In{Answer: "problem: known/made-up-z", Solutions: map[string][]Sol{"global/" + prob: {{Key: "rule/s-g"}}}},
+			blocked("block 1 problem: known/made-up-z was neither kv_read nor kv_written in this turn")},
 		// solution
 		{"solution 0 sols: no link, no proof", In{Answer: "solution: " + solu + " done"}, blocked(missLink, missProv)},
 		{"solution: link solved_by and proof", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, Out{}},
@@ -425,5 +434,16 @@ func TestJudgeDoesNotChangeInput(t *testing.T) {
 	Judge(in)
 	if !reflect.DeepEqual(in.Solutions[prob], before) {
 		t.Fatalf("Judge reordered the caller's solutions: %v", in.Solutions[prob])
+	}
+}
+
+func TestJudgeKeepsSolutionsMap(t *testing.T) {
+	m := map[string][]Sol{
+		"global/" + prob: {{Key: "rule/s-g", Time: 1}},
+		prob + "@p":      {{Key: "rule/s-p", Time: 2}},
+	}
+	Judge(In{Answer: "problem: " + prob, Solutions: m})
+	if len(m) != 2 || len(m["global/"+prob]) != 1 || len(m[prob+"@p"]) != 1 || m[prob] != nil {
+		t.Fatalf("Judge changed the caller's map: %v", m)
 	}
 }
