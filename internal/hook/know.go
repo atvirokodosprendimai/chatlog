@@ -52,7 +52,7 @@ func (d Deps) promptParts(ctx context.Context, in Input, onBad []string) (parts 
 	}
 	printed := map[string]bool{} // the owed situations the reminder prints whole
 	if h.On(config.PiecePrompt) {
-		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs) // a global done counts too: the merged read hides it behind a project's older one
+		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs, in.SessionID) // a global done counts too: the merged read hides it behind a project's older one
 		errs = append(errs, err)
 		if len(owed) > 0 {
 			parts = append(parts, wake.RemindersFor(d.roles, owed, wake.DumpDir(d.project(in))))
@@ -160,8 +160,9 @@ func (d Deps) linkedNotes(ctx context.Context, in Input, obj string) (string, er
 	return know.Linked(obj, rows) + more, nil
 }
 
-// arm owes every event situation whose pattern fits the SessionStart source: it writes <situations><g>/armed for the
-// project, and each prompt says so until <situations><g>/done is written later (docs/wake.md).
+// arm owes every event situation whose pattern fits the SessionStart source to the starting session: it writes
+// <situations><g>/armed/<S> (S the session's segment), and each prompt of that session says so until
+// <situations><g>/done/<S> is written later (docs/wake.md). A session of the project that did not start is never owed it.
 func (d Deps) arm(ctx context.Context, in Input, now time.Time) error {
 	k := d.shelves()
 	kvs, err := d.kv(ctx, in, k.Sit())
@@ -169,14 +170,18 @@ func (d Deps) arm(ctx context.Context, in Input, now time.Time) error {
 		return err
 	}
 	ons, _ := k.ParseOns(kvs) // a bad one is reported at the next prompt
-	set := map[string]string{}
+	set, expires := map[string]string{}, map[string]string{}
 	for _, g := range know.MatchOns(ons, in.Source) {
-		set[k.ArmedKey(g)] = know.ArmValue(in.Source, now)
+		key := k.ArmedKey(g, in.SessionID)
+		set[key] = know.ArmValue(in.Source, now)
+		if know.SessionSeg(in.SessionID) != "" {
+			expires[key] = know.SessionStateExpiry
+		}
 	}
 	if len(set) == 0 {
 		return nil
 	}
-	_, err = d.Store.KVWrite(ctx, d.project(in), set, nil)
+	_, err = d.Store.KVWritePlan(ctx, store.KVPlan{Project: d.project(in), Set: set, Expires: expires})
 	return err
 }
 

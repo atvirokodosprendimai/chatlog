@@ -191,6 +191,7 @@ func TestPreToolUse(t *testing.T) {
 	}{
 		{"wake: an edit while owed and small", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Edit", Input: raw(`{"file_path":"a"}`), Owed: owed, UsedPct: 5}, "gate-wake", ""},
 		{"wake: names the done key", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Edit", Owed: owed, UsedPct: 3}, "done_key=case/wake/done", ""},
+		{"wake: names the session's done key", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Edit", Owed: owed, UsedPct: 3, Session: "ab12cd34"}, "done_key=case/wake/done/ab12cd34", ""},
 		{"wake: a commit on line 2", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Bash", Input: bash("cd x\ngit commit -m y"), Owed: owed, UsedPct: 5}, "gate-wake", ""},
 		{"wake: nothing owed", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Edit", Input: raw(`{}`), UsedPct: 5}, "", ""},
 		{"wake: at the threshold", []string{"hook/gate/wake", "on"}, CallIn{Tool: "Edit", Input: raw(`{}`), Owed: owed, UsedPct: 15}, "", ""},

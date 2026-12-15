@@ -88,23 +88,112 @@ func TestOwed(t *testing.T) {
 		notes []Note
 		want  []Arm
 	}{
-		{"armed, never done", []Note{arm("a", "compact", t0)}, []Arm{{"a", "compact", t0}}},
-		{"done before the arm: a second event re-arms", []Note{arm("a", "clear", t0), done("a", t0.Add(-time.Second))}, []Arm{{"a", "clear", t0}}},
-		{"done at the same stamp is not later", []Note{arm("a", "clear", t0), done("a", t0)}, []Arm{{"a", "clear", t0}}},
+		{"armed, never done", []Note{arm("a", "compact", t0)}, []Arm{{"a", "compact", t0, ""}}},
+		{"done before the arm: a second event re-arms", []Note{arm("a", "clear", t0), done("a", t0.Add(-time.Second))}, []Arm{{"a", "clear", t0, ""}}},
+		{"done at the same stamp is not later", []Note{arm("a", "clear", t0), done("a", t0)}, []Arm{{"a", "clear", t0, ""}}},
 		{"done after", []Note{arm("a", "clear", t0), done("a", t0.Add(time.Nanosecond))}, nil},
-		{"one group's done does not finish another", []Note{arm("a", "clear", t0), arm("b", "clear", t0), done("a", t0.Add(time.Second))}, []Arm{{"b", "clear", t0}}},
+		{"one group's done does not finish another", []Note{arm("a", "clear", t0), arm("b", "clear", t0), done("a", t0.Add(time.Second))}, []Arm{{"b", "clear", t0, ""}}},
 		{"done alone is nothing", []Note{done("a", t0)}, nil},
 		{"not armed keys are ignored", []Note{{Key: "situation/a/armed/x", Value: "compact x", Time: t0}, {Key: "situation/a", Value: "what", Time: t0}}, nil},
 		{"a done of the other scope counts, the later of two done rows wins whichever comes first",
 			[]Note{arm("a", "clear", t0), done("a", t0.Add(time.Second)), done("a", t0.Add(-time.Hour))}, nil},
 		{"armed in two scopes is one owed situation, from the later row",
-			[]Note{arm("a", "clear", t0), arm("a", "compact", t0.Add(time.Minute))}, []Arm{{"a", "compact", t0.Add(time.Minute)}}},
-		{"armed in two scopes, the earlier row last", []Note{arm("a", "compact", t0.Add(time.Minute)), arm("a", "clear", t0)}, []Arm{{"a", "compact", t0.Add(time.Minute)}}},
-		{"groups in key order", []Note{arm("b", "x", t0), arm("a", "y", t0)}, []Arm{{"b", "x", t0}, {"a", "y", t0}}},
+			[]Note{arm("a", "clear", t0), arm("a", "compact", t0.Add(time.Minute))}, []Arm{{"a", "compact", t0.Add(time.Minute), ""}}},
+		{"armed in two scopes, the earlier row last", []Note{arm("a", "compact", t0.Add(time.Minute)), arm("a", "clear", t0)}, []Arm{{"a", "compact", t0.Add(time.Minute), ""}}},
+		{"groups in key order", []Note{arm("b", "x", t0), arm("a", "y", t0)}, []Arm{{"b", "x", t0, ""}, {"a", "y", t0, ""}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := Owed(OwedIn{"situation/", c.notes}); !reflect.DeepEqual(got, OwedOut{c.want}) {
+			if got := Owed(OwedIn{Sit: "situation/", Notes: c.notes}); !reflect.DeepEqual(got, OwedOut{c.want}) {
 				t.Errorf("%+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSessionSeg(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		id   string
+		want string
+	}{
+		{"a uuid: its first 8, lower-cased", "AB12CD34-0000-4000-8000-00000000000A", "ab12cd34"},
+		{"exactly 8", "ab12cd34", "ab12cd34"},
+		{"a segment is its own segment", "ab12cd34", "ab12cd34"},
+		{"short", "ab12cd3", ""},
+		{"empty", "", ""},
+		{"a letter outside hex", "ab12cd3g-0000", ""},
+		{"a slash", "ab12cd34/../x", ""},
+		{"a space", "ab12cd34 x", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := SessionSeg(SessionSegIn{ID: c.id}).Seg; got != c.want {
+				t.Errorf("%q: %q, want %q", c.id, got, c.want)
+			}
+		})
+	}
+}
+
+func TestSessionKeys(t *testing.T) {
+	for _, c := range []struct {
+		name, session string
+		want          SessionKeysOut
+	}{
+		{"an id: both keys carry the segment", "AB12CD34-0000", SessionKeysOut{"situation/g/armed/ab12cd34", "situation/g/done/ab12cd34"}},
+		{"no session: the legacy keys", "", SessionKeysOut{"situation/g/armed", "situation/g/done"}},
+		{"an odd id: the legacy keys", "not hex at all", SessionKeysOut{"situation/g/armed", "situation/g/done"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := SessionKeys(SessionKeysIn{Sit: "situation/", Group: "g", Session: c.session}); got != c.want {
+				t.Errorf("%+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestOwedPerSession is the wake state of two sessions of one project: each is owed its own arm only.
+func TestOwedPerSession(t *testing.T) {
+	const own, other = "AB12CD34-0000-4000-8000-000000000001", "ffee0011-0000-4000-8000-000000000002"
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	armed := func(g, seg, src string, when time.Time) Note { // armed/<seg>: a new binary's arm
+		return Note{Key: "situation/" + g + "/armed/" + seg, Value: ArmValue(ArmValueIn{src, when}).Value, Time: when}
+	}
+	legacyArmed := func(g, src string, when time.Time) Note {
+		return Note{Key: "situation/" + g + "/armed", Value: ArmValue(ArmValueIn{src, when}).Value, Time: when}
+	}
+	doneBy := func(g, seg string, when time.Time) Note {
+		return Note{Key: "situation/" + g + "/done/" + seg, Value: "LOADED", Time: when}
+	}
+	legacyDone := func(g string, when time.Time) Note {
+		return Note{Key: "situation/" + g + "/done", Value: "LOADED", Time: when}
+	}
+	for _, c := range []struct {
+		name    string
+		session string
+		notes   []Note
+		want    []Arm
+	}{
+		{"own armed is owed", own, []Note{armed("a", "ab12cd34", "startup", t0)}, []Arm{{"a", "startup", t0, "ab12cd34"}}},
+		{"another session's armed is not owed", own, []Note{armed("a", "ffee0011", "startup", t0)}, nil},
+		{"own armed and own done later: finished", own, []Note{armed("a", "ab12cd34", "startup", t0), doneBy("a", "ab12cd34", at(time.Second))}, nil},
+		{"own done with the same stamp is not later", own, []Note{armed("a", "ab12cd34", "startup", t0), doneBy("a", "ab12cd34", t0)}, []Arm{{"a", "startup", t0, "ab12cd34"}}},
+		{"another session's done does not finish mine", own, []Note{armed("a", "ab12cd34", "startup", t0), doneBy("a", "ffee0011", at(time.Second))}, []Arm{{"a", "startup", t0, "ab12cd34"}}},
+		{"an older binary's armed is owed and carries the session to finish it", own, []Note{legacyArmed("a", "clear", t0)}, []Arm{{"a", "clear", t0, "ab12cd34"}}},
+		{"an older binary's armed is finished by own done", own, []Note{legacyArmed("a", "clear", t0), doneBy("a", "ab12cd34", at(time.Second))}, nil},
+		{"an older binary's armed is not finished by another session's done", own, []Note{legacyArmed("a", "clear", t0), doneBy("a", "ffee0011", at(time.Second))}, []Arm{{"a", "clear", t0, "ab12cd34"}}},
+		{"an older binary's armed and the legacy done later: finished", own, []Note{legacyArmed("a", "clear", t0), legacyDone("a", at(time.Second))}, nil},
+		{"own armed and the legacy done later: finished", own, []Note{armed("a", "ab12cd34", "startup", t0), legacyDone("a", at(time.Second))}, nil},
+		{"two arms of the group, the later one", own, []Note{armed("a", "ab12cd34", "startup", t0), legacyArmed("a", "clear", at(time.Minute))}, []Arm{{"a", "clear", at(time.Minute), "ab12cd34"}}},
+		{"no session: another session's armed is nothing", "", []Note{armed("a", "ffee0011", "startup", t0)}, nil},
+		{"no session: the legacy keys as before", "", []Note{legacyArmed("a", "clear", t0)}, []Arm{{"a", "clear", t0, ""}}},
+		{"no session: the legacy done finishes", "", []Note{legacyArmed("a", "clear", t0), legacyDone("a", at(time.Second))}, nil},
+		{"no session: a session's done does not finish the legacy armed", "", []Note{legacyArmed("a", "clear", t0), doneBy("a", "ab12cd34", at(time.Second))}, []Arm{{"a", "clear", t0, ""}}},
+		{"an id that cannot key a session is no session", "not hex at all", []Note{armed("a", "ffee0011", "startup", t0)}, nil},
+		{"the other session sees its own", other, []Note{armed("a", "ab12cd34", "startup", t0), armed("a", "ffee0011", "compact", at(time.Second))}, []Arm{{"a", "compact", at(time.Second), "ffee0011"}}},
+		{"an armed/<S> row is never a group named after it", own, []Note{armed("a", "ffee0011", "startup", t0), {Key: "situation/a/armed/ab12cd34/x", Value: "startup x", Time: t0}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Owed(OwedIn{Sit: "situation/", Notes: c.notes, Session: c.session}); !reflect.DeepEqual(got, OwedOut{c.want}) {
+				t.Errorf("%+v, want %+v", got, OwedOut{c.want})
 			}
 		})
 	}

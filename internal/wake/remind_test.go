@@ -29,7 +29,7 @@ func TestReminderIsShortNamesTheCommandAndTheKeyToWrite(t *testing.T) {
 		}
 	}
 	// the key to write is the whole key, not the clipped one
-	if m := Reminder(system.Roles{}, know.Arm{Group: g, Source: "x"}, "d"); !strings.Contains(m, doneKey(system.Roles{}, g)) {
+	if m := Reminder(system.Roles{}, know.Arm{Group: g, Source: "x"}, "d"); !strings.Contains(m, doneKey(system.Roles{}, g, "")) {
 		t.Errorf("the key to write is cut: %q", m)
 	}
 }

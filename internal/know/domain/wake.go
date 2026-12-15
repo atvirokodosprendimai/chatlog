@@ -22,9 +22,10 @@ type On struct {
 
 // Arm is an owed situation: the source of the event that armed it and when.
 type Arm struct {
-	Group  string
-	Source string
-	Since  time.Time
+	Group   string
+	Source  string
+	Since   time.Time
+	Session string // the session segment whose done key finishes it ("" = the legacy per-project key)
 }
 
 // ArmValueIn is the source of the event and the time it fired.
@@ -84,37 +85,92 @@ func MatchOns(in MatchOnsIn) MatchOut {
 	return MatchOut{Groups: hit}
 }
 
-// OwedIn is the situations prefix and the notes of the project and of global (armed and done keys among them).
+// SessionSegIn is a session id as the harness gives it.
+type SessionSegIn struct{ ID string }
+
+// SessionSegOut is the segment of the id that keys a session's wake state; "" when the id cannot key one.
+type SessionSegOut struct{ Seg string }
+
+// SessionSeg is the first 8 characters of the id, lower-cased, when the id is 8 or more characters of [0-9a-fA-F-] only;
+// anything else (empty, short, other characters) has none, and its wake state is the legacy per-project key. A segment
+// given back is its own segment.
+func SessionSeg(in SessionSegIn) SessionSegOut {
+	id := strings.ToLower(in.ID)
+	if len(id) < 8 {
+		return SessionSegOut{}
+	}
+	for _, r := range id {
+		if r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return SessionSegOut{}
+		}
+	}
+	return SessionSegOut{Seg: id[:8]}
+}
+
+// SessionKeysIn is a situation group and the session (an id or its segment) its wake state belongs to.
+type SessionKeysIn struct{ Sit, Group, Session string }
+
+// SessionKeysOut is the armed and the done key of the group for the session: <sit><g>/armed/<S> and <sit><g>/done/<S>,
+// or without /<S> when the session has no segment.
+type SessionKeysOut struct{ Armed, Done string }
+
+// SessionKeys spells the two keys of a situation's owed state for one session.
+func SessionKeys(in SessionKeysIn) SessionKeysOut {
+	armed, done := in.Sit+in.Group+"/armed", in.Sit+in.Group+"/done"
+	if seg := SessionSeg(SessionSegIn{ID: in.Session}).Seg; seg != "" {
+		armed, done = armed+"/"+seg, done+"/"+seg
+	}
+	return SessionKeysOut{Armed: armed, Done: done}
+}
+
+// OwedIn is the situations prefix, the notes of the project and of global (armed and done keys among them) and the
+// session (an id or its segment) the question is asked for.
 type OwedIn struct {
-	Sit   string
-	Notes []Note
+	Sit     string
+	Notes   []Note
+	Session string
 }
 
 // OwedOut is the armed situations that no later done finished, in key order.
 type OwedOut struct{ Arms []Arm }
 
-// Owed returns the armed situations that no later done finished. Later is by the stamps the store gave the two writes,
-// so two machines' clocks are never compared; the same stamp is not later.
+// Owed returns the situations armed for the session that no later done finished. Later is by the stamps the store gave
+// the two writes, so two machines' clocks are never compared; the same stamp is not later. For the segment S of the
+// session: <g>/armed/<S> is owed unless a later <g>/done/<S> or a later legacy <g>/done; the legacy <g>/armed (an older
+// binary writes it) is owed unless a later legacy done or a later done/<S>; <g>/armed/<X> of another session is never
+// owed; a session with no segment sees the legacy keys only. One Arm per group, the later row, carrying S.
 func Owed(in OwedIn) OwedOut {
-	armedKey := groupKey(in.Sit, `armed`)
+	seg := SessionSeg(SessionSegIn{ID: in.Session}).Seg
+	legacyArmed := groupKey(in.Sit, `armed`)
+	sessionArmed := groupKey(in.Sit, `armed/([^/]+)`)
+	doneKey := groupKey(in.Sit, `done(?:/[^/]+)?`)
 	done := map[string]time.Time{}
 	for _, e := range in.Notes {
-		if strings.HasPrefix(e.Key, in.Sit) && strings.HasSuffix(e.Key, "/done") {
+		if doneKey.MatchString(e.Key) {
 			done[e.Key] = laterOf(done[e.Key], e.Time) // a done of the project and one of global (the other scope) both count
 		}
 	}
 	var out []Arm
 	for _, e := range in.Notes {
-		m := armedKey.FindStringSubmatch(e.Key)
+		m := legacyArmed.FindStringSubmatch(e.Key)
+		if m == nil && seg != "" {
+			if s := sessionArmed.FindStringSubmatch(e.Key); s != nil && s[2] == seg {
+				m = s
+			}
+		}
 		if m == nil {
 			continue
 		}
-		if d, ok := done[in.Sit+m[1]+"/done"]; ok && d.After(e.Time) {
+		fin := done[in.Sit+m[1]+"/done"]
+		if seg != "" {
+			fin = laterOf(fin, done[in.Sit+m[1]+"/done/"+seg])
+		}
+		if fin.After(e.Time) {
 			continue
 		}
 		src, _, _ := strings.Cut(e.Value, " ")
-		a := Arm{Group: m[1], Source: src, Since: e.Time}
-		if i := slices.IndexFunc(out, func(o Arm) bool { return o.Group == a.Group }); i >= 0 { // armed in two scopes: the later row
+		a := Arm{Group: m[1], Source: src, Since: e.Time, Session: seg}
+		if i := slices.IndexFunc(out, func(o Arm) bool { return o.Group == a.Group }); i >= 0 { // armed in two scopes or two keys: the later row
 			if a.Since.After(out[i].Since) {
 				out[i] = a
 			}

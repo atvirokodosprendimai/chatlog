@@ -82,8 +82,9 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		Seen: d.seenPort(in, &errs)}
 	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	if needOwed {
-		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs)
+		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs, in.SessionID)
 		errs = append(errs, err)
+		call.Session = know.SessionSeg(in.SessionID)
 		for _, a := range owed {
 			call.Owed = append(call.Owed, a.Group)
 		}
