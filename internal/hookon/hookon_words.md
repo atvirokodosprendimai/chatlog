@@ -409,3 +409,28 @@ Known limits (found in review, accepted):
 - The hook (internal/hook/attention.go): reads `attention/` notes (ParseNotes, bad keys named at the prompt), the
   session's rows (store.AttentionRows with attention.Marks; none for an empty session id), adds the running event's row
   (a prompt's text; a stop's answer), then FromRows, Score, Lines. A read that fails: nil and the error for the log.
+
+## kind (docs/hooks.md, "kind (action), mode log|block"; internal/stopkind/stopkind_words.md)
+
+- Parse: `action = kind` with no text reads at `stop` only; its Mode is `log` unless `mode` says `block`. `mode` is taken at
+  stop only and only on an attention or a kind note (any other word or note: bad). A kind note with `count`, `window`,
+  `before = yes` or `when` is bad (key action): it reads no counter.
+- Match: a kind note matches as any note (in, notin, tool, answer at stop) and gets no counter key.
+- Act: with ActIn.Kind nil (the hook did not judge: the turn or the links were not read) the note does nothing and is no
+  row. When StopHookActive, nothing (the answer is not judged twice: this is the "once"). Else count = Kind.Count: no
+  Reason is a row `kind` count 0; a Reason in mode block, with no earlier block by name, gives ActOut.Block (`chatlog
+  <hooks>on/stop/<name>: <Reason>`) and a row `block`; else a row `kind-miss` (log: the row is the verdict, the stop
+  passes).
+- The translator (internal/hookon/translate.go, kindOf): a nil stopkind.Out stays nil; Count is Out.Count; Reason is
+  Out.Reason only when Out.Block, else "".
+- The hook (internal/hook/stopkind.go): reads the turn through turnOf (the transcript's turn, as a deny does; a turn not
+  read, or an error: nil and the error, never a block on a turn not read), turns its calls into stopkind.Call (kindCalls:
+  a tool named `...__kv_read` reads its `keys`, `__kv_write` its `set` keys and `del`, `__kv_link` its `add` links; any
+  other call, or an input that does not parse, is its tool name only), splits the answer (stopkind.Split), reads the
+  solutions of each problem key (kindSolutions) and calls stopkind.Judge.
+- The solutions: the edges out of the key and into it whose relation is solved_by (fixed_by too) name the solutions (the
+  object, or the subject of an in edge); each once, with its note's first line, its time and its edge count. A rag reads
+  the out edges only (ragSolved); the kind check reads both, because a solution is as often written from the solution to
+  the problem. Both share the edges, the targets and the notes reads (solEdges, solRefs, solNotes in internal/hook/hookon.go).
+- DEFERRED: a problem key of a used project or a global note is read under its normalised key in the hook's project
+  (stopkind.Norm cuts `global/` and `@label`).
