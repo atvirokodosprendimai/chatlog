@@ -5,7 +5,6 @@ package domain
 
 import (
 	"encoding/json"
-	system "github.com/atvirokodosprendimai/chatlog/internal/system/domain"
 	"regexp"
 	"strings"
 	"time"
@@ -112,13 +111,13 @@ func PreCompact(in PreCompactIn) PreCompactOut {
 }
 
 // StopIn is a compact-now marker found by a Stop: when it was left, the clock, how recent a marker must be, the pause
-// before the compact command, and the roles that word it (a zero Roles reads the defaults).
+// before the compact command, and that command (the text compact-command; "" is /compact).
 type StopIn struct {
 	Now     time.Time
 	ModTime time.Time
 	Fresh   time.Duration
 	Delay   time.Duration
-	Roles   system.Roles
+	Compact string
 }
 
 // StopOut says the marker is stale (its session ended before its Stop: nothing is typed) or the lines to type.
@@ -128,10 +127,14 @@ type StopOut struct {
 }
 
 // Stop decides what a Stop does with a marker it claimed: older than Fresh it is stale (a zero Now never is), else
-// the text compact-command is typed after Delay.
+// the compact command is typed after Delay.
 func Stop(in StopIn) StopOut {
 	if age := in.Now.Sub(in.ModTime); !in.Now.IsZero() && age > in.Fresh {
 		return StopOut{Stale: true}
 	}
-	return StopOut{Lines: []Line{{After: in.Delay, Text: in.Roles.Text("compact-command", nil)}}}
+	compact := in.Compact
+	if compact == "" {
+		compact = "/compact"
+	}
+	return StopOut{Lines: []Line{{After: in.Delay, Text: compact}}}
 }

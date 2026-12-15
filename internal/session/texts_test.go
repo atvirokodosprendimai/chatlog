@@ -25,13 +25,15 @@ func TestCompactCommandIsTheRolesText(t *testing.T) {
 		{"no note: the default", system.Roles{}, "/compact"},
 		{"a made-up note", note("/made-up-compact"), "/made-up-compact"},
 	} {
-		s := domain.Stop(domain.StopIn{Now: cnNow, ModTime: cnNow, Fresh: time.Hour, Delay: time.Second, Roles: c.roles})
+		s := domain.Stop(domain.StopIn{Now: cnNow, ModTime: cnNow, Fresh: time.Hour, Delay: time.Second, Compact: c.roles.Text("compact-command", nil)})
 		if len(s.Lines) != 1 || s.Lines[0].Text != c.want {
 			t.Errorf("%s: stop typed %+v, want %q", c.name, s.Lines, c.want)
 		}
-		q := domain.QueuedWith(c.roles, "work", []string{"/clear"})
-		if want := "compact-now: queued for work: when this turn ends, " + c.want + " (with hooks.compact clear: /clear instead)"; q.Message != want {
-			t.Errorf("%s: queued %q, want %q", c.name, q.Message, want)
+		in, _ := cnIn(t, "work", nil, &cursorFake{at: cnNow, found: true})
+		in.Roles = c.roles
+		q, err := CompactNow(in)
+		if want := "compact-now: queued for work: when this turn ends, " + c.want + " (with hooks.compact clear: /clear instead)"; err != nil || q.Message != want {
+			t.Errorf("%s: queued %q %v, want %q", c.name, q.Message, err, want)
 		}
 	}
 }

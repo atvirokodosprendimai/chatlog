@@ -43,7 +43,7 @@ func onStop(in HookIn, pane string) (HookOut, error) {
 		}
 		return HookOut{}, err
 	}
-	s := domain.Stop(domain.StopIn{Now: in.Now, ModTime: fi.ModTime(), Fresh: in.Settings.Fresh(), Delay: in.Settings.Compact(), Roles: in.Roles})
+	s := domain.Stop(domain.StopIn{Now: in.Now, ModTime: fi.ModTime(), Fresh: in.Settings.Fresh(), Delay: in.Settings.Compact(), Compact: in.Roles.Text("compact-command", nil)})
 	if s.Stale {
 		return HookOut{}, nil
 	}
