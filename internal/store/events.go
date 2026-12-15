@@ -135,6 +135,17 @@ func (s *Store) LastInput(ctx context.Context, session, event string) (input str
 	return input, err == nil, err
 }
 
+// TurnInput is the input of a session's latest record of that event in its current turn: after its last UserPromptSubmit
+// row (all its rows when it has none), the turn TurnTools reads; ok is false when the turn has none.
+func (s *Store) TurnInput(ctx context.Context, session, event string) (input string, ok bool, err error) {
+	err = s.r.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? AND id > (SELECT coalesce(max(id), 0)
+		FROM events WHERE session=? AND event='UserPromptSubmit') ORDER BY id DESC LIMIT 1`, session, event, session).Scan(&input)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return input, err == nil, err
+}
+
 // HasEvent says whether a session holds a record of that event with exactly that input.
 func (s *Store) HasEvent(ctx context.Context, session, event, input string) (bool, error) {
 	var one int

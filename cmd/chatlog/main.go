@@ -297,7 +297,7 @@ func serveHook(ctx context.Context, in serveHookIn, req api.HookRequest) (out ap
 		return api.KVSearchFor(ctx, in.Svc, nil, api.KVSearchRequest{Project: project, Query: q, Limit: limit, Uses: hook.RecallAsksUses(ctx)})
 	}
 	d := hookDeps(hookDepsIn{Dir: in.Dir, Store: in.Svc.Store, Config: in.Cfg, Recall: recall,
-		Project: req.Project, KnowHook: req.KnowHook, Entrypoint: req.Entrypoint})
+		Project: req.Project, KnowHook: req.KnowHook, Entrypoint: req.Entrypoint, Agent: req.Agent})
 	a, err := hook.RunAnswer(ctx, req.Event, bytes.NewReader(input), d)
 	if err != nil {
 		hook.Log(in.Dir, time.Now(), "hook %s (forwarded): %v", req.Event, err)

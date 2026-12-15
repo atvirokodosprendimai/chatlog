@@ -88,6 +88,34 @@ func (q *Queue) read(ctx context.Context, r Request, limit int) (Answer, error) 
 	return Answer{Items: w.Items, CursorSeq: w.CursorSeq}, nil
 }
 
+// ListIn names one list (its project and prefix) and one reader (its cursor name).
+type ListIn struct{ Project, Prefix, Cursor string }
+
+// ListOut is the list's live items in seq order and the seq the reader's cursor stands at (0: it has acked none).
+type ListOut struct {
+	Items  []Item
+	Cursor int
+}
+
+// List reads one list and one reader's cursor in a single read: what a reader needs to say what is left to it (the
+// items after Cursor) and how far it is (k of N). It moves nothing.
+func (q *Queue) List(ctx context.Context, in ListIn) (ListOut, error) {
+	chk, err := domain.Check(checkIn(Request{Op: "read", Prefix: in.Prefix, Cursor: in.Cursor}))
+	if err != nil {
+		return ListOut{}, refusal(err)
+	}
+	items, cursors, err := q.entries(ctx, in.Project, chk.Prefix, false, false)
+	if err != nil {
+		return ListOut{}, err
+	}
+	c, has := cursors[in.Cursor]
+	w, err := domain.ReadWindow(domain.ReadIn{CursorHead: c.Value, HasCursor: has})
+	if err != nil {
+		return ListOut{}, err
+	}
+	return ListOut{Items: items, Cursor: w.CursorSeq}, nil
+}
+
 // ack moves one cursor forward to seq, with if_value on its head (if_absent when new); no other cursor is written.
 func (q *Queue) ack(ctx context.Context, r Request) (Answer, error) {
 	for try := 0; try < Tries; try++ {
