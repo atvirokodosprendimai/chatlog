@@ -83,18 +83,9 @@ func MarkerFailed(name, err string) Result {
 	return Result{1, fmt.Sprintf("compact-now: the marker of %s is not written: %s", name, err), true}
 }
 
-// Queued is QueuedWith the built-in words and /compact.
-func Queued(name string, cmds []string) Result { return QueuedWith(nil, name, "/compact", cmds) }
-
-// QueuedWith is the end when the marker is left: the text compact-queued filled with name, compact (the compact command)
-// and typed (cmds joined, what hooks.compact clear types instead of it). text fills the template of the system text; nil
-// fills the built-in words, the same as its default.
-func QueuedWith(text func(vars map[string]string) string, name, compact string, cmds []string) Result {
-	vars := map[string]string{"name": name, "compact": compact, "typed": strings.Join(cmds, " and ")}
-	if text == nil {
-		text = func(v map[string]string) string {
-			return strings.NewReplacer("{name}", v["name"], "{compact}", v["compact"], "{typed}", v["typed"]).Replace("compact-now: queued for {name}: when this turn ends, {compact} (with hooks.compact clear: {typed} instead)")
-		}
-	}
-	return Result{0, text(vars), true}
+// Queued is the end when the marker is left: the text compact-queued filled with name, compact (the compact command)
+// and typed (cmds joined, what hooks.compact clear types instead of it). text fills the template of the system text and
+// is required: the shell always passes roles.Text, a nil text is the caller's bug.
+func Queued(text func(vars map[string]string) string, name, compact string, cmds []string) Result {
+	return Result{0, text(map[string]string{"name": name, "compact": compact, "typed": strings.Join(cmds, " and ")}), true}
 }

@@ -74,5 +74,5 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 		return ended(domain.MarkerFailed(name, err.Error())), err
 	}
 	queued := func(vars map[string]string) string { return in.Roles.Text("compact-queued", vars) }
-	return ended(domain.QueuedWith(queued, name, in.Roles.Text("compact-command", nil), clearCommands(in.Roles, name))), nil
+	return ended(domain.Queued(queued, name, in.Roles.Text("compact-command", nil), clearCommands(in.Roles, name))), nil
 }
