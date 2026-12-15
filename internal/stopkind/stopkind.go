@@ -158,6 +158,9 @@ func leadIsBlock(lines, lead []string) bool {
 		}
 		allowed := false
 		for _, p := range lead {
+			if p == "" {
+				continue
+			}
 			if strings.HasPrefix(t, strings.ToLower(p)) {
 				allowed = true
 				break

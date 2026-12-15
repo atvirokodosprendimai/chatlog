@@ -125,6 +125,18 @@ func TestSplit(t *testing.T) {
 				{N: 1, Kind: "", Text: "attention: a"},
 				{N: 2, Kind: Neutral, Text: "neutral: x"},
 			}}},
+		{"an empty prefix in lead is skipped, it never matches every line",
+			SplitIn{Answer: "hello\nneutral: x", Lead: []string{"", "hi:"}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "hello"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
+		{"a lead of only an empty prefix allows nothing",
+			SplitIn{Answer: "attention: a\nneutral: x", Lead: []string{""}},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: "", Text: "attention: a"},
+				{N: 2, Kind: Neutral, Text: "neutral: x"},
+			}}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
