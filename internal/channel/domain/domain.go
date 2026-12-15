@@ -39,6 +39,9 @@ type Filter struct {
 	Prefixes []string
 	// Knowledge takes the knowledge lines.
 	Knowledge bool
+	// Mode narrows the knowledge lines: ModeScoped takes only a line scoped to the session's own node; any other value,
+	// the zero one too, is ModeAll.
+	Mode Mode
 }
 
 // TranslateIn is one line of the events file, the session's filter and what the sibling packages said that the decision
@@ -51,6 +54,8 @@ type TranslateIn struct {
 	KnowledgePrefix, GlobalPrefix, GlobalProject string
 	// Followed says whether the session's wake follows a scope; asked only for a knowledge line that names scopes.
 	Followed func(scope string) bool
+	// OwnNode says whether a scope is the session's own node; asked only for a knowledge line in ModeScoped.
+	OwnNode func(scope string) bool
 	// KnowledgeLine is the line of a knowledge note of this key with no head.
 	KnowledgeLine func(key string) string
 }
@@ -108,6 +113,8 @@ func knowledge(e event, in TranslateIn) TranslateOut {
 		return TranslateOut{Skip: "a knowledge line of a project (" + e.Project + "): only global notes are pushed"}
 	case e.Key == "":
 		return TranslateOut{Skip: "a knowledge line names no key"}
+	case in.Filter.Mode == ModeScoped && !slices.ContainsFunc(e.Scopes, in.OwnNode):
+		return TranslateOut{Skip: "knowledge mode scoped: the line is not scoped to this session's own node (scopes: " + strings.Join(e.Scopes, ", ") + ")"}
 	case len(e.Scopes) > 0 && !slices.ContainsFunc(e.Scopes, in.Followed):
 		return TranslateOut{Skip: "scoped knowledge (" + strings.Join(e.Scopes, ", ") + ") this session's wake does not follow"}
 	}
