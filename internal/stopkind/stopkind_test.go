@@ -47,6 +47,33 @@ func TestSplit(t *testing.T) {
 				{N: 5, Kind: Solution, Key: "rule/e", Text: "* Solution: rule/e"},
 				{N: 6, Kind: Neutral, Text: "Neutral: f"},
 			}}},
+		{"marks: quote, numbers with . and ), heading, plus",
+			SplitIn{Answer: "> problem: known/unread\n1. problem: k/x\n2) problem: k/x\n## problem: k/x\n+ neutral: a"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Problem, Key: "known/unread", Text: "> problem: known/unread"},
+				{N: 2, Kind: Problem, Key: "k/x", Text: "1. problem: k/x"},
+				{N: 3, Kind: Problem, Key: "k/x", Text: "2) problem: k/x"},
+				{N: 4, Kind: Problem, Key: "k/x", Text: "## problem: k/x"},
+				{N: 5, Kind: Neutral, Text: "+ neutral: a"},
+			}}},
+		{"marks: a heading of 6 # and a bold word, a two-digit number",
+			SplitIn{Answer: "###### **problem:** k/x\n12. solution: k/y"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Problem, Key: "k/x", Text: "###### **problem:** k/x"},
+				{N: 2, Kind: Solution, Key: "k/y", Text: "12. solution: k/y"},
+			}}},
+		{"marks: # with no space is no kind line",
+			SplitIn{Answer: "#problem: k/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "#problem: k/x"}}}},
+		{"marks: seven # is no kind line",
+			SplitIn{Answer: "####### problem: k/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "####### problem: k/x"}}}},
+		{"marks: a number with no space after the dot is no kind line",
+			SplitIn{Answer: "1.problem: k/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "1.problem: k/x"}}}},
+		{"marks: only one mark is cut",
+			SplitIn{Answer: "- > problem: k/x"},
+			SplitOut{Blocks: []Block{{N: 1, Kind: "", Text: "- > problem: k/x"}}}},
 		{"block holds its lines up to the next kind line",
 			SplitIn{Answer: "neutral: a\nmore a\n\nsolution: rule/x\nline"},
 			SplitOut{Blocks: []Block{
@@ -82,6 +109,12 @@ func TestSplit(t *testing.T) {
 			SplitOut{Blocks: []Block{
 				{N: 1, Kind: Neutral, Text: "neutral: a\n```\nproblem: known/x\n```\n```"},
 				{N: 2, Kind: Problem, Key: "known/y", Text: "problem: known/y"},
+			}}},
+		{"fence: a line that opens and closes a fence on itself is a plain line",
+			SplitIn{Answer: "neutral: a\n```x``` see\nproblem: known/unread\n```y``` end"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```x``` see"},
+				{N: 2, Kind: Problem, Key: "known/unread", Text: "problem: known/unread\n```y``` end"},
 			}}},
 		{"key cut: backticks and trailing dot",
 			SplitIn{Answer: "problem: `known/x`."},
@@ -201,8 +234,15 @@ func TestEvidence(t *testing.T) {
 		{"DEADBEEF", false},
 		{strings.Repeat("a1", 20), true},
 		{strings.Repeat("A1", 20), true},
-		{"12/15", true},
-		{"on 12/15 it", true},
+		{"12/15", false},
+		{"on 12/15 it", false},
+		{"24/7", false},
+		{"step 1/2", false},
+		{"1/2 of it", false},
+		{"12 rowsx", false},
+		{"12 row", false},
+		{"12  rows", false},
+		{"12rows", false},
 		{"abcde0", false},
 		{"deadbeef", false},
 		{"1234567", false},
@@ -216,7 +256,16 @@ func TestEvidence(t *testing.T) {
 		{"exit 1", true},
 		{"exit code 2", true},
 		{"exit", false},
-		{"37/37", true},
+		{"37/37", false},
+		{"37/37 passed", true},
+		{"12 rows", true},
+		{"3 killed", true},
+		{"3 KILLED", true},
+		{"2/3 Failed", true},
+		{"5 ok", true},
+		{"1 green, 2 red", true},
+		{"9 tests", true},
+		{"4 cases", true},
 		{"run 190", true},
 		{"run #190", true},
 		{"PR #14", true},
@@ -292,8 +341,8 @@ const (
 	prob     = "known/made-up-x"
 	solu     = "rule/fix-y"
 	missRead = "block 1 problem: known/made-up-x was neither kv_read nor kv_written in this turn"
-	missLink = "block 1 solution: no kv_link solved_by for rule/fix-y in this turn"
-	missProv = "block 1 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block"
+	missLink = "block 1 solution: no kv_link solved_by from rule/fix-y in this turn"
+	missProv = "block 1 solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block"
 	hdrSols  = "block 1 problem: known/made-up-x has known solutions, answer with them:"
 )
 
@@ -392,30 +441,52 @@ func TestJudge(t *testing.T) {
 		{"no findings: the reason is empty and the count 0", In{Answer: "neutral: a\nneutral: b", Calls: reads(prob)}, Out{Block: false, Reason: "", Count: 0}},
 		// solution
 		{"solution 0 sols: no link, no proof", In{Answer: "solution: " + solu + " done"}, blocked(missLink, missProv)},
-		{"solution: link solved_by and proof", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, Out{}},
-		{"solution: link fixed_by and proof", In{Answer: proven, Calls: links(prob, "fixed_by", solu)}, Out{}},
-		{"solution: link in reverse (S is the solution)", In{Answer: proven, Calls: links(solu, "solved_by", prob)}, Out{}},
-		{"solution: link in reverse with fixed_by", In{Answer: proven, Calls: links(solu, "fixed_by", prob)}, Out{}},
+		{"solution: link solved_by from the problem and proof", In{Answer: proven, Calls: links(solu, "solved_by", prob)}, Out{}},
+		{"solution: link fixed_by from the problem and proof", In{Answer: proven, Calls: links(solu, "fixed_by", prob)}, Out{}},
+		{"solution: a link that only has K as its object does not count (solved_by)", In{Answer: proven, Calls: links(prob, "solved_by", solu)}, blocked(missLink)},
+		{"solution: a link that only has K as its object does not count (fixed_by)", In{Answer: proven, Calls: links(prob, "fixed_by", solu)}, blocked(missLink)},
+		{"solution: link from another key to K does not count",
+			In{Answer: "solution: rule/s rc=0", Calls: links("known/zzz", "solved_by", "rule/s")},
+			blocked("block 1 solution: no kv_link solved_by from rule/s in this turn")},
 		{"solution: link with another predicate is absent", In{Answer: proven, Calls: links(prob, "see_also", solu)}, blocked(missLink)},
 		{"solution: link of another key is absent", In{Answer: proven, Calls: links(prob, "solved_by", "rule/other")}, blocked(missLink)},
-		{"solution: link with global/ and label spelling", In{Answer: proven, Calls: links("global/"+prob, "solved_by", "global/"+solu+"@p")}, Out{}},
-		{"solution: link but no proof", In{Answer: "solution: " + solu + " done", Calls: links(prob, "solved_by", solu)}, blocked(missProv)},
+		{"solution: link with global/ and label spelling", In{Answer: proven, Calls: links("global/"+solu+"@p", "solved_by", "global/"+prob)}, Out{}},
+		{"solution: link but no proof", In{Answer: "solution: " + solu + " done", Calls: links(solu, "solved_by", prob)}, blocked(missProv)},
 		{"solution: proof but no link", In{Answer: proven}, blocked(missLink)},
-		{"solution: sha is a proof", In{Answer: "solution: " + solu + " in 3f2a9c1", Calls: links(prob, "solved_by", solu)}, Out{}},
+		{"solution: sha is a proof", In{Answer: "solution: " + solu + " in 3f2a9c1", Calls: links(solu, "solved_by", prob)}, Out{}},
 		{"solution 5 sols: solutions do not stand in for the link", In{Answer: "solution: " + solu + " done", Solutions: sols5()}, blocked(missLink, missProv)},
 		{"solution 1 sol: solutions do not stand in for the link", In{Answer: proven, Solutions: one}, blocked(missLink)},
 		{"solution no key", In{Answer: "solution: no key rc=0"}, blocked("block 1 solution: no key")},
 		// several blocks
-		{"two good blocks pass", In{Answer: "problem: " + prob + "\nsolution: " + solu + " rc=0", Calls: append(reads(prob), links(prob, "solved_by", solu)...)}, Out{}},
+		{"two good blocks pass", In{Answer: "problem: " + prob + "\nsolution: " + solu + " rc=0", Calls: append(reads(prob), links(solu, "solved_by", prob)...)}, Out{}},
 		{"fence: an unclosed fence before a later solution is judged",
 			In{Answer: "neutral: a\n```\nsolution: " + solu + " done"},
-			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
-				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+			blocked("block 2 solution: no kv_link solved_by from rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block")},
 		{"fence: a closed pair still hides a solution", In{Answer: "neutral: a\n```\nsolution: " + solu + " done\n```"}, Out{}},
 		{"fence: three fences, the solution after the third is judged",
 			In{Answer: "neutral: a\n```\nx\n```\n```\nsolution: " + solu + " done"},
-			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
-				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+			blocked("block 2 solution: no kv_link solved_by from rule/fix-y in this turn",
+				"block 2 solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block")},
+		{"fence: one-line fences are plain lines, the problem between them is judged",
+			In{Answer: "neutral: a\n```x``` see\nproblem: known/unread\n```y``` end"},
+			blocked("block 2 problem: known/unread was neither kv_read nor kv_written in this turn")},
+		{"marks: a quoted problem line is judged",
+			In{Answer: "> problem: known/unread"},
+			blocked("block 1 problem: known/unread was neither kv_read nor kv_written in this turn")},
+		{"marks: a numbered and a heading problem line are judged",
+			In{Answer: "1. problem: k/x\n## problem: k/y"},
+			blocked("block 1 problem: k/x was neither kv_read nor kv_written in this turn",
+				"block 2 problem: k/y was neither kv_read nor kv_written in this turn")},
+		{"solution: a key that looks like a sha is not its own proof",
+			In{Answer: "solution: known/p-a1b2c3d", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			blocked("block 1 solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block")},
+		{"solution: a sha after the key is a proof",
+			In{Answer: "solution: known/p-a1b2c3d fixed in 3f2a9c1", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			Out{}},
+		{"solution: a proof on a later line of the block counts",
+			In{Answer: "solution: known/p-a1b2c3d\nrc=0", Calls: links("known/p-a1b2c3d", "solved_by", "rule/s")},
+			Out{}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -441,8 +512,8 @@ func TestJudgeReasonWhole(t *testing.T) {
 	}
 	want := Out{Block: true, Count: 5, Reason: "answer blocks: block 1: no kind (problem:, solution: or neutral:)\n" +
 		"block 2 problem: known/made-up-x was neither kv_read nor kv_written in this turn\n" +
-		"block 3 solution: no kv_link solved_by for rule/fix-y in this turn\n" +
-		"block 3 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block\n" +
+		"block 3 solution: no kv_link solved_by from rule/fix-y in this turn\n" +
+		"block 3 solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block\n" +
 		"block 5 problem: known/made-up-z has known solutions, answer with them:\n" +
 		"  - rule/s-b: fixed in 3f2a9c1\n" +
 		"  - rule/s-a: fixed, rc=0"}

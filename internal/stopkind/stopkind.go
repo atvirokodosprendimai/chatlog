@@ -102,7 +102,7 @@ func fencedLines(lines []string) []bool {
 	hidden := make([]bool, len(lines))
 	open := -1
 	for i, l := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(l), "```") {
+		if !isFence(l) {
 			continue
 		}
 		if open < 0 {
@@ -117,12 +117,17 @@ func fencedLines(lines []string) []bool {
 	return hidden
 }
 
+// isFence says whether a line is a fence line: its trimmed text starts with three backticks and holds no other three
+// backticks after them (a line that opens and closes a fence on itself is a plain line).
+func isFence(l string) bool {
+	t := strings.TrimSpace(l)
+	return strings.HasPrefix(t, "```") && !strings.Contains(t[3:], "```")
+}
+
 // kindLine reads a kind line: its kind and the text after the colon.
 func kindLine(line string) (kind, rest string, ok bool) {
 	t := strings.TrimSpace(line)
-	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
-		t = strings.TrimSpace(t[2:])
-	}
+	t = cutMark(t)
 	t = strings.TrimPrefix(t, "**")
 	for _, k := range []string{Problem, Solution, Neutral} {
 		if len(t) < len(k) || !strings.EqualFold(t[:len(k)], k) {
@@ -135,6 +140,29 @@ func kindLine(line string) (kind, rest string, ok bool) {
 		return k, strings.TrimPrefix(r[1:], "**"), true
 	}
 	return "", "", false
+}
+
+// cutMark cuts one leading list, quote or heading mark: `- `, `* `, `+ `, `> `, a number with `.` or `)` and a space, or
+// one to six `#` and a space; the rest is trimmed. A line with no such mark is returned as it is.
+func cutMark(t string) string {
+	if len(t) >= 2 && strings.IndexByte("-*+>", t[0]) >= 0 && t[1] == ' ' {
+		return strings.TrimSpace(t[2:])
+	}
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' ' {
+		return strings.TrimSpace(t[i+2:])
+	}
+	h := 0
+	for h < len(t) && t[h] == '#' {
+		h++
+	}
+	if h >= 1 && h <= 6 && h < len(t) && t[h] == ' ' {
+		return strings.TrimSpace(t[h+1:])
+	}
+	return t
 }
 
 // keyOf is the key of a problem or solution line: its first word, cleaned, with a slash; else "".
@@ -281,18 +309,32 @@ func judgeSolution(in In, b Block, n string) []string {
 	linked := false
 	for _, c := range in.Calls {
 		for _, l := range c.Links {
-			if (l.P == "solved_by" || l.P == "fixed_by") && (Norm(l.S) == b.Key || Norm(l.O) == b.Key) {
+			if (l.P == "solved_by" || l.P == "fixed_by") && Norm(l.S) == b.Key {
 				linked = true
 			}
 		}
 	}
 	if !linked {
-		finds = append(finds, "block "+n+" solution: no kv_link solved_by for "+b.Key+" in this turn")
+		finds = append(finds, "block "+n+" solution: no kv_link solved_by from "+b.Key+" in this turn")
 	}
-	if !Evidence(b.Text) {
-		finds = append(finds, "block "+n+" solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")
+	if !Evidence(proofText(b.Text)) {
+		finds = append(finds, "block "+n+" solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block")
 	}
 	return finds
+}
+
+// proofText is a solution block's text with its kind word and its key cut from the first line: what a proof is looked
+// for in (a key that looks like a sha is not its own proof).
+func proofText(text string) string {
+	first, tail, more := strings.Cut(text, "\n")
+	_, rest, _ := kindLine(first)
+	if f := strings.Fields(rest); len(f) > 0 {
+		rest = rest[strings.Index(rest, f[0])+len(f[0]):]
+	}
+	if more {
+		return rest + "\n" + tail
+	}
+	return rest
 }
 
 // firstLine is the first line of s, trimmed, cut to n bytes, backed up to a rune start.
@@ -342,7 +384,7 @@ func Evidence(text string) bool {
 
 var (
 	shaRe   = regexp.MustCompile(`(?i)\b[0-9a-f]{7,40}\b`)
-	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+/\d+\b|\brun #?\d|#\d`)
+	proofRe = regexp.MustCompile(`(?i)\brc[= ]\d|\bexit (code )?\d|\b\d+(/\d+)? (passed|failed|ok|green|red|tests|rows|cases|killed)\b|\brun #?\d|#\d`)
 )
 
 // Rank is the solutions in the order a reason gives them (stopkind_words.md, "Rank"), a sorted copy.
