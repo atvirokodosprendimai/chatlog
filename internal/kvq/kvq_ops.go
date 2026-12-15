@@ -100,24 +100,20 @@ type ListOut struct {
 // List reads one list and one reader's cursor in a single read: what a reader needs to say what is left to it (the
 // items after Cursor) and how far it is (k of N). It moves nothing.
 func (q *Queue) List(ctx context.Context, in ListIn) (ListOut, error) {
-	prefix, err := checkPrefix(in.Prefix)
+	chk, err := domain.Check(checkIn(Request{Op: "read", Prefix: in.Prefix, Cursor: in.Cursor}))
+	if err != nil {
+		return ListOut{}, refusal(err)
+	}
+	items, cursors, err := q.entries(ctx, in.Project, chk.Prefix, false, false)
 	if err != nil {
 		return ListOut{}, err
 	}
-	if err := checkCursor(in.Cursor); err != nil {
-		return ListOut{}, err
-	}
-	items, cursors, err := q.entries(ctx, in.Project, prefix, false, false)
+	c, has := cursors[in.Cursor]
+	w, err := domain.ReadWindow(domain.ReadIn{CursorHead: c.Value, HasCursor: has})
 	if err != nil {
 		return ListOut{}, err
 	}
-	out := ListOut{Items: items}
-	if c, ok := cursors[in.Cursor]; ok {
-		if out.Cursor, err = cursorSeq(c.Value); err != nil {
-			return ListOut{}, err
-		}
-	}
-	return out, nil
+	return ListOut{Items: items, Cursor: w.CursorSeq}, nil
 }
 
 // ack moves one cursor forward to seq, with if_value on its head (if_absent when new); no other cursor is written.
