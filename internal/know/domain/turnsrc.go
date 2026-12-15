@@ -3,6 +3,8 @@
 
 package domain
 
+import "encoding/json"
+
 // The one turn reader for every hook verdict: turnsrc_words.md holds the rule, the promise and what is deferred.
 
 // Row is one of a session's hook rows as the store holds it, the fields a turn needs.
@@ -45,7 +47,54 @@ type TurnFromOut struct {
 	Note    string
 }
 
-// TurnFrom picks and builds the turn (turnsrc_words.md).
+// TurnFrom picks and builds the turn (turnsrc_words.md): the store turn or the transcript's, by PreferRows and what is
+// usable; Answer is always the transcript's.
 func TurnFrom(in TurnFromIn) TurnFromOut {
-	return TurnFromOut{Source: SourceNone}
+	usable := in.Session != "" && in.RowsRead && len(in.Rows) > 0
+	var out TurnFromOut
+	switch {
+	case in.PreferRows && usable, !in.PreferRows && !in.Transcript.OK && usable:
+		out = storeTurn(in.Rows)
+	case in.Transcript.OK:
+		out = TurnFromOut{Turn: in.Transcript.Turn, Source: SourceTranscript, OK: true}
+	default:
+		out = TurnFromOut{Source: SourceNone}
+	}
+	out.Answer = in.Transcript.Answer
+	if in.Session == "" {
+		out.Note = "no session id"
+	}
+	return out
+}
+
+// storeTurn is the session's rows after its last Stop row: every prompt row in order, every tool row as a use.
+func storeTurn(rows []Row) TurnFromOut {
+	start := 0
+	for i, r := range rows {
+		if r.Event == "Stop" {
+			start = i + 1
+		}
+	}
+	out := TurnFromOut{Source: SourceStore, OK: true}
+	for _, r := range rows[start:] {
+		switch r.Event {
+		case "UserPromptSubmit":
+			out.Prompts = append(out.Prompts, r.Input)
+			out.Turn.Prompt = r.Input
+		case "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied":
+			if r.Tool != "" {
+				out.Turn.Uses = append(out.Turn.Uses, Use{Name: r.Tool, ID: r.ToolUseID, Input: storedInput(r.Input)})
+			}
+		}
+	}
+	return out
+}
+
+// storedInput keeps a valid JSON input as is; a cut or empty one becomes that text as a JSON string.
+func storedInput(s string) json.RawMessage {
+	if json.Valid([]byte(s)) {
+		return json.RawMessage(s)
+	}
+	b, _ := json.Marshal(s) // a string always marshals
+	return b
 }
