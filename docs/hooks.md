@@ -722,6 +722,11 @@ outside chatlog.
   begins `[failed] ` and a deny when it begins `[denied` (the classifier) or `[refused by ` (a hook). An output that only
   mentions a refusal is no event. The event that runs now is added to the rows read (its own row is written after the
   notes act). Rows carry no agent: a subagent's calls in the session count too.
+- A prompt the harness wrote (a task notification, a subagent's hand-back frame, a message from another session or
+  agent) is not the person's: a prompt whose text, new lines made spaces, matches the skip of `chatlog score` (the note
+  `hook/score/skip`, else the role `score_skip`, see system.md) still starts its turn but is no `his` event, so it
+  makes no `his:` point and hits no point regex. One list serves both. When the score patterns do not read (a bad
+  marks or skip note), attention goes on with no prompt skipped and names the error at the prompt.
 - `hook/on/stop/<name>/action = attention` checks the turn's last answer holds `attention:` and the name of every top
   point. `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: action
   `attention` with count 0, or `attention-miss` with count = what was missing. `mode = block` refuses the stop once with

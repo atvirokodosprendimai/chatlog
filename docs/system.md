@@ -61,7 +61,7 @@ pipe: kv notes under global/system/  ->  system.Resolve (pure: notes in, roles o
 | library_legend | prefix | yes | `-` | the prefix of a situation's linked key that names a library (`<legend><n>` brings every note under `<library><n>/`); none: a key `<library><n>` names it |
 | scores | prefix | | `score/` | the shelf `chatlog score` writes a session's score under |
 | score_marks | pattern | | an English pattern (`again`, `wrong`, `i said`) | the correction marks `chatlog score` counts when no `score/marks` note under the hooks prefix sets them |
-| score_skip | pattern | | `^<task-notification>\|^$` | the prompt lines `chatlog score` does not count when no `score/skip` hook note sets them |
+| score_skip | pattern | | `^<task-notification>\|^\[subagent hand-back\]\|^another claude session\|^<agent-message\|^$` | the prompt lines `chatlog score` does not count, and the prompts the attention hook does not take as the person's, when no `score/skip` hook note sets them |
 | gate_tool_extra | pattern | | `-` | one more alternative the wake and act gates add to their default tool pattern |
 | gate_bash_extra | pattern | | `-` | one more alternative the wake and act gates add to their default bash pattern |
 | first_tools | prefix | yes | `-` | the registry of the first-use help (hooks.md, First-use help): a note under it names a tool's command word; the hook plans its help once for a session and agent, the `chatlog hook` client runs it on the caller's host and adds it to the call's answer; none: the piece reads nothing |
@@ -80,6 +80,8 @@ Texts of the hook part (default `""` means the line is off until a note gives it
 | clear-command | | `/clear`: typed into the pane when hooks.compact is clear |
 | resume-command | `{name}` | `""`: nothing is typed after the clear or by `session start --wake` |
 | compact-refused, compact-blocked | `{key} {fresh}`, `{typed}` | compact-now's refusal and the PreCompact block reason |
+| compact-command | | `/compact`: typed into the pane by the Stop that finds a compact-now marker; like clear-command, a note that ends in `;` or holds a line break is refused only when it is typed (the Stop logs it and keeps the marker) |
+| compact-queued | `{name} {compact} {typed}` | compact-now's answer when the marker is left: what is typed when the turn ends, and what hooks.compact clear types instead |
 
 Texts: each part names its texts in the text table of `internal/system`; every default is plain general English.
 
@@ -90,6 +92,8 @@ internal/wake:
 | text | accepts | what shows it |
 |---|---|---|
 | wake-done-reminder | `{done_key}` (situations role + `<g>/done`) | the last line of the wake outline and dump when no owed situation was found: the key that ends the wake |
+| wake-not-done | `{source} {since} {dir} {done_key}` (the hook source cut and cleaned, RFC 3339 UTC, the dump dir quoted, situations role + `<g>/done`) | the prompt line of an owed wake: the command that loads and the key that ends it |
+| wake-more-owed | `{n} {prefix}` (situations role) | the line after the first owed wakes named on a prompt: how many more and where to look |
 
 internal/kvtool:
 
