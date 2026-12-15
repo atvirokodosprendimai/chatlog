@@ -102,7 +102,7 @@ func fencedLines(lines []string) []bool {
 	hidden := make([]bool, len(lines))
 	open := -1
 	for i, l := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(l), "```") {
+		if !isFence(l) {
 			continue
 		}
 		if open < 0 {
@@ -115,6 +115,13 @@ func fencedLines(lines []string) []bool {
 		open = -1
 	}
 	return hidden
+}
+
+// isFence says whether a line is a fence line: its trimmed text starts with three backticks and holds no other three
+// backticks after them (a line that opens and closes a fence on itself is a plain line).
+func isFence(l string) bool {
+	t := strings.TrimSpace(l)
+	return strings.HasPrefix(t, "```") && !strings.Contains(t[3:], "```")
 }
 
 // kindLine reads a kind line: its kind and the text after the colon.

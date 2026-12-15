@@ -83,6 +83,12 @@ func TestSplit(t *testing.T) {
 				{N: 1, Kind: Neutral, Text: "neutral: a\n```\nproblem: known/x\n```\n```"},
 				{N: 2, Kind: Problem, Key: "known/y", Text: "problem: known/y"},
 			}}},
+		{"fence: a line that opens and closes a fence on itself is a plain line",
+			SplitIn{Answer: "neutral: a\n```x``` see\nproblem: known/unread\n```y``` end"},
+			SplitOut{Blocks: []Block{
+				{N: 1, Kind: Neutral, Text: "neutral: a\n```x``` see"},
+				{N: 2, Kind: Problem, Key: "known/unread", Text: "problem: known/unread\n```y``` end"},
+			}}},
 		{"key cut: backticks and trailing dot",
 			SplitIn{Answer: "problem: `known/x`."},
 			SplitOut{Blocks: []Block{{N: 1, Kind: Problem, Key: "known/x", Text: "problem: `known/x`."}}}},
@@ -416,6 +422,9 @@ func TestJudge(t *testing.T) {
 			In{Answer: "neutral: a\n```\nx\n```\n```\nsolution: " + solu + " done"},
 			blocked("block 2 solution: no kv_link solved_by for rule/fix-y in this turn",
 				"block 2 solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")},
+		{"fence: one-line fences are plain lines, the problem between them is judged",
+			In{Answer: "neutral: a\n```x``` see\nproblem: known/unread\n```y``` end"},
+			blocked("block 2 problem: known/unread was neither kv_read nor kv_written in this turn")},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
