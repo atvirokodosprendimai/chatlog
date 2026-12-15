@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
@@ -47,6 +48,43 @@ func (d Deps) turnOf(in Input) (know.TurnOut, error) {
 		return know.TurnOut{}, nil
 	}
 	return t, err
+}
+
+// turnEvents are the session rows a turn is built from (know.TurnFrom): the prompts, the stops that end a turn, and the
+// tool rows.
+var turnEvents = []string{"UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"}
+
+// turnRowsLimit is how many of the session's latest such rows a turn is read from: a turn longer than that is read from
+// its newest 2000 rows, so one read stays bounded however long the session is.
+const turnRowsLimit = 2000
+
+// turn is the one reader of the turn every verdict judges (know.TurnFrom, domain/turnsrc_words.md): the transcript's
+// turn (turnOf) and, when the tools piece is on, the session's own hook rows. The rows are read when they win
+// (preferRows: a stop note's tools) or when the transcript holds no turn (missing, empty or no path: opencode); a
+// subagent's call is judged by its own transcript only, the rows carry no agent. A read that fails is returned for the
+// log and the turn then comes from the transcript alone; so is a row source that was not used when preferRows wanted it.
+func (d Deps) turn(ctx context.Context, in Input, preferRows bool) (know.TurnFromOut, error) {
+	tr, err := d.turnOf(in)
+	errs := []error{err}
+	_, agent := actorTranscript(in)
+	var rows []know.Row
+	read := false
+	if in.SessionID != "" && !agent && d.Config.Hooks.On(config.PieceTools) && (preferRows || !tr.OK) {
+		evs, rerr := d.Store.SessionTail(ctx, store.SessionTailIn{Session: in.SessionID, Events: turnEvents, Limit: turnRowsLimit})
+		if rerr != nil {
+			errs = append(errs, fmt.Errorf("the turn's rows not read, the transcript's turn is used: %w", rerr))
+		} else {
+			read = true
+			for _, e := range evs {
+				rows = append(rows, know.Row{Event: e.Event, Tool: e.Tool, ToolUseID: e.ToolUseID, Input: e.Input})
+			}
+		}
+	}
+	out := know.TurnFrom(know.TurnFromIn{Session: in.SessionID, Rows: rows, RowsRead: read, Transcript: tr, PreferRows: preferRows})
+	if out.Note != "" && preferRows {
+		errs = append(errs, fmt.Errorf("the turn's rows not used: %s", out.Note))
+	}
+	return out, errors.Join(errs...)
 }
 
 // machine are other harnesses' text prefixes (the system text machine-prefixes): their user entries are no prompt.
@@ -94,7 +132,7 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		call.UsedPct = pct
 	}
 	if needTurn {
-		t, err := d.turnOf(in)
+		t, err := d.turn(ctx, in, false)
 		errs = append(errs, err)
 		call.Turn, call.HasTurn = t.Turn, t.OK
 	}
@@ -199,7 +237,7 @@ func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
 	if g.Recall == nil || in.StopHookActive {
 		return "", nil
 	}
-	t, err := d.turnOf(in)
+	t, err := d.turn(ctx, in, false)
 	errs := []error{err}
 	block := g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive, Seen: d.seenPort(in, &errs)})
 	return block, errors.Join(errs...)
