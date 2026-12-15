@@ -1,0 +1,83 @@
+# stopkind: the kinds of an answer's blocks, judged at stop (words before code)
+
+Up: docs/hooks.md, "kind (action), mode log|block"
+
+## Intent
+
+A session writes each block of a turn's last answer under a kind: `problem: <key> ...`, `solution: <key> ...` or
+`neutral: ...`. The kinds are the session's; this package only reads them. At Stop, a hook note with `action = kind`
+judges the answer: a block with no kind, a problem whose key was never looked at, a solution with no link and no proof
+each make a finding; a problem whose key already has solutions in memory makes a finding that carries the top
+MaxSolutions of them, so the next answer is written with them. The hook blocks the stop once (mode block) or only
+records the verdict (mode log).
+
+## The pipe
+
+    Stop event -> [shell: answer, the turn's calls (kv_read, kv_write, kv_link inputs), the solutions of each
+    problem key (store edges solved_by/fixed_by both ways + the solution notes' heads, times, link counts)]
+    -> Judge(In) -> Out{Block, Reason, Count} -> [hookon Act: kind row | kind-miss row | block reason]
+
+Judge is pure: no clock, store, file or process; the shell reads, Judge decides.
+
+## Split (the blocks of an answer)
+
+- Lines are split on "\n". A line inside a fenced code block (between two lines whose trimmed text starts with three
+  backticks) is never a kind line.
+- A kind line is a line whose text, after trimming spaces, cutting one leading `- ` or `* ` and the markdown bold marks
+  `**` around the word, starts with `problem:`, `solution:` or `neutral:` (case-insensitive). Forms taken: `problem: k`,
+  `- problem: k`, `**problem:** k`, `**problem**: k`.
+- Each kind line starts a new block; the block holds its lines up to the next kind line.
+- The lines before the first kind line are the lead. A lead whose every non-blank line starts (trimmed, lowercased) with
+  one of Lead (default DefaultLead: `attention:`, `neglected:`, `sit/`) is no block. Any other non-blank lead is block 1
+  with Kind "".
+- Key: for problem and solution, the first word after the kind's colon, with backticks, `*` and a trailing `.`, `,`,
+  `;` or `:` cut, then Norm. A word with no `/` is no key (Key ""). Neutral has no key.
+- N is the block's place, from 1, counting the lead block when there is one.
+- An answer that is empty or only spaces has no blocks.
+
+## Norm (one key, one spelling)
+
+`global/` cut from the front, `@<label>` cut from the end (the last `@` after the last `/`). `known/x`, `global/known/x`
+and `known/x@proj` are one key.
+
+## Evidence (a proof in text)
+
+True when the text holds any of: a hex word of 7 to 40 characters with at least one digit and one letter a-f (a sha);
+`rc=N` or `rc N`; `exit N` or `exit code N`; `N/M` (a count); `run N` or `run #N`; `#N` (a PR or an issue). Dates
+(`2026-12-15`, `12-15`) are none of these.
+
+## Rank (the solutions of one problem)
+
+Proven first (Evidence of the solution's head). Among proven: newest first (Time, unix seconds, larger first). Then
+more links first (Links). Then newer first. Then by Key ascending. Rank returns a sorted copy; the input is unchanged.
+
+## Judge (the findings, in block order)
+
+For each block:
+- Kind "": `block N: no kind (problem:, solution: or neutral:)`.
+- neutral: nothing.
+- problem, Key "": `block N problem: no key`.
+- problem with solutions (len(Solutions[Key]) > 0): `block N problem: K has known solutions, answer with them:` and one
+  line per ranked solution, at most MaxSolutions: `  - <key>: <head's first line, cut to SolHead bytes>` (`  - <key>`
+  when the head is empty). No call is asked of such a problem.
+- problem with none: some call of the turn has Norm(K) in Read or Wrote, else `block N problem: K was neither kv_read
+  nor kv_written in this turn`.
+- solution, Key "": `block N solution: no key`.
+- solution: a link of the turn whose relation is solved_by (P `solved_by` or `fixed_by`) and whose Norm(S) or Norm(O)
+  is K, else `block N solution: no kv_link solved_by for K in this turn`; and Evidence(block text), else
+  `block N solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block`.
+
+Out: Count = the number of findings; Block = Count > 0; Reason = "answer blocks: " + the findings joined by "\n".
+In.Calls and In.Solutions may be nil.
+
+## PROMISE
+
+Given the same In, Judge returns the same Out (no state, no clock). A stop passes the kind check only when every
+block has a kind, every problem was looked at or has its solutions carried in the reason, and every solution was
+linked and proven in its turn.
+
+## DEFERRED, on purpose
+
+A kv call made through the chatlog CLI in Bash is not read as a call (only the MCP tools are); a key named inside a
+prefix read (kv_read prefixes) does not count as read; which turn reader feeds Calls is the shell's (the transcript's
+turn today).

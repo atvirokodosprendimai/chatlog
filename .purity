@@ -36,3 +36,4 @@ internal/session/domain
 internal/system/domain
 internal/rel/domain
 internal/score/domain
+internal/stopkind
