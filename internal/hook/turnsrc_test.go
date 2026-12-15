@@ -168,3 +168,44 @@ func TestDenyNotesAndGatesReadTheTurnFromRowsWithNoTranscript(t *testing.T) {
 		}
 	})
 }
+
+// The store turn wins over a transcript that lags the hook: a typed prompt row of this turn is there, the transcript
+// still holds the previous turn and its recall (the order check), so a gate or a deny note must not pass on it.
+func TestGatesAndDenyNotesTakeThisTurnsRowsOverATranscriptBehind(t *testing.T) {
+	const (
+		tsSearchCall   = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r0","name":"mcp__chatlog__kv_search","input":{"query":"x"}}]}}`
+		tsSearchResult = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r0","content":"none"}]}}`
+		tsRename       = `{"type":"user","message":{"role":"user","content":"rename the file"}}`
+	)
+	edit := func(r *rig, transcript string) string {
+		return r.tsHook("PreToolUse", "s1", transcript, `"tool_name":"Edit","tool_use_id":"u1","tool_input":{"file_path":"a"}`)
+	}
+	t.Run("order check: act gate, a transcript behind with the previous turn's recall does not let this turn's Edit through", func(t *testing.T) {
+		r := newRig(t)
+		r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
+		r.tsPrompt("s1", "", "rename the file")
+		got := edit(r, r.transcript(tsAsk, tsSearchCall, tsSearchResult, tsSaid))
+		if !strings.Contains(got, `"permissionDecision":"deny"`) || !strings.Contains(got, "chatlog gate act:") {
+			t.Fatalf("this turn has no recall: refused, got %q", got)
+		}
+	})
+	t.Run("order check: deny note, a transcript behind with the previous turn's recall does not let this turn's Bash through", func(t *testing.T) {
+		r := newRig(t)
+		r.kv("hook/on/pretool/no", "on", "hook/on/pretool/no/tool", "Bash", "hook/on/pretool/no/action", "deny not {key}")
+		r.tsPrompt("s1", "", "run the thing")
+		got := r.tsHook("PreToolUse", "s1", r.transcript(tsAsk, tsSearchCall, tsSearchResult, tsSaid),
+			`"tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"make thing"}`)
+		if !strings.Contains(got, `"permissionDecision":"deny"`) {
+			t.Fatalf("this turn has no recall: refused, got %q", got)
+		}
+	})
+	t.Run("control: a transcript at this turn and the recall rows written: the Edit passes", func(t *testing.T) {
+		r := newRig(t)
+		r.kv("hook/gate/act", "on", "hook/gate/act/autorecall", "off")
+		r.tsPrompt("s1", "", "rename the file")
+		r.tsTool("s1", "", "mcp__chatlog__kv_search", "r1", `{"query":"x"}`)
+		if got := edit(r, r.transcript(tsRename, tsSearchCall, tsSearchResult)); strings.Contains(got, "deny") {
+			t.Fatalf("recall in this turn: passes, got %q", got)
+		}
+	})
+}
