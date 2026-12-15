@@ -44,11 +44,13 @@ func (d Deps) attention(ctx context.Context, in Input, answer string) (*attentio
 	}
 	pat, err := score.ReadPatternsWith(ctx, d.Store, d.roles)
 	if err != nil {
-		return nil, bad, fmt.Errorf("attention: skip not read, nothing said: %w", err)
+		// A bad marks or skip note or role must not silence attention: it goes on with no skip (every prompt the person's)
+		// and the error, which names the note, is shown at the prompt with the notes that do not read.
+		bad = append(bad, fmt.Sprintf("attention: skip not read, no prompt skipped: %v", err))
 	}
 	// The translator between the two contexts: the pattern and the line a prompt is matched as are the score's.
 	var skip func(prompt string) bool
-	if pat.Skip != nil {
+	if err == nil && pat.Skip != nil {
 		skip = func(prompt string) bool { return pat.Skip.MatchString(scoredomain.PromptLine(prompt)) }
 	}
 	ev := attention.FromRows(attention.RowsIn{Rows: rows, Skip: skip})
