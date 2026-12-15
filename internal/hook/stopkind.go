@@ -20,11 +20,16 @@ import (
 // kind is the thin shell around the kind check T (docs/hooks.md, "kind"; internal/stopkind/stopkind_words.md): it reads
 // the turn's calls (the transcript's turn, the port the deny path uses), the problem keys of the answer's blocks and the
 // solutions of each key, and pipes them through stopkind.Judge. A turn that was not read, or links that cannot be, give
-// nil and the error: the note then says nothing, never a block on a turn not read.
+// nil and the error: the note then says nothing, never a block on a turn not read, nor on a transcript that lags the answer.
 func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stopkind.Out, error) {
 	t, err := d.turnOf(in)
 	if err != nil || !t.OK {
 		return nil, err
+	}
+	if in.LastAssistantMessage != "" && strings.TrimSpace(t.Answer) != strings.TrimSpace(in.LastAssistantMessage) {
+		// the transcript has not caught up with the answer: its calls are an older turn's, and a verdict on them would block
+		// a turn that did its work
+		return nil, fmt.Errorf("kind: the transcript lags the answer, nothing said")
 	}
 	var keys []string
 	for _, b := range stopkind.Split(stopkind.SplitIn{Answer: answer}).Blocks {

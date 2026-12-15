@@ -6,6 +6,7 @@ package hook
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -26,14 +27,37 @@ func kindCall(id, tool, input string) string {
 	return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":%q,"input":%s}]}}`, id, tool, input)
 }
 
-// kindStop is a Stop event whose turn is the transcript at tp and whose last answer is answer.
-func (r *rig) kindStop(tp, answer string, active bool) string {
+// kindText is a transcript line: the assistant's answer.
+func kindText(text string) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"text","text":%q}]}}`, text)
+}
+
+// kindEvent is a Stop event whose turn is the transcript at tp and whose last answer is answer.
+func (r *rig) kindEvent(tp, answer string, active bool) string {
 	r.t.Helper()
 	js, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": tp, "last_assistant_message": answer, "stop_hook_active": active})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return r.raw("Stop", string(js))
+	return string(js)
+}
+
+// kindStop is a Stop event whose transcript at tp has caught up: it ends with the answer.
+func (r *rig) kindStop(tp, answer string, active bool) string {
+	r.t.Helper()
+	if tp != "" {
+		f, err := os.OpenFile(tp, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		if _, err := fmt.Fprintln(f, kindText(answer)); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return r.raw("Stop", r.kindEvent(tp, answer, active))
 }
 
 // kindSeed is a problem with two solutions, one linked solved_by out of it and one solved_by written backwards into it.
@@ -123,6 +147,19 @@ func TestKindSaysNothingOnATurnNotRead(t *testing.T) {
 	}
 	if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
 		t.Fatalf("rows on a turn not read: %q", rows)
+	}
+}
+
+// A transcript that has not caught up with the answer says nothing: its turn is an older one, in mode block too.
+func TestKindSaysNothingOnALaggingTranscript(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	tp := r.transcript(userLine, kindText("an older answer"))
+	if got := r.raw("Stop", r.kindEvent(tp, "a plain answer with no kind line", false)); strings.Contains(got, "block") {
+		t.Fatalf("blocked on a transcript that lags: %s", got)
+	}
+	if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
+		t.Fatalf("rows on a transcript that lags: %q", rows)
 	}
 }
 
