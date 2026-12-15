@@ -41,6 +41,16 @@ notification, a subagent's hand-back, hook feedback, any text opening like `mach
 `machine-prefixes`, or an `origin` that is not `human`) do not start one, so a recall made before them still counts. The
 one answer is `transcript.Injected`, which the chat record uses too.
 
+Where the turn is read from (one reader for every verdict, `know.TurnFrom`, internal/know/domain/turnsrc_words.md): the
+transcript's turn when it holds one; else, with the `tools` piece on and a session id, the session's own hook rows. The
+rows' turn is every row after the session's last Stop row that was not blocked (a stop a hook blocked is marked
+`[stop blocked]` on its row and ends no turn), so a second prompt row in the middle of a turn (a queued message) does
+not cut it and a missing prompt row does not lose it; its prompt is the last prompt row. That is the turn of a session
+with no transcript (a harness that sends no `transcript_path`): its gates and deny notes judge instead of passing. A
+subagent's call never reads the rows (they carry no agent). Limits of the rows' turn: a tool input longer than the
+field cap is kept as text (an Agent call's type after a long prompt is not seen), a call with no `tool_use_id` is two
+rows, and a subagent's calls count in the main turn; a stop whose row was never written leaves its calls in the next turn.
+
 ## Parameters and their defaults
 
 Tool patterns match the whole tool name; `bash`, `pass`, `ask` and `skip` are searched case-insensitively, per line;
@@ -92,6 +102,7 @@ A tool a setup writes with (a file tool of its own) is added to `tool` or `bash`
 
 ## Not promised
 
-- The gates judge from the transcript's tail (the last 4 MB) and the notes; they cannot see what a tool will do.
+- The gates judge from the transcript's tail (the last 4 MB), or with no transcript from the session's newest 2000 hook
+  rows, and the notes; they cannot see what a tool will do.
 - An older binary does not read `hook/gate/` notes and gates nothing, and nothing of the gates is in a file it reads
   differently: a rollback keeps working on the same data dir and config.
