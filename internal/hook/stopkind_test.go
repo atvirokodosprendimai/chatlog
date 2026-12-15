@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package hook
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/stopkind"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
+// kindNotes turns the kind action on at stop, in mode (docs/hooks.md, "kind"); every key below is made up.
+func (r *rig) kindNotes(mode string) {
+	r.t.Helper()
+	r.kv("hook/on/stop/kind", "on", "hook/on/stop/kind/action", "kind", "hook/on/stop/kind/mode", mode)
+}
+
+// kindCall is a transcript line: one call of the turn.
+func kindCall(id, tool, input string) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":%q,"input":%s}]}}`, id, tool, input)
+}
+
+// kindStop is a Stop event whose turn is the transcript at tp and whose last answer is answer.
+func (r *rig) kindStop(tp, answer string, active bool) string {
+	r.t.Helper()
+	js, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": tp, "last_assistant_message": answer, "stop_hook_active": active})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return r.raw("Stop", string(js))
+}
+
+// kindSeed is a problem with two solutions, one linked solved_by out of it and one solved_by written backwards into it.
+func (r *rig) kindSeed() {
+	r.t.Helper()
+	r.kv("known/made-up-a", "the made-up problem", "rule/fix-b", "fix b: the first line\nand a second", "rule/fix-c", "fix c written backwards")
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", []store.Link{
+		{S: "known/made-up-a", P: "solved_by", O: "rule/fix-b"},
+		{S: "rule/fix-c", P: "solved_by", O: "known/made-up-a"},
+	}, nil); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// (i) A block with no kind: the stop is blocked, naming the block.
+func TestKindBlocksABlockWithNoKind(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	tp := r.transcript(userLine)
+	got := r.kindStop(tp, "a plain answer with no kind line", false)
+	for _, want := range []string{`"decision":"block"`, "block 1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the stop lacks %q: %s", want, got)
+		}
+	}
+}
+
+// (ii) A problem key with two known solutions, one linked each way: the block's reason carries both.
+func TestKindCarriesTheSolutionsOfBothDirections(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	r.kindSeed()
+	tp := r.transcript(userLine)
+	got := r.kindStop(tp, "problem: known/made-up-a it fails again", false)
+	for _, want := range []string{`"decision":"block"`, "rule/fix-b", "rule/fix-c", "fix b: the first line"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the stop lacks %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "and a second") {
+		t.Fatalf("a solution's head is its first line only: %s", got)
+	}
+}
+
+// (iii) A problem key the turn read passes; the same answer with no such call is blocked.
+func TestKindPassesAProblemTheTurnRead(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	answer := "problem: known/made-up-z nothing is known of it"
+	tp := r.transcript(userLine, kindCall("k1", "mcp__chatlog__kv_read", `{"keys":["known/made-up-z"]}`))
+	if got := r.kindStop(tp, answer, false); strings.Contains(got, "block") {
+		t.Fatalf("a problem the turn kv_read was blocked: %s", got)
+	}
+	tp = r.transcript(userLine, kindCall("k2", "Bash", `{"command":"ls"}`))
+	if got := r.kindStop(tp, answer, false); !strings.Contains(got, "known/made-up-z") || !strings.Contains(got, `"decision":"block"`) {
+		t.Fatalf("a problem the turn never looked at passed: %s", got)
+	}
+}
+
+// (iv) A stop a hook already blocked this turn is not judged twice.
+func TestKindJudgesOncePerTurn(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	tp := r.transcript(userLine)
+	if got := r.kindStop(tp, "a plain answer with no kind line", true); strings.Contains(got, "block") {
+		t.Fatalf("blocked twice: %s", got)
+	}
+}
+
+// (v) In mode log the stop passes and the verdict is the HookOn row.
+func TestKindInModeLogRecordsAndPasses(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("log")
+	tp := r.transcript(userLine)
+	if got := r.kindStop(tp, "a plain answer with no kind line", false); strings.Contains(got, "block") {
+		t.Fatalf("mode log blocked: %s", got)
+	}
+	rows := rowsOf(r, "stop/kind")
+	if len(rows) != 1 || !strings.HasPrefix(rows[0], "kind-miss key=") || !strings.HasSuffix(rows[0], "count=1") {
+		t.Fatalf("stop rows: %q", rows)
+	}
+}
+
+// A turn that was not read says nothing: no transcript, no block and no row, in mode block too.
+func TestKindSaysNothingOnATurnNotRead(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	if got := r.kindStop("", "a plain answer with no kind line", false); strings.Contains(got, "block") {
+		t.Fatalf("blocked on a turn not read: %s", got)
+	}
+	if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
+		t.Fatalf("rows on a turn not read: %q", rows)
+	}
+}
+
+// kindCalls reads the three kv tools' inputs; any other tool, or an input that does not parse, is its name only.
+func TestKindCallsTranslatesTheKvTools(t *testing.T) {
+	use := func(name, input string) know.Use { return know.Use{Name: name, Input: json.RawMessage(input)} }
+	for _, c := range []struct {
+		name string
+		in   know.Use
+		want stopkind.Call
+	}{
+		{"kv_read keys", use("mcp__chatlog__kv_read", `{"keys":["known/a","rule/b"],"full":1}`), stopkind.Call{Tool: "mcp__chatlog__kv_read", Read: []string{"known/a", "rule/b"}}},
+		{"kv_read prefixes only", use("mcp__chatlog__kv_read", `{"prefixes":["known/"]}`), stopkind.Call{Tool: "mcp__chatlog__kv_read"}},
+		{"kv_write set and del", use("mcp__chatlog__kv_write", `{"set":{"rule/b":"x","known/a":"y"},"del":["lesson/c"]}`), stopkind.Call{Tool: "mcp__chatlog__kv_write", Wrote: []string{"known/a", "rule/b", "lesson/c"}}},
+		{"kv_write del only", use("mcp__chatlog__kv_write", `{"del":["lesson/c"]}`), stopkind.Call{Tool: "mcp__chatlog__kv_write", Wrote: []string{"lesson/c"}}},
+		{"kv_link add", use("mcp__chatlog__kv_link", `{"add":[{"s":"known/a","p":"solved_by","o":"rule/b","by":"me"},{"s":"x/y","p":"see_also","o":"x/z"}]}`),
+			stopkind.Call{Tool: "mcp__chatlog__kv_link", Links: []stopkind.Link{{S: "known/a", P: "solved_by", O: "rule/b"}, {S: "x/y", P: "see_also", O: "x/z"}}}},
+		{"another server's kv_read by the suffix", use("mcp__other__kv_read", `{"keys":["known/a"]}`), stopkind.Call{Tool: "mcp__other__kv_read", Read: []string{"known/a"}}},
+		{"another tool", use("Bash", `{"command":"ls"}`), stopkind.Call{Tool: "Bash"}},
+		{"kv_read input that does not parse", use("mcp__chatlog__kv_read", `{"keys":`), stopkind.Call{Tool: "mcp__chatlog__kv_read"}},
+		{"kv_read keys of the wrong type", use("mcp__chatlog__kv_read", `{"keys":"known/a"}`), stopkind.Call{Tool: "mcp__chatlog__kv_read"}},
+		{"kv_link with no input", use("mcp__chatlog__kv_link", ``), stopkind.Call{Tool: "mcp__chatlog__kv_link"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := kindCalls([]know.Use{c.in})
+			if len(got) != 1 || got[0].Tool != c.want.Tool || !slices.Equal(got[0].Read, c.want.Read) || !slices.Equal(got[0].Wrote, c.want.Wrote) || !slices.Equal(got[0].Links, c.want.Links) {
+				t.Fatalf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+	if got := kindCalls(nil); len(got) != 0 {
+		t.Fatalf("no calls: %+v", got)
+	}
+}
