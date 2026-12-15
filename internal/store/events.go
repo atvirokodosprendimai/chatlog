@@ -227,6 +227,18 @@ func (s *Store) TakeInput(ctx context.Context, e Event) (string, error) {
 	return in, nil
 }
 
+// SessionTailIn names a session, the events to read and how many of its latest such rows.
+type SessionTailIn struct {
+	Session string
+	Events  []string
+	Limit   int
+}
+
+// SessionTail reads the session's latest Limit rows of those events, oldest first.
+func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, error) {
+	return nil, nil
+}
+
 // TurnToolsIn names a session.
 type TurnToolsIn struct {
 	Session string

@@ -22,6 +22,7 @@ type MatchIn struct {
 	Failed      bool   // posttool: the call failed
 	Description string // a Bash call's description, "" none
 	Tools       []string
+	ToolsUnknown bool // stop: the turn could not be read; a note's tool then holds
 	Answer      string
 	Command     string
 	Words       string

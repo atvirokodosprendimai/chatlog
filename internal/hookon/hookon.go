@@ -100,6 +100,8 @@ type MatchIn struct {
 	// Tools are the names of the turn's calls (stop: every main-thread call since the person's last prompt, in order) and
 	// Answer the turn's last answer (stop): what a stop note's tool, answer and notanswer read.
 	Tools   []string
+	// ToolsUnknown (stop): the turn could not be read (no rows, no transcript); a stop note's tool then holds.
+	ToolsUnknown bool
 	Answer  string
 	Session string
 	Notes   []Note
