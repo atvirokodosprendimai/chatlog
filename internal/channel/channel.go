@@ -23,6 +23,13 @@ const Method = "notifications/claude/channel"
 // Capability is the experimental capability a channel server declares at initialize; its value is always {}.
 const Capability = "claude/channel"
 
+// CoordNotePrefix is the key prefix of the kv note that names the session coordinating an agent (fleet/coord/<name>).
+const CoordNotePrefix = domain.CoordNotePrefix
+
+// bornOnError is what a coordinator session's start is read as when the server cannot say: a clear, so the push is
+// sent (a push is never lost on a doubt).
+const bornOnError = "clear"
+
 // Filter is what this session wants: its own project's events and the global ones, under one of the prefixes; and, when
 // Knowledge is on, the knowledge lines (package knowpush): every one that names no scope, and a scope's only when the
 // session's wake follows its node.
@@ -46,6 +53,9 @@ type Filter struct {
 	Mode Mode
 	// Roles say which prefix is the scope node's and where the knowledge window note sits (zero: the defaults).
 	Roles system.Roles
+	// Session is this session's own id (the env CLAUDE_CODE_SESSION_ID of Claude Code); "" when unknown: then an agent's
+	// push is sent whoever coordinates the agent.
+	Session string
 }
 
 // FollowsOut is what the question about the wake's follow lines answers: All the prefixes of both layers' lines (the
@@ -60,6 +70,13 @@ type Notification = domain.Notification
 type TranslateIn struct {
 	Line   []byte
 	Filter Filter
+	// Coord is asked for the id of the session that coordinates agent <name> in a project ("" when none or unknown),
+	// only for an agent/<name> line that passed the prefix and project checks and only when Filter.Session is set; nil:
+	// no coordinator.
+	Coord func(project, agent string) string
+	// Born is asked for the SessionStart source of the coordinator session ("" when unknown), only when the coordinator
+	// is not this session; nil: "" (see domain.Deliver).
+	Born func(session string) string
 }
 
 // TranslateOut is the notification to send, or why the line is not sent (Skip is set and Send is false). Knowledge says

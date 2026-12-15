@@ -12,7 +12,7 @@ var (
 		{Name: "instructions-recall", Accepts: []Var{{"lasting", "role lasting"}}, Default: instructionsRecall},
 		{Name: "instructions-hooks", Accepts: []Var{{"hooks", "role hooks"}, {"situations", "role situations"}, {"wake", "role wake"}}, Default: instructionsHooks},
 		{Name: "skill", Default: skillDefault},
-		{Name: "wake-not-cleared", Default: "wake not finished"},
+		{Name: "wake-not-cleared", Default: "WAKE NOT CLEARED"},
 		{Name: "machine-prefixes", Default: ""},
 	}
 )

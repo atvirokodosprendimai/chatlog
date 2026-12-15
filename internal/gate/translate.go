@@ -49,7 +49,7 @@ func turnOf(t know.Turn) domain.Turn {
 }
 
 func callOf(in CallIn) domain.CallIn {
-	return domain.CallIn{Tool: in.Tool, Input: in.Input, Turn: turnOf(in.Turn), HasTurn: in.HasTurn, Owed: in.Owed,
+	return domain.CallIn{Tool: in.Tool, Input: in.Input, Turn: turnOf(in.Turn), HasTurn: in.HasTurn, Owed: in.Owed, Session: in.Session,
 		UsedPct: in.UsedPct, Subagent: in.Subagent, ToolUseID: in.ToolUseID, Seen: in.Seen}
 }
 

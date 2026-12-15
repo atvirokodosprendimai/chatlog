@@ -82,13 +82,13 @@ func TestTheReminderIsOneProjectsOwn(t *testing.T) {
 func TestASituationWithoutOnKeysIsNeverArmedAndStaysPerMatch(t *testing.T) {
 	r := newRig(t)
 	r.kv("situation/rel", "release | gate first", "situation/rel/words/1", "release")
-	r.start("", "compact")
+	r.startAs(sessA, "compact") // a hex id: the key it would arm is <sit><g>/armed/<A8>, not the legacy one
 	got, err := r.d.Store.KVRead(context.Background(), "unknown", nil, []string{"situation/"}, r.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range got {
-		if strings.HasSuffix(e.Key, "/armed") {
+		if isArmedKey(e.Key) {
 			t.Fatalf("armed a situation with no on/: %s", e.Key)
 		}
 	}
@@ -193,4 +193,72 @@ func TestTheSameSourceTwiceArmsAgain(t *testing.T) {
 	if got := r.promptIn("/u/a", "x"); !strings.Contains(got, "WAKE NOT DONE (compact") {
 		t.Fatalf("%q", got)
 	}
+}
+
+// Two sessions of one project, as the harness names them (hex ids): the startup of one arms its own wake only.
+const (
+	sessA = "0a1b2c3d-1111-2222-3333-444455556666"
+	sessB = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff"
+)
+
+func (r *rig) startAs(session, source string) {
+	r.t.Helper()
+	if _, err := r.run("SessionStart", fmt.Sprintf(`{"session_id":%q,"source":%q}`, session, source)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestAStartupArmsTheStartingSessionAloneAndItsOwnDoneEndsIt(t *testing.T) {
+	r := wakeRig(t)
+	key := strings.Repeat("c9", 20) // a made-up project key, the project of both sessions
+	r.d.Project = key
+	r.startAs(sessA, "startup")
+
+	// (a) the arm is <sit><g>/armed/<A8>, with an expiry, and no legacy armed key
+	rows, err := r.d.Store.KVRead(own(key), key, nil, []string{"situation/boot"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var armed []string
+	for _, e := range rows {
+		if !isArmedKey(e.Key) {
+			continue
+		}
+		armed = append(armed, e.Key)
+		if e.ExpiresAt == nil {
+			t.Fatalf("%s has no expiry", e.Key)
+		}
+		if d := e.ExpiresAt.Sub(e.Time); d < 7*24*time.Hour-time.Minute || d > 7*24*time.Hour+time.Minute {
+			t.Fatalf("%s expires %v after it was written, want 7 d", e.Key, d)
+		}
+	}
+	if len(armed) != 1 || armed[0] != "situation/boot/armed/0a1b2c3d" {
+		t.Fatalf("armed keys %v, want only situation/boot/armed/0a1b2c3d (no legacy key)", armed)
+	}
+
+	// (b) another session of the same project is not told
+	if got, err := r.prompt(sessB, "hello", ""); err != nil || strings.Contains(got, "WAKE NOT DONE") {
+		t.Fatalf("session B was told A's wake is owed: %v %q", err, got)
+	}
+	// (c) the starting session is, and the line names its own done key
+	got, err := r.prompt(sessA, "hello", "")
+	if err != nil || !strings.Contains(got, "WAKE NOT DONE") || !strings.Contains(got, "kv_write situation/boot/done/0a1b2c3d") {
+		t.Fatalf("session A: %v %q", err, got)
+	}
+	// B's done is not A's
+	r.kvIn(key, map[string]string{"situation/boot/done/9f8e7d6c": "LOADED"})
+	if got, _ := r.prompt(sessA, "again", ""); !strings.Contains(got, "WAKE NOT DONE") {
+		t.Fatalf("B's done finished A's wake: %q", got)
+	}
+	// (d) A's own done, written later, ends it
+	r.kvIn(key, map[string]string{"situation/boot/done/0a1b2c3d": "LOADED"})
+	if got, err := r.prompt(sessA, "after done", ""); err != nil || strings.Contains(got, "WAKE") {
+		t.Fatalf("A's done does not end it: %v %q", err, got)
+	}
+}
+
+// isArmedKey is a key that arms a wake: `/armed` at its end (the legacy per-project key) or `/armed/` inside it (the
+// per-session key <sit><g>/armed/<S>).
+func isArmedKey(key string) bool {
+	return strings.HasSuffix(key, "/armed") || strings.Contains(key, "/armed/")
 }

@@ -295,6 +295,7 @@ type Report struct {
 	Name     string
 	Off      []Off
 	Ignored  []string
+	Session  string // the session segment whose done keys the answer names; "" the legacy per-project keys
 	roles    system.Roles
 }
 
@@ -704,35 +705,65 @@ func (r Report) outlineBody(b *strings.Builder) {
 }
 
 // Answer is the line to answer with and the key that ends the wake, for each owed situation.
-func (r Report) Answer(groups ...string) string { return AnswerFor(r.roles, r.Loaded(), groups...) }
+func (r Report) Answer(groups ...string) string {
+	return AnswerSession(AnswerSessionIn{Roles: r.roles, Loaded: r.Loaded(), Session: r.Session, Groups: groups}).Text
+}
 
 // AnswerWith is AnswerFor with the default roles.
 func AnswerWith(loaded string, groups ...string) string {
 	return AnswerFor(system.Roles{}, loaded, groups...)
 }
 
-// AnswerFor is Answer for a LOADED line made elsewhere (a dump's, which counts the parts beside the list).
+// AnswerFor is Answer for a LOADED line made elsewhere (a dump's, which counts the parts beside the list), for no session:
+// the legacy per-project done keys.
 func AnswerFor(roles system.Roles, loaded string, groups ...string) string {
-	return "== ANSWER with (the counts you really read, if they differ): " + loaded + "\n" + Finish(roles, groups...)
+	return AnswerSession(AnswerSessionIn{Roles: roles, Loaded: loaded, Groups: groups}).Text
+}
+
+// AnswerSessionIn is a LOADED line, the owed groups and the session (an id or its segment) whose done keys end the wake.
+type AnswerSessionIn struct {
+	Roles   system.Roles
+	Loaded  string
+	Session string
+	Groups  []string
+}
+
+// AnswerSessionOut is the answer lines.
+type AnswerSessionOut struct{ Text string }
+
+// AnswerSession is AnswerFor for one session.
+func AnswerSession(in AnswerSessionIn) AnswerSessionOut {
+	return AnswerSessionOut{Text: "== ANSWER with (the counts you really read, if they differ): " + in.Loaded + "\n" +
+		FinishSession(FinishSessionIn{Roles: in.Roles, Session: in.Session, Groups: in.Groups}).Text}
 }
 
 // Finish is the line that ends a wake: the key to write with the LOADED line, for each owed situation (the text
 // wake-done-reminder, naming a generic key, when the reader did not find any owed for this project). The keys are the
-// situations role's.
+// situations role's, the legacy per-project ones.
 func Finish(roles system.Roles, groups ...string) string {
-	if len(groups) == 0 {
-		return roles.Text("wake-done-reminder", map[string]string{"done_key": doneKey(roles, "<g>")}) + "\n"
-	}
-	var b strings.Builder
-	for _, g := range groups {
-		fmt.Fprintf(&b, "== THEN: kv_write %s = \"<that LOADED line>\"; that ends the reminder\n", doneKey(roles, g))
-	}
-	return b.String()
+	return FinishSession(FinishSessionIn{Roles: roles, Groups: groups}).Text
 }
 
-// doneKey is the key that finishes a situation's owed wake: <situations><g>/done.
-func doneKey(roles system.Roles, group string) string {
-	return roles.Prefix("situations") + group + "/done"
+// FinishSessionIn is the owed groups and the session (an id or its segment) whose done keys end the wake.
+type FinishSessionIn struct {
+	Roles   system.Roles
+	Session string
+	Groups  []string
+}
+
+// FinishSessionOut is the closing lines.
+type FinishSessionOut struct{ Text string }
+
+// FinishSession is Finish for one session: its done key is <situations><g>/done/<S>.
+func FinishSession(in FinishSessionIn) FinishSessionOut {
+	if len(in.Groups) == 0 {
+		return FinishSessionOut{Text: in.Roles.Text("wake-done-reminder", map[string]string{"done_key": doneKey(in.Roles, "<g>", in.Session)}) + "\n"}
+	}
+	var b strings.Builder
+	for _, g := range in.Groups {
+		fmt.Fprintf(&b, "== THEN: kv_write %s = \"<that LOADED line>\"; that ends the reminder\n", doneKey(in.Roles, g, in.Session))
+	}
+	return FinishSessionOut{Text: b.String()}
 }
 
 // Content is everything the list holds, as the text a dump pages: a header line, then the text, per file, prefix and step.

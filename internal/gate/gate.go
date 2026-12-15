@@ -102,6 +102,7 @@ type CallIn struct {
 	Turn      know.Turn // the actor's turn so far: the prompt and the calls before this one
 	HasTurn   bool      // the transcript held the turn; a gate that needs it passes without
 	Owed      []string  // the owed wake groups (<situations><g>/armed with no later done)
+	Session   string    // the session segment of the owed wakes' done keys; "" the legacy per-project key
 	UsedPct   int       // percent of the context used; -1 unknown
 	Subagent  bool      // the call is a subagent's: its lookups never reach the main context
 	ToolUseID string    // the call's id: the transcript may hold the call already, and it is not counted twice

@@ -367,6 +367,7 @@ type CallIn struct {
 	Turn      Turn     // the actor's turn so far: the prompt and the calls before this one
 	HasTurn   bool     // the transcript held the turn; a gate that needs it passes without
 	Owed      []string // the owed wake groups (<situations><g>/armed with no later done)
+	Session   string   // the session segment of the owed wakes' done keys (<g>/done/<S>); "" the legacy <g>/done
 	UsedPct   int      // percent of the context used; -1 unknown
 	Subagent  bool     // the call is a subagent's: its lookups never reach the main context
 	ToolUseID string   // the call's id: the transcript may hold the call already, and it is not counted twice
@@ -531,8 +532,12 @@ func (w *WakeGate) check(in CallIn) string {
 	if !w.changing(in.Tool, in.Input) {
 		return ""
 	}
+	done := w.e.c.Situations + in.Owed[0] + "/done"
+	if in.Session != "" {
+		done += "/" + in.Session
+	}
 	return w.e.texts("gate-wake", Wake, nil, map[string]string{"owed": strings.Join(in.Owed, " "), "pct": strconv.Itoa(in.UsedPct),
-		"below": strconv.Itoa(w.Below), "done_key": w.e.c.Situations + in.Owed[0] + "/done", "tool": in.Tool})
+		"below": strconv.Itoa(w.Below), "done_key": done, "tool": in.Tool})
 }
 
 // changing says whether a call changes state, as the wake gate counts it. The wake's own steps never do: what the pass
