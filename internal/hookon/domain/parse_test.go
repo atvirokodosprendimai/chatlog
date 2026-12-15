@@ -74,6 +74,13 @@ func TestParseTurnsOnWhatReadsAndNamesWhatDoesNot(t *testing.T) {
 		{"lift on a say", []string{"hook/on/pretool/a", "on", "hook/on/pretool/a/action", "say x", "hook/on/pretool/a/lift", "never"}, nil, []string{"hook/on/pretool/a/lift"}},
 		{"deny rag on a prompt", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "rag", "hook/on/prompt/a/deny", "yes"}, nil, []string{"hook/on/prompt/a/deny"}},
 		{"intent on posttool", []string{"hook/on/posttool/a", "on", "hook/on/posttool/a/action", "say x", "hook/on/posttool/a/intent", "x"}, nil, []string{"hook/on/posttool/a/intent"}},
+		{"kind at prompt", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "kind"}, nil, []string{"hook/on/prompt/a/action"}},
+		{"kind with a text", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind x"}, nil, []string{"hook/on/stop/a/action"}},
+		{"kind with a count", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/count", "2"}, nil, []string{"hook/on/stop/a/action"}},
+		{"kind with a window", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/window", "1h"}, nil, []string{"hook/on/stop/a/action"}},
+		{"kind with a when", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/when", "w"}, nil, []string{"hook/on/stop/a/action"}},
+		{"kind with before yes", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/before", "yes"}, nil, []string{"hook/on/stop/a/action"}},
+		{"mode at prompt on a kind", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "kind", "hook/on/prompt/a/mode", "log"}, nil, []string{"hook/on/prompt/a/mode"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := parse(c.pairs...)
@@ -119,6 +126,10 @@ func TestParseReadsTheParameters(t *testing.T) {
 			func(n Note) bool { return n.Action == "attention" && n.Mode == "log" }},
 		{"attention at stop in block mode", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "attention", "hook/on/stop/a/mode", "block"},
 			func(n Note) bool { return n.Mode == "block" }},
+		{"kind at stop logs by default", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind"},
+			func(n Note) bool { return n.Action == "kind" && n.Mode == "log" && n.Text == "" }},
+		{"kind at stop in block mode", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/mode", "block"},
+			func(n Note) bool { return n.Action == "kind" && n.Mode == "block" }},
 		{"lift never and match command", []string{"hook/on/pretool/a", "on", "hook/on/pretool/a/action", "deny no", "hook/on/pretool/a/lift", "never", "hook/on/pretool/a/match", "command"},
 			func(n Note) bool { return n.LiftNever && n.Command }},
 		{"a deny rag", []string{"hook/on/pretool/a", "on", "hook/on/pretool/a/action", "rag known/", "hook/on/pretool/a/deny", "yes"},

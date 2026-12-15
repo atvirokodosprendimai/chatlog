@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package hook
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/stopkind"
+	"github.com/atvirokodosprendimai/chatlog/internal/store"
+)
+
+// kind is the thin shell around the kind check T (docs/hooks.md, "kind"; internal/stopkind/stopkind_words.md): it reads
+// the turn's calls (the transcript's turn, the port the deny path uses), the problem keys of the answer's blocks and the
+// solutions of each key, and pipes them through stopkind.Judge. A turn that was not read, or links that cannot be, give
+// nil and the error: the note then says nothing, never a block on a turn not read.
+func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stopkind.Out, error) {
+	t, err := d.turnOf(in)
+	if err != nil || !t.OK {
+		return nil, err
+	}
+	var keys []string
+	for _, b := range stopkind.Split(stopkind.SplitIn{Answer: answer}).Blocks {
+		if b.Kind == stopkind.Problem && b.Key != "" && !slices.Contains(keys, b.Key) {
+			keys = append(keys, b.Key)
+		}
+	}
+	sols, err := d.kindSolutions(ctx, project, keys)
+	if err != nil {
+		return nil, err
+	}
+	out := stopkind.Judge(stopkind.In{Answer: answer, Calls: kindCalls(t.Turn.Uses), Solutions: sols})
+	return &out, nil
+}
+
+// kindCalls is the turn's calls as the kind check reads them: a kv_read's keys, a kv_write's set and del keys, a
+// kv_link's added links; any other call, or an input that does not parse, only by its tool name.
+func kindCalls(uses []know.Use) []stopkind.Call {
+	out := make([]stopkind.Call, len(uses))
+	for i, u := range uses {
+		c := stopkind.Call{Tool: u.Name}
+		switch {
+		case strings.HasSuffix(u.Name, "__kv_read"):
+			var v struct {
+				Keys []string `json:"keys"`
+			}
+			if json.Unmarshal(u.Input, &v) == nil {
+				c.Read = v.Keys
+			}
+		case strings.HasSuffix(u.Name, "__kv_write"):
+			var v struct {
+				Set map[string]json.RawMessage `json:"set"`
+				Del []string                   `json:"del"`
+			}
+			if json.Unmarshal(u.Input, &v) == nil {
+				c.Wrote = append(slices.Sorted(maps.Keys(v.Set)), v.Del...)
+			}
+		case strings.HasSuffix(u.Name, "__kv_link"):
+			var v struct {
+				Add []struct {
+					S string `json:"s"`
+					P string `json:"p"`
+					O string `json:"o"`
+				} `json:"add"`
+			}
+			if json.Unmarshal(u.Input, &v) == nil {
+				for _, l := range v.Add {
+					c.Links = append(c.Links, stopkind.Link{S: l.S, P: l.P, O: l.O})
+				}
+			}
+		}
+		out[i] = c
+	}
+	return out
+}
+
+// kindSolutions is the known solutions of each key, by the key: the solved_by (fixed_by) edges out of it (the solution is
+// the object, said O@label when the edge names a project) and into it (the solution is the subject), each solution once,
+// with its note's head (first line), time (unix seconds) and link count (edges out and in). The kind check reads both
+// directions, unlike a rag (ragSolved: out only): a solution is as often written backwards, from the solution to the
+// problem, and a problem with a known solution must not be answered as open. A read that fails returns nil and the error.
+func (d Deps) kindSolutions(ctx context.Context, project string, keys []string) (map[string][]stopkind.Sol, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	where, out, in, err := d.solEdges(ctx, project, keys, nil)
+	if err != nil {
+		return nil, fmt.Errorf("kind: links not read, nothing said: %w", err)
+	}
+	refs := map[string][]solRef{}
+	for _, k := range keys {
+		var ts []solTarget
+		for _, e := range out[where[k]] {
+			if store.KVRelation(e.P) == store.KVSolvedBy {
+				ts = append(ts, solTarget{name: e.O, project: e.OProject})
+			}
+		}
+		for _, e := range in[where[k]] {
+			if store.KVRelation(e.P) == store.KVSolvedBy {
+				ts = append(ts, solTarget{name: e.S})
+			}
+		}
+		refs[k] = solRefs(k, where[k], project, ts, 0)
+	}
+	notes, err := d.solNotes(ctx, refs)
+	if err != nil {
+		return nil, fmt.Errorf("kind: solution notes not read, nothing said: %w", err)
+	}
+	links, err := d.solLinks(ctx, refs)
+	if err != nil {
+		return nil, fmt.Errorf("kind: solution links not read, nothing said: %w", err)
+	}
+	sols := map[string][]stopkind.Sol{}
+	for k, rs := range refs {
+		for _, s := range rs {
+			n := notes[s.at]
+			sol := stopkind.Sol{Key: s.said, Links: links[s.at]}
+			sol.Head, _, _ = strings.Cut(n.Value, "\n")
+			if !n.Time.IsZero() {
+				sol.Time = n.Time.Unix()
+			}
+			sols[k] = append(sols[k], sol)
+		}
+	}
+	return sols, nil
+}
+
+// solLinks is how many edges, out and in, each solution has, by where it is read.
+func (d Deps) solLinks(ctx context.Context, sols map[string][]solRef) (map[ragAt]int, error) {
+	names := map[string][]string{}
+	for _, rs := range sols {
+		for _, s := range rs {
+			names[s.at.scope] = append(names[s.at.scope], s.at.key)
+		}
+	}
+	n := map[ragAt]int{}
+	for _, scope := range slices.Sorted(maps.Keys(names)) {
+		keys := slices.Compact(slices.Sorted(slices.Values(names[scope])))
+		out, in, err := d.Store.KVEdges(ctx, scope, keys, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range keys {
+			n[ragAt{scope, k}] = len(out[k]) + len(in[k])
+		}
+	}
+	return n, nil
+}

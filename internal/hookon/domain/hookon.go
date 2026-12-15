@@ -29,7 +29,7 @@ type Note struct {
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
-	Action        string         // say, deny, inc, dec, reset, rag, push or pop
+	Action        string         // say, deny, block, inc, dec, reset, rag, push, pop, attention or kind
 	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix; pop: the plan's prefix, {agent} in it filled at the event
 	Rag           []string       // rag: the prefixes its keys are picked under; nil: every shelf
 	MinScore      float64        // rag: the least score a key is said with
@@ -42,8 +42,8 @@ type Note struct {
 	// Answer and NotAnswer are stop's: a line of the turn's last answer must match Answer, and none may match NotAnswer
 	// (in's form); nil: any. At stop Tool matches the names of the turn's calls, not one call's (hookon_words.md, "block").
 	Answer, NotAnswer *regexp.Regexp
-	// Mode is an attention note's at stop: log (the default) records the verdict and lets the stop pass, block refuses a
-	// stop whose answer lacks the lines (hookon_words.md, "attention").
+	// Mode is an attention or kind note's at stop: log (the default) records the verdict and lets the stop pass, block
+	// refuses a stop that fails the check (hookon_words.md, "attention" and "kind").
 	Mode string
 }
 
@@ -262,6 +262,8 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		if event == "stop" {
 			n.Mode = "log"
 		}
+	case word == "kind" && rest == "" && event == "stop":
+		n.Action, n.Mode = word, "log"
 	case moving(word) && len(strings.Fields(rest)) <= 1 && (rest == "" || syn.CheckKey(rest) == nil):
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
@@ -327,14 +329,14 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		}
 	}
 	if v, ok := p["mode"]; ok {
-		if v != "log" && v != "block" || word != "attention" {
-			bad = append(bad, key("mode")) // only attention has a verdict to log or to block on
+		if v != "log" && v != "block" || word != "attention" && word != "kind" {
+			bad = append(bad, key("mode")) // only attention and kind have a verdict to log or to block on
 		} else {
 			n.Mode = v
 		}
 	}
-	if word == "attention" && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
-		bad = append(bad, key("action")) // attention reads the session's rows, no counter: a threshold or a gate on one would say nothing
+	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
+		bad = append(bad, key("action")) // attention and kind read no counter: a threshold or a gate on one would say nothing
 	}
 	return n, bad
 }
