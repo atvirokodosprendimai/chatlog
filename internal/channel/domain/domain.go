@@ -107,7 +107,12 @@ func Translate(in TranslateIn) TranslateOut {
 	if name, ok := agentName(e.Prefix); ok && in.Coord != nil && strings.TrimSpace(in.Session) != "" {
 		coord = in.Coord(e.Project, name)
 	}
-	if d := Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session}); !d.Send {
+	d := Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session})
+	if !d.Send && in.Born != nil {
+		// a mismatch: the coordinator may be this session's successor after a clear or compaction, so ask how it began
+		d = Deliver(DeliverIn{Prefix: e.Prefix, Coord: coord, Own: in.Session, CoordBorn: in.Born(strings.TrimSpace(coord))})
+	}
+	if !d.Send {
 		return TranslateOut{Skip: d.Skip}
 	}
 	item := e.Item

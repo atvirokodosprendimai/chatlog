@@ -24,14 +24,25 @@ type DeliverOut struct {
 }
 
 // Deliver decides an agent/<name> line by its coordinator: only the session the note names gets it. Every doubt sends
-// (no coordinator recorded, own session unknown, a prefix that is not an agent's), so a push is never lost.
+// (no coordinator recorded, own session unknown, a prefix that is not an agent's), so a push is never lost. A coordinator
+// that differs from this session but began with a SessionStart whose source is clear or compact may be this session's
+// successor (a /clear or compaction changes the session id, not the server's env): that is a doubt too, so it sends.
 func Deliver(in DeliverIn) DeliverOut {
 	name, ok := agentName(in.Prefix)
 	coord, own := strings.TrimSpace(in.Coord), strings.TrimSpace(in.Own)
-	if !ok || coord == "" || own == "" || strings.EqualFold(coord, own) {
+	if !ok || coord == "" || own == "" || strings.EqualFold(coord, own) || successorSource(in.CoordBorn) {
 		return DeliverOut{Send: true}
 	}
 	return DeliverOut{Skip: "agent " + name + ": coordinated by another session"}
+}
+
+// successorSource says whether a SessionStart source is one a session of the same work begins with: clear or compact.
+func successorSource(source string) bool {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "clear", "compact":
+		return true
+	}
+	return false
 }
 
 // agentName is the agent a queue prefix names: the first segment after AgentPrefix (agent/x/y is x); ok is false for a
