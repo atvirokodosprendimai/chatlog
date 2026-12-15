@@ -92,7 +92,11 @@ The transcript is already per actor and per turn.
 
 ## The code in plain English
 
-### gate.go
+### gate.go and internal/gate/domain/domain.go
+
+The shell gate.go keeps the API and maps the roles, the notes and know's turn (translate.go); the decisions below are the
+pure T in domain/domain.go (actionText, ActGate.check and the rest); its texts, pattern forms, clip and call text come in
+as Ports.
 
 - defaults[act] gains `autorecall: on`.
 - Parse, case act: read `autorecall`, lower-cased and trimmed; `on` sets ActGate.AutoRecall true, `off` false; anything

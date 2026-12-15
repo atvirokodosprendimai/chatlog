@@ -56,7 +56,7 @@ unset PreCompact is what it was. The part never changes what the hook printed; e
 | PostToolUse | `tools`: closes that row: `duration_ms`, output (a row of its own when PreToolUse left none) | `time`: `now <UTC> UTC \| call started HH:MM:SS <zone>, took N.NNN s` | no (see below) | ~20 ms |
 | PostToolUseFailure | the same as PostToolUse for a call that failed (a Bash exit not 0, a refused permission, an interrupt): the row closes with the `error` text | as PostToolUse | no | as PostToolUse |
 | PermissionDenied | auto mode's classifier refused a call (it never runs): its row closes with `[denied: <reason>]` (the reason starts with the refusing rule in brackets; a call that names a dotenv file keeps the dotenv marker), or a row of its own when PreToolUse left none | nothing, ever: the event takes no context (Claude Code 2.1.309 reads only `retry`, and chatlog never asks for one); a `denied` note's say is owed to the next hook (below) | no | as PostToolUse |
-| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; a `stop` hook note with `action = block` blocks once too, when the gate does not (below, "block at stop"); else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
+| Stop | a row; `check`: a `Check` row with what the turn missed | `gate`: a block once (`decision: block`) when the recall gate is on and the turn answered a question with no recall; a `stop` hook note with `action = block` blocks once too, when the gate does not (below, "block at stop"); a `pop` note blocks with the agent's next unacked step, again after each ack (below, "pop PREFIX"); else nothing | yes: the turn's answer | ~20 ms + the turn's read; in tmux with a compact-now marker, `/compact` typed after `compact_delay` (session part) |
 | SubagentStop | a row | nothing | yes, and the subagent's own transcript | as Stop |
 | PreCompact | a row with `trigger` (manual, auto) | nothing; with `hooks.compact` `clear` inside tmux: blocked (exit 2, the reason on stderr), the clear and resume commands typed (session part) | yes: nothing is lost to the compaction | as Stop |
 | SessionEnd | a row with `reason` | nothing | yes | as Stop |
@@ -157,7 +157,7 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `in`: a pattern, case-insensitive, per line (the gates' input form), over the Bash command, any other tool's input
     JSON, the prompt (`prompt`), or the turn's prompt (`stop`, `substop`); default any.
   - `notin`: a pattern in the same form as `in` (case-insensitive, per line, over the same text); a call or prompt
-    with a line it matches skips the note: no counter move, no say, no deny, no rag, no push. Default none. Go RE2 has no
+    with a line it matches skips the note: no counter move, no say, no deny, no rag, no push, no pop. Default none. Go RE2 has no
     negative lookahead, so "this, except that" is `in` plus `notin` (below, "notin").
   - `answer`: `stop` only: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the turn's last
     answer; the note acts only when a line matches. Default any.
@@ -197,6 +197,9 @@ for experiments; the first use is the fail rule below. A note does what a script
     item of the kv queue `PREFIX/<session8>`, for a reader to claim (below, "push PREFIX").
     `block TEXT`: `stop` only: the turn's end is refused once with TEXT (`{count}` and `{key}` as in say; below,
     "block at stop").
+    `pop PREFIX`: `stop` only: the agent's plan, the kv queue PREFIX (`{agent}` in it filled from the event), is read
+    with the agent's cursor and the turn's end is refused with its next unacked step, again after each ack (below,
+    "pop PREFIX").
 - One event, in this order: the matching notes are found; every `inc`, `dec` and `reset` of them is one kv write (one
   transaction, docs/kv-counter.md); then each `say` and `deny` note's `count` is read after it; the `say` texts are joined
   in name order after the event's other context; the first `deny` by name wins. Each note that acts is one row in
@@ -218,7 +221,7 @@ for experiments; the first use is the fail rule below. A note does what a script
   writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
   call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
-  reads `chatlog hook/on/pretool/<name>: TEXT` and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
+  reads `chatlog hook/on/pretool/<name>: TEXT` (the hooks prefix, `hook/` by default) and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
   gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
 - Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
@@ -540,10 +543,11 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   bad notes are). When the note acts, the turn's end is refused once: Stop answers
   `{"decision":"block","reason":"chatlog hook/on/stop/<name>: TEXT"}`, the same shape and the same path the recall
   gate's block uses (docs/gates.md). TEXT may hold `{count}` and `{key}` as a say's does.
-- A block happens once, never twice in a row, so Claude Code cannot loop on it: the stop that follows a block comes
+- A block note blocks once, never twice in a row, so Claude Code cannot loop on it: the stop that follows a block comes
   with `stop_hook_active` (a Stop hook already blocked this turn), and then no block note acts, whatever the answer
   says; when a Stop gate (the recall gate) already blocks this event, the gate's reason is the one given and no note
-  blocks (the gate wins).
+  blocks (the gate wins). The one exception is a `pop` note: after a block it blocks again unless its own block of
+  this turn shows that nothing moved since (below, "pop PREFIX").
 - The parameters at `stop` (stop only; at `substop` each of them is bad):
   - `tool`: a pattern over the whole tool name (the gates' tool form): the note acts only when the turn called a tool
     whose name matches. Where the turn is read from: this session's own hook rows (the `tools` rows, docs above),
@@ -593,11 +597,150 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   hook/on/stop/intenthow = on    /tool = mcp__.*(jira|pmv1).*   /notanswer = ^\s*([-*]\s+)?(\*\*)?how(\*\*)?:
                                  /action = block intent_filter missing: write a how: line (their how is a claim)
   ```
-  A turn's end is refused at most once in a row, by one note (the first by name when several act): with two words
-  missing, one note's TEXT is given, and the stop after it comes with `stop_hook_active`, so no note blocks again; the
-  other word is named only at a later turn's end.
+  A turn's end is refused at most once in a row by a block note, by one note (the first by name when several act): with
+  two words missing, one note's TEXT is given, and the stop after it comes with `stop_hook_active`, so no note blocks
+  again; the other word is named only at a later turn's end. (A `pop` note may block again, after an ack: below.)
 - Rollback: an older chatlog names a note with `block`, `answer`, `notanswer` or `tool` at `stop` bad and keeps it off,
   and names it at the next prompt.
+
+### pop PREFIX
+
+Why: an agent's plan was kept in several places (a progress file, todo keys, open tasks, watchers that see a stalled
+agent from outside), and the agent could end its turn with steps still left. `pop` makes the plan one kv queue
+(docs/kv-queue.md) that the agent's own Stop reads: while an unacked step is left, the turn's end is refused with that
+step and the ack that marks it done; when nothing is left, the turn ends as before.
+
+- `action = pop PREFIX`, on `stop` only (elsewhere, `substop` included, the note is bad, stays off and is named at the
+  next prompt). PREFIX is one word, a kv prefix that may hold `{agent}`; a trailing `/` is dropped. With `{agent}` read
+  as one segment it has 1 to 3 segments, so the urgent list's items `PREFIX/now/<seq>` fit the 5-segment key; anything
+  else (4 segments, no prefix, two prefixes) makes the note bad.
+- The agent is named, never guessed: `CHATLOG_AGENT` in the session's environment, read by `chatlog hook` through its
+  env port and forwarded to the server in the /hook request (`agent`, as `know_hook` is); the script that starts a fleet
+  agent sets it. No name: the note passes. The directory is never read: a directory's name can belong to any session.
+  `{agent}` in PREFIX is filled with the name, and it is the cursor name the lists are read with. A server older than
+  the `agent` field refuses a forwarded request that sets it: update the server before the agents set the name.
+- Two lists, each read once with kvq's List (the live items in seq order and the agent's cursor, one read, nothing
+  moved), in the hook's project: the plan `PREFIX` and the urgent list `PREFIX/now`. The next step is the first urgent
+  item above the agent's cursor on `PREFIX/now`; when there is none, the first plan item above its cursor on `PREFIX`.
+- The note's other stop parameters (`tool`, `answer`, `notanswer`, `in`, `notin`) say when it is read, as for a block
+  note. A pop keeps no counter and writes no `HookOn` row.
+- A block answers `{"decision":"block","reason":"chatlog hook/on/stop/<name>: TEXT"}`, TEXT:
+  - a plan step: `next <pos>/<N> of <prefix>: <item> (done: kv_queue op=ack prefix=<prefix> cursor=<agent> seq=<seq>)`,
+    N the number of live plan items and pos the step's 1-based place among them;
+  - an urgent step: `urgent first, <prefix>/now: <item> (done: kv_queue op=ack prefix=<prefix>/now cursor=<agent> seq=<seq>)`.
+- The loop guard: the first stop of a turn blocks whenever a step is left. Each pop block writes one events row, event
+  `HookOnPop`, tool `stop/<name>`, input the mark `<prefix> plan=<n> now=<m> top=<t>` (the plan prefix, the two cursors
+  and the highest seq of the urgent list's live items at that block). A stop that a Stop hook already blocked
+  (`stop_hook_active`) reads the latest mark of THIS turn: the session's rows after its last `UserPromptSubmit` row (all
+  its rows when it has none), the turn `tool` at stop reads too (store.TurnInput). It passes only when that mark names
+  the same prefix and nothing moved: neither cursor is past the mark's and no urgent item above its top was pushed.
+  Else it blocks: no mark this turn (another block won the first stop, or the mark is an earlier turn's), a mark of
+  another prefix, an ack since, or new urgent work (urgent work never waits a turn). Every repeat block needs an ack or
+  a new urgent push and both lists are finite, so the stop cannot loop. A stop after a block with no session id passes
+  (no mark can be kept for it).
+- What wins: a Stop gate's block (the recall gate) or a block note's reason is the one given; the pop then says nothing
+  and writes no mark, and blocks at the stop after it (no mark of its own this turn).
+- What passes silently: no `CHATLOG_AGENT`; a name the queue refuses as a cursor or a prefix (a space in the name, a
+  prefix too deep once filled); nothing unacked on either list. A read that fails is logged, and the turn ends as it
+  would without the note; a mark write that fails is logged and the stop passes (no block without its mark, so a
+  failing store never loops a turn).
+- The queue's shape: main (or the agent itself, from its plan) pushes one item per step, in order, with
+  `kv_queue push prefix=task/<agent>`; urgent work goes to `kv_queue push prefix=task/<agent>/now` and is the next step
+  whatever the plan says. The agent marks a step done with the ack the block names
+  (`kv_queue op=ack prefix=task/<agent> cursor=<agent> seq=<seq>`, or `chatlog q ack` from a shell); k/N is the cursor
+  against the list.
+- The note:
+  ```
+  hook/on/stop/pop = on   /action = pop task/{agent}
+  ```
+- DEFERRED, on purpose: `substop` pops nothing; the claim and done states of an item are not read (the ack is the only
+  done); with two pop notes on, only the first by name is read; the pop's line carries no seen count; the queue is read
+  in the hook's project (the project of the `cwd`, or the one the client named), so whoever pushes the plan pushes it in
+  that project.
+- Rollback: an older chatlog names a pop note bad and keeps it off; the pushed items stay a plain queue.
+
+### The seen count: (×N this session)
+
+Why: the model sees how often this exact message already fired in this session, next to the message, without
+counting itself.
+
+- Every line the hook notes give the model (deny, block, say, a rag's lines with its `SOLVED:` lines and its miss text,
+  a rag's deny) and every gate text (gate-act, gate-look-deny, gate-look-note, gate-recall, gate-wake, docs/gates.md)
+  ends with ` (×N this session)` (the sign is U+00D7). The text before it is unchanged.
+- N = 1 + the number of entries of this session's transcript that hold the message's marker. The transcript is the
+  hook input's `transcript_path`, Claude Code's own JSONL journal: no kv counter, no extra file. One JSONL line is one
+  entry, counted once even when the marker occurs twice in it.
+- Only entries the harness delivered count: type `user` and `system` (a deny lands as a tool result, a block as a user
+  text) and a hook's attachments (`hook_additional_context` and the other `hook_` types). The model's own words
+  (`assistant` entries), `api-request` and `api-request-blob` copies and `hook_success` (it echoes the hook's stdout) do
+  not, else one message would count two or three times. A tool result that quotes the message (a grep of the code that
+  writes it) is a `user` entry and counts too.
+- A marker is found as typed, as JSON writes it, and with `<`, `>` and `&` escaped as a Go writer's json.Marshal does.
+- The marker of each message:
+  - deny, block and a rag's deny: `chatlog <hooks-prefix>on/<event>/<name>:`, the head before the note's text;
+  - say and miss: the first fixed part of the note's text (between its `{vars}`) whose head, cut after its first `: `,
+    has 8 bytes or more; none: the filled line's own head, whose count then grows only while the vars' values stay the
+    same (a note like `{count} fails` is such one);
+  - a rag's keys line: `: ` and the keys (a key list that opens a longer one is counted in it too); a solution line:
+    `SOLVED: <problem> -> <solution>`;
+  - a gate: its text up to its first `: ` (e.g. `chatlog gate act:`); the look gate's note and refusal share the head
+    `chatlog gate look:` (or `lookmcp`), so they count together.
+- The transcript is read whole, once per hook event, and only when a note or a gate speaks: one reader serves the gates
+  and the notes of the event.
+- A missing or empty transcript gives N 1, and so does one the hook cannot read (logged): the message is never dropped.
+  The transcript can lag the hook (the harness writes it after), so N is at worst one short; the store's hook rows are
+  not read for this.
+- A subagent's entries in the main transcript (`isSidechain`) count too: the count is the session's, not one agent's.
+- `chatlog hook seen --transcript PATH --marker TEXT` prints N (the count + 1, one number) and exits 0; a transcript
+  that is not there prints 1; one that cannot be read exits 1; a missing flag or an extra argument exits 2. It uses the
+  same function, so a shell guard calls it instead of grepping the transcript.
+- Not done: the four shell guards of llmtools (fleet-guard and the like) do not call it yet; a stop block's own entry
+  kinds were not seen in a real transcript yet (no sample on the build host), so a block might count twice if the
+  harness keeps it in two delivered entries.
+
+### attention (action), mode log|block
+
+Why: what a session keeps meeting (the person's repeated words, the calls refused, the calls that failed) should reach
+the next prompt as two short lines the session copies, never as lines it computes or invents; and the answer that ends a
+turn should carry them. The points and their weights are kv notes the person edits, read by the hook; nothing runs
+outside chatlog.
+
+- Points: `attention/p/<name> = "<cons> :: <regex>"` (global ones under `global/attention/p/`), the name `[a-z0-9-]`,
+  cons 0..100, the regex matched case-insensitively; source weights `attention/src/<kind> = N` (0..100) for the kinds
+  `his` (a prompt), `deny` (a refused call) and `error` (a failed call); `attention/00` is their index and is not read. A
+  note that does not read is skipped and named at the prompt with the hook notes that do not read.
+- `hook/on/prompt/<name>/action = attention` says two lines at each prompt:
+  `attention: W name | ...` (the points with weight 60 or more, by weight, then name; at most 5; none: `attention: none
+  from hook`) and `neglected: W name (T) | ...` (every scored point by weight x turns; at most 5; none: `neglected: none`).
+- weight = min(100, the largest source weight of its hits + min(30, 3 x hits) + cons); hits are the session's events
+  whose text the regex matches; a point with no hit is not listed. T = the current turn minus the last turn whose answer
+  holds the point's name (the current turn when none did). A prompt sentence (split on `.`, `!`, `?`, new lines;
+  lowercased; over 12 bytes) the person wrote more than once is a point `his: <its first 60 bytes>`, weight
+  min(100, 40 + min(30, 3k) + 30), T the current turn.
+- The events are the session's own hook rows (store.AttentionRows, one read of the newest 2000): each UserPromptSubmit
+  row is a prompt and starts a turn; each Stop row holds the turn's answer; a tool call row is an error when its output
+  begins `[failed] ` and a deny when it begins `[denied` (the classifier) or `[refused by ` (a hook). An output that only
+  mentions a refusal is no event. The event that runs now is added to the rows read (its own row is written after the
+  notes act). Rows carry no agent: a subagent's calls in the session count too.
+- `hook/on/stop/<name>/action = attention` checks the turn's last answer holds `attention:` and the name of every top
+  point. `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: action
+  `attention` with count 0, or `attention-miss` with count = what was missing. `mode = block` refuses the stop once with
+  `attention lines missing or wrong: <what>. Expected:` and the two lines, as `block` does (never when
+  `stop_hook_active`, a gate's block wins, one note's reason when several act).
+- An attention note takes no `count`, `window`, `before` or `when` (it reads no counter); `mode` is stop's only.
+- What the rows hold for it: a failed call's output is stored as `[failed] <error>` (an interrupt is not marked); a Stop
+  row's input is the turn's last answer (Claude Code's `last_assistant_message`, else the transcript's), capped and
+  redacted as every stored field.
+- Limits: a read that fails makes the note say nothing (the hook log says why; a stop passes, in block mode too); the
+  2000-row window counts turns inside it; at stop the top is scored again with the turn's own events; a row the hook
+  spooled counts at a later hook; failures stored before the `[failed]` mark count as nothing.
+- Example (made-up), the notes as kv_write sets:
+  `{"global/attention/p/cut-out": "30 :: \b(tail|head)\b", "global/attention/src/his": "40",
+  "global/attention/src/deny": "25", "global/attention/src/error": "15", "hook/on/prompt/attention": "on",
+  "hook/on/prompt/attention/action": "attention", "hook/on/stop/attention": "on", "hook/on/stop/attention/action":
+  "attention", "hook/on/stop/attention/mode": "log"}`.
+- Rollback: an older chatlog names a note with `attention` or `mode` bad, keeps it off, and names it at the next prompt;
+  the attention notes themselves are plain kv notes it never reads.
 
 ### Rollback and limits of these pieces
 
@@ -611,6 +754,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
 - An older chatlog says a rag's keys without their solutions (`memory x{count}: ...`), the same notes and links.
 - Counter rows are never removed (docs/kv-counter.md): a window reads its rows, a hot key's history makes the first-row
   lookup slower; "temp" is the window of the read, not a delete.
+- An older chatlog adds no ` (×N this session)` and has no `chatlog hook seen`: a shell guard that calls it gets an
+  error, not a number, and should print its message without the count.
 
 Not now (later): a `recall` action (prepend what memory finds, as the prompt piece does), a key from a pattern's group,
 a compaction of old counter rows.

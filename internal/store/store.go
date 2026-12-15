@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 const schema = `
@@ -250,10 +251,12 @@ type Pending struct {
 // requireVecs refuses a batch in which an item has no vector, naming the first such item by its kind and id: marked
 // embedded without one, the row would read as embedded with no vector anywhere, and nothing would make it again.
 func requireVecs(kind string, items []Pending) error {
-	for _, p := range items {
-		if len(p.Vec) == 0 {
-			return fmt.Errorf("%s %d: marked embedded without a vector", kind, p.ID)
-		}
+	vs := make([]domain.ChunkItem, len(items))
+	for i, p := range items {
+		vs[i] = domain.ChunkItem{Parent: p.ID, VecLen: len(p.Vec)}
+	}
+	if out := domain.ChunkNeedVec(domain.ChunkNeedVecIn{Kind: kind, Items: vs}); out.Err != "" {
+		return errors.New(out.Err)
 	}
 	return nil
 }
@@ -362,48 +365,29 @@ type Filter struct {
 	Role    string    // "user" or "assistant" (from ParseRole): the full-text match is in the user's words or in the answer
 }
 
-// roleColumns maps a search role to the fts column it is matched in: the words are the user's, the answer is the
-// assistant's text (not tool output). "" and "any" are no restriction.
-var roleColumns = map[string]string{"user": "words", "assistant": "answer"}
-
 // ParseRole reads a search role: "" and "any" are every role (returned as ""), "user" and "assistant" themselves.
 func ParseRole(role string) (string, error) {
-	if role == "" || role == "any" {
-		return "", nil
-	}
-	if _, ok := roleColumns[role]; !ok {
+	out := domain.RoleSearch(domain.RoleSearchIn{Role: role})
+	if !out.Valid {
 		return "", fmt.Errorf("%q: user, assistant or any", role)
 	}
-	return role, nil
+	return out.Role, nil
 }
 
 // ceilSecond rounds up to a whole second: a row is stored with whole seconds, so "before 00:00:00.5" is "before 00:00:01".
-func ceilSecond(t time.Time) time.Time {
-	if t.Nanosecond() == 0 {
-		return t
-	}
-	return t.Truncate(time.Second).Add(time.Second)
-}
+func ceilSecond(t time.Time) time.Time { return domain.DayCeilSecond(domain.DayCeilSecondIn{T: t}).T }
 
 // ftsMatch is the MATCH expression for the words of a query: each quoted, OR between them, in the role's column when
 // there is one.
 func ftsMatch(terms []string, role string) string {
-	q := make([]string, len(terms))
-	for i, t := range terms {
-		q[i] = `"` + t + `"`
-	}
-	m := strings.Join(q, " OR ")
-	if col := roleColumns[role]; col != "" {
-		return "{" + col + "} : (" + m + ")"
-	}
-	return m
+	return domain.RoleMatch(domain.RoleMatchIn{Terms: terms, Role: role}).Match
 }
 
 // RoleMatch keeps, of ids, those whose text for the role holds a word of the query: the same match FTS makes, so a
 // candidate found by meaning passes only if it also says one of the words in that role's column. Without a role it
 // keeps them all.
 func (s *Store) RoleMatch(ctx context.Context, ids []int64, query, role string) ([]int64, error) {
-	if roleColumns[role] == "" || len(ids) == 0 {
+	if domain.RoleSearch(domain.RoleSearchIn{Role: role}).Column == "" || len(ids) == 0 {
 		return ids, nil
 	}
 	terms := Terms(query)

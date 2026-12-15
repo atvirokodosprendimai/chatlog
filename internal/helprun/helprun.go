@@ -8,9 +8,7 @@ package helprun
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,12 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/helprun/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 )
 
 // Budget is the longest all runs of one call may take together (helprun_words.md, "Step"); StepIn.Until may end them
 // sooner, so the whole hook ends before Claude Code kills it at 10 s.
-const Budget = 4 * time.Second
+const Budget = domain.Budget
 
 // outputCap is the most of one run's output kept: the text is cut to the hooks' field cap after.
 const outputCap = 64 << 10
@@ -37,9 +36,9 @@ const killWait = 500 * time.Millisecond
 const (
 	pathVar    = "PATH="
 	homeVar    = "HOME="
-	sep        = string(filepath.Separator)
-	homePrefix = "~" + sep
-	noHome     = "no home directory"
+	sep        = domain.Sep
+	homePrefix = domain.HomePrefix
+	noHome     = domain.NoHome
 )
 
 // ExecIn is one program to run: its argv (no shell), the directory to run it in ("" the hook's own) and the one
@@ -184,23 +183,12 @@ func Step(ctx context.Context, in StepIn) StepOut {
 	if len(in.Runs) == 0 {
 		return StepOut{}
 	}
-	deadline := in.Now().Add(Budget) // one deadline for all the runs, by the caller's clock
-	if !in.Until.IsZero() && in.Until.Before(deadline) {
-		deadline = in.Until // the hook as a whole must end in time: the help gets what is left
-	}
+	deadline := domain.Deadline(domain.DeadlineIn{Now: in.Now(), Until: in.Until}).At // one deadline for all the runs, by the caller's clock
 	var results []hookon.Result
 	for _, r := range in.Runs {
 		for _, argv := range r.Argv {
-			res := hookon.Result{Tool: r.Tool, Argv: argv, NotRun: r.NotRun}
-			if res.NotRun == "" && (len(argv) == 0 || !hookon.HelpArgs(argv[1:])) {
-				res.NotRun = hookon.NotHelp
-			}
-			if res.NotRun == "" && !in.Now().Before(deadline) {
-				res.NotRun = "deadline" // its turn came after the deadline: never started
-			}
-			if res.NotRun == "" {
-				res.Argv, res.NotRun = homed(argv, in.Home)
-			}
+			t := domain.Turn(turnIn(r, argv, in.Home, in.Now(), deadline))
+			res := hookon.Result{Tool: r.Tool, Argv: t.Argv, NotRun: t.NotRun}
 			if res.NotRun == "" {
 				o := in.Exec(ctx, ExecIn{Argv: res.Argv, Dir: in.Dir, Deadline: deadline})
 				res.Output, res.Exit, res.NotFound, res.Timeout = o.Output, o.Exit, o.NotFound, o.Timeout
@@ -211,88 +199,13 @@ func Step(ctx context.Context, in StepIn) StepOut {
 	return StepOut{Context: hookon.Say(hookon.SayIn{Results: results, Cap: in.Cap}).Context}
 }
 
-// homed joins base and an argv[0] that starts with homePrefix (a new argv; the plan's is never changed), and says why
-// not when base is "". Any other argv is returned as it is.
-func homed(argv []string, base string) ([]string, string) {
-	rest, ok := strings.CutPrefix(argv[0], homePrefix)
-	switch {
-	case !ok:
-		return argv, ""
-	case base == "":
-		return argv, noHome
-	}
-	return append([]string{strings.TrimSuffix(base, sep) + sep + rest}, argv[1:]...), ""
-}
-
 // MergeIn is the one JSON line the hook printed (maybe empty), the event's name and the text to add.
-type MergeIn struct {
-	Out     []byte
-	Event   string
-	Context string
-}
+type MergeIn = domain.MergeIn
 
 // MergeOut is what the hook prints instead.
-type MergeOut struct {
-	Out []byte
-}
+type MergeOut = domain.MergeOut
 
 // Merge adds Context to what the hook prints (helprun_words.md, "Merge"): Context "" leaves Out as it is; an empty Out
 // becomes one hookSpecificOutput line; a hookSpecificOutput gets the text after its additionalContext, every other
 // field kept. Out of another shape, or a block (decision), is returned unchanged with an error saying why.
-func Merge(in MergeIn) (MergeOut, error) {
-	if in.Context == "" {
-		return MergeOut{Out: in.Out}, nil
-	}
-	if len(bytes.TrimSpace(in.Out)) == 0 {
-		b, err := encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": in.Event, "additionalContext": in.Context}})
-		if err != nil {
-			return MergeOut{Out: in.Out}, err
-		}
-		return MergeOut{Out: b}, nil
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(in.Out, &top); err != nil {
-		return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's output is not one JSON object, the help is not added: %w", err)
-	} else if top == nil {
-		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output is not one JSON object, the help is not added")
-	}
-	if _, ok := top["decision"]; ok {
-		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output is a block (decision), which has no context field: the help is not added")
-	}
-	var h map[string]json.RawMessage
-	if err := json.Unmarshal(top["hookSpecificOutput"], &h); err != nil || h == nil {
-		return MergeOut{Out: in.Out}, errors.New("help run: the hook's output has no hookSpecificOutput object, the help is not added")
-	}
-	text := in.Context
-	if raw, ok := h["additionalContext"]; ok {
-		var old string
-		if err := json.Unmarshal(raw, &old); err != nil {
-			return MergeOut{Out: in.Out}, fmt.Errorf("help run: the hook's additionalContext is not a string, the help is not added: %w", err)
-		}
-		if old != "" {
-			text = old + "\n" + in.Context
-		}
-	}
-	b, err := json.Marshal(text)
-	if err == nil {
-		h["additionalContext"] = b
-		b, err = json.Marshal(h)
-	}
-	if err == nil {
-		top["hookSpecificOutput"] = b
-		b, err = encode(top)
-	}
-	if err != nil {
-		return MergeOut{Out: in.Out}, err
-	}
-	return MergeOut{Out: b}, nil
-}
-
-// encode writes v as json.Encoder does: one line ending in a newline.
-func encode(v any) ([]byte, error) {
-	var b bytes.Buffer
-	if err := json.NewEncoder(&b).Encode(v); err != nil {
-		return nil, fmt.Errorf("help run: the hook's output not encoded: %w", err)
-	}
-	return b.Bytes(), nil
-}
+func Merge(in MergeIn) (MergeOut, error) { return domain.Merge(in) }

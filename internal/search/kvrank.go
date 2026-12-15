@@ -4,17 +4,14 @@
 package search
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/search/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
-	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
 // A rank orders what a walk reached by how well each key fits a context: walk -> score -> rerank -> cut. The score is the
@@ -113,7 +110,7 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 		v := score[out.Reached[i].Key]
 		out.Reached[i].Score = &v
 	}
-	slices.SortStableFunc(out.Reached, byScore)
+	sortByScore(out.Reached)
 	var times map[string]time.Time
 	if !in.Now.IsZero() && len(out.Reached) > 0 {
 		if times, err = s.kvTimes(ctx, in); err != nil {
@@ -141,95 +138,23 @@ func (s *Service) KVRank(ctx context.Context, in KVRankIn) (KVRankOut, error) {
 	return out, nil
 }
 
-// demoteSuperseded moves every superseded key after every current one, keeping the order within each, and says how many
-// it put below: an old key never outranks the key that replaced it, whatever its score.
-func demoteSuperseded(list []store.Reached) int {
-	old := func(r store.Reached) int { return min(len(r.SupersededBy), 1) }
-	slices.SortStableFunc(list, func(a, b store.Reached) int { return cmp.Compare(old(a), old(b)) })
-	n := 0
-	for _, r := range list {
-		n += old(r)
-	}
-	return n
-}
-
-// A score is demoted by the age of its key's last write, softly, never cut: score x 1/(1 + age_days/30); a key under a
-// lasting prefix of the roles stays true until superseded, so it ages six times slower (age_days/180). A negative score is
-// divided by the factor instead, so an older key always ranks lower than the same score written later.
-const (
-	kvFreshDays        = 30.0
-	kvFreshDaysLasting = 180.0
-)
-
-// kvFreshWhy is the line rank_why says of the freshness, naming the lasting prefixes when the roles have some.
-func kvFreshWhy(roles system.Roles) string {
-	lasting := ""
-	if l := roles.List("lasting"); len(l) > 0 {
-		lasting = " (" + strings.Join(l, " ") + ": age_days/180)"
-	}
-	return "fresh: each score x 1/(1 + age_days/30) by its key's last write" + lasting + "; a negative score divided"
-}
-
-// kvFresh is the factor of a key of this age: 1 when new, a half at 30 days (180 for a key under one of lasting, the
-// lasting role's list), never 0. A key under global/ counts under its bare prefix.
-func kvFresh(lasting []string, key string, age time.Duration) float64 {
-	days, h, bare := max(age, 0).Hours()/24, kvFreshDays, strings.TrimPrefix(key, store.GlobalPrefix)
-	if slices.ContainsFunc(lasting, func(p string) bool { return strings.HasPrefix(bare, p) }) {
-		h = kvFreshDaysLasting
-	}
-	return 1 / (1 + days/h)
-}
-
-// freshen scales each score of list by its key's freshness as of now and sorts list again (byScore, stable); a key with no
-// time in times keeps its score. The lasting role is read once for the list.
-func freshen(list []store.Reached, times map[string]time.Time, now time.Time, roles system.Roles) {
-	if times == nil {
-		return
-	}
-	lasting := roles.List("lasting")
-	for i := range list {
-		t, ok := times[list[i].Key]
-		if !ok || list[i].Score == nil {
-			continue
-		}
-		v, f := *list[i].Score, kvFresh(lasting, list[i].Key, now.Sub(t))
-		if v >= 0 {
-			v *= f
-		} else {
-			v /= f
-		}
-		list[i].Score = &v
-	}
-	slices.SortStableFunc(list, byScore)
-}
-
 // kvTimes is the time of each reached key's last write, under the names the walk gives it (as the scores are filed).
 func (s *Service) kvTimes(ctx context.Context, in KVRankIn) (map[string]time.Time, error) {
 	keys := make([]string, len(in.Reached))
 	for i, r := range in.Reached {
 		keys[i] = r.Key
 	}
-	t := newNamed[time.Time]()
+	var ents []domain.Entry[time.Time]
 	for _, scope := range rankScopes(in) {
 		got, err := s.Store.KVReadFull(ctx, scope, keys, nil, in.Now, in.WithDeleted, false) // the notes as they stood at the read
 		if err != nil {
 			return nil, err
 		}
 		for _, e := range got {
-			t.put(e, e.Time)
+			ents = append(ents, domain.Entry[time.Time]{Project: e.Project, Key: e.Key, Value: e.Time})
 		}
 	}
-	return t.v, nil
-}
-
-// byScore puts the higher score first, then the shorter depth; a stable sort keeps the walk's order after that.
-func byScore(a, b store.Reached) int {
-	return cmp.Or(cmp.Compare(*b.Score, *a.Score), cmp.Compare(a.Depth, b.Depth))
-}
-
-// scoresAny says whether any reached key got a score: an index with no vector of them ranks nothing.
-func scoresAny(score map[string]float64, reached []store.Reached) bool {
-	return slices.ContainsFunc(reached, func(r store.Reached) bool { _, ok := score[r.Key]; return ok })
+	return domain.File(domain.FileIn[time.Time]{Entries: ents, GlobalProject: store.GlobalProject, GlobalPrefix: store.GlobalPrefix}).Values, nil
 }
 
 // kvScoreByMeaning is the cosine of the context to each reached key's last value; an error when the embedder or the index
@@ -270,7 +195,7 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 	for i, h := range hits {
 		rids[i] = h.ID
 	}
-	sc := newScores()
+	var ents []domain.Entry[float64]
 	for _, scope := range rankScopes(in) {
 		live, err := s.Store.KVLatestWith(ctx, scope, rids, "", in.WithDeleted)
 		if err != nil {
@@ -278,69 +203,26 @@ func (s *Service) kvScoreByMeaning(ctx context.Context, in KVRankIn) (map[string
 		}
 		for _, h := range hits {
 			if e, ok := live[h.ID]; ok {
-				sc.put(e, float64(h.Score))
+				ents = append(ents, domain.Entry[float64]{Project: e.Project, Key: e.Key, Value: float64(h.Score)})
 			}
 		}
 	}
-	return sc.v, nil
+	return fileScores(ents), nil
 }
 
 // kvScoreByWords is the bm25 of the context's words in each reached key and head (no score for no match).
 func (s *Service) kvScoreByWords(ctx context.Context, in KVRankIn) (map[string]float64, error) {
-	sc := newScores()
+	var ents []domain.Entry[float64]
 	for _, scope := range rankScopes(in) {
 		found, err := s.Store.KVFind(ctx, store.KVFindIn{Project: scope, Query: in.Context, Limit: kvRankFTSFetch, WithDeleted: in.WithDeleted})
 		if err != nil {
 			return nil, err
 		}
 		for _, f := range found {
-			sc.put(f.KV, f.Score)
+			ents = append(ents, domain.Entry[float64]{Project: f.Project, Key: f.Key, Value: f.Score})
 		}
 	}
-	return sc.v, nil
-}
-
-// rankScopes are the scopes a rank reads its notes in: the read's project, whose own note of a key hides a global note of
-// the same key, and the global notes alone too when the walk reached a key written global/<key>, so that note scores as
-// itself. The project's scope comes first: its own notes claim their keys before a global note can.
-func rankScopes(in KVRankIn) []string {
-	scopes := []string{in.Project}
-	if in.Project != store.GlobalProject && slices.ContainsFunc(in.Reached, func(r store.Reached) bool { return strings.HasPrefix(r.Key, store.GlobalPrefix) }) {
-		scopes = append(scopes, store.GlobalProject)
-	}
-	return scopes
-}
-
-// named files a value of each note under the names the walk can give it: its key, and for a global note also global/<key>
-// (a link object written so). A project's own note wins its key over a global note of the same key, whatever the order.
-type named[T any] struct {
-	v   map[string]T
-	own map[string]bool
-}
-
-func newNamed[T any]() named[T] { return named[T]{v: map[string]T{}, own: map[string]bool{}} }
-
-func (s named[T]) put(e store.KV, v T) {
-	if e.Project != store.GlobalProject {
-		s.v[e.Key], s.own[e.Key] = v, true
-		return
-	}
-	s.v[store.GlobalPrefix+e.Key] = v
-	if !s.own[e.Key] {
-		s.v[e.Key] = v
-	}
-}
-
-// scores are the notes' scores, named so; a score that is not a finite number is dropped (JSON cannot carry it).
-type scores struct{ named[float64] }
-
-func newScores() scores { return scores{newNamed[float64]()} }
-
-func (s scores) put(e store.KV, v float64) {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return
-	}
-	s.named.put(e, v)
+	return fileScores(ents), nil
 }
 
 // kvRerank asks the reranker to judge "key: head" of each of head against the context and orders head by its score (equal
@@ -364,18 +246,13 @@ func (s *Service) kvRerank(ctx context.Context, query string, head []store.Reach
 	if err != nil {
 		return err
 	}
-	if len(got) != len(head) {
-		return fmt.Errorf("%d scores for %d texts", len(got), len(head))
+	checked, err := domain.CheckScores(domain.CheckScoresIn{Got: got, Want: len(head)})
+	if err != nil {
+		return err
 	}
-	for _, g := range got {
-		if v := float64(g); math.IsNaN(v) || math.IsInf(v, 0) {
-			return errors.New("a score that is not a finite number")
-		}
-	}
-	for i := range head {
-		v := float64(got[i])
+	for i, v := range checked.Scores {
 		head[i].Score = &v
 	}
-	slices.SortStableFunc(head, byScore)
+	sortByScore(head)
 	return nil
 }

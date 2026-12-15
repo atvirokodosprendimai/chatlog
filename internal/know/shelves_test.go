@@ -178,24 +178,24 @@ func TestLibrariesFollowTheLibraryRoles(t *testing.T) {
 	}{
 		{"the zero roles: no library", Shelves{}, []string{"legend-z/x", "shelf-y/w", "lib/q"}, nil},
 		{"a legend names the library once", Shelves{made(t)}, []string{"legend-z/x", "legend-z/y/z", "legend-z/", "shelf-y/w", "rule/a", "legend-z/x"},
-			[]Lib{{"x", "shelf-y/x/"}}},
+			[]Lib{{Name: "x", Under: "shelf-y/x/"}}},
 		{"a legend over two libraries", Shelves{roles(t, "library", "shelf-y/ shelf-v/", "library_legend", "legend-z/")}, []string{"legend-z/x"},
-			[]Lib{{"x", "shelf-y/x/"}, {"x", "shelf-v/x/"}}},
+			[]Lib{{Name: "x", Under: "shelf-y/x/"}, {Name: "x", Under: "shelf-v/x/"}}},
 		{"no legend: a library key names it", Shelves{roles(t, "library", "shelf-y/ shelf-v/")}, []string{"shelf-y/w", "shelf-v/u", "shelf-y/w/q", "legend-z/x", "shelf-y/w"},
-			[]Lib{{"w", "shelf-y/w/"}, {"u", "shelf-v/u/"}}},
+			[]Lib{{Name: "w", Under: "shelf-y/w/"}, {Name: "u", Under: "shelf-v/u/"}}},
 	} {
 		if got := c.in.Libs(c.linked); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}
-	got := Shelves{}.LibText(Lib{"x", "shelf-y/x/"}, kvs("shelf-y/x/1", "one", "shelf-y/x/2", "two"))
+	got := Shelves{}.LibText(Lib{Name: "x", Under: "shelf-y/x/"}, kvs("shelf-y/x/1", "one", "shelf-y/x/2", "two"))
 	if want := "shelf-y/x (loaded once this session): shelf-y/x/1: one ;; shelf-y/x/2: two"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }
 
 func TestBuiltInMissesAreTheTextsTheRolesGive(t *testing.T) {
-	turn := Turn{"why?", []Use{use("Edit", `{}`), use("Write", `{}`), use("Edit", `{}`)}}
+	turn := Turn{Prompt: "why?", Uses: []Use{use("Edit", `{}`), use("Write", `{}`), use("Edit", `{}`)}}
 	for _, c := range []struct {
 		name string
 		in   Shelves

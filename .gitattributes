@@ -1,0 +1,2 @@
+# .purity is a set of package patterns, one per line: parallel branches each add their own lines, so a merge keeps both sides
+.purity merge=union

@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // The events table is what the hooks record as it happens: each prompt, each tool call with its start and duration, and
@@ -76,7 +78,7 @@ func (s *Store) FinishTool(ctx context.Context, toolUseID string, end time.Time,
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	ms := max(end.Sub(start).Milliseconds(), 0)
+	ms := domain.EventDuration(domain.EventDurationIn{Start: start, End: end}).Ms
 	if _, err := tx.ExecContext(ctx, `UPDATE events SET duration_ms=?, output=? WHERE id=?`, ms, output, id); err != nil {
 		return time.Time{}, false, err
 	}
@@ -97,7 +99,7 @@ func (s *Store) AdoptPre(ctx context.Context, e Event) (adopted bool, err error)
 			if perr != nil {
 				return false, perr
 			}
-			ms := max(end.Sub(e.Time).Milliseconds(), 0)
+			ms := domain.EventDuration(domain.EventDurationIn{Start: e.Time, End: end}).Ms
 			_, err = s.w.ExecContext(ctx, `UPDATE events SET event='PreToolUse', time=?, input=?, duration_ms=? WHERE id=?`,
 				e.Time.UTC().Format(eventStamp), e.Input, ms, id)
 			return err == nil, err
@@ -127,6 +129,17 @@ func (s *Store) LastEvent(ctx context.Context, session, event string) (at time.T
 // LastInput is the input of a session's latest record of that event; ok is false when it has none.
 func (s *Store) LastInput(ctx context.Context, session, event string) (input string, ok bool, err error) {
 	err = s.r.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? ORDER BY id DESC LIMIT 1`, session, event).Scan(&input)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return input, err == nil, err
+}
+
+// TurnInput is the input of a session's latest record of that event in its current turn: after its last UserPromptSubmit
+// row (all its rows when it has none), the turn TurnTools reads; ok is false when the turn has none.
+func (s *Store) TurnInput(ctx context.Context, session, event string) (input string, ok bool, err error) {
+	err = s.r.QueryRowContext(ctx, `SELECT input FROM events WHERE session=? AND event=? AND id > (SELECT coalesce(max(id), 0)
+		FROM events WHERE session=? AND event='UserPromptSubmit') ORDER BY id DESC LIMIT 1`, session, event, session).Scan(&input)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

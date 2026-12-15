@@ -7,9 +7,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/hermes/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/sqldb"
 )
 
@@ -129,14 +129,8 @@ func (r *Reader) Messages(ctx context.Context, in MessagesIn) ([]Message, error)
 		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.ToolCallID, &m.ToolCalls, &m.UID, &ts, &m.Summary); err != nil {
 			return nil, err
 		}
-		m.Time = unix(ts)
+		m.Time = domain.Unix(domain.UnixIn{Seconds: ts}).Time
 		out = append(out, m)
 	}
 	return out, rows.Err()
-}
-
-// unix turns Hermes's REAL seconds into a time, to the microsecond.
-func unix(s float64) time.Time {
-	sec, frac := math.Modf(s)
-	return time.Unix(int64(sec), int64(math.Round(frac*1e6))*1e3).UTC()
 }

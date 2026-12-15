@@ -6,14 +6,13 @@
 package vector
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"math"
-	"slices"
 	"strconv"
 
 	chromem "github.com/philippgille/chromem-go"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/vector/domain"
 )
 
 // Index is one collection.
@@ -22,10 +21,7 @@ type Index struct {
 }
 
 // Hit is one nearest neighbour.
-type Hit struct {
-	ID    int64
-	Score float32
-}
+type Hit = domain.Hit
 
 // noEmbed refuses: vectors come from TEI, so chromem must never try its default remote embedder.
 func noEmbed(context.Context, string) ([]float32, error) {
@@ -62,87 +58,18 @@ func (x *Index) Get(ctx context.Context, ids []int64) (map[int64][]float32, erro
 }
 
 // Vec is one vector by its id, of unit length (Unit makes it so), so a dot product is its cosine.
-type Vec struct {
-	ID   int64
-	Unit []float32
-}
+type Vec = domain.Vec
 
-// Unit returns v scaled to length 1; nil for a zero vector or one of NaN, which is near nothing.
-func Unit(v []float32) []float32 {
-	var sum float64
-	for _, f := range v {
-		sum += float64(f) * float64(f)
-	}
-	n := math.Sqrt(sum)
-	if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-		return nil
-	}
-	out := make([]float32, len(v))
-	for i, f := range v {
-		out[i] = float32(float64(f) / n)
-	}
-	return out
-}
+// Unit returns v scaled to length 1; nil for a zero vector or one of NaN, which is near nothing. The T is in
+// internal/vector/domain.
+func Unit(v []float32) []float32 { return domain.Unit(domain.UnitIn{Vec: v}).Unit }
 
 // NearestIn is one look: the K vectors of Among nearest Query (all are unit vectors), leaving out those Skip names.
-type NearestIn struct {
-	Query []float32
-	Among []Vec
-	K     int
-	Skip  func(id int64) bool
-}
+type NearestIn = domain.NearestIn
 
 // Nearest returns, by cosine high to low and ties by id, at most K of Among; one of another length is near nothing.
 // It keeps only the K best so far, and asks Skip only of one that would enter them. Pure: the same in gives the same out.
-func Nearest(in NearestIn) []Hit {
-	if in.K <= 0 || len(in.Query) == 0 {
-		return nil
-	}
-	q := in.Query
-	hits := make([]Hit, 0, min(in.K, len(in.Among))+1) // a huge K costs no more than the vectors there are
-	for _, c := range in.Among {
-		if len(c.Unit) != len(q) {
-			continue
-		}
-		h := Hit{ID: c.ID, Score: dot(q, c.Unit)}
-		if len(hits) == in.K && !before(h, hits[len(hits)-1]) {
-			continue
-		}
-		if in.Skip != nil && in.Skip(c.ID) {
-			continue
-		}
-		i, _ := slices.BinarySearchFunc(hits, h, func(a, b Hit) int {
-			if before(a, b) {
-				return -1
-			}
-			return 1
-		})
-		hits = slices.Insert(hits, i, h)[:min(len(hits)+1, in.K)]
-	}
-	return hits
-}
-
-// before says a ranks above b: a higher score, or the same score and a lower id.
-func before(a, b Hit) bool {
-	return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ID, b.ID)) < 0
-}
-
-// dot is the dot product of two vectors of one length, four at a time.
-func dot(a, b []float32) float32 {
-	b = b[:len(a)]
-	var s0, s1, s2, s3 float32
-	i := 0
-	for ; i+4 <= len(a); i += 4 {
-		s0 += a[i] * b[i]
-		s1 += a[i+1] * b[i+1]
-		s2 += a[i+2] * b[i+2]
-		s3 += a[i+3] * b[i+3]
-	}
-	for ; i < len(a); i++ {
-		s0 += a[i] * b[i]
-	}
-	return (s0 + s1) + (s2 + s3)
-}
+func Nearest(in NearestIn) []Hit { return domain.Nearest(in).Hits }
 
 // Add stores or replaces one vector. The only content is the id: chromem refuses neither, and no text is duplicated on disk.
 func (x *Index) Add(ctx context.Context, id int64, v []float32) error {

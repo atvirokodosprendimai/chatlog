@@ -25,13 +25,13 @@ type hookDepsIn struct {
 	Recall func(ctx context.Context, project, query string, limit int) ([]search.KVHit, error)
 	// Project is the project the client resolved ("" resolves the event's cwd where this runs).
 	Project string
-	// KnowHook and Entrypoint are the session's CHATLOG_KNOW_HOOK and CLAUDE_CODE_ENTRYPOINT.
-	KnowHook, Entrypoint string
+	// KnowHook, Entrypoint and Agent are the session's CHATLOG_KNOW_HOOK, CLAUDE_CODE_ENTRYPOINT and CHATLOG_AGENT.
+	KnowHook, Entrypoint, Agent string
 }
 
 // hookDeps is the one place hook.Deps is made.
 func hookDeps(in hookDepsIn) hook.Deps {
 	return hook.Deps{Store: in.Store, Config: in.Config, Now: time.Now, Spool: filepath.Join(in.Dir, "spool.jsonl"),
 		Recall: in.Recall, EventsPath: filepath.Join(in.Dir, kvq.EventsFile), CursorDir: hook.KnowCursorDir(in.Dir),
-		KnowHook: in.KnowHook, Entrypoint: in.Entrypoint, Project: in.Project}
+		KnowHook: in.KnowHook, Entrypoint: in.Entrypoint, Agent: in.Agent, Project: in.Project}
 }

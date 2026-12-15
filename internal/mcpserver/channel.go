@@ -9,8 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 
@@ -19,6 +17,7 @@ import (
 
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/channel"
+	"github.com/atvirokodosprendimai/chatlog/internal/mcpserver/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
@@ -57,13 +56,8 @@ func KnowledgeSwitch(v string) (on bool, warn string) {
 
 // switchWord is the one parser of an on/off word: what, the thing switched; flag, where the word came from.
 func switchWord(what, flag, v string) (on bool, warn string) {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "", "on", "1", "true", "yes":
-		return true, ""
-	case "off", "0", "false", "no":
-		return false, ""
-	}
-	return false, "chatlog mcp: " + what + " is off: " + flag + " " + strconv.Quote(v) + " is not on or off"
+	out := domain.Switch(domain.SwitchIn{What: what, Flag: flag, Word: v})
+	return out.On, out.Warn
 }
 
 // Serve runs until stdin closes, SIGTERM or SIGINT. With the channel on, the session's own project's and the global

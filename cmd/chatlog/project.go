@@ -7,11 +7,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 )
@@ -79,18 +79,5 @@ func describeProject(ctx context.Context, st *store.Store, cwd string) (string, 
 	if err != nil {
 		return "", err
 	}
-	shown := project.Short(key)
-	if len(names) > 0 {
-		shown += " " + strings.Join(names, " ")
-	}
-	via := "the repository's root commit, from " + id.Root
-	switch {
-	case id.Env:
-		via = "CHATLOG_PROJECT"
-	case strings.HasPrefix(id.Key, "path:"):
-		via = "the path: no repository with a commit at " + id.Root
-	case id.Key == "unknown":
-		via = "no directory known"
-	}
-	return fmt.Sprintf("%s (key %s, found by %s)", shown, key, via), nil
+	return domain.DescribeProject(domain.DescribeProjectIn{IDKey: id.Key, IDRoot: id.Root, IDEnv: id.Env, Key: key, Short: project.Short(key), Names: names}).Text, nil
 }

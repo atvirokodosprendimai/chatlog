@@ -1,5 +1,9 @@
 # KVNear in words (near on a store of real size)
 
+Shape. Which notes are kept for a written note (NearCut) and why the meaning search was passed over (Why) are the T in
+internal/search/domain. internal/search keeps the two searches, the embed, the store reads and the bound; translate.go
+maps the request into the domain's In.
+
 Why. On a store of real size (thousands of kv keys, the server's embedder) every kv_write of a known/ key answered
 `near: nearest notes not read: nearest notes by words (embed: context deadline exceeded): context deadline exceeded`.
 The word search ran only after the meaning search, with what was left of the one 1 s bound (rel.Budget); the meaning

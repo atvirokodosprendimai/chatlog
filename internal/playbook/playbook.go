@@ -9,6 +9,7 @@ package playbook
 import (
 	"strings"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/playbook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -24,18 +25,10 @@ SEARCH AND WRITE THE HISTORY BEFORE YOU GUESS, AND KEEP STATE IN IT AS YOU GO.
 var FirstLine = strings.SplitN(Rule, "\n", 2)[0]
 
 // Note is one example note of `chatlog seed`.
-type Note struct{ Key, Value string }
+type Note = domain.Note
 
-// Examples is a small, neutral example set laid out under the roles only: one always-on line under the hooks prefix,
-// one situation (its signature and its words) under the situations prefix, and one check rule. Each says it is an
-// example to replace or delete; none names a shelf of the user's own notes.
+// Examples is a small, neutral example set laid out under the roles only (the notes are the pure T in
+// internal/playbook/domain; this shell reads the two prefixes from the roles).
 func Examples(r system.Roles) []Note {
-	hooks, sit := r.Prefix("hooks"), r.Prefix("situations")
-	return []Note{
-		{hooks + "prompt/01", "EXAMPLE of an always-on line: every key under " + hooks + "prompt/ is printed with each prompt; replace this value with your own rule, or del the key"},
-		{sit + "ask-first", "EXAMPLE situation: a force push, a drop or an rm -rf | stop, say what it will touch, and wait for the user's word"},
-		{sit + "ask-first/sig/1", `Bash :: git +push .*(--force|-f\b)|\brm +-rf\b|\bdrop +(table|database)\b`},
-		{sit + "ask-first/words/1", `force.?push|\bdrop +(the +)?(table|database)\b|\brm +-rf\b`},
-		{hooks + "check/rule/01", `Bash :: (^|[|;&]\s*)(cat|head|tail)\s+[^|;&]*\.(go|py|js|ts|md|ya?ml|json)\b :: a file was read through the shell: use the file-reading tool (an example rule; edit or del it)`},
-	}
+	return domain.Examples(domain.ExamplesIn{Hooks: r.Prefix("hooks"), Situations: r.Prefix("situations")}).Notes
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 	"github.com/atvirokodosprendimai/chatlog/internal/kvlock"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -66,7 +67,7 @@ func conditionFailed(err error) bool {
 // lock writes key = append unless it is live; a live "append" is already the lock, any other live value is replaced
 // under the condition that it still holds.
 func lock(ctx context.Context, c *api.Client, base api.KVWriteRequest, p, key string) (string, error) {
-	done := "locked " + p + ": " + key + " = " + kvlock.Value
+	done := lockText("locked", p, key)
 	req := base
 	req.Set, req.IfAbsent = map[string]string{key: kvlock.Value}, []string{key}
 	_, err := c.KVWrite(ctx, req)
@@ -74,17 +75,17 @@ func lock(ctx context.Context, c *api.Client, base api.KVWriteRequest, p, key st
 		return done, err
 	}
 	vals, rerr := lockValues(ctx, c, base, key)
-	switch {
-	case rerr != nil:
+	switch domain.LockStep(domain.LockStepIn{ReadFailed: rerr != nil, Vals: vals, Value: kvlock.Value}).Step {
+	case domain.LockFailRead:
 		return "", errors.Join(err, rerr)
-	case len(vals) == 0: // the note was deleted between the write and the read: the first write once more
+	case domain.LockRetry: // the note was deleted between the write and the read: the first write once more
 		if _, err := c.KVWrite(ctx, req); err != nil {
 			return "", err
 		}
 		return done, nil
-	case allAppend(vals):
-		return p + " is already locked (" + key + ")", nil
-	case len(vals) > 1:
+	case domain.LockAlready:
+		return lockText("already", p, key), nil
+	case domain.LockKeepErr:
 		return "", err
 	}
 	req.IfAbsent, req.IfValue = nil, map[string]string{key: vals[0]}
@@ -94,14 +95,9 @@ func lock(ctx context.Context, c *api.Client, base api.KVWriteRequest, p, key st
 	return done, nil
 }
 
-// allAppend says every value is the lock value.
-func allAppend(vals []string) bool {
-	for _, v := range vals {
-		if v != kvlock.Value {
-			return false
-		}
-	}
-	return true
+// lockText is a message of lock and unlock, as domain.LockText words it.
+func lockText(kind, p, key string) string {
+	return domain.LockText(domain.LockTextIn{Kind: kind, P: p, Key: key, Value: kvlock.Value}).Text
 }
 
 // lockValues reads the live values of key in the scope a write of it lands in: for a global key the global row, for a
@@ -128,9 +124,9 @@ func unlock(ctx context.Context, c *api.Client, base api.KVWriteRequest, p, key 
 	req := base
 	req.Del, req.IfValue = []string{key}, map[string]string{key: kvlock.Value}
 	if _, err := c.KVWrite(ctx, req); conditionFailed(err) {
-		return "", errors.New(p + " is not locked: no " + key + " = " + kvlock.Value)
+		return "", errors.New(lockText("not-locked", p, key))
 	} else if err != nil {
 		return "", err
 	}
-	return "unlocked " + p + " (" + key + " deleted; its history stays)", nil
+	return lockText("unlocked", p, key), nil
 }

@@ -9,6 +9,10 @@ relations, or one yes/no question per relation) gave one label for every pair, o
 replacement included. What ships is the default: the nearest notes, and the writer judges each. docs/open.md keeps the
 idea.
 
+Shape. The logic is the pure T in internal/rel/domain (Budget, NearMax, Watched, Line, KeyOn, ReadConfig: one In and
+one Out each, table tests). internal/rel is the thin shell with the same exported API over system.Roles; translate.go
+maps the roles and store.GlobalPrefix into the domain In.
+
 Promise (what a caller may believe when kv_write returns): the write is committed exactly as before; when the switch
 note is on and the write changed a watched key (in set, at most 3 a write), the answer's `near` holds one line per such
 key, its nearest notes on the shelves best first (`note/b near: note/a draft/c - link what applies`, or

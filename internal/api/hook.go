@@ -25,6 +25,9 @@ type HookRequest struct {
 	// the knowledge piece reads them, and they are the session's, not the server's.
 	KnowHook   string `json:"know_hook,omitempty"`
 	Entrypoint string `json:"entrypoint,omitempty"`
+	// Agent is CHATLOG_AGENT as the client's environment holds it: the fleet agent the session works as (a pop note's
+	// {agent}); "" names none. A server older than this field refuses a request that sets it.
+	Agent string `json:"agent,omitempty"`
 }
 
 // FirstRun is one tool's first-use help the client runs on its own host (internal/helprun): each argv one help line.

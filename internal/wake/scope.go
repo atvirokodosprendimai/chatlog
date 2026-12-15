@@ -6,11 +6,11 @@ package wake
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake/domain"
 )
 
 // The scope filter (scope_words.md): with the scope role set, a global note that the scope_edge word links to a scope
@@ -22,57 +22,21 @@ import (
 // the name is the first segment after the scope prefix), sorted, each once; none while the scope role holds none.
 // Package knowpush uses it too: one scope filter for the wake and the channel.
 func ScopeNodes(out []store.Edge, roles system.Roles) []string {
-	scope, edge := roles.Prefix("scope"), roles.Word("scope_edge")
-	if scope == "" {
-		return nil
-	}
-	var nodes []string
-	for _, e := range out {
-		if e.P != edge {
-			continue
-		}
-		rest, ok := strings.CutPrefix(strings.TrimPrefix(e.O, store.GlobalPrefix), scope)
-		name, _, _ := strings.Cut(rest, "/")
-		if ok && name != "" {
-			nodes = append(nodes, scope+name)
-		}
-	}
-	slices.Sort(nodes)
-	return slices.Compact(nodes)
+	return domain.ScopeNodes(domain.ScopeNodesIn{Edges: domainEdges(out), Scope: roles.Prefix("scope"), EdgeWord: roles.Word("scope_edge"), GlobalPrefix: store.GlobalPrefix}).Nodes
 }
 
 // Followed says one of the follow prefixes starts the node, as a follow line's prefix takes the keys it starts (a
 // global/ spelling is the same; an empty prefix follows nothing).
 func Followed(follows []string, node string) bool {
-	return slices.ContainsFunc(follows, func(p string) bool {
-		p = strings.TrimPrefix(p, store.GlobalPrefix)
-		return p != "" && strings.HasPrefix(node, p)
-	})
+	return domain.Followed(domain.FollowedIn{Follows: follows, Node: node, GlobalPrefix: store.GlobalPrefix}).Followed
 }
 
 // scopeSkip is the notes kept, in order, how many were left out and the scope nodes those were linked to (sorted, each
 // once). out holds each note's edges out, keyed by its key as read and bare (edgesOf); follows are the wake's follow
 // prefixes.
 func scopeSkip(notes []store.KV, out map[string][]store.Edge, follows []string, roles system.Roles) (kept []store.KV, skipped int, nodes []string) {
-	for _, n := range notes {
-		if n.Project != store.GlobalProject {
-			kept = append(kept, n)
-			continue
-		}
-		edges := out[n.Key]
-		if b := bare(n.Key); b != n.Key {
-			edges = append(slices.Clone(edges), out[b]...)
-		}
-		mine := ScopeNodes(edges, roles)
-		if len(mine) == 0 || slices.ContainsFunc(mine, func(node string) bool { return Followed(follows, node) }) {
-			kept = append(kept, n)
-			continue
-		}
-		skipped++
-		nodes = append(nodes, mine...)
-	}
-	slices.Sort(nodes)
-	return kept, skipped, slices.Compact(nodes)
+	res := domain.ScopeSkip(scopeSkipIn(notes, out, follows, roles))
+	return pick(notes, res.Kept), res.Skipped, res.Nodes
 }
 
 // leaveOutScopes drops from p the global scope notes this wake does not follow: the edges of its global notes are read

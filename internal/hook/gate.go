@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
-	"regexp"
+	"os"
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -21,23 +21,12 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-// agentID is the shape of a subagent's id that may name a file: nothing that could climb out of the subagents directory.
-var agentID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
 // actorTranscript is the transcript of whoever makes the call: the subagent's own when the call is a subagent's (the
 // hook is given the main session's), else the main one. "" when a subagent's own cannot be named: its gates then pass,
-// rather than judge it by the main thread's turn.
+// rather than judge it by the main thread's turn (domain.Actor).
 func actorTranscript(in Input) (path string, agent bool) {
-	if in.AgentID == "" {
-		return in.TranscriptPath, false
-	}
-	if in.AgentTranscriptPath != "" {
-		return in.AgentTranscriptPath, true
-	}
-	if in.TranscriptPath == "" || !agentID.MatchString(in.AgentID) {
-		return "", true
-	}
-	return filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents", "agent-"+in.AgentID+".jsonl"), true
+	a := domain.Actor(domain.ActorIn{AgentID: in.AgentID, TranscriptPath: in.TranscriptPath, AgentTranscriptPath: in.AgentTranscriptPath})
+	return a.Path, a.Agent
 }
 
 // turnOf reads the actor's turn. A main transcript that is not there is no turn; a subagent's that is not there is no turn
@@ -74,10 +63,10 @@ func (d Deps) usedPct(in Input) (int, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return -1, nil
 	}
-	if err != nil || used <= 0 {
+	if err != nil {
 		return -1, err
 	}
-	return used * 100 / d.Config.Hooks.Window(), nil
+	return domain.UsedPct(domain.UsedPctIn{Used: used, Window: d.Config.Hooks.Window()}).Pct, nil
 }
 
 // preGates answers the PreToolUse gates the notes kvs turned on (kvs: the call's read of the situations shelf and <hooks>gate/). A call no
@@ -88,9 +77,10 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		return gate.Decision{}, nil
 	}
 	sub := in.AgentID != ""
-	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, ToolUseID: in.ToolUseID, UsedPct: -1, Subagent: sub}
-	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	var errs []error
+	call := gate.CallIn{Tool: in.ToolName, Input: in.ToolInput, ToolUseID: in.ToolUseID, UsedPct: -1, Subagent: sub,
+		Seen: d.seenPort(in, &errs)}
+	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	if needOwed {
 		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs)
 		errs = append(errs, err)
@@ -118,16 +108,12 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 }
 
 // ActRecallLine opens the line the act gate's autorecall injects (internal/gate/autorecall_words.md).
-const ActRecallLine = "memory (act gate recall): "
+const ActRecallLine = domain.ActRecallLine
 
 // actRecallPrefixes are the shelves the act gate's autorecall searches: the knowledge role's and the tools shelf; none
 // set: every shelf (the words are searched once with no prefix, the pick keeps every shelf but the hook notes).
 func (d Deps) actRecallPrefixes() []string {
-	p := d.roles.List("knowledge")
-	if t := d.roles.Prefix("tools"); t != "" {
-		p = append(p, t)
-	}
-	return p
+	return domain.RecallPrefixes(domain.RecallPrefixesIn{Knowledge: d.roles.List("knowledge"), Tools: d.roles.Prefix("tools")}).Prefixes
 }
 
 // searchKey carries the search context one event's searches share (withSearch, searchCtx).
@@ -197,17 +183,10 @@ func (d Deps) actRecall(ctx context.Context, in Input, text string) (string, err
 	}
 	err := errors.Join(errs...)
 	if !answered {
-		reason := "no words in the action"
-		if len(reasons) > 0 {
-			reason = tei.Clip(reasons[0], 100)
-		}
-		return ActRecallLine + "not searched (" + reason + ")", err
+		return domain.RecallLine(domain.RecallLineIn{Reasons: reasons}).Line, err
 	}
 	keys := hookon.Pick(found, prefixes, hookon.DefaultMinScore, d.roles)
-	if len(keys) == 0 {
-		return ActRecallLine + "none found for this action", err
-	}
-	return ActRecallLine + strings.Join(keys, " "), err
+	return domain.RecallLine(domain.RecallLineIn{Answered: true, Keys: keys}).Line, err
 }
 
 // stopGates answers the Stop gates: a reason to block the turn's end, or "".
@@ -221,5 +200,66 @@ func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
 		return "", nil
 	}
 	t, err := d.turnOf(in)
-	return g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive}), err
+	errs := []error{err}
+	block := g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive, Seen: d.seenPort(in, &errs)})
+	return block, errors.Join(errs...)
+}
+
+// seenTranscript is the session's transcript for the seen counts (tscript.Seen), from the event's one reader (seenReader)
+// when handle made one, else read here: nil when the event names none or it is not there; an error for the log when it
+// cannot be read, and the counts then start at 1: a message is never dropped.
+func (d Deps) seenTranscript(in Input) ([]byte, error) {
+	if d.seen != nil {
+		return d.seen.bytes()
+	}
+	return readTranscript(in.TranscriptPath)
+}
+
+// seenReader is the one reader of an event's transcript for the seen counts (the Q in of tscript.Seen): it reads the
+// file at the first ask and gives every later ask the same bytes, so the gates and the notes of one event read it once,
+// and an event where nothing speaks reads it never. One event runs on one goroutine: no lock.
+type seenReader struct {
+	path string
+	read bool
+	b    []byte
+}
+
+func (r *seenReader) bytes() ([]byte, error) {
+	if r.read {
+		return r.b, nil // its error, if any, went to the log with the first ask
+	}
+	r.read = true
+	b, err := readTranscript(r.path)
+	r.b = b
+	return b, err
+}
+
+// readTranscript reads a transcript whole: nil for no path or no file, an error when it cannot be read.
+func readTranscript(path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("seen count: the transcript not read, the count starts at 1: %w", err)
+	}
+	return b, nil
+}
+
+// seenPort is the gates' Seen port: at the first text it reads the session's transcript (once; its error goes to errs),
+// then appends each text's seen count, its marker the text up to its first ": " (tscript.SeenHead).
+func (d Deps) seenPort(in Input, errs *[]error) func(string) string {
+	var tr []byte
+	read := false
+	return func(s string) string {
+		if !read {
+			var err error
+			tr, err = d.seenTranscript(in)
+			*errs, read = append(*errs, err), true
+		}
+		return tscript.Seen(tscript.SeenLineIn{Line: s, Marker: tscript.SeenHead(s), Transcript: tr})
+	}
 }

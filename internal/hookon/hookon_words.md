@@ -315,6 +315,17 @@ Known limits (found in review, accepted):
 - The item of a denial (PermissionDenied) keeps the classifier's rule, the text of the reason's leading `[...]`, apart
   from the rest of the reason; a reason that does not open with `[` or never closes it has no rule and is all reason.
 
+## pop PREFIX (docs/hooks.md, "pop PREFIX")
+
+- Parse: `action = pop PREFIX` reads only at stop, with exactly one word after pop that is a push's prefix once `{agent}`
+  in it is read as one segment (so the urgent list `PREFIX/now` fits the store's depth too): one trailing `/` is dropped,
+  and the note's Text is the prefix with `{agent}` kept for the hook to fill. Anything else, or any other event (substop
+  included), names `/action` bad.
+- Match: a pop note hits with no counter and no session needed: what it reads is the agent's queue, after the hook's own
+  match.
+- Act: a pop hit that matches says nothing, blocks nothing and is no Fired row; it goes into Pops, in name order. The
+  hook reads the queue of the first and may block with its next item, and writes the row itself when it does.
+
 ## rag at pretool, deny, intent (docs/hooks.md, "rag at pretool, deny, intent")
 
 - Parse: `intent` is a pattern in the gates' input form, on pretool only (elsewhere bad). `deny` is yes or no, on a
@@ -383,3 +394,18 @@ Known limits (found in review, accepted):
   for the session, the tools piece is off, or the read fails. Not the union: a lagging transcript would add an older
   turn's call. The rows carry no agent: a subagent's calls count there.
 - DEFERRED: block at substop; a check that all of several lines exist in one note (one note per line instead).
+
+## attention (docs/hooks.md, "attention (action), mode log|block")
+
+- Parse: `action = attention` with no text reads at `prompt` and `stop` only; at stop its Mode is `log` unless `mode`
+  says `block`. `mode` is taken at stop only and only on an attention note (any other word or note: bad). An attention
+  note with `count`, `window`, `before = yes` or `when` is bad: it reads no counter.
+- Match: an attention note matches as any note (in, notin, tool, answer at stop) and gets no counter key.
+- Act: with ActIn.Attention nil (the hook did not read the rows or the notes) the note does nothing and is no row. At
+  prompt it says Attention, a new line, Neglected; its row's count is len(Top). At stop, when StopHookActive, nothing;
+  else attention.Check of ActIn.Answer: nothing missing is a row `attention` count 0; something missing in mode block,
+  with no earlier block by name, gives ActOut.Block (`chatlog <hooks>on/stop/<name>: attention lines missing or wrong:
+  <missing joined by ", ">. Expected:` the two lines) and a row `block`; else a row `attention-miss`; count = len(missing).
+- The hook (internal/hook/attention.go): reads `attention/` notes (ParseNotes, bad keys named at the prompt), the
+  session's rows (store.AttentionRows with attention.Marks; none for an empty session id), adds the running event's row
+  (a prompt's text; a stop's answer), then FromRows, Score, Lines. A read that fails: nil and the error for the log.

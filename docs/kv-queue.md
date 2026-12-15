@@ -48,10 +48,14 @@ One primitive does it: items appended under a prefix, read by two kinds of reade
   behind the cursor. Another cursor is never touched.
 - archive(prefix[, force]): refused while an item is open or claimed or a cursor has not read the last seq (the refusal names them),
   unless force. Otherwise delete every item and cursor key in one write, each under if_value (soft: kv_read with_deleted 1 reads them).
+- List (read-only, for code): one list and one reader's cursor in a single read: the live items in seq order and the seq
+  the cursor stands at (0: none acked). It moves nothing; the Stop's pop note reads an agent's plan with it.
 
 ## First user
-An agent's progress: `agent/<name>` is a fifo list; the plan steps are pushed, each is claimed when started and done when finished; ls
-gives k/N for the cockpit; archive when all are done. the scripts that start agents are not changed here.
+An agent's plan: `task/<agent>` is a fifo list, one item per step, pushed by main or by the agent; `task/<agent>/now` holds
+urgent work, read first. The agent's own cursor is its progress: an ack is a step done, k/N is the cursor against the list.
+The Stop's pop note reads both lists with the agent's cursor (the agent named by `CHATLOG_AGENT`) and refuses the turn's
+end while a step is unacked (docs/hooks.md, "pop PREFIX"). The scripts that start agents are not changed here.
 
 ## Surfaces
 One MCP tool `kv_queue` with an `op` field (one tool, one description under the 1500-character cap, one argument table, instead of
