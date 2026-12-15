@@ -13,8 +13,9 @@ const AgentPrefix = "agent/"
 const CoordNotePrefix = "fleet/coord/"
 
 // DeliverIn is the queue prefix of a line that passed the prefix and project checks, the session id the agent's
-// coordinator note holds ("" when there is none) and this session's own id ("" when the server does not know it).
-type DeliverIn struct{ Prefix, Coord, Own string }
+// coordinator note holds ("" when there is none), this session's own id ("" when the server does not know it) and the
+// SessionStart source the coordinator session began with ("" when unknown).
+type DeliverIn struct{ Prefix, Coord, Own, CoordBorn string }
 
 // DeliverOut says whether the line goes to this session, and if not, why.
 type DeliverOut struct {
