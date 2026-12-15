@@ -204,7 +204,7 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		out.Bad = append(out.Bad, bad...) // named at the prompt with the hook notes that do not read
 		act.Attention, act.Answer = lines, m.Answer
 	}
-	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "kind" }) {
+	if !in.StopHookActive && slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "kind" }) { // Act discards a verdict on a stop a hook already blocked: nothing to read for it
 		k, err := d.kind(ctx, in, project, m.Answer)
 		errs = append(errs, err)
 		act.Kind = k // nil when the turn or the links were not read: the note then says nothing

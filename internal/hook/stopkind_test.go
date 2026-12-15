@@ -114,13 +114,41 @@ func TestKindPassesAProblemTheTurnRead(t *testing.T) {
 	}
 }
 
-// (iv) A stop a hook already blocked this turn is not judged twice.
+// (iv) End to end: the first Stop of a turn with a no-kind answer blocks; the second Stop of the same turn, which the
+// harness marks stop_hook_active, passes with the same answer: it is not judged twice.
 func TestKindJudgesOncePerTurn(t *testing.T) {
 	r := newRig(t)
 	r.kindNotes("block")
+	const answer = "a plain answer with no kind line"
 	tp := r.transcript(userLine)
-	if got := r.kindStop(tp, "a plain answer with no kind line", true); strings.Contains(got, "block") {
-		t.Fatalf("blocked twice: %s", got)
+	first := r.kindStop(tp, answer, false) // the transcript now ends with the answer, as it does at the second Stop
+	for _, want := range []string{`"decision":"block"`, "block 1"} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("the first stop lacks %q: %s", want, first)
+		}
+	}
+	if second := r.raw("Stop", r.kindEvent(tp, answer, true)); second != "" {
+		t.Fatalf("blocked twice: %s", second)
+	}
+}
+
+// With stop_hook_active the turn is not read for the kind check, and nothing is said: Act would discard the verdict, so
+// the read is not made. A read of a lagging transcript is observable: it returns the log's error, which a stop with
+// stop_hook_active must not (the same stop without it does).
+func TestKindDoesNotReadTheTurnOnAStopAHookBlocked(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	tp := r.transcript(userLine, kindText("an older answer"))
+	ev := func(active bool) string { return r.kindEvent(tp, "a plain answer with no kind line", active) }
+	if _, err := r.run("Stop", ev(false)); err == nil || !strings.Contains(err.Error(), "lags") {
+		t.Fatalf("the stop with no stop_hook_active reads the turn (a lagging transcript says so), err=%v", err)
+	}
+	got, err := r.run("Stop", ev(true))
+	if err != nil || strings.Contains(got, "block") {
+		t.Fatalf("a stop a hook already blocked read the turn or blocked: %q, err=%v", got, err)
+	}
+	if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
+		t.Fatalf("rows on a stop a hook already blocked: %q", rows)
 	}
 }
 
@@ -180,6 +208,43 @@ func TestKindSaysNothingOnALaggingTranscript(t *testing.T) {
 	}
 }
 
+// The transcript's answer is compared with the stop's last message with every run of whitespace collapsed to one space:
+// the same text with other line breaks or spaces, a text split in parts (the turn's text entries are joined with a line
+// break, know.TurnOf), or a part of the message is the answer and is judged (a no-kind answer blocks, in mode block);
+// an older, different answer, or no answer after the turn's last call, lags and says nothing.
+func TestKindComparesTheAnswerWithWhitespaceCollapsed(t *testing.T) {
+	const msg = "a plain answer\n\n  with no   kind line"
+	for _, c := range []struct {
+		name   string
+		lines  []string
+		judged bool
+	}{
+		{"the same text with other line breaks and spaces", []string{kindText("a plain  answer with no kind\nline")}, true},
+		{"the same text split in two entries", []string{kindText("a plain answer"), kindText("with no kind line")}, true},
+		{"only the text after the turn's last call is the answer", []string{kindText("an older answer"), kindCall("k1", "Bash", `{"command":"ls"}`), kindText("a plain answer"), kindText("with no kind line")}, true},
+		{"the transcript holds the last part of the message", []string{kindText("with no kind line")}, true},
+		{"an older, different answer", []string{kindText("an older  answer")}, false},
+		{"an older, different answer with the same words in another order", []string{kindText("kind line no with answer plain a")}, false},
+		{"no answer after the turn's last call", []string{kindCall("k1", "Bash", `{"command":"ls"}`)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.kindNotes("block")
+			tp := r.transcript(append([]string{userLine}, c.lines...)...)
+			got := r.raw("Stop", r.kindEvent(tp, msg, false))
+			if blocked := strings.Contains(got, `"decision":"block"`); blocked != c.judged {
+				t.Fatalf("blocked=%v, want %v: %s", blocked, c.judged, got)
+			}
+			if c.judged && !strings.Contains(got, "block 1") {
+				t.Fatalf("the block does not name the block: %s", got)
+			}
+			if rows := rowsOf(r, "stop/kind"); !c.judged && len(rows) != 0 {
+				t.Fatalf("rows on a transcript that lags: %q", rows)
+			}
+		})
+	}
+}
+
 // kindCalls reads the three kv tools' inputs; any other tool, or an input that does not parse, is its name only.
 func TestKindCallsTranslatesTheKvTools(t *testing.T) {
 	use := func(name, input string) know.Use { return know.Use{Name: name, Input: json.RawMessage(input)} }
@@ -218,18 +283,21 @@ func TestKindCallsTranslatesTheKvTools(t *testing.T) {
 }
 
 // A problem key with more solutions than the bound has the first kindMaxSolutions read and ranked: a proven one past the
-// bound is not read, so the top 3 are the best of the bound.
+// bound is not read, so the top 3 are the best of the bound, and a proven one inside it (at 50, past the old bound of 20)
+// is read and ranks first. "The first kindMaxSolutions" relies only on what the store promises: a key's solved_by edges
+// come ordered by the object's name (liveLinks orders by s, p, o and KVEdges' stable sort by predicate keeps that order
+// within one predicate); the names are zero-padded to three digits so that name order is number order.
 func TestKindReadsAtMostKindMaxSolutions(t *testing.T) {
 	r := newRig(t)
 	r.kindNotes("block")
 	kvs := []string{"known/made-many", "the made-up problem"}
 	var links []store.Link
 	for i := 1; i <= kindMaxSolutions+5; i++ {
-		head := fmt.Sprintf("fix %02d: the first line", i)
-		if i > kindMaxSolutions {
+		head := fmt.Sprintf("fix %03d: the first line", i)
+		if i == 50 || i > kindMaxSolutions {
 			head += ", proven in abc1234" // past the bound: it would rank first, but it is not read
 		}
-		key := fmt.Sprintf("rule/sol-%02d", i)
+		key := fmt.Sprintf("rule/sol-%03d", i)
 		kvs = append(kvs, key, head)
 		links = append(links, store.Link{S: "known/made-many", P: "solved_by", O: key})
 	}
@@ -239,7 +307,7 @@ func TestKindReadsAtMostKindMaxSolutions(t *testing.T) {
 	}
 	tp := r.transcript(userLine)
 	got := r.kindStop(tp, "problem: known/made-many it fails again", false)
-	if !strings.Contains(got, "rule/sol-01") || strings.Contains(got, fmt.Sprintf("rule/sol-%02d", kindMaxSolutions+1)) {
+	if !strings.Contains(got, "rule/sol-050") || strings.Contains(got, fmt.Sprintf("rule/sol-%03d", kindMaxSolutions+1)) {
 		t.Fatalf("the solutions said are not the first %d ranked: %s", kindMaxSolutions, got)
 	}
 }
