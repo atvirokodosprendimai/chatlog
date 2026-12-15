@@ -22,6 +22,9 @@ import (
 // solutions of each key, and pipes them through stopkind.Judge. A turn that was not read, or links that cannot be, give
 // nil and the error: the note then says nothing, never a block on a turn not read, nor on a transcript that lags the answer.
 func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stopkind.Out, error) {
+	if strings.TrimSpace(answer) == "" {
+		return nil, nil // no answer, no blocks: nothing to judge, and no row for it
+	}
 	t, err := d.turnOf(in)
 	if err != nil || !t.OK {
 		return nil, err

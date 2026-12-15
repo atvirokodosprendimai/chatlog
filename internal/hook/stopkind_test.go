@@ -150,6 +150,23 @@ func TestKindSaysNothingOnATurnNotRead(t *testing.T) {
 	}
 }
 
+// An answer that is empty or only spaces is not judged: no block and no row, in mode block too.
+func TestKindDoesNotJudgeAnEmptyAnswer(t *testing.T) {
+	for _, answer := range []string{"", "   ", "\n \t\n"} {
+		t.Run(fmt.Sprintf("%q", answer), func(t *testing.T) {
+			r := newRig(t)
+			r.kindNotes("block")
+			tp := r.transcript(userLine)
+			if got := r.kindStop(tp, answer, false); strings.Contains(got, "block") {
+				t.Fatalf("blocked on an empty answer: %s", got)
+			}
+			if rows := rowsOf(r, "stop/kind"); len(rows) != 0 {
+				t.Fatalf("rows on an empty answer: %q", rows)
+			}
+		})
+	}
+}
+
 // A transcript that has not caught up with the answer says nothing: its turn is an older one, in mode block too.
 func TestKindSaysNothingOnALaggingTranscript(t *testing.T) {
 	r := newRig(t)
