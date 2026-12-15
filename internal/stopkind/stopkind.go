@@ -127,9 +127,7 @@ func isFence(l string) bool {
 // kindLine reads a kind line: its kind and the text after the colon.
 func kindLine(line string) (kind, rest string, ok bool) {
 	t := strings.TrimSpace(line)
-	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
-		t = strings.TrimSpace(t[2:])
-	}
+	t = cutMark(t)
 	t = strings.TrimPrefix(t, "**")
 	for _, k := range []string{Problem, Solution, Neutral} {
 		if len(t) < len(k) || !strings.EqualFold(t[:len(k)], k) {
@@ -142,6 +140,29 @@ func kindLine(line string) (kind, rest string, ok bool) {
 		return k, strings.TrimPrefix(r[1:], "**"), true
 	}
 	return "", "", false
+}
+
+// cutMark cuts one leading list, quote or heading mark: `- `, `* `, `+ `, `> `, a number with `.` or `)` and a space, or
+// one to six `#` and a space; the rest is trimmed. A line with no such mark is returned as it is.
+func cutMark(t string) string {
+	if len(t) >= 2 && strings.IndexByte("-*+>", t[0]) >= 0 && t[1] == ' ' {
+		return strings.TrimSpace(t[2:])
+	}
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' ' {
+		return strings.TrimSpace(t[i+2:])
+	}
+	h := 0
+	for h < len(t) && t[h] == '#' {
+		h++
+	}
+	if h >= 1 && h <= 6 && h < len(t) && t[h] == ' ' {
+		return strings.TrimSpace(t[h+1:])
+	}
+	return t
 }
 
 // keyOf is the key of a problem or solution line: its first word, cleaned, with a slash; else "".
