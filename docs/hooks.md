@@ -559,7 +559,9 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
     it, and a prompt row never written does not lose it. The rows carry no agent, so a subagent's calls under the same
     session count too. The transcript's turn (main-thread calls since the person's last typed prompt) is used only when
     the session has no rows (hooks installed mid-session), the `tools` piece is off, the session id is empty (logged),
-    or the read fails (logged). When neither can be read, a note with `tool` acts: a verdict, never a silent pass.
+    or the read fails (logged); then a transcript behind the hook is believed (a tracker call of this turn can pass
+    unblocked): keep the `tools` piece on. When neither can be read, a note with `tool` acts: a verdict, never a silent
+    pass.
   - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
     the note acts only when a line matches.
   - `notanswer`: the same form: the note acts only when NO line of the answer matches. An empty answer (a turn that
@@ -567,8 +569,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
     `notanswer` acts on it.
   - The last answer: Claude Code's `last_assistant_message` field of the Stop input when it sends one; else the text
     blocks of the transcript's assistant entries after the turn's last tool call.
-  - `in` and `notin` keep their meaning at `stop`: the turn's prompt (the transcript's when it holds a turn, since it
-    passes over the entries the harness puts in the person's role; else the turn's last prompt row).
+  - `in` and `notin` keep their meaning at `stop`: the turn's prompt (the transcript's when it is at this turn, since it
+    passes over the entries the harness puts in the person's role; else the turn's last typed prompt row).
   - Warning: a block note with none of `tool`, `answer`, `notanswer` and `in` acts at every stop (once in a row, by the
     rule above). Give it at least one.
 - `say` and `block` may both sit at `stop`; a say at `stop` is unchanged.
