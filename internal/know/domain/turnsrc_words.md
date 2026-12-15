@@ -39,10 +39,12 @@ TurnFrom(TurnFromIn) TurnFromOut is pure: one value in, one out.
 - Note says why the store was not used when the caller may need to log it: an empty session id ("no session id").
 
 ## Promise
-A caller that gets OK true holds the turn the hook saw: with rows on, a transcript that is missing, empty or behind can
-neither hide this turn's call nor lend an older turn's; a queued prompt mid-turn does not cut the turn; a missing prompt
-row does not lose it. OK false means nothing could be read, and the caller decides: a stop note with a tool then acts
-(ToolsUnknown: a verdict, never a silent pass); a deny or gate passes as before.
+A caller that gets OK true holds the turn the hook saw: with rows on and a typed prompt row of this turn (or PreferRows),
+a transcript that is missing, empty or behind can neither hide this turn's call nor lend an older turn's or its prompt;
+a queued prompt mid-turn does not cut the turn; a missing prompt row does not lose it (stop notes). A turn with no typed
+prompt row (a harness frame alone, a lost prompt row) on a gate or deny note still reads the transcript first (below).
+OK false means nothing could be read, and the caller decides: a stop note with a tool then acts (ToolsUnknown: a
+verdict, never a silent pass); a deny or gate passes as before.
 
 ## Deferred on purpose
 - A turn the person interrupted (Esc) gets no Stop row: its calls stay in the next turn's rows (an extra block, never a
@@ -55,7 +57,16 @@ row does not lose it. OK false means nothing could be read, and the caller decid
   gate and a deny note pass. They never deny every call because nothing is readable.
 - The rows carry no agent: a store turn counts a subagent's calls too (as the stop note's tools always did); since the
   store turn now wins for gates and deny notes whenever a typed prompt row is there, a subagent's recall counts for the
-  main thread's next call.
+  main thread's next call, even when the transcript is at this turn and could tell the threads apart. Chosen over
+  "transcript's calls when it is at this turn": that path trusts a transcript whose prompt only looks like this turn's (a
+  short prompt such as "ok" typed twice) and misses a call the transcript has not written yet. A subagent exists only
+  after a main-thread Agent call, which the act gate already weighs (scouts).
+- Injected is judged from the stored row's text only (the caller's transcript.Injected on Input): the row has no
+  origin, so a harness message marked only by a non-human origin (a cross-session message in plain text) counts as
+  typed, and a frame longer than the field cap, cut before its closing tag, may no longer read as one. Then the frame's
+  text is the turn's Prompt (a gate's skip and a recall's ask see it) and the rows win as for a typed prompt.
+- Cost: a gate or deny note that needs the turn now reads up to 2000 of the session's rows on every such call (the stop
+  note's tools already did) and runs Injected on each prompt row among them; not measured yet.
 - A turn begun only by a harness frame (no typed prompt row) reads the transcript first: a lagging one lags there.
 - A prompt whose stored row differs from the transcript's text (a whitespace or reminder difference) is taken as
   "transcript not at this turn": Prompt is then the stored row, redacted and cut at the field cap.
