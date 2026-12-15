@@ -110,13 +110,14 @@ func PreCompact(in PreCompactIn) PreCompactOut {
 	return PreCompactOut{Lines: lines, Typed: strings.Join(in.Cmds, " and ")}
 }
 
-// StopIn is a compact-now marker found by a Stop: when it was left, the clock, how recent a marker must be, and the
-// pause before /compact.
+// StopIn is a compact-now marker found by a Stop: when it was left, the clock, how recent a marker must be, the pause
+// before the compact command, and that command (the text compact-command: the shell always passes it, "" is a bug).
 type StopIn struct {
 	Now     time.Time
 	ModTime time.Time
 	Fresh   time.Duration
 	Delay   time.Duration
+	Compact string
 }
 
 // StopOut says the marker is stale (its session ended before its Stop: nothing is typed) or the lines to type.
@@ -126,10 +127,10 @@ type StopOut struct {
 }
 
 // Stop decides what a Stop does with a marker it claimed: older than Fresh it is stale (a zero Now never is), else
-// /compact is typed after Delay.
+// the compact command is typed after Delay.
 func Stop(in StopIn) StopOut {
 	if age := in.Now.Sub(in.ModTime); !in.Now.IsZero() && age > in.Fresh {
 		return StopOut{Stale: true}
 	}
-	return StopOut{Lines: []Line{{After: in.Delay, Text: "/compact"}}}
+	return StopOut{Lines: []Line{{After: in.Delay, Text: in.Compact}}}
 }

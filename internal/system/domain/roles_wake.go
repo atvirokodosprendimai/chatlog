@@ -18,6 +18,10 @@ var (
 var wakeListTexts = []Text{
 	{Name: "wake-done-reminder", Accepts: []Var{{Name: "done_key", Source: "the situations role, <g>, /done"}},
 		Default: `== THEN: kv_write {done_key} = "<that LOADED line>" for the situation the reminder names; that ends the reminder`},
+	{Name: "wake-not-done", Accepts: []Var{{Name: "source", Source: "the hook's input, cut and cleaned"}, {Name: "since", Source: "when the wake became owed, RFC 3339 UTC"}, {Name: "dir", Source: "the dump directory, shell-quoted"}, {Name: "done_key", Source: "the situations role, <g>, /done"}},
+		Default: "WAKE NOT DONE ({source}, since {since}): run chatlog wake --dump {dir}, read EVERY page in ONE turn in parallel, then kv_write {done_key} = its LOADED line, tell the user."},
+	{Name: "wake-more-owed", Accepts: []Var{{Name: "n", Source: "how many owed situations are not named"}, {Name: "prefix", Source: "the situations role"}},
+		Default: "(+{n} more owed: kv_read prefix {prefix} and look for /armed)"},
 }
 
 // kvtoolTexts are the texts internal/kvtool shows.

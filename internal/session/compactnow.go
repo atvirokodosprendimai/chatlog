@@ -73,5 +73,6 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 	if err := writeWhole(MarkerFile(in.Dir, name), nil); err != nil {
 		return ended(domain.MarkerFailed(name, err.Error())), err
 	}
-	return ended(domain.Queued(name, clearCommands(in.Roles, name))), nil
+	queued := func(vars map[string]string) string { return in.Roles.Text("compact-queued", vars) }
+	return ended(domain.Queued(queued, name, in.Roles.Text("compact-command", nil), clearCommands(in.Roles, name))), nil
 }

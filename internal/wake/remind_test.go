@@ -76,3 +76,30 @@ func TestDumpDirIsPerUserAndPerProject(t *testing.T) {
 		t.Fatalf("%s %s", a, b)
 	}
 }
+
+// The reminder and its count line are the texts wake-not-done and wake-more-owed: the default words, or a note's own,
+// with the values cleaned as before they fill it.
+func TestReminderIsTheRolesText(t *testing.T) {
+	since := time.Date(2026, 11, 13, 0, 57, 0, 0, time.UTC)
+	arm := know.Arm{Group: "g", Source: "comp act", Since: since}
+	r := rolesOf("text/wake-not-done", "MADE UP {source}|{since}|{dir}|{done_key} END", "text/wake-more-owed", "MADE UP {n} more under {prefix}")
+	for _, c := range []struct {
+		name  string
+		roles system.Roles
+		want  string
+	}{
+		{"no note: the default", system.Roles{}, "WAKE NOT DONE (comp?act, since 2026-11-13T00:57:00Z): run chatlog wake --dump '/a dir', read EVERY page in ONE turn in parallel, then kv_write " + doneKey(system.Roles{}, "g") + " = its LOADED line, tell the user."},
+		{"a made-up note", r, "MADE UP comp?act|2026-11-13T00:57:00Z|'/a dir'|" + doneKey(r, "g") + " END"},
+	} {
+		if got := Reminder(c.roles, arm, "/a dir"); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+	arms := []know.Arm{arm, arm, arm, arm, arm}
+	if got := RemindersFor(r, arms, "d"); !strings.HasSuffix(got, "\nMADE UP 2 more under situation/") {
+		t.Errorf("the count line is not the note's: %q", got)
+	}
+	if got := RemindersFor(system.Roles{}, arms, "d"); !strings.HasSuffix(got, "\n(+2 more owed: kv_read prefix situation/ and look for /armed)") {
+		t.Errorf("the default count line: %q", got)
+	}
+}

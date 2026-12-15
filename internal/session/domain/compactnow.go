@@ -83,7 +83,9 @@ func MarkerFailed(name, err string) Result {
 	return Result{1, fmt.Sprintf("compact-now: the marker of %s is not written: %s", name, err), true}
 }
 
-// Queued is the end when the marker is left: cmds are what hooks.compact clear types instead of /compact.
-func Queued(name string, cmds []string) Result {
-	return Result{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: %s instead)", name, strings.Join(cmds, " and ")), true}
+// Queued is the end when the marker is left: the text compact-queued filled with name, compact (the compact command)
+// and typed (cmds joined, what hooks.compact clear types instead of it). text fills the template of the system text and
+// is required: the shell always passes roles.Text, a nil text is the caller's bug.
+func Queued(text func(vars map[string]string) string, name, compact string, cmds []string) Result {
+	return Result{0, text(map[string]string{"name": name, "compact": compact, "typed": strings.Join(cmds, " and ")}), true}
 }

@@ -4,7 +4,7 @@
 package domain
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,19 +19,21 @@ type Arm struct {
 
 // ReminderIn is one owed situation and the dump directory the reminder points at.
 type ReminderIn struct {
-	Arm Arm
-	Dir string
+	Arm  Arm
+	Dir  string
+	Text func(vars map[string]string) string // fills the system text wake-not-done; required (the shell passes roles.Text)
 }
 
 // ReminderOut is the line an owed situation puts on a prompt.
 type ReminderOut struct{ Line string }
 
-// Reminder is the line an owed situation puts on a prompt: short, naming the command that loads and the key that
-// finishes. The source is the hook's input and the dir free text, so the source is cut and cleaned and the dir quoted.
+// Reminder is the line an owed situation puts on a prompt (the text wake-not-done): short, naming the command that loads
+// and the key that finishes. The source is the hook's input and the dir free text, so the source is cut and cleaned and
+// the dir quoted before they fill the text.
 func Reminder(in ReminderIn) ReminderOut {
 	a := in.Arm
-	return ReminderOut{Line: fmt.Sprintf("WAKE NOT DONE (%s, since %s): run chatlog wake --dump %s, read EVERY page in ONE turn in parallel, then kv_write %s = its LOADED line, tell the user.",
-		plain(a.Source, 16), a.Since.UTC().Format(time.RFC3339), shellQuote(in.Dir), a.DoneKey)}
+	vars := map[string]string{"source": plain(a.Source, 16), "since": a.Since.UTC().Format(time.RFC3339), "dir": shellQuote(in.Dir), "done_key": a.DoneKey}
+	return ReminderOut{Line: in.Text(vars)}
 }
 
 // plain is free text cut to max bytes with anything but letters, digits and . _ - turned into ?: it is the hook's input,
@@ -65,6 +67,8 @@ type RemindersIn struct {
 	Dir              string
 	SituationsPrefix string
 	Max              int
+	NotDone          func(vars map[string]string) string // fill the system texts wake-not-done and wake-more-owed;
+	MoreOwed         func(vars map[string]string) string // both required (the shell passes roles.Text), a nil one is the caller's bug
 }
 
 // RemindersOut is the lines joined by newlines; "" when nothing is owed.
@@ -75,10 +79,10 @@ func Reminders(in RemindersIn) RemindersOut {
 	var lines []string
 	for i, a := range in.Arms {
 		if i == in.Max {
-			lines = append(lines, fmt.Sprintf("(+%d more owed: kv_read prefix %s and look for /armed)", len(in.Arms)-in.Max, in.SituationsPrefix))
+			lines = append(lines, in.MoreOwed(map[string]string{"n": strconv.Itoa(len(in.Arms) - in.Max), "prefix": in.SituationsPrefix}))
 			break
 		}
-		lines = append(lines, Reminder(ReminderIn{Arm: a, Dir: in.Dir}).Line)
+		lines = append(lines, Reminder(ReminderIn{Arm: a, Dir: in.Dir, Text: in.NotDone}).Line)
 	}
 	return RemindersOut{Text: strings.Join(lines, "\n")}
 }
