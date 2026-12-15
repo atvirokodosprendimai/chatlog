@@ -6,6 +6,7 @@ package hook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -41,11 +42,14 @@ func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stop
 		}
 	}
 	sols, err := d.kindSolutions(ctx, project, keys)
-	if err != nil {
-		return nil, err
+	if sols == nil && err != nil {
+		return nil, err // the links were not read: no solution is known, and a problem would be judged as open
 	}
+	// A read of the heads or the link counts that failed leaves the solutions found, said without them (err is then the
+	// log's): the findings that need no memory (a block with no kind, a solution's links and proof) still stand, and a
+	// missing head only weakens the rank.
 	out := stopkind.Judge(stopkind.In{Answer: answer, Calls: kindCalls(t.Turn.Uses), Solutions: sols})
-	return &out, nil
+	return &out, err
 }
 
 // kindCalls is the turn's calls as the kind check reads them: a kv_read's keys, a kv_write's set and del keys, a
@@ -93,7 +97,8 @@ func kindCalls(uses []know.Use) []stopkind.Call {
 // the object, said O@label when the edge names a project) and into it (the solution is the subject), each solution once,
 // with its note's head (first line), time (unix seconds) and link count (edges out and in). The kind check reads both
 // directions, unlike a rag (ragSolved: out only): a solution is as often written backwards, from the solution to the
-// problem, and a problem with a known solution must not be answered as open. A read that fails returns nil and the error.
+// problem, and a problem with a known solution must not be answered as open. A links read that fails returns nil and the
+// error; a notes or link counts read that fails returns the solutions found, without those heads or counts, with the error.
 func (d Deps) kindSolutions(ctx context.Context, project string, keys []string) (map[string][]stopkind.Sol, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -117,13 +122,14 @@ func (d Deps) kindSolutions(ctx context.Context, project string, keys []string) 
 		}
 		refs[k] = solRefs(k, where[k], project, ts, 0)
 	}
-	notes, err := d.solNotes(ctx, refs)
+	var errs []error
+	notes, err := d.solNotes(ctx, refs) // the notes of the scopes that were read come back with the error
 	if err != nil {
-		return nil, fmt.Errorf("kind: solution notes not read, nothing said: %w", err)
+		errs = append(errs, fmt.Errorf("kind: solution heads not read, the solutions said without: %w", err))
 	}
 	links, err := d.solLinks(ctx, refs)
 	if err != nil {
-		return nil, fmt.Errorf("kind: solution links not read, nothing said: %w", err)
+		errs = append(errs, fmt.Errorf("kind: solution link counts not read, the solutions ranked without: %w", err))
 	}
 	sols := map[string][]stopkind.Sol{}
 	for k, rs := range refs {
@@ -137,7 +143,7 @@ func (d Deps) kindSolutions(ctx context.Context, project string, keys []string) 
 			sols[k] = append(sols[k], sol)
 		}
 	}
-	return sols, nil
+	return sols, errors.Join(errs...)
 }
 
 // solLinks is how many edges, out and in, each solution has, by where it is read.
