@@ -27,7 +27,11 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/wake"
 )
 
-func wakeCmd(cfg config.File) *cli.Command {
+// sessionEnv is the variable the harness sets in every command a session runs: the session's id.
+const sessionEnv = "CLAUDE_CODE_SESSION_ID"
+
+// wakeCmd is chatlog wake; env reads the process environment (the wake state is the calling session's: sessionEnv).
+func wakeCmd(cfg config.File, env func(string) string) *cli.Command {
 	return &cli.Command{
 		Name:  "wake",
 		Usage: "load what the wake list names (files, kv prefixes, follow lines, steps), whole; with no list: the recovery digest the session-start hook injects",
@@ -47,7 +51,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 			&cli.StringFlag{Name: "dump", Usage: fmt.Sprintf("write the list's content into DIR as page-NN.txt (at most %d bytes each) and print the pages and the counts to answer with", wake.PageMax)},
 			&cli.IntFlag{Name: "follow", HideDefault: true, Usage: fmt.Sprintf("hops 0..%d for every follow line of the wake list, this run only (0: none is walked); default: each line's own depth", wake.FollowMaxHops)},
 		},
-		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg)},
+		Commands: []*cli.Command{wakeLoadCmd(), wakeDoneCmd(cfg, env)},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			digestAsked := cmd.Bool("digest") || cmd.IsSet("kind") || cmd.IsSet("bytes")
 			if f := domain.WakeFlags(domain.WakeFlagsIn{Kind: cmd.String("kind"), Kinds: wake.Kinds, DigestAsked: digestAsked, DumpSet: cmd.IsSet("dump"), Dump: cmd.String("dump"),
@@ -72,7 +76,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 					return err
 				}
 				if !l.Empty() {
-					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake, roles)
+					return printWakeList(ctx, cmd, st, p, cwd, l, cfg.Wake, roles, env(sessionEnv))
 				}
 				if cmd.IsSet("dump") || cmd.IsSet("follow") {
 					return fmt.Errorf("--dump, --follow: there is no wake list; `chatlog wake load FILE` writes one (docs/wake.md)")
@@ -91,7 +95,7 @@ func wakeCmd(cfg config.File) *cli.Command {
 // printWakeList prints the wake list read, both layers: the outline to read from, or with --dump the pages written and
 // where. A dump also carries the parts wake.json asks for (the commands' output, the newest chat) and leaves a
 // manifest beside the pages, which `chatlog wake done` checks.
-func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.Layered, wc config.Wake, roles system.Roles) error {
+func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cwd string, l wake.Layered, wc config.Wake, roles system.Roles, session string) error {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
@@ -102,7 +106,8 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	if err != nil {
 		return err
 	}
-	groups, err := owedGroups(ctx, st, p, roles)
+	rep.Session = know.SessionSeg(session) // the done keys the answer names are this session's
+	groups, err := owedGroups(ctx, st, p, roles, session)
 	if err != nil {
 		return err
 	}
@@ -123,14 +128,14 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 	for _, pg := range pages {
 		fmt.Printf("  %s  %d bytes\n", pg.Path, pg.Bytes)
 	}
-	fmt.Print(wake.AnswerFor(roles, din.Loaded(), groups...))
+	fmt.Print(wake.AnswerSession(wake.AnswerSessionIn{Roles: roles, Loaded: din.Loaded(), Session: session, Groups: groups}).Text)
 	return nil
 }
 
-// owedGroups is the wake groups owed for a project now: its situation notes (under the situations role's prefix) and the
-// global ones, the global done counted.
-func owedGroups(ctx context.Context, st *store.Store, p string, roles system.Roles) ([]string, error) {
-	owed, err := owedArms(ctx, st, p, roles)
+// owedGroups is the wake groups owed for a project and a session (its id) now: its situation notes (under the situations
+// role's prefix) and the global ones, the global done counted.
+func owedGroups(ctx context.Context, st *store.Store, p string, roles system.Roles, session string) ([]string, error) {
+	owed, err := owedArms(ctx, st, p, roles, session)
 	return armGroups(owed), err
 }
 
@@ -143,12 +148,12 @@ func armGroups(arms []know.Arm) []string {
 }
 
 // owedArms is owedGroups with the time each wake was armed.
-func owedArms(ctx context.Context, st *store.Store, p string, roles system.Roles) ([]know.Arm, error) {
+func owedArms(ctx context.Context, st *store.Store, p string, roles system.Roles, session string) ([]know.Arm, error) {
 	notes, err := st.KVRead(ctx, p, nil, []string{roles.Prefix("situations")}, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	return wake.OwedWith(ctx, st, roles, notes)
+	return wake.OwedWith(ctx, st, roles, notes, session)
 }
 
 // runWakeCommand is the real Runner: the program run directly (no shell), in its directory, bounded by its time, its
@@ -183,11 +188,11 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func wakeDoneCmd(cfg config.File) *cli.Command {
+func wakeDoneCmd(cfg config.File, env func(string) string) *cli.Command {
 	return &cli.Command{
 		Name:      "done",
 		ArgsUsage: `"LINE ..."`,
-		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes each owed situation's done note (<situations><g>/done) = the line answered",
+		Usage:     "finish the owed wake: refuses a dump that is missing, older than 1 h or not whole, else writes each owed situation's done note (<situations><g>/done/<S>, S the calling session's segment from CLAUDE_CODE_SESSION_ID; <g>/done without it) = the line answered",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "dir", Usage: "the dump dir; default the one the reminder names for this project"},
 			&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"},
@@ -220,7 +225,8 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			if m.Project != p {
 				return fmt.Errorf("%s: the dump in %s is of project %s, not %s: dump this project's", refused, dir, m.Project, p)
 			}
-			arms, err := owedArms(ctx, st, p, roles)
+			session := env(sessionEnv)
+			arms, err := owedArms(ctx, st, p, roles, session)
 			if err != nil {
 				return err
 			}
@@ -232,8 +238,9 @@ func wakeDoneCmd(cfg config.File) *cli.Command {
 			if len(groups) == 0 {
 				fmt.Println("no wake is owed for this project: nothing written")
 			} else {
-				set := wake.DoneSetFor(roles, groups, loaded)
-				warns, err := st.KVWrite(ctx, p, set, nil)
+				done := wake.DoneSetSession(wake.DoneSetSessionIn{Roles: roles, Session: session, Groups: groups, Loaded: loaded})
+				set := done.Set
+				warns, err := st.KVWritePlan(ctx, store.KVPlan{Project: p, Set: set, Expires: done.Expires})
 				for _, w := range warns {
 					fmt.Fprintln(os.Stderr, "warning:", w)
 				}

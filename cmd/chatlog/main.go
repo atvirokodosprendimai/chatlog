@@ -104,7 +104,7 @@ func main() {
 			&cli.StringFlag{Name: "socket", Sources: cli.EnvVars("CHATLOG_SOCKET"), Usage: "default: a short per-data-dir path under $XDG_RUNTIME_DIR, else the temp dir"},
 		},
 		Commands: []*cli.Command{serverCmd(cfg), searchCmd(), statusCmd(), mcpCmd(), callCmd(), hookCmd(hookCmdIn{Cfg: cfg, CfgErr: cfgErr, Env: os.Getenv, Now: time.Now}), ingestCmd(cfg), eventsCmd(),
-			installCmd(), doctorCmd(cfg), wakeCmd(cfg), projectCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), sessionCmd(cfg), compactNowCmd(cfg), {
+			installCmd(), doctorCmd(cfg), wakeCmd(cfg, os.Getenv), projectCmd(), forgetCmd(), exportCmd(), evalCmd(), kvCmd(), queueCmd(), scoreCmd(), dayCmd(), sessionCmd(cfg), compactNowCmd(cfg), {
 				Name: "instructions", Usage: "what it is for and how to read its output (--core: the rules alone); the texts are notes under system/text/ with general defaults",
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "core", Usage: "print only the rules every session follows; the same text the MCP server gives at initialize"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {

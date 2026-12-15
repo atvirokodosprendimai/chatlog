@@ -210,14 +210,14 @@ func PlanReplaceLayer(ctx context.Context, in PlanIn) (store.KVPlan, error) {
 }
 
 // OwedWith is the owed situations of the merged read kvs (a project's and the global notes under the situations role of
-// roles), once the global notes' own done rows are counted: the project's merged read hides a global done behind the
-// project's older one.
-func OwedWith(ctx context.Context, st *store.Store, roles system.Roles, kvs []store.KV) ([]know.Arm, error) {
+// roles) for the session (an id or its segment), once the global notes' own done rows are counted: the project's merged
+// read hides a global done behind the project's older one.
+func OwedWith(ctx context.Context, st *store.Store, roles system.Roles, kvs []store.KV, session string) ([]know.Arm, error) {
 	sh := know.Shelves{Roles: roles}
-	owed := sh.Owed(kvs)
+	owed := sh.Owed(kvs, session)
 	if len(owed) == 0 {
 		return nil, nil
 	}
 	global, err := st.KVRead(ctx, store.GlobalProject, nil, []string{store.GlobalPrefix + sh.Sit()}, time.Time{})
-	return sh.Owed(append(slices.Clone(kvs), global...)), err
+	return sh.Owed(append(slices.Clone(kvs), global...), session), err
 }

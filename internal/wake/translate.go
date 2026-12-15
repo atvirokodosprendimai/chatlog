@@ -53,7 +53,13 @@ func scopeSkipIn(notes []store.KV, out map[string][]store.Edge, follows []string
 
 // armOf maps an owed situation to the domain's, with the key that finishes it spelled under the situations role.
 func armOf(roles system.Roles, a know.Arm) domain.Arm {
-	return domain.Arm{Source: a.Source, Since: a.Since, DoneKey: doneKey(roles, a.Group)}
+	return domain.Arm{Source: a.Source, Since: a.Since, DoneKey: doneKey(roles, a.Group, a.Session)}
+}
+
+// doneKey is the key that finishes a situation's owed wake for a session (an id or its segment): <situations><g>/done/<S>,
+// or <situations><g>/done for a session with no segment.
+func doneKey(roles system.Roles, group, session string) string {
+	return know.Shelves{Roles: roles}.DoneKey(group, session)
 }
 
 // pick is the items at the indexes, in order; nil when there are none.
