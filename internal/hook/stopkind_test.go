@@ -200,6 +200,43 @@ func TestKindSaysNothingOnALaggingTranscript(t *testing.T) {
 	}
 }
 
+// The transcript's answer is compared with the stop's last message with every run of whitespace collapsed to one space:
+// the same text with other line breaks or spaces, a text split in parts (the turn's text entries are joined with a line
+// break, know.TurnOf), or a part of the message is the answer and is judged (a no-kind answer blocks, in mode block);
+// an older, different answer, or no answer after the turn's last call, lags and says nothing.
+func TestKindComparesTheAnswerWithWhitespaceCollapsed(t *testing.T) {
+	const msg = "a plain answer\n\n  with no   kind line"
+	for _, c := range []struct {
+		name   string
+		lines  []string
+		judged bool
+	}{
+		{"the same text with other line breaks and spaces", []string{kindText("a plain  answer with no kind\nline")}, true},
+		{"the same text split in two entries", []string{kindText("a plain answer"), kindText("with no kind line")}, true},
+		{"only the text after the turn's last call is the answer", []string{kindText("an older answer"), kindCall("k1", "Bash", `{"command":"ls"}`), kindText("a plain answer"), kindText("with no kind line")}, true},
+		{"the transcript holds the last part of the message", []string{kindText("with no kind line")}, true},
+		{"an older, different answer", []string{kindText("an older  answer")}, false},
+		{"an older, different answer with the same words in another order", []string{kindText("kind line no with answer plain a")}, false},
+		{"no answer after the turn's last call", []string{kindCall("k1", "Bash", `{"command":"ls"}`)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.kindNotes("block")
+			tp := r.transcript(append([]string{userLine}, c.lines...)...)
+			got := r.raw("Stop", r.kindEvent(tp, msg, false))
+			if blocked := strings.Contains(got, `"decision":"block"`); blocked != c.judged {
+				t.Fatalf("blocked=%v, want %v: %s", blocked, c.judged, got)
+			}
+			if c.judged && !strings.Contains(got, "block 1") {
+				t.Fatalf("the block does not name the block: %s", got)
+			}
+			if rows := rowsOf(r, "stop/kind"); !c.judged && len(rows) != 0 {
+				t.Fatalf("rows on a transcript that lags: %q", rows)
+			}
+		})
+	}
+}
+
 // kindCalls reads the three kv tools' inputs; any other tool, or an input that does not parse, is its name only.
 func TestKindCallsTranslatesTheKvTools(t *testing.T) {
 	use := func(name, input string) know.Use { return know.Use{Name: name, Input: json.RawMessage(input)} }

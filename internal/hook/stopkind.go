@@ -30,7 +30,7 @@ func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stop
 	if err != nil || !t.OK {
 		return nil, err
 	}
-	if in.LastAssistantMessage != "" && strings.TrimSpace(t.Answer) != strings.TrimSpace(in.LastAssistantMessage) {
+	if in.LastAssistantMessage != "" && kindLags(t.Answer, in.LastAssistantMessage) {
 		// the transcript has not caught up with the answer: its calls are an older turn's, and a verdict on them would block
 		// a turn that did its work
 		return nil, fmt.Errorf("kind: the transcript lags the answer, nothing said")
@@ -50,6 +50,16 @@ func (d Deps) kind(ctx context.Context, in Input, project, answer string) (*stop
 	// missing head only weakens the rank.
 	out := stopkind.Judge(stopkind.In{Answer: answer, Calls: kindCalls(t.Turn.Uses), Solutions: sols})
 	return &out, err
+}
+
+// kindLags is whether the transcript's answer is not the answer of the stop: it lags when it is empty or is not in the
+// stop's last message, both with every run of whitespace collapsed to one space and trimmed. The same text split in
+// parts (the transcript joins a turn's text entries with a line break) or set with other whitespace is not lagging; an
+// older, different answer is.
+func kindLags(transcript, message string) bool {
+	collapse := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	t := collapse(transcript)
+	return t == "" || !strings.Contains(collapse(message), t)
 }
 
 // kindCalls is the turn's calls as the kind check reads them: a kv_read's keys, a kv_write's set and del keys, a
