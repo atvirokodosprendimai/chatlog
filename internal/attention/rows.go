@@ -10,13 +10,16 @@ import "strings"
 // empty one is skipped); any other row is a tool call: an output that begins with FailedMark is KindError, one that
 // begins with DeniedMark or RefusedMark is KindDeny, any other is no event (an output that only mentions a refusal,
 // such as a file about hooks, is not one). A row before the first prompt is at turn 0. Turn is the turn of the last row.
+// A prompt in.Skip says is machine text still starts its turn but is no event.
 func FromRows(in RowsIn) RowsOut {
 	var out RowsOut
 	for _, r := range in.Rows {
 		switch {
 		case r.Event == "UserPromptSubmit":
 			out.Turn++
-			out.Events = append(out.Events, Event{Kind: KindHis, Text: r.Input, Turn: out.Turn})
+			if in.Skip == nil || !in.Skip(r.Input) {
+				out.Events = append(out.Events, Event{Kind: KindHis, Text: r.Input, Turn: out.Turn})
+			}
 		case r.Event == "Stop":
 			if r.Input != "" {
 				out.Events = append(out.Events, Event{Kind: KindSaid, Text: r.Input, Turn: out.Turn})

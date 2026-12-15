@@ -17,6 +17,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
+	"github.com/atvirokodosprendimai/chatlog/internal/stopkind"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
@@ -99,11 +100,13 @@ type MatchIn struct {
 	Description string
 	// Tools are the names of the turn's calls (stop: every main-thread call since the person's last prompt, in order) and
 	// Answer the turn's last answer (stop): what a stop note's tool, answer and notanswer read.
-	Tools   []string
-	Answer  string
-	Session string
-	Notes   []Note
-	Roles   system.Roles
+	Tools []string
+	// ToolsUnknown (stop): the turn could not be read (no rows, no transcript); a stop note's tool then holds.
+	ToolsUnknown bool
+	Answer       string
+	Session      string
+	Notes        []Note
+	Roles        system.Roles
 }
 
 // Match finds the notes that match one event.
@@ -119,7 +122,7 @@ func Match(in MatchIn) MatchOut {
 		gate.Recalled(gate.RecalledIn{Turn: know.Turn{Uses: []know.Use{{Name: in.Tool, Input: in.Input}}}, Recall: act.Recall, Scouts: act.Scouts}))
 	cmd := know.BashCommand(in.Tool, in.Input)
 	return domain.Match(domain.MatchIn{Event: in.Event, Tool: in.Tool, Text: text, Result: in.Result, Failed: in.Failed,
-		Description: in.Description, Tools: in.Tools, Answer: in.Answer, Command: cmd, Words: wordsOf(cmd, in.Notes, in.Event),
+		Description: in.Description, Tools: in.Tools, ToolsUnknown: in.ToolsUnknown, Answer: in.Answer, Command: cmd, Words: wordsOf(cmd, in.Notes, in.Event),
 		Session: in.Session, Notes: in.Notes, Free: free})
 }
 
@@ -152,13 +155,16 @@ type ActIn struct {
 	// which an attention note at stop checks against them.
 	Attention *attention.LinesOut
 	Answer    string
+	// Kind is what the hook judged of Answer by its blocks' kinds (stopkind.Judge); nil: it did not judge (the hook logged
+	// why), and a kind note says nothing.
+	Kind *stopkind.Out
 }
 
 // Act answers the hits.
 func Act(in ActIn) ActOut {
 	d := domain.ActIn{Hits: in.Hits, Counts: in.Counts, Windowed: in.Windowed, Before: in.Before, HasTurn: in.HasTurn, ToolUseID: in.ToolUseID,
 		Found: in.Found, Solved: in.Solved, Prefix: PrefixOf(in.Roles), Global: store.GlobalPrefix, StopHookActive: in.StopHookActive,
-		Answer: in.Answer, Attention: attentionOf(in.Attention, in.Answer), Fill: fill, Seen: seenOf(in.Transcript), SeenHead: seenHead}
+		Answer: in.Answer, Attention: attentionOf(in.Attention, in.Answer), Kind: kindOf(in.Kind), Fill: fill, Seen: seenOf(in.Transcript), SeenHead: seenHead}
 	if in.HasTurn && slices.ContainsFunc(in.Hits, func(h Hit) bool { return h.Note.Action == "deny" || h.Note.DenyRag }) {
 		d.Turn = callsOf(in.Turn, in.Roles, in.Hits)
 	}

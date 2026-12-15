@@ -371,6 +371,7 @@ func TestStop(t *testing.T) {
 		{"marker in the future", StopIn{Now: t0, ModTime: t0.Add(time.Hour), Fresh: fresh, Delay: 2 * time.Second}, StopOut{Lines: typed(2 * time.Second)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			c.in.Compact = "/compact"
 			if got := Stop(c.in); !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("got %+v, want %+v", got, c.want)
 			}
@@ -457,6 +458,11 @@ func TestMarkerFailed(t *testing.T) {
 	}
 }
 
+// queuedText is the words of the text compact-queued, as the fixture of this test.
+func queuedText(v map[string]string) string {
+	return "compact-now: queued for " + v["name"] + ": when this turn ends, " + v["compact"] + " (with hooks.compact clear: " + v["typed"] + " instead)"
+}
+
 func TestQueued(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -467,7 +473,7 @@ func TestQueued(t *testing.T) {
 		{"clear and resume", []string{"/clear", "/resume work"}, Result{0, "compact-now: queued for work: when this turn ends, /compact (with hooks.compact clear: /clear and /resume work instead)", true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := Queued("work", c.cmds); got != c.want {
+			if got := Queued(queuedText, "work", "/compact", c.cmds); got != c.want {
 				t.Fatalf("got %+v, want %+v", got, c.want)
 			}
 		})

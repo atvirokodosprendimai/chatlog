@@ -479,7 +479,7 @@ func TestACutFileEndsAtTheLastWholeLineThatFits(t *testing.T) {
 
 // Review (rv-tests-design): the longest line the hook can print is still short: a key of 128 bytes, a 16 byte source, a long temp dir
 func TestTheLongestReminderFits(t *testing.T) {
-	g := strings.Repeat("g", 128-len(doneKey(system.Roles{}, "")))
+	g := strings.Repeat("g", 128-len(doneKey(system.Roles{}, "", "")))
 	m := Reminder(system.Roles{}, know.Arm{Group: g, Source: strings.Repeat("s", 40), Since: time.Now()}, "/var/folders/zz/abcdefghijklmnopqrstuvwxyz0123456789/T/chatlog-wake-501-ab12cd34")
 	if len(m) > 400 {
 		t.Fatalf("%d bytes: %s", len(m), m)

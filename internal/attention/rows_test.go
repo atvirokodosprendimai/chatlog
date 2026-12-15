@@ -39,3 +39,26 @@ func TestFromRows(t *testing.T) {
 		}
 	}
 }
+
+// The prompts the harness writes (a subagent's hand-back frame) are machine text: a Skip match adds no KindHis event but
+// the prompt still starts its turn; a nil Skip keeps every prompt as the person's.
+func TestFromRowsSkipsMachinePrompts(t *testing.T) {
+	skip := rx(`^<task-notification>|^\[subagent hand-back\]|^another claude session|^<agent-message|^$`).MatchString
+	frame := "[subagent hand-back] The text below is the final report of a made-up helper.\nThe report follows: done"
+	p := func(text string) Row { return Row{Event: "UserPromptSubmit", Input: text} }
+	rows := []Row{p(frame), p("please keep the widget list short"), p(frame)}
+	for _, c := range []struct {
+		name string
+		In   RowsIn
+		Want RowsOut
+	}{
+		{"frames add no event, all three start a turn", RowsIn{Rows: rows, Skip: skip},
+			RowsOut{Events: []Event{{KindHis, "please keep the widget list short", 2}}, Turn: 3}},
+		{"a nil Skip keeps every prompt", RowsIn{Rows: rows},
+			RowsOut{Events: []Event{{KindHis, frame, 1}, {KindHis, "please keep the widget list short", 2}, {KindHis, frame, 3}}, Turn: 3}},
+	} {
+		if got := FromRows(c.In); !reflect.DeepEqual(got, c.Want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.Want)
+		}
+	}
+}

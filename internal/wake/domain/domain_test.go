@@ -196,6 +196,15 @@ func TestScopeSkip(t *testing.T) {
 	}
 }
 
+// notDone and moreOwed are the words of the texts wake-not-done and wake-more-owed, as the fixture of these tests.
+func notDone(v map[string]string) string {
+	return "WAKE NOT DONE (" + v["source"] + ", since " + v["since"] + "): run chatlog wake --dump " + v["dir"] +
+		", read EVERY page in ONE turn in parallel, then kv_write " + v["done_key"] + " = its LOADED line, tell the user."
+}
+
+func moreOwed(v map[string]string) string {
+	return "(+" + v["n"] + " more owed: kv_read prefix " + v["prefix"] + " and look for /armed)"
+}
 func TestReminder(t *testing.T) {
 	since := time.Date(2026, 11, 13, 0, 57, 0, 0, time.UTC)
 	line := func(src, at, dir, key string) string {
@@ -227,6 +236,7 @@ func TestReminder(t *testing.T) {
 			ReminderOut{Line: line("x", "2026-11-13T00:57:00Z", dir, "sit/"+strings.Repeat("g", 100)+"/done")}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			c.in.Text = notDone
 			if got := Reminder(c.in); got != c.want {
 				t.Fatalf("got %q want %q", got.Line, c.want.Line)
 			}
@@ -237,7 +247,7 @@ func TestReminder(t *testing.T) {
 func TestReminders(t *testing.T) {
 	arm := func(g string) Arm { return Arm{Source: "clear", DoneKey: "sit/" + g + "/done"} }
 	one := func(g string) string {
-		return Reminder(ReminderIn{Arm: arm(g), Dir: "d"}).Line
+		return Reminder(ReminderIn{Arm: arm(g), Dir: "d", Text: notDone}).Line
 	}
 	for _, c := range []struct {
 		name string
@@ -254,6 +264,7 @@ func TestReminders(t *testing.T) {
 			RemindersOut{Text: one("a") + "\n(+1 more owed: kv_read prefix sit/ and look for /armed)"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			c.in.NotDone, c.in.MoreOwed = notDone, moreOwed
 			if got := Reminders(c.in); got != c.want {
 				t.Fatalf("got %q want %q", got.Text, c.want.Text)
 			}

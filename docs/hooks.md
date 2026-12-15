@@ -222,7 +222,8 @@ for experiments; the first use is the fail rule below. A note does what a script
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
   call of the key"; the recall pattern is the act gate's default and the agent type the role (`hook/gate/act/recall` does not change them); a deny
   reads `chatlog hook/on/pretool/<name>: TEXT` (the hooks prefix, `hook/` by default) and its row closes `[refused by chatlog hook/on/pretool/<name>]`; a call a
-  gate refused reaches no note; a deny passes when no turn can be read (as the gates do).
+  gate refused reaches no note; a deny passes when no turn can be read: no transcript turn and no hook rows of the
+  session (as the gates do; where the turn is read from: docs/gates.md).
 - Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
@@ -550,14 +551,17 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   this turn shows that nothing moved since (below, "pop PREFIX").
 - The parameters at `stop` (stop only; at `substop` each of them is bad):
   - `tool`: a pattern over the whole tool name (the gates' tool form): the note acts only when the turn called a tool
-    whose name matches. Where the turn is read from: this session's own hook rows (the `tools` rows, docs above),
-    every call recorded since the session's last UserPromptSubmit row. This hook wrote them before Stop runs, so a
-    transcript that is missing, empty or behind the hook can neither hide this turn's call nor lend an older turn's
-    (the turn's boundary is the store's prompt row, not the transcript's). The rows carry no agent, so a subagent's
-    calls under the same session count too. The transcript's turn (main-thread calls since the person's last typed
-    prompt, where an Agent call is the tool `Agent`) is used only when the store holds no prompt row for the session
-    (hooks installed mid-session), when the `tools` piece is off, or when the read fails (logged). Not both at once: a
-    lagging transcript would bring an older turn's call back.
+    whose name matches. Where the turn is read from (`know.TurnFrom`, docs/gates.md): this session's own hook rows
+    (the `tools` rows, docs above), every call recorded after the session's last Stop row that was not blocked. This hook
+    wrote them before Stop runs and writes this stop's own row after the verdict (marked `[stop blocked]` when a hook
+    blocked it, so the model's next stop still sees the whole turn), so a transcript that is missing, empty or behind
+    can neither hide this turn's call nor lend an older turn's, a queued prompt in the middle of the turn does not cut
+    it, and a prompt row never written does not lose it. The rows carry no agent, so a subagent's calls under the same
+    session count too. The transcript's turn (main-thread calls since the person's last typed prompt) is used only when
+    the session has no rows (hooks installed mid-session), the `tools` piece is off, the session id is empty (logged),
+    or the read fails (logged); then a transcript behind the hook is believed (a tracker call of this turn can pass
+    unblocked): keep the `tools` piece on. When neither can be read, a note with `tool` acts: a verdict, never a silent
+    pass.
   - `answer`: a pattern, case-insensitive, per line (the gates' input form, as `in`), over the last answer of the turn:
     the note acts only when a line matches.
   - `notanswer`: the same form: the note acts only when NO line of the answer matches. An empty answer (a turn that
@@ -565,7 +569,8 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
     `notanswer` acts on it.
   - The last answer: Claude Code's `last_assistant_message` field of the Stop input when it sends one; else the text
     blocks of the transcript's assistant entries after the turn's last tool call.
-  - `in` and `notin` keep their meaning at `stop`: the turn's prompt.
+  - `in` and `notin` keep their meaning at `stop`: the turn's prompt (the transcript's when it is at this turn, since it
+    passes over the entries the harness puts in the person's role; else the turn's last typed prompt row).
   - Warning: a block note with none of `tool`, `answer`, `notanswer` and `in` acts at every stop (once in a row, by the
     rule above). Give it at least one.
 - `say` and `block` may both sit at `stop`; a say at `stop` is unchanged.
@@ -575,9 +580,10 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   answer line that `answer` matches, no answer line that `notanswer` matches, the prompt's `in` and `notin`), at most
   once in a row, and never over a Stop gate's own block; with no `stop` note on, Stop answers as before.
 - DEFERRED, on purpose: `block`, `answer` and `notanswer` at `substop`; `in`/`notin` and the fallback answer still read
-  the transcript, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in` off such notes); a
+  the transcript when it holds a turn, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in`
+  off such notes); a stop whose own row was never written (a hook that timed out) leaves its calls in the next turn; a
   check that ALL of several lines exist in one note. The block-kind gate (answer blocks of kind `problem:` and
-  `solution:` whose keys are checked in kv) is a later user of this action.
+  `solution:` whose keys are checked in kv) is its own action: "kind (action), mode log|block" below.
 - `notanswer` is per line: a note acts when NO line matches, so one note over `(need|spec|how)` passes as soon as ANY
   ONE of the three lines is there. A strict need + spec + how check is three notes, one per word. The patterns below
   also take the markdown an answer often wears: `need:`, `- need:`, `* need:`, `**need:**`, `**need**:`.
@@ -632,7 +638,8 @@ step and the ack that marks it done; when nothing is left, the turn ends as befo
   `HookOnPop`, tool `stop/<name>`, input the mark `<prefix> plan=<n> now=<m> top=<t>` (the plan prefix, the two cursors
   and the highest seq of the urgent list's live items at that block). A stop that a Stop hook already blocked
   (`stop_hook_active`) reads the latest mark of THIS turn: the session's rows after its last `UserPromptSubmit` row (all
-  its rows when it has none), the turn `tool` at stop reads too (store.TurnInput). It passes only when that mark names
+  its rows when it has none; store.TurnInput: the mark is written before the turn's first Stop row, so the verdicts'
+  Stop-row cut would lose it). It passes only when that mark names
   the same prefix and nothing moved: neither cursor is past the mark's and no urgent item above its top was pushed.
   Else it blocks: no mark this turn (another block won the first stop, or the mark is an earlier turn's), a mark of
   another prefix, an ack since, or new urgent work (urgent work never waits a turn). Every repeat block needs an ack or
@@ -722,6 +729,11 @@ outside chatlog.
   begins `[failed] ` and a deny when it begins `[denied` (the classifier) or `[refused by ` (a hook). An output that only
   mentions a refusal is no event. The event that runs now is added to the rows read (its own row is written after the
   notes act). Rows carry no agent: a subagent's calls in the session count too.
+- A prompt the harness wrote (a task notification, a subagent's hand-back frame, a message from another session or
+  agent) is not the person's: a prompt whose text, new lines made spaces, matches the skip of `chatlog score` (the note
+  `hook/score/skip`, else the role `score_skip`, see system.md) still starts its turn but is no `his` event, so it
+  makes no `his:` point and hits no point regex. One list serves both. When the score patterns do not read (a bad
+  marks or skip note), attention goes on with no prompt skipped and names the error at the prompt.
 - `hook/on/stop/<name>/action = attention` checks the turn's last answer holds `attention:` and the name of every top
   point. `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: action
   `attention` with count 0, or `attention-miss` with count = what was missing. `mode = block` refuses the stop once with
@@ -741,6 +753,48 @@ outside chatlog.
   "attention", "hook/on/stop/attention/mode": "log"}`.
 - Rollback: an older chatlog names a note with `attention` or `mode` bad, keeps it off, and names it at the next prompt;
   the attention notes themselves are plain kv notes it never reads.
+
+### kind (action), mode log|block
+
+Why: a session writes each block of its answer under a kind (`problem: <key> ...`, `solution: <key> ...`,
+`neutral: ...`) so memory learns from it: a problem is looked up before it is answered, a solution is linked to its
+problem and proven. The kinds are the session's words; the hook only reads them. A problem memory already solved should
+be answered with those solutions, not solved again: the stop then carries them back to the session once.
+
+- `hook/on/stop/<name>/action = kind` (stop only, no text) judges the turn's last answer with the pure T
+  internal/stopkind (its steps: internal/stopkind/stopkind_words.md):
+  - blocks: a line that starts with `problem:`, `solution:` or `neutral:` (any case; after one `- `, `* `, `+ `, `> `,
+    `1. `, `1) ` or a `#`..`######` heading mark, and `**` bold marks) starts a block, which holds the lines up to the
+    next such line; never inside a fenced code block (an unclosed fence, or a line that opens and closes a fence on
+    itself, hides nothing); the lines before the first block are the lead, allowed when each starts with `attention:`,
+    `neglected:` or `sit/`, else the lead is a block with no kind;
+  - a block with no kind: `block N: no kind (problem:, solution: or neutral:)`;
+  - `problem: K` whose key has solutions (solved_by or fixed_by edges, either direction, one hop; `global/` and `@label`
+    cut from K): `block N problem: K has known solutions, answer with them:` and the top 3, each `  - <key>: <head>`,
+    ranked proven first (the head holds a sha, rc=, exit, a count with its word, run N or #N), newest first, then by
+    link count; at most 100 solutions of a key are read;
+  - `problem: K` with none: the turn has a kv_read of K, or a kv_write that set or deleted K, else `block N problem: K
+    was neither kv_read nor kv_written in this turn`;
+  - `solution: K` (K the problem it solves): the turn has a kv_link solved_by (or fixed_by) FROM K, and the block, with
+    its kind and key cut, holds a proof (a sha, rc=, exit, `N passed|failed|ok|green|red|tests|rows|cases|killed` or
+    `N/M` with such a word, run N, #N), else a finding naming what is missing.
+- `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: `kind` with count 0, or
+  `kind-miss` with count = the findings. `mode = block` refuses the stop with `answer blocks:` and the findings, as
+  `block` does: never when `stop_hook_active` (the next stop passes, so solutions are shown once, and no store is read
+  then), a gate's block wins, one note's reason when several act.
+- The turn's calls are the transcript's turn (the deny path's reader; MCP tools whose names end in `_kv_read`,
+  `_kv_write`, `_kv_link`). The note says nothing (the hook log says why) when the answer is empty, when the turn does
+  not read, when the transcript lags the answer Claude Code sent (compared with whitespace collapsed), or when the
+  problem keys' links cannot be read: never a block on a turn or a memory not read. Heads or link counts that cannot be
+  read leave the solutions without them.
+- A kind note takes no `count`, `window`, `before` or `when`; `mode` is taken by attention and kind only.
+- Example (made-up), the notes as a kv_write set: `{"hook/on/stop/kinds": "on", "hook/on/stop/kinds/action": "kind",
+  "hook/on/stop/kinds/mode": "log"}`; to block: `"hook/on/stop/kinds/mode": "block"`.
+- DEFERRED, on purpose: a kv call through the chatlog CLI in Bash is not read as a call; a key inside a prefix read
+  does not count as read; a used project's key (`K@label`) is compared without its label and its solutions are read in
+  the hook's own project (global notes are found, a used project's are not); a bare `N/M` (`24/7`) is no proof.
+- Rollback: an older chatlog names a note with action `kind` bad, keeps it off, and names it at the next prompt; set the
+  note `off`, or `mode = log`, to stop it refusing stops.
 
 ### Rollback and limits of these pieces
 

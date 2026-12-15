@@ -93,6 +93,25 @@ type TurnIn struct {
 // the assistant's entries after the turn's last tool call ("" none).
 type TurnOut = domain.TurnOut
 
+// Row, TurnSource, TurnFromIn and TurnFromOut are the turn reader's (domain.TurnFrom, turnsrc_words.md).
+type (
+	Row         = domain.Row
+	TurnSource  = domain.TurnSource
+	TurnFromIn  = domain.TurnFromIn
+	TurnFromOut = domain.TurnFromOut
+)
+
+// The turn's sources.
+const (
+	SourceNone       = domain.SourceNone
+	SourceStore      = domain.SourceStore
+	SourceTranscript = domain.SourceTranscript
+	StopBlockedMark  = domain.StopBlockedMark
+)
+
+// TurnFrom picks the turn a verdict judges from the session's rows and the transcript's turn.
+func TurnFrom(in TurnFromIn) TurnFromOut { return domain.TurnFrom(in) }
+
 // TurnOf reads the last turn of a transcript: the prompt, every tool call after it, in order, and the last answer: the
 // text blocks after the turn's last tool call (the walk is backwards: text is taken until the first tool call is met).
 func TurnOf(in TurnIn) (TurnOut, error) {

@@ -452,14 +452,35 @@ func DoneSet(groups []string, loaded string) map[string]string {
 	return DoneSetFor(system.Roles{}, groups, loaded)
 }
 
-// DoneSetFor is the write that finishes the owed wakes: each group's done key under the situations role, the LOADED line
-// its value.
+// DoneSetFor is the write that finishes the owed wakes for no session: each group's legacy done key under the situations
+// role, the LOADED line its value.
 func DoneSetFor(roles system.Roles, groups []string, loaded string) map[string]string {
-	set := map[string]string{}
-	for _, g := range slices.Compact(slices.Sorted(slices.Values(groups))) {
-		set[doneKey(roles, g)] = loaded
+	return DoneSetSession(DoneSetSessionIn{Roles: roles, Groups: groups, Loaded: loaded}).Set
+}
+
+// DoneSetSessionIn is the owed groups, the LOADED line and the session (an id or its segment) that answers it.
+type DoneSetSessionIn struct {
+	Roles   system.Roles
+	Session string
+	Groups  []string
+	Loaded  string
+}
+
+// DoneSetSessionOut is the notes to set and the expiry of those that are a session's own.
+type DoneSetSessionOut struct{ Set, Expires map[string]string }
+
+// DoneSetSession is the write that finishes the owed wakes of one session: each group's done key <g>/done/<S> under the
+// situations role, the LOADED line its value, each standing know.SessionStateExpiry.
+func DoneSetSession(in DoneSetSessionIn) DoneSetSessionOut {
+	out := DoneSetSessionOut{Set: map[string]string{}, Expires: map[string]string{}}
+	for _, g := range slices.Compact(slices.Sorted(slices.Values(in.Groups))) {
+		k := doneKey(in.Roles, g, in.Session)
+		out.Set[k] = in.Loaded
+		if know.SessionSeg(in.Session) != "" {
+			out.Expires[k] = know.SessionStateExpiry
+		}
 	}
-	return set
+	return out
 }
 
 // FinishIn is what Finishes decides on: the wakes owed now (with when each was armed) and the dump's manifest.

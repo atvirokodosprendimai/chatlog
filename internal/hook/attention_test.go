@@ -152,3 +152,88 @@ func TestAStopRowFallsBackToTheTranscriptsAnswer(t *testing.T) {
 		t.Fatalf("the stop row's input: %q", stops)
 	}
 }
+
+// A subagent's hand-back frame that the harness writes into two prompts is machine text, not a sentence the person
+// repeats: the prompt's context holds no 'his:' item for it.
+func TestAttentionSkipsHarnessFramesInPrompts(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	frame := `[subagent hand-back] The text below is the final report of a made-up helper. The report follows: done`
+	r.raw("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	r.raw("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s3","prompt":"`+frame+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook") || strings.Contains(got, "his:") {
+		t.Fatalf("a hand-back frame counted as the person's sentence: %q", got)
+	}
+}
+
+// A score marks note that does not compile fails ReadPatternsWith before it reaches the skip: attention goes on with
+// no skip (every prompt the person's) and the prompt names the broken note, never a silence.
+func TestAttentionGoesOnWhenTheScoreMarksDoNotRead(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	r.kv("global/hook/score/marks", "(")
+	r.turnOne()
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s1","prompt":"again cutx"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: 79 cut-out") || !strings.Contains(got, "hook/score/marks") {
+		t.Fatalf("attention silent or the broken note not named: %q", got)
+	}
+}
+
+// The other frames of the real role default (a cross-session message, an agent message) are no sentence of the person.
+func TestAttentionSkipsTheOtherDefaultFrames(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	for i := 0; i < 2; i++ {
+		r.raw("UserPromptSubmit", `{"session_id":"s4","prompt":"Another Claude session sent: made-up text"}`)
+		r.raw("UserPromptSubmit", `{"session_id":"s4","prompt":"<agent-message from=\"x\">made-up</agent-message>"}`)
+	}
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s4","prompt":"hello there"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook") || strings.Contains(got, "his:") {
+		t.Fatalf("a harness frame counted as the person's sentence: %q", got)
+	}
+}
+
+// A prompt whose frame spans two lines is matched with its newline made a space (PromptLine, as the score reads it).
+func TestAttentionMatchesAMultiLineFrameAsOneLine(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	r.kv("global/hook/score/skip", `^\[subagent hand-back\] line one line two$`)
+	for i := 0; i < 2; i++ {
+		r.raw("UserPromptSubmit", `{"session_id":"s5","prompt":"[subagent hand-back] line one\nline two"}`)
+	}
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s5","prompt":"hello there"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "attention: none from hook") || strings.Contains(got, "his:") {
+		t.Fatalf("a two-line frame counted as the person's sentence: %q", got)
+	}
+}
+
+// A hook/score/skip note replaces the role: its frame is skipped and the default frames are now counted.
+func TestAttentionSkipNoteReplacesTheRole(t *testing.T) {
+	r := newRig(t)
+	r.attentionNotes("log")
+	r.kv("global/hook/score/skip", "^made-up-frame:")
+	for i := 0; i < 2; i++ {
+		r.raw("UserPromptSubmit", `{"session_id":"s6","prompt":"made-up-frame: x"}`)
+		r.raw("UserPromptSubmit", `{"session_id":"s6","prompt":"[subagent hand-back] made-up report"}`)
+	}
+	got, err := r.run("UserPromptSubmit", `{"session_id":"s6","prompt":"hello there"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "made-up-frame") || !strings.Contains(got, "his: [subagent hand-back] made-up report") {
+		t.Fatalf("the note did not replace the role: %q", got)
+	}
+}

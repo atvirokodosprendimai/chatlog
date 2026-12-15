@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/gate"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
@@ -49,6 +50,56 @@ func (d Deps) turnOf(in Input) (know.TurnOut, error) {
 	return t, err
 }
 
+// turnEvents are the session rows a turn is built from (know.TurnFrom): the prompts, the stops that end a turn, and the
+// tool rows.
+var turnEvents = []string{"UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"}
+
+// turnRowsLimit is how many of the session's latest such rows a turn is read from: a turn longer than that is read from
+// its newest 2000 rows, so one read stays bounded however long the session is.
+const turnRowsLimit = 2000
+
+// turn is the one reader of the turn every verdict judges (know.TurnFrom, domain/turnsrc_words.md): the transcript's
+// turn (turnOf) and, when the tools piece is on, the session's own hook rows. The rows are read for every verdict kind
+// when the tools piece is on; the store turn wins when it holds a typed prompt row (or preferRows: a stop note's tools),
+// the transcript otherwise. A subagent's call is judged by its own transcript only, the rows carry no agent. A read that
+// fails is returned for the log and the turn then comes from the transcript alone. Nothing else is logged but TurnFrom's
+// Note (an empty session id), and only when preferRows wanted the rows: a turn that comes from the transcript is not
+// logged.
+func (d Deps) turn(ctx context.Context, in Input, preferRows bool) (know.TurnFromOut, error) {
+	tr, err := d.turnOf(in)
+	errs := []error{err}
+	_, agent := actorTranscript(in)
+	var rows []know.Row
+	read := false
+	if in.SessionID != "" && !agent && d.Config.Hooks.On(config.PieceTools) {
+		evs, rerr := d.Store.SessionTail(ctx, store.SessionTailIn{Session: in.SessionID, Events: turnEvents, Limit: turnRowsLimit})
+		if rerr != nil {
+			errs = append(errs, fmt.Errorf("the turn's rows not read, the transcript's turn is used: %w", rerr))
+		} else {
+			read = true
+			machine := d.machine()
+			for _, e := range evs {
+				// a Stop row whose stop a hook blocked ended no turn: the hook marked its output
+				r := know.Row{Event: e.Event, Tool: e.Tool, ToolUseID: e.ToolUseID, Input: e.Input,
+					Blocked: e.Event == "Stop" && e.Output == know.StopBlockedMark}
+				if e.Event == "UserPromptSubmit" {
+					r.Injected = tscript.Injected(tscript.InjectedIn{Text: e.Input, Machine: machine})
+				}
+				rows = append(rows, r)
+			}
+		}
+	}
+	tprompt := ""
+	if tr.OK {
+		tprompt = Field(tr.Turn.Prompt, d.Config.Hooks.Max()) // as the hook stores a prompt row (hook.go, UserPromptSubmit)
+	}
+	out := know.TurnFrom(know.TurnFromIn{Session: in.SessionID, Rows: rows, RowsRead: read, Transcript: tr, PreferRows: preferRows, TranscriptPromptRow: tprompt})
+	if out.Note != "" && preferRows {
+		errs = append(errs, fmt.Errorf("the turn's rows not used: %s", out.Note))
+	}
+	return out, errors.Join(errs...)
+}
+
 // machine are other harnesses' text prefixes (the system text machine-prefixes): their user entries are no prompt.
 func (d Deps) machine() []string {
 	return tscript.MachinePrefixes(d.roles.Text("machine-prefixes", nil))
@@ -82,8 +133,9 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		Seen: d.seenPort(in, &errs)}
 	needTurn, needPct, needOwed := g.Needs(in.ToolName, in.ToolInput, sub)
 	if needOwed {
-		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs)
+		owed, err := wake.OwedWith(ctx, d.Store, d.roles, kvs, in.SessionID)
 		errs = append(errs, err)
+		call.Session = know.SessionSeg(in.SessionID)
 		for _, a := range owed {
 			call.Owed = append(call.Owed, a.Group)
 		}
@@ -94,7 +146,7 @@ func (d Deps) preGates(ctx context.Context, in Input, kvs []store.KV) (gate.Deci
 		call.UsedPct = pct
 	}
 	if needTurn {
-		t, err := d.turnOf(in)
+		t, err := d.turn(ctx, in, false)
 		errs = append(errs, err)
 		call.Turn, call.HasTurn = t.Turn, t.OK
 	}
@@ -199,7 +251,7 @@ func (d Deps) stopGates(ctx context.Context, in Input) (string, error) {
 	if g.Recall == nil || in.StopHookActive {
 		return "", nil
 	}
-	t, err := d.turnOf(in)
+	t, err := d.turn(ctx, in, false)
 	errs := []error{err}
 	block := g.Stop(gate.StopIn{Turn: t.Turn, HasTurn: t.OK, StopHookActive: in.StopHookActive, Seen: d.seenPort(in, &errs)})
 	return block, errors.Join(errs...)

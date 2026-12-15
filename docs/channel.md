@@ -26,6 +26,16 @@ follows that file -> `channel.Translate` (pure) -> `notifications/claude/channel
 - content = `<prefix> <seq> <item>` on one line (the key when an older line has no item); meta = prefix, seq, key, project.
 - A push's event names the project by its key: the `/kv/queue` handler resolves the name before the op (an agent may run
   with an alias in CHATLOG_PROJECT, the main session by its root commit: one project, two spellings).
+- An agent's push goes to its coordinator only (internal/channel/domain/deliver.go, table test deliver_test.go): for a
+  line under `agent/<name>` that passed the checks above, the server reads the note `fleet/coord/<name>` in the event's
+  project (the starting session's id, written when the agent starts; only the project's own row, never a global one).
+  The line is sent when the note is absent or empty, when the server does not know its own session, when the note equals
+  it (case-insensitive), or, on a mismatch, when the coordinator session began with SessionStart source `clear` or
+  `compact` (read through `GET /session/born?session=X`, the source of its earliest SessionStart row; a read error, an
+  older server's 404 too, counts as such and is logged once). Otherwise it is skipped. Why the last case: the server
+  learns its own id once, from the env `CLAUDE_CODE_SESSION_ID` Claude Code gives each MCP child, and a /clear or a
+  compaction gives the session a new id the server does not see; such a coordinator may be this session, so it is sent
+  (never lost; other sessions of the project may get those pushes too, as before).
 
 ## The loop (internal/channel/emit.go, follow.go, watch_linux.go)
 - Order: make the inotify watcher, take the file's length (start: nothing pushed before the session is sent), wait for the

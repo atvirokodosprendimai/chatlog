@@ -10,10 +10,14 @@ pages are read in parallel, so the load is fast.
 - **event situation**: a situation (`sit/<g>`) with `sit/<g>/on/<n>`, a regex that must match the whole SessionStart
   source (`startup`, `resume`, `clear` or `compact`); `startup|compact|clear` is a wake. Without any `on/` key a
   situation is what it was: it fires per match and is not sticky.
-- **armed**: a situation whose event fired for this project and which no one has finished. The hook writes
-  `sit/<g>/armed` (value: the source and the time) into the project's notes when the event fires.
-- **done**: a write of `sit/<g>/done` (value: the LOADED line) newer than the last `sit/<g>/armed`. Armed minus done is
-  what is owed. A second event writes `armed` again, so it is owed again.
+- **armed**: a situation whose event fired for this session and which it has not finished. The hook writes
+  `sit/<g>/armed/<S>` (value: the source and the time; S = the first 8 characters of the hook's `session_id`, lower-cased,
+  when the id is 8 or more of `[0-9a-f-]`; the key expires in 7 days) into the project's notes when the event fires. A
+  session with no such id writes the legacy per-project `sit/<g>/armed`, as an older binary does.
+- **done**: a write of `sit/<g>/done/<S>` (value: the LOADED line) newer than the last arm. Armed minus done is what is
+  owed, per session: `armed/<S>` is finished by a later `done/<S>` or a later legacy `done`; a legacy `armed` (an older
+  binary still writes it, kept for one release) is finished by a later legacy `done` or the session's own `done/<S>`;
+  another session's `armed/<X>` is never owed here. A second event writes the arm again, so it is owed again.
 - **reminder**: while armed, every UserPromptSubmit, whoever sent the prompt (the user, a cron tick), carries one short
   line that names the group, the command `chatlog wake --dump DIR` and the key to write; and the situation line
   (`sit/<g>` what | move, its linked rules) as for a prompt that matched.
@@ -170,8 +174,10 @@ than 1 h (or dated ahead of the clock), a page missing, changed (its sum) or not
 now that the dump does not hold where the manifest says, a dump of another project, an empty or multi-line LOADED line.
 The LOADED line itself is not parsed: one with or without `recent=` (the form before it) is taken as it is. The recent part
 is not one a done asks for, so a dump of the release before it still finishes a wake within its hour.
-Else it writes `<situations><g>/done` = the LOADED line for each wake owed now that was owed at the dump (one armed after the dump
-was not in its pages: it says so). `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
+Else it writes `<situations><g>/done/<S>` = the LOADED line for each wake owed now that was owed at the dump (one armed after
+the dump was not in its pages: it says so). S comes from the env `CLAUDE_CODE_SESSION_ID` (Claude Code sets it for the
+Bash tool); with none, only the legacy keys are seen, and `wake done` and `wake --dump` say so on stderr, naming the key to
+write by hand. `--sweep DAYS` then soft-deletes the stale notes older than that, as `chatlog kv sweep`.
 
 ## A new machine
 
@@ -180,9 +186,10 @@ paths first). Nothing else lives outside the notes.
 
 ## What is not promised (decided, not forgotten)
 
-- The wake is owed **per project, not per session**: two sessions of one project share `sit/<g>/armed`, so the first
-  `done` written after the last arm finishes it for both. A per-session state would need a session key in the notes; the
-  cost of the shared one is a session that skips its load when another finished first.
+- The wake is owed **per session**: a startup of another session of the project (a fleet agent given the project's hooks,
+  a `claude mcp` command run from a session's Bash) arms only that session. Until every machine runs this release, an
+  older hook still writes the legacy `sit/<g>/armed`, which every session of the project is owed until its own done. A
+  `/mcp` reconnect that fires SessionStart(startup) in the same session still arms that session.
 - The arm is one kv write in the hook's 1 s lock wait; it is not spooled as event rows are. A lock held longer loses the
   arm for that event, and the hook logs it in `hooks.log`. The next SessionStart arms again.
 - A group name is a path segment of at most about 115 bytes; a longer one is refused by the notes' own key limit.

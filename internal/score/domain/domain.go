@@ -133,11 +133,15 @@ type ScoreOut struct {
 	Session, Date, MarksSaid, Scores string
 }
 
+// PromptLine is an exchange's words as the line Count reads: newlines made spaces. Whatever decides on a prompt by the
+// Skip pattern (the score, and the attention hook through its shell) reads the prompt through here, so they agree.
+func PromptLine(words string) string { return strings.ReplaceAll(words, "\n", " ") }
+
 // Score scores a session: each exchange's words, newlines made spaces, is a line to Count.
 func Score(in ScoreIn) ScoreOut {
 	lines := make([]string, len(in.Words))
 	for i, w := range in.Words {
-		lines[i] = strings.ReplaceAll(w, "\n", " ")
+		lines[i] = PromptLine(w)
 	}
 	ci := in.Patterns.CountIn
 	ci.Lines = append(ci.Lines, lines...)

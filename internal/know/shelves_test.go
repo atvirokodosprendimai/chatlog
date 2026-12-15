@@ -53,7 +53,7 @@ func TestShelvesKeysFollowTheRoles(t *testing.T) {
 			out{"hk/prompt/", "case/", "hk/check/", "case/g/armed", "case/g/done", "case/g/recall"}},
 	} {
 		s := c.in
-		got := out{s.Prompt(), s.Sit(), s.Check(), s.ArmedKey("g"), s.DoneKey("g"), s.RecallKey("g")}
+		got := out{s.Prompt(), s.Sit(), s.Check(), s.ArmedKey("g", ""), s.DoneKey("g", ""), s.RecallKey("g")}
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
@@ -99,7 +99,7 @@ func TestSituationNotesAreReadUnderTheSituationsRole(t *testing.T) {
 			got.Ons = append(got.Ons, x.Group)
 		}
 		got.Bad = append(append(append(got.Bad, bad1...), bad2...), bad3...)
-		for _, a := range s.Owed(rows) {
+		for _, a := range s.Owed(rows, "") {
 			got.Owed = append(got.Owed, a.Group)
 		}
 		if !reflect.DeepEqual(got, c.want) {
