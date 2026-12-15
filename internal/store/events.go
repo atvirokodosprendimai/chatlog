@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
@@ -234,9 +235,42 @@ type SessionTailIn struct {
 	Limit   int
 }
 
-// SessionTail reads the session's latest Limit rows of those events, oldest first.
+// SessionTail reads the session's latest Limit rows of those events, oldest first, every column as Events reads it. A
+// Limit under 1 or no events is an error: a tail is never silently all of the session.
 func (s *Store) SessionTail(ctx context.Context, in SessionTailIn) ([]Event, error) {
-	return nil, nil
+	if in.Limit <= 0 {
+		return nil, errors.New("session tail: limit must be above 0")
+	}
+	if len(in.Events) == 0 {
+		return nil, errors.New("session tail: no events named")
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(in.Events)), ",")
+	args := []any{in.Session}
+	for _, e := range in.Events {
+		args = append(args, e)
+	}
+	args = append(args, in.Limit)
+	rows, err := s.r.QueryContext(ctx, `SELECT * FROM (SELECT id, `+eventCols+`
+		FROM events WHERE session=? AND event IN (`+marks+`) ORDER BY id DESC LIMIT ?) ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var t string
+		var ms sql.NullInt64
+		if err := rows.Scan(&e.ID, &t, &e.Event, &e.Session, &e.Cwd, &e.Tool, &e.ToolUseID, &ms, &e.Input, &e.Output); err != nil {
+			return nil, err
+		}
+		e.Time, _ = time.Parse(eventStamp, t)
+		if ms.Valid {
+			e.DurationMs = &ms.Int64
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // TurnToolsIn names a session.
