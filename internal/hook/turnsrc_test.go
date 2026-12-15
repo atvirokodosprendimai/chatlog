@@ -208,4 +208,16 @@ func TestGatesAndDenyNotesTakeThisTurnsRowsOverATranscriptBehind(t *testing.T) {
 			t.Fatalf("recall in this turn: passes, got %q", got)
 		}
 	})
+	t.Run("control: a transcript at this turn and the recall rows written: the deny note's Bash passes", func(t *testing.T) {
+		r := newRig(t)
+		r.kv("hook/on/pretool/no", "on", "hook/on/pretool/no/tool", "Bash", "hook/on/pretool/no/action", "deny not {key}")
+		r.tsPrompt("s1", "", "run the thing")
+		r.tsTool("s1", "", "mcp__chatlog__kv_search", "r1", `{"query":"x"}`)
+		tsRun := `{"type":"user","message":{"role":"user","content":"run the thing"}}`
+		got := r.tsHook("PreToolUse", "s1", r.transcript(tsRun, tsSearchCall, tsSearchResult),
+			`"tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"make thing"}`)
+		if strings.Contains(got, "deny") {
+			t.Fatalf("recall in this turn: passes, got %q", got)
+		}
+	})
 }
