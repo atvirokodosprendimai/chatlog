@@ -5,10 +5,9 @@ package store
 
 import (
 	"context"
-	"slices"
-	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -60,14 +59,9 @@ func staleRuleOf(roles system.Roles) staleRule {
 	return staleRule{stale: roles.List("stale"), records: roles.List("records"), after: roles.Duration("stale_after")}
 }
 
-// old says whether a note of key written age ago and without an expiry has gone old.
+// old says whether a note of key written age ago and without an expiry has gone old (domain.RoleStale).
 func (r staleRule) old(key string, age time.Duration) bool {
-	return underAny(r.stale, key) && !underAny(r.records, key) && age > r.after
-}
-
-// underAny says whether key is under any of prefixes, as Roles.HasPrefix does.
-func underAny(prefixes []string, key string) bool {
-	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) })
+	return domain.RoleStale(domain.RoleStaleIn{Stale: r.stale, Records: r.records, After: r.after, Age: age, Key: key}).Old
 }
 
 // usesKeyOf is the key of a project's own note that names the projects its reads reach (the role uses_key).

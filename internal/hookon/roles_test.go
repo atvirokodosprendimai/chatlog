@@ -48,7 +48,7 @@ func TestHookNotesReadTheirShelfFromTheRoles(t *testing.T) {
 			}
 		})
 	}
-	found := []Found{{"hk/on/x", 0.9, ""}, {"hook/on/y", 0.9, ""}, {"counter/z", 0.9, ""}, {"note/a", 0.8, ""}}
+	found := []Found{fnd("hk/on/x", 0.9, ""), fnd("hook/on/y", 0.9, ""), fnd("counter/z", 0.9, ""), fnd("note/a", 0.8, "")}
 	for _, c := range []struct {
 		name  string
 		roles system.Roles
@@ -61,10 +61,10 @@ func TestHookNotesReadTheirShelfFromTheRoles(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
-	if !Match(MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hk/on/pretool/d":"off"}}`), Session: "s1",
-		Notes: Parse(ParseIn{KVs: notes, Roles: madeUp}).Notes, Roles: madeUp}).empty() {
+	if !empty(Match(MatchIn{Event: "pretool", Tool: "mcp__chatlog__kv_write", Input: json.RawMessage(`{"set":{"hk/on/pretool/d":"off"}}`), Session: "s1",
+		Notes: Parse(ParseIn{KVs: notes, Roles: madeUp}).Notes, Roles: madeUp})) {
 		t.Error("made up: a write that turns a note off under its shelf is never denied")
 	}
 }
 
-func (m MatchOut) empty() bool { return len(m.Hits) == 0 }
+func empty(m MatchOut) bool { return len(m.Hits) == 0 }

@@ -7,10 +7,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
-	"unicode"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -114,22 +113,20 @@ func (s *Store) usesOf(ctx context.Context, project string) (ps []usesProject, u
 	if err != nil {
 		return nil, nil, err
 	}
-	names := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
-	past := max(len(names)-usesMax, 0)
-	names = names[:len(names)-past]
+	un := domain.UsesNames(domain.UsesNamesIn{Value: value, Max: usesMax})
+	names := un.Names
 	seen := map[string]bool{project: true}
 	for _, name := range names {
 		key, sub, found, err := s.projectNamed(ctx, paths, name)
-		switch {
-		case errors.Is(err, ErrRefused):
-			unknown = append(unknown, name) // an ambiguous short sha, a path no known root has, or a name of two projects
-			continue
-		case err != nil:
+		refused := errors.Is(err, ErrRefused) // an ambiguous short sha, a path no known root has, or a name of two projects
+		if err != nil && !refused {
 			return nil, nil, err
-		case key == AllProjects || key == GlobalProject || seen[key]:
-			continue // the project itself, "*", global, or a project named already (the first spelling stays)
-		case !found:
-			unknown = append(unknown, name) // a word no project is known by
+		}
+		switch domain.UsesPick(domain.UsesPickIn{Refused: refused, Found: found, Seen: seen[key], Key: key}).Kind {
+		case domain.UsesUnknown:
+			unknown = append(unknown, name)
+			continue
+		case domain.UsesSkip:
 			continue
 		}
 		label, err := s.projectLabel(ctx, paths, joinOProject(key, sub))
@@ -139,8 +136,8 @@ func (s *Store) usesOf(ctx context.Context, project string) (ps []usesProject, u
 		seen[key] = true
 		ps = append(ps, usesProject{col: key, label: label})
 	}
-	if past > 0 {
-		unknown = append(unknown, fmt.Sprintf("+%d more names not read: a uses note reads its first %d", past, usesMax))
+	if un.Note != "" {
+		unknown = append(unknown, un.Note)
 	}
 	return ps, unknown, nil
 }

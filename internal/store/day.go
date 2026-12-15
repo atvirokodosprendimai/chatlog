@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 )
 
 // WindowIn names a span of time, [Since, Until), and the project whose exchanges are read: a name, alias or key, or every
@@ -28,7 +30,8 @@ func (s *Store) Window(ctx context.Context, in WindowIn) (WindowOut, error) {
 	if in.Each == nil {
 		return out, errors.New("window: no function to call with the rows")
 	}
-	cond, args := `e.time >= ? AND e.time < ?`, []any{stamp(in.Since), stamp(ceilSecond(in.Until))}
+	w := domain.DayWindow(domain.DayWindowIn{Since: in.Since, Until: in.Until})
+	cond, args := `e.time >= ? AND e.time < ?`, []any{w.From, w.To}
 	if in.Project != "" && in.Project != AllProjects {
 		c, a, err := s.projectCond(ctx, in.Project)
 		if err != nil {

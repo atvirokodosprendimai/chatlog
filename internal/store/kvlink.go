@@ -9,13 +9,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
+	"github.com/atvirokodosprendimai/chatlog/internal/store/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 )
 
@@ -66,23 +65,17 @@ var KVInverse = func() map[string]string {
 
 // KVSolvedBy is the predicate from a problem to its solution. fixed_by, older, means the same; it keeps its own name and
 // its inverse fixes, so no edge written before is rewritten and no answer over them changes its words.
-const KVSolvedBy = "solved_by"
+const KVSolvedBy = domain.KvSolvedBy
 
 // KVRelation is the relation a predicate names: fixed_by is solved_by, every other predicate is itself.
 func KVRelation(p string) string {
-	if p == "fixed_by" {
-		return KVSolvedBy
-	}
-	return p
+	return domain.KvRelation(domain.KvRelationIn{P: p}).Relation
 }
 
 // kvPredRank orders the edges out of one key: a problem's solution (solved_by, fixed_by) first, so a recall that meets
 // the problem reaches its fix first; the rest keep their order.
 func kvPredRank(p string) int {
-	if KVRelation(p) == KVSolvedBy {
-		return 0
-	}
-	return 1
+	return domain.KvPredRank(domain.KvPredRankIn{P: p}).Rank
 }
 
 // KVPredicateHelp is every predicate with its meaning, "name (meaning)", joined by sep, in the table's order.
@@ -95,26 +88,16 @@ func KVPredicateHelp(sep string) string {
 }
 
 // KVSupersedes is the predicate that makes its object old: a walk marks that key superseded_by its subject.
-const KVSupersedes = "supersedes"
+const KVSupersedes = domain.KvSupersedes
 
 // KVDocs is the predicate whose object is a file path (a README in a project): a walk shows it and never reads it as a note.
-const KVDocs = "docs"
+const KVDocs = domain.KvDocs
 
 // KVObjectMax is the longest link object in bytes: a longer one refuses the whole write.
-const KVObjectMax = 256
+const KVObjectMax = domain.KvObjectMax
 
 // kvAge is a duration in one short unit: seconds under a minute, minutes under an hour, hours under two days, then days.
-func kvAge(d time.Duration) string {
-	switch d = max(d, 0); {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d/time.Second))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh", int(d/time.Hour))
-	}
-	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
-}
+func kvAge(d time.Duration) string { return domain.KvAge(domain.KvAgeIn{D: d}).Text }
 
 // Link is one edge: s is a key, o a key or a pointer (repo@0074db3, chat:<id>, file:line, a URL). By says who stated it
 // (KVByOf: the owner's word, me the session, src a generator reading a pointer), empty when the writer did not say; it is
@@ -162,18 +145,10 @@ type Edge struct {
 }
 
 func kvLinkShape(l Link, roles system.Roles) error {
-	by := KVByOf(roles)
-	switch {
-	case !slices.Contains(KVPredicates, l.P):
-		return refuse("link %s %s %s: predicate not one of %s", l.S, l.P, l.O, strings.Join(KVPredicates, ", "))
-	case l.O == "" || len(l.O) > KVObjectMax:
-		return refuse("link %s %s %q: an object of 1 to %d bytes", l.S, l.P, l.O, KVObjectMax)
-	case strings.ContainsAny(l.O, " \t\r\n"):
-		return refuse("link %s %s %q: no spaces in the object", l.S, l.P, l.O)
-	case l.By != "" && !slices.Contains(by, l.By):
-		return refuse("link %s %s %s: by %q is not one of %s (or left out); the owner's value is the role system/owner_by (docs/system.md)", l.S, l.P, l.O, l.By, strings.Join(by, ", "))
+	if r := domain.KvLinkShape(domain.KvLinkShapeIn{Link: domain.KvLink(l), Predicates: KVPredicates, Bys: KVByOf(roles)}).Reason; r != "" {
+		return refuse("%s", r)
 	}
-	return kvKey(l.S)
+	return nil
 }
 
 // linkScope splits a link's subject as a caller wrote it, as scoped does a key; the object is a pointer and stays as written.
@@ -184,7 +159,7 @@ func linkScope(project string, l Link) (col string, stored Link) {
 
 // KVKeyShape is an object that reads as a key (prefix/name), not a pointer: chat:<id>, alias@sha, file:line and URLs all
 // hold a character it has no room for. A path such as docs/x.md has that shape too, so the shape alone does not make a key.
-var KVKeyShape = regexp.MustCompile(`^[a-z]+(/[A-Za-z0-9._-]+)+$`)
+var KVKeyShape = domain.KvKeyShape
 
 // knownProject says whether key names a project the store has seen: an alias's key, a note's project or an exchange's.
 func (s *Store) knownProject(ctx context.Context, key string) (bool, error) {
@@ -200,7 +175,7 @@ func projectSeen(ctx context.Context, q querier, key string) (bool, error) {
 }
 
 // OProjectMax is the longest o_project (a path with its subfolder, an alias, a key) a link takes, in bytes.
-const OProjectMax = 256
+const OProjectMax = domain.KvOProjectMax
 
 // objectProject resolves the project a link's object lives in (o_project, as a caller named it: a path under the
 // reader's workspace such as app/web, or an alias, a short sha or a key; projectpath_words.md) for a link
@@ -219,17 +194,8 @@ func (s *Store) objectProject(ctx context.Context, labels *labelCache, col strin
 	if oproject == "" {
 		return "", nil
 	}
-	if len(oproject) > OProjectMax {
-		return "", refuse("object %s: o_project of %d bytes: at most %d", o, len(oproject), OProjectMax)
-	}
-	if strings.ContainsFunc(oproject, unicode.IsControl) {
-		return "", refuse("object %s: o_project %q holds a control character", o, oproject)
-	}
-	if strings.HasPrefix(o, GlobalPrefix) {
-		return "", refuse("object %s: o_project %q: an object under %s is in the global notes already; leave o_project out", o, oproject, GlobalPrefix)
-	}
-	if !KVKeyShape.MatchString(o) {
-		return "", refuse("object %s: o_project %q: the object is no key (prefix/name), and a pointer lives in no project; leave o_project out", o, oproject)
+	if r := domain.KvObjectShape(domain.KvObjectShapeIn{O: o, OProject: oproject}).Reason; r != "" {
+		return "", refuse("%s", r)
 	}
 	paths, err := labels.projectPaths(ctx)
 	if err != nil {
@@ -241,20 +207,20 @@ func (s *Store) objectProject(ctx context.Context, labels *labelCache, col strin
 		return s.liveByLabel(ctx, labels, col, l)
 	case err != nil:
 		return "", fmt.Errorf("object %s: o_project: %w", o, err)
-	case key == AllProjects:
-		return "", refuse(`object %s: o_project "*": a link names one project`, o)
-	case key == GlobalProject:
-		return "", refuse("object %s: o_project global: write the object as %s%s instead", o, GlobalPrefix, o)
-	case key == col:
+	}
+	known := ""
+	if !found && paths.ws != "" {
+		known = paths.known()
+	}
+	v := domain.KvObjectKey(domain.KvObjectKeyIn{
+		O: o, OProject: oproject, Col: col, Key: key, Sub: sub, Found: found, KeyIsSha: project.IsSha(key),
+		Workspace: paths.ws, KnownPaths: known,
+	})
+	switch {
+	case v.Reason != "":
+		return "", refuse("%s", v.Reason)
+	case v.Same:
 		return "", nil
-	case sub != "" && !project.IsSha(key):
-		return "", refuse("object %s: o_project %q: a subfolder is kept only in a repository's project (its key a root commit)", o, oproject)
-	case !found: // an add or a read; a delete went to liveByLabel above
-		msg := fmt.Sprintf("object %s: o_project %q names no project this store knows; list them with `chatlog project ls`", o, oproject)
-		if paths.ws != "" {
-			msg += "; the paths under the workspace " + paths.ws + ": " + paths.known()
-		}
-		return "", refuse("%s", msg)
 	}
 	return joinOProject(key, sub), nil
 }
@@ -287,8 +253,7 @@ func (s *Store) liveByLabel(ctx context.Context, labels *labelCache, col string,
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	name := strings.TrimSpace(l.OProject)
-	var shown, match []string
+	var liveLabels []domain.KvStoredLabel
 	for _, v := range order {
 		if !live[v] {
 			continue
@@ -297,18 +262,13 @@ func (s *Store) liveByLabel(ctx context.Context, labels *labelCache, col string,
 		if err != nil {
 			return "", err
 		}
-		shown = append(shown, lb)
-		if lb == name || v == name {
-			match = append(match, v)
-		}
+		liveLabels = append(liveLabels, domain.KvStoredLabel{Stored: v, Label: lb})
 	}
-	switch {
-	case len(match) == 1:
-		return match[0], nil
-	case len(shown) == 0:
-		return name, nil
+	pick := domain.KvLiveByLabel(domain.KvLiveByLabelIn{Link: domain.KvLink(l), Live: liveLabels})
+	if pick.Reason != "" {
+		return "", refuse("%s", pick.Reason)
 	}
-	return "", refuse("link %s %s %s: o_project %q names no project now, and its live edges read as %s: name one of them", l.S, l.P, l.O, name, strings.Join(shown, ", "))
+	return pick.Pick, nil
 }
 
 // labelCache keeps, for one read by reader, each stored o_project as the reader is told it (projectLabel); the root
@@ -406,10 +366,7 @@ func (s *Store) KVLinkOut(ctx context.Context, project string, add, del []Link) 
 // cycle between this check and the commit.
 func refuseLoops(ctx context.Context, tx *sql.Tx, roles system.Roles, project string, written, stored, del []Link) error {
 	qualify := func(col string, l Link) Link {
-		if col == "" {
-			l.S, l.O = GlobalPrefix+strings.TrimPrefix(l.S, GlobalPrefix), GlobalPrefix+strings.TrimPrefix(l.O, GlobalPrefix)
-		}
-		return l
+		return Link(domain.KvQualify(domain.KvQualifyIn{Global: col == "", Link: domain.KvLink(l)}).Link)
 	}
 	var cols []string
 	adds, at := map[string][]Link{}, map[string][]int{}
@@ -473,10 +430,10 @@ func refuseLoops(ctx context.Context, tx *sql.Tx, roles system.Roles, project st
 		}
 		loop := out.Refused[0]
 		w := written[at[col][loop.Index]]
-		if loop.Link.S == loop.Link.O {
-			return refuse("link %s %s %s: a key never links to itself (its history keeps the old value)", w.S, w.P, w.O)
-		}
-		return refuse("link %s %s %s: closes the cycle %s; a key never replaces itself (supersedes chains are checked %d edges deep); delete the edge that leads back first", w.S, w.P, w.O, loop.Text(), LoopDepth)
+		return refuse("%s", domain.KvLoopReason(domain.KvLoopReasonIn{
+			Written: domain.KvLink(w),
+			Loop:    domain.KvLoop{Link: domain.KvLink(loop.Link), Index: loop.Index, Path: loop.Path},
+		}).Reason)
 	}
 	return nil
 }
@@ -507,13 +464,8 @@ func (s *Store) kvLink(ctx context.Context, project string, add, del []Link, out
 			}
 		}
 	}
-	for j, l := range sets[1] {
-		if slices.ContainsFunc(sets[0], func(a Link) bool { return a.S == l.S && a.P == l.P && a.O == l.O && a.OProject == l.OProject }) {
-			if del[j].OProject != "" {
-				return refuse("link %s %s %s (o_project %s): both added and deleted", l.S, l.P, l.O, del[j].OProject)
-			}
-			return refuse("link %s %s %s: both added and deleted", l.S, l.P, l.O)
-		}
+	if r := domain.KvClash(domain.KvClashIn{Add: kvLinksIn(sets[0]), Del: kvLinksIn(sets[1]), Written: kvLinksIn(del)}).Reason; r != "" {
+		return refuse("%s", r)
 	}
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {

@@ -6,9 +6,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/search"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -26,23 +24,6 @@ const UsesHeader = "Chatlog-Uses"
 // UsesUnknownHeader carries, beside UsesHeader, the names of the uses note that name no project (store.UsesOut.Unknown):
 // a JSON array, sent only when there is one.
 const UsesUnknownHeader = "Chatlog-Uses-Unknown"
-
-// readsUses says whether a read asked for uses and names anything a uses project can hold: a key or prefix not under
-// global/, or linked_to.
-func readsUses(req KVReadRequest) bool {
-	if !req.Uses {
-		return false
-	}
-	if req.LinkedTo != "" {
-		return true
-	}
-	for _, k := range append(append([]string{}, req.Keys...), req.Prefixes...) {
-		if !strings.HasPrefix(k, store.GlobalPrefix) {
-			return true
-		}
-	}
-	return false
-}
 
 // kvUses is the labels of the projects a read of project also read and the names of its uses note that name no project
 // (store.UsesOut.Unknown), each nil when there are none.
@@ -79,19 +60,6 @@ func replyUses(ctx context.Context, w http.ResponseWriter, st *store.Store, proj
 		}
 	}
 	reply(w, v, err)
-}
-
-// usesFrom reads a JSON array header of an answer (UsesHeader, UsesUnknownHeader); absent is none.
-func usesFrom(h http.Header, name string) ([]string, error) {
-	v := h.Get(name)
-	if v == "" {
-		return nil, nil
-	}
-	var out []string
-	if err := json.Unmarshal([]byte(v), &out); err != nil {
-		return nil, fmt.Errorf("the %s header %q: %w", name, v, err)
-	}
-	return out, nil
 }
 
 // usesHeaders reads both uses headers of an answer.

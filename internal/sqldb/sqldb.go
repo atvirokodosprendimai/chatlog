@@ -39,12 +39,11 @@ package sqldb
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
-	"math"
-	"net/url"
-	"strings"
 	"time"
 
+	"github.com/atvirokodosprendimai/chatlog/internal/sqldb/domain"
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
 	"github.com/ncruces/go-sqlite3/ext/fts5"
@@ -69,79 +68,14 @@ type OpenIn struct {
 
 // Open opens a pool on in.Path whose every connection has FTS5 and vec1 and the settings in.
 func Open(in OpenIn) (*sql.DB, error) {
-	s, err := dsn(in)
-	if err != nil {
-		return nil, err
+	out := domain.Dsn(domain.DsnIn{
+		Path: in.Path, Busy: in.Busy, Journal: in.Journal, Synchronous: in.Synchronous, TxLock: in.TxLock,
+		QueryOnly: in.QueryOnly, ReadOnly: in.ReadOnly, Immutable: in.Immutable,
+	})
+	if out.Err != "" {
+		return nil, errors.New(out.Err)
 	}
-	return driver.Open(s, extensions)
-}
-
-// SQLite's own words for each setting, in the case written to the URI.
-func journalWords() []string {
-	return []string{"DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"}
-}
-func syncWords() []string   { return []string{"OFF", "NORMAL", "FULL", "EXTRA"} }
-func txlockWords() []string { return []string{"deferred", "immediate", "exclusive"} }
-
-// word returns v as written in words, case aside; "" stays ""; any other word is an error naming the setting.
-func word(setting, v string, words []string) (string, error) {
-	if v == "" {
-		return "", nil
-	}
-	for _, w := range words {
-		if strings.EqualFold(v, w) {
-			return w, nil
-		}
-	}
-	return "", fmt.Errorf("sqldb: %s %q is not one of %s", setting, v, strings.Join(words, ", "))
-}
-
-// dsn is the file: URI of in, in the order the package doc gives.
-func dsn(in OpenIn) (string, error) {
-	journal, err := word("journal_mode", in.Journal, journalWords())
-	if err != nil {
-		return "", err
-	}
-	sync, err := word("synchronous", in.Synchronous, syncWords())
-	if err != nil {
-		return "", err
-	}
-	txlock, err := word("transaction mode", in.TxLock, txlockWords())
-	if err != nil {
-		return "", err
-	}
-	q := []string{fmt.Sprintf("_pragma=busy_timeout(%d)", busyMillis(in.Busy))}
-	if journal != "" {
-		q = append(q, "_pragma=journal_mode("+journal+")")
-	}
-	if sync != "" {
-		q = append(q, "_pragma=synchronous("+sync+")")
-	}
-	q = append(q, "_pragma=foreign_keys(0)")
-	if in.QueryOnly {
-		q = append(q, "_pragma=query_only(1)")
-	}
-	if txlock == "" {
-		txlock = "deferred"
-	}
-	q = append(q, "_txlock="+txlock)
-	if in.ReadOnly {
-		q = append(q, "mode=ro")
-	}
-	if in.Immutable {
-		q = append(q, "immutable=1")
-	}
-	u := url.URL{Scheme: "file", OmitHost: true, Path: in.Path, RawQuery: strings.Join(q, "&")}
-	return u.String(), nil
-}
-
-// busyMillis is d in milliseconds as SQLite's int busy_timeout takes it: 0 at or below zero, at least 1 above it (a
-// positive wait is a wait), at most math.MaxInt32 (a larger value would not parse, leaving the driver's default).
-func busyMillis(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
-	}
-	return min(max(d.Milliseconds(), 1), math.MaxInt32)
+	return driver.Open(out.URI, extensions)
 }
 
 // extensions registers fts5, then vec1, on one new connection.

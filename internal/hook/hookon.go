@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
+	"github.com/atvirokodosprendimai/chatlog/internal/hook/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
@@ -36,7 +37,7 @@ func (d Deps) owe(ctx context.Context, in Input, text string) error {
 	if text == "" || in.SessionID == "" {
 		return nil
 	}
-	text = Field(owedMark+d.Now().UTC().Format(time.RFC3339)+": "+text, d.Config.Hooks.Max()) // when it was denied
+	text = Field(domain.OwedText(domain.OwedTextIn{At: d.Now(), Text: text}).Text, d.Config.Hooks.Max()) // when it was denied
 	return d.Store.AppendInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd},
 		func(prev string) string { return owedJoin(prev, text, d.Config.Hooks.Max()) })
 }
@@ -44,18 +45,7 @@ func (d Deps) owe(ctx context.Context, in Input, text string) error {
 // owedJoin puts text under the owed text prev; past max the oldest lines go first, never the newest text's own (it is
 // cut alone by Field already), so the newest denial's text is the one kept.
 func owedJoin(prev, text string, max int) string {
-	s := text
-	if prev != "" {
-		s = prev + "\n" + text
-	}
-	for len(s) > max && len(s) > len(text) {
-		i := strings.IndexByte(s, '\n')
-		if i < 0 {
-			break
-		}
-		s = s[i+1:]
-	}
-	return s
+	return domain.OwedJoin(domain.OwedJoinIn{Prev: prev, Text: text, Max: max}).Text
 }
 
 // owed is the session's owed text, "" for none; a text returned is marked paid in the same write transaction, so of
@@ -66,41 +56,16 @@ func (d Deps) owed(ctx context.Context, in Input) (string, error) {
 		return "", err
 	}
 	text, err := d.Store.TakeInput(ctx, store.Event{Time: d.Now(), Event: EventHookOnSay, Session: in.SessionID, Cwd: in.Cwd})
-	text, dropped := owedFresh(text, d.Now())
-	if dropped > 0 {
-		err = errors.Join(err, fmt.Errorf("hook notes: %d owed text(s) older than %v dropped, not printed", dropped, owedTTL))
+	fresh := domain.OwedFresh(domain.OwedFreshIn{Text: text, Now: d.Now()})
+	text = fresh.Text
+	if fresh.Dropped > 0 {
+		err = errors.Join(err, fmt.Errorf("hook notes: %d owed text(s) older than %v dropped, not printed", fresh.Dropped, owedTTL))
 	}
 	return text, err
 }
 
-// owedMark begins each owed text, then its time (RFC 3339, UTC, with the date: a session may resume days later) and ": ".
-const owedMark = "denied at "
-
 // owedTTL is the age past which an owed text is dropped when taken: a resumed session hears no stale denial as now.
-const owedTTL = 12 * time.Hour
-
-// owedFresh drops the owed texts older than owedTTL at now: a text is its marked line and the lines under it up to the
-// next mark. Lines above the first mark (the cap cut their mark away) have no time and are kept.
-func owedFresh(text string, now time.Time) (string, int) {
-	if text == "" {
-		return "", 0
-	}
-	var kept []string
-	keep, dropped := true, 0
-	for _, line := range strings.Split(text, "\n") {
-		if rest, ok := strings.CutPrefix(line, owedMark); ok {
-			stamp, _, _ := strings.Cut(rest, ": ")
-			at, err := time.Parse(time.RFC3339, stamp)
-			if keep = err != nil || now.Sub(at) <= owedTTL; !keep {
-				dropped++
-			}
-		}
-		if keep {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "\n"), dropped
-}
+const owedTTL = domain.OwedTTL
 
 // onOut is what the hook notes answer one event: a text for its context, a refusal (PreToolUse), and the notes that do
 // not read, for the prompt to name.
@@ -233,12 +198,17 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		errs = append(errs, err)
 		return tr
 	}
+	if slices.ContainsFunc(hits.Hits, func(h hookon.Hit) bool { return h.Note.Action == "attention" }) {
+		lines, bad, err := d.attention(ctx, in, m.Answer)
+		errs = append(errs, err)
+		out.Bad = append(out.Bad, bad...) // named at the prompt with the hook notes that do not read
+		act.Attention, act.Answer = lines, m.Answer
+	}
 	a := hookon.Act(act)
 	for _, f := range a.Fired {
-		input := fmt.Sprintf("%s key=%s count=%d", f.Action, f.Hash, f.Count)
-		if k, ok := a.Found[f.Name]; ok {
-			input += fmt.Sprintf(" found=%d", k)
-		}
+		fi := domain.FiredIn{Action: f.Action, Hash: f.Hash, Count: f.Count}
+		fi.Found, fi.HasFound = a.Found[f.Name]
+		input := domain.Fired(fi).Input
 		errs = append(errs, d.record(ctx, store.Event{Time: d.Now(), Event: EventHookOn, Session: in.SessionID, Cwd: in.Cwd,
 			Tool: f.Event + "/" + f.Name, Input: input}))
 	}

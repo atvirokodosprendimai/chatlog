@@ -18,6 +18,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/hook"
 	"github.com/atvirokodosprendimai/chatlog/internal/ingest"
@@ -200,10 +201,8 @@ func doctorCmd(cfg config.File) *cli.Command {
 					if err != nil {
 						return "", err
 					}
-					for _, b := range bins {
-						if strings.Contains(b, "/Cellar/") {
-							return "", fmt.Errorf("the settings run %s, inside a versioned Homebrew dir that the next upgrade deletes: run chatlog install --bin $(brew --prefix)/bin/chatlog", b)
-						}
+					if c := domain.CellarBin(domain.CellarBinIn{Bins: bins}); c.Err != "" {
+						return "", errors.New(c.Err)
 					}
 					return strings.Join(bins, ", "), nil
 				}},
@@ -233,21 +232,17 @@ func doctorCmd(cfg config.File) *cli.Command {
 			for _, c := range checks {
 				detail, err := c.run(ctx)
 				var warn doctorWarn
-				switch {
-				case err == nil:
-					fmt.Printf("ok    %s: %s\n", c.name, detail)
-				case errors.As(err, &warn):
-					warned++
-					fmt.Printf("WARN  %s: %v\n", c.name, err)
-				case c.info:
-					fmt.Printf("note  %s: %v\n", c.name, err)
-				default:
+				l := domain.DoctorLine(domain.DoctorLineIn{Name: c.name, Detail: detail, Err: errText(err), HasErr: err != nil, Warn: errors.As(err, &warn), Info: c.info})
+				fmt.Print(l.Line)
+				if l.Failed {
 					failed++
-					fmt.Printf("FAIL  %s: %v\n", c.name, err)
+				}
+				if l.Warned {
+					warned++
 				}
 			}
-			if failed > 0 || warned > 0 {
-				return fmt.Errorf("%d check(s) failed, %d warned", failed, warned)
+			if s := domain.DoctorSummary(domain.DoctorSummaryIn{Failed: failed, Warned: warned}); s.Err != "" {
+				return errors.New(s.Err)
 			}
 			return nil
 		},
@@ -322,10 +317,11 @@ func backlog(ctx context.Context, cmd *cli.Command, cfg config.File) (string, er
 			n++
 		}
 	}
-	if n > 0 {
-		return "", fmt.Errorf("%d of %d transcripts not fully read (%d MB): run chatlog ingest --all, or let the server catch up", n, len(files), behind>>20)
+	b := domain.Backlog(domain.BacklogIn{Files: len(files), Behind: n, Bytes: behind})
+	if b.Err != "" {
+		return "", errors.New(b.Err)
 	}
-	return fmt.Sprintf("all %d transcripts read", len(files)), nil
+	return b.Detail, nil
 }
 
 // hooksFire runs every hook the settings run, on synthetic events, against a throwaway data dir, so the real record

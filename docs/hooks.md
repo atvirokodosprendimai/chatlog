@@ -698,6 +698,50 @@ counting itself.
   kinds were not seen in a real transcript yet (no sample on the build host), so a block might count twice if the
   harness keeps it in two delivered entries.
 
+### attention (action), mode log|block
+
+Why: what a session keeps meeting (the person's repeated words, the calls refused, the calls that failed) should reach
+the next prompt as two short lines the session copies, never as lines it computes or invents; and the answer that ends a
+turn should carry them. The points and their weights are kv notes the person edits, read by the hook; nothing runs
+outside chatlog.
+
+- Points: `attention/p/<name> = "<cons> :: <regex>"` (global ones under `global/attention/p/`), the name `[a-z0-9-]`,
+  cons 0..100, the regex matched case-insensitively; source weights `attention/src/<kind> = N` (0..100) for the kinds
+  `his` (a prompt), `deny` (a refused call) and `error` (a failed call); `attention/00` is their index and is not read. A
+  note that does not read is skipped and named at the prompt with the hook notes that do not read.
+- `hook/on/prompt/<name>/action = attention` says two lines at each prompt:
+  `attention: W name | ...` (the points with weight 60 or more, by weight, then name; at most 5; none: `attention: none
+  from hook`) and `neglected: W name (T) | ...` (every scored point by weight x turns; at most 5; none: `neglected: none`).
+- weight = min(100, the largest source weight of its hits + min(30, 3 x hits) + cons); hits are the session's events
+  whose text the regex matches; a point with no hit is not listed. T = the current turn minus the last turn whose answer
+  holds the point's name (the current turn when none did). A prompt sentence (split on `.`, `!`, `?`, new lines;
+  lowercased; over 12 bytes) the person wrote more than once is a point `his: <its first 60 bytes>`, weight
+  min(100, 40 + min(30, 3k) + 30), T the current turn.
+- The events are the session's own hook rows (store.AttentionRows, one read of the newest 2000): each UserPromptSubmit
+  row is a prompt and starts a turn; each Stop row holds the turn's answer; a tool call row is an error when its output
+  begins `[failed] ` and a deny when it begins `[denied` (the classifier) or `[refused by ` (a hook). An output that only
+  mentions a refusal is no event. The event that runs now is added to the rows read (its own row is written after the
+  notes act). Rows carry no agent: a subagent's calls in the session count too.
+- `hook/on/stop/<name>/action = attention` checks the turn's last answer holds `attention:` and the name of every top
+  point. `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: action
+  `attention` with count 0, or `attention-miss` with count = what was missing. `mode = block` refuses the stop once with
+  `attention lines missing or wrong: <what>. Expected:` and the two lines, as `block` does (never when
+  `stop_hook_active`, a gate's block wins, one note's reason when several act).
+- An attention note takes no `count`, `window`, `before` or `when` (it reads no counter); `mode` is stop's only.
+- What the rows hold for it: a failed call's output is stored as `[failed] <error>` (an interrupt is not marked); a Stop
+  row's input is the turn's last answer (Claude Code's `last_assistant_message`, else the transcript's), capped and
+  redacted as every stored field.
+- Limits: a read that fails makes the note say nothing (the hook log says why; a stop passes, in block mode too); the
+  2000-row window counts turns inside it; at stop the top is scored again with the turn's own events; a row the hook
+  spooled counts at a later hook; failures stored before the `[failed]` mark count as nothing.
+- Example (made-up), the notes as kv_write sets:
+  `{"global/attention/p/cut-out": "30 :: \b(tail|head)\b", "global/attention/src/his": "40",
+  "global/attention/src/deny": "25", "global/attention/src/error": "15", "hook/on/prompt/attention": "on",
+  "hook/on/prompt/attention/action": "attention", "hook/on/stop/attention": "on", "hook/on/stop/attention/action":
+  "attention", "hook/on/stop/attention/mode": "log"}`.
+- Rollback: an older chatlog names a note with `attention` or `mode` bad, keeps it off, and names it at the next prompt;
+  the attention notes themselves are plain kv notes it never reads.
+
 ### Rollback and limits of these pieces
 
 - An older chatlog reads a note with `rag`, `similar`, `window`, `minscore`, `miss` or event `denied` as bad and off, and

@@ -14,11 +14,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/chunk"
+	"github.com/atvirokodosprendimai/chatlog/internal/ingest/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/project"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
@@ -60,38 +60,21 @@ var ErrBehind = errors.New("more to read than this caller reads")
 
 // Files lists the transcripts of the sources, newest first: search is usable early.
 func (in *Ingester) Files() ([]string, error) {
-	type file struct {
-		path string
-		mod  time.Time
-	}
-	var files []file
-	seen := map[string]bool{}
-	add := func(p string) {
-		fi, err := os.Stat(p)
-		if err != nil || fi.IsDir() || seen[p] || fi.ModTime().Before(in.Since) {
-			return
-		}
-		seen[p] = true
-		files = append(files, file{p, fi.ModTime()})
-	}
+	var found []domain.File
 	for _, src := range in.Sources {
-		patterns := SourcePatterns(src)
-		for _, pat := range patterns {
+		for _, pat := range SourcePatterns(src) {
 			matches, err := filepath.Glob(pat)
 			if err != nil {
 				return nil, err
 			}
 			for _, m := range matches {
-				add(m)
+				if fi, err := os.Stat(m); err == nil {
+					found = append(found, fileOf(m, fi))
+				}
 			}
 		}
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	out := make([]string, len(files))
-	for i, f := range files {
-		out[i] = f.path
-	}
-	return out, nil
+	return domain.List(domain.ListIn{Files: found, Since: in.Since}).Paths, nil
 }
 
 // SourcePatterns are the globs Files lists a source by: a directory's project transcripts and its subagents' ones, else
@@ -196,19 +179,18 @@ func (in *Ingester) file(ctx context.Context, path string, roles system.Roles) e
 	if err != nil {
 		return err
 	}
-	if fi.Size() == cur.ReadTo && cur.ReadTo > 0 {
+	plan := domain.Plan(domain.PlanIn{Size: fi.Size(), Cursor: cursorIn(cur), MaxBehind: in.MaxBehind})
+	switch plan.Action {
+	case domain.Unchanged:
 		return nil
-	}
-	if fi.Size() < cur.ReadTo { // rewritten: its rows come again under the same uuids
-		cur = store.Cursor{}
-	}
-	if in.MaxBehind > 0 && fi.Size()-cur.Offset > in.MaxBehind {
+	case domain.Behind:
 		return ErrBehind
 	}
+	cur = cursorOf(plan.Cursor) // a file rewritten shorter comes again from its start: its rows keep their uuids
 	var rows []store.Row
 	held := 0
 	keep := func(e transcript.Exchange) {
-		if in.Since.IsZero() || e.Time.IsZero() || !e.Time.Before(in.Since) {
+		if in.keeps(e) {
 			r := in.ToRow(e)
 			rows = append(rows, r)
 			held += len(r.Text)
@@ -246,10 +228,7 @@ func (in *Ingester) Embed(ctx context.Context, drain bool) error {
 		return fmt.Errorf("kv: %w", err)
 	}
 	for {
-		var quiet time.Time
-		if !drain {
-			quiet = time.Now().Add(-quietAfter)
-		}
+		quiet := domain.Quiet(domain.QuietIn{Now: time.Now(), Drain: drain, After: quietAfter}).Cutoff
 		items, err := in.Store.PendingEmbeds(ctx, embedBatch*embedWorkers, quiet)
 		if err != nil {
 			return err
@@ -259,12 +238,8 @@ func (in *Ingester) Embed(ctx context.Context, drain bool) error {
 		}
 		var wg sync.WaitGroup
 		errs := make([]error, embedWorkers)
-		for w := range embedWorkers {
-			lo := w * embedBatch
-			if lo >= len(items) {
-				break
-			}
-			batch := items[lo:min(lo+embedBatch, len(items))]
+		for w, sp := range domain.Split(domain.SplitIn{Items: len(items), Workers: embedWorkers, Batch: embedBatch}).Spans {
+			batch := items[sp.Lo:sp.Hi]
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

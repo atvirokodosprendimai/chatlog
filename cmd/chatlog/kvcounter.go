@@ -6,12 +6,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/api"
 )
 
@@ -25,17 +26,13 @@ func kvIncCmd(name string) *cli.Command {
 			api.KVDeltaMax),
 		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: projectUsage + "; default: the project of the current directory"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			args := cmd.Args().Slice()
-			if len(args) < 1 || len(args) > 2 {
-				return fmt.Errorf("chatlog kv %s KEY [N]: %d argument(s) given", name, len(args))
+			a := domain.KVIncArgs(domain.KVIncArgsIn{Name: name, Args: cmd.Args().Slice()})
+			if a.Err != "" {
+				return errors.New(a.Err)
 			}
-			n := "1"
-			if len(args) == 2 {
-				n = args[1]
-			}
-			step := map[string]json.Number{args[0]: json.Number(n)}
+			step := map[string]json.Number{a.Key: json.Number(a.N)}
 			req := api.KVWriteRequest{Inc: step}
-			if name == "dec" {
+			if a.Dec {
 				req = api.KVWriteRequest{Dec: step}
 			}
 			if _, err := api.KVDeltas(req.Inc, req.Dec); err != nil {
@@ -48,9 +45,9 @@ func kvIncCmd(name string) *cli.Command {
 			if err != nil {
 				return err
 			}
-			v, ok := ans.Counters[args[0]]
+			v, ok := ans.Counters[a.Key]
 			if !ok {
-				return fmt.Errorf("the answer names no counter for %q: the chatlog server is older than this client, restart it with the new binary", args[0])
+				return fmt.Errorf("the answer names no counter for %q: the chatlog server is older than this client, restart it with the new binary", a.Key)
 			}
 			_, err = fmt.Fprintln(cmd.Root().Writer, v)
 			return err
@@ -68,7 +65,7 @@ func kvGetCmd() *cli.Command {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			paths := cmd.Args().Slice()
 			if len(paths) == 0 {
-				return fmt.Errorf("chatlog kv get PATH...: name a key or a prefix ending in /")
+				return errors.New(domain.KVGetText(domain.KVGetTextIn{}).Err)
 			}
 			req := api.KVReadRequest{Prefixes: paths, Sums: true, KeysOnly: true}
 			if err := cliProject(cmd, &req.Project, &req.Cwd); err != nil {
@@ -78,19 +75,17 @@ func kvGetCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			var b strings.Builder
+			totals := make(map[string]int64, len(paths))
 			for _, p := range paths {
-				of, ok := ans.Sums[p]
-				if !ok {
-					return fmt.Errorf("the answer names no sum for %q: the chatlog server is older than this client, restart it with the new binary", p)
-				}
-				if len(paths) == 1 {
-					fmt.Fprintln(&b, of.Total)
-				} else {
-					fmt.Fprintf(&b, "%s\t%d\n", p, of.Total)
+				if of, ok := ans.Sums[p]; ok {
+					totals[p] = int64(of.Total)
 				}
 			}
-			_, err = fmt.Fprint(cmd.Root().Writer, b.String())
+			o := domain.KVGetText(domain.KVGetTextIn{Paths: paths, Totals: totals})
+			if o.Err != "" {
+				return errors.New(o.Err)
+			}
+			_, err = fmt.Fprint(cmd.Root().Writer, o.Text)
 			return err
 		},
 	}

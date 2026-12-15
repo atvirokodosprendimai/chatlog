@@ -6,26 +6,6 @@ import (
 	"time"
 )
 
-func TestShadowWarnings(t *testing.T) {
-	const want = "tool/x: shadows global/tool/x (live global value); write global/tool/x to change the shared note, or keep this as a project override"
-	cases := []struct {
-		name string
-		key  shadowKey
-		want []string
-	}{
-		{"a new project key over a live global one", shadowKey{Key: "tool/x", Stored: "tool/x", Project: true, GlobalLive: true}, []string{want}},
-		{"a global/ write", shadowKey{Key: "global/tool/x", Stored: "tool/x", GlobalLive: true}, nil},
-		{"a project key with no global one", shadowKey{Key: "tool/x", Stored: "tool/x", Project: true}, nil},
-		{"the project already had its own live value", shadowKey{Key: "tool/x", Stored: "tool/x", Project: true, OwnLive: true, GlobalLive: true}, nil},
-		{"the global value was deleted", shadowKey{Key: "tool/x", Stored: "tool/x", Project: true, GlobalLive: false}, nil},
-	}
-	for _, c := range cases {
-		if got := shadowWarnings(shadowIn{Keys: []shadowKey{c.key}}).Warnings; !slices.Equal(got, c.want) {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 func TestKVWriteShadowWarnsOnceWhenAProjectKeyHidesALiveGlobalOne(t *testing.T) {
 	ctx, s := testCtx, open(t)
 	write := func(p KVPlan) []string {

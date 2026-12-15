@@ -10,6 +10,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/atvirokodosprendimai/chatlog/cmd/chatlog/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/config"
 	"github.com/atvirokodosprendimai/chatlog/internal/session"
 )
@@ -88,21 +89,10 @@ type sessionArgs struct {
 // any other word is the NAME (one at most; Plan refuses one that breaks the rule, a dash first included); after --,
 // every word goes to claude.
 func parseSessionArgs(args []string) (sessionArgs, error) {
-	var a sessionArgs
-	for i, w := range args {
-		switch {
-		case w == "--":
-			a.extra = args[i+1:]
-			return a, nil
-		case w == "--wake":
-			a.wake = true
-		case w == "-h" || w == "--help":
-			a.help = true
-		case a.name != "":
-			return a, errors.New("one NAME at most (" + a.name + ", then " + w + "); claude's arguments go after --")
-		default:
-			a.name = w
-		}
+	o := domain.SessionArgs(domain.SessionArgsIn{Args: args})
+	a := sessionArgs{wake: o.Wake, help: o.Help, name: o.Name, extra: o.Extra}
+	if o.Err != "" {
+		return a, errors.New(o.Err)
 	}
 	return a, nil
 }

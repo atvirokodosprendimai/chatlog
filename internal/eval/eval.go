@@ -3,11 +3,14 @@
 
 // Package eval scores the retrieval variants against a file of real questions: `chatlog eval FILE`.
 // The expected exchanges are fixed in the file before any run: this package only counts.
+// It is the thin shell: it collects the ranks and times of a variant and hands them as plain values to the pure T in
+// internal/eval/domain. It reaches no sibling package, so there is no translate.go.
 package eval
 
 import (
-	"sort"
 	"time"
+
+	"github.com/atvirokodosprendimai/chatlog/internal/eval/domain"
 )
 
 // Question is one line of the eval file.
@@ -19,14 +22,7 @@ type Question struct {
 
 // Rank is the 1-based position of the first expected id, 0 when absent.
 func Rank(got, expect []string) int {
-	for i, g := range got {
-		for _, e := range expect {
-			if g == e {
-				return i + 1
-			}
-		}
-	}
-	return 0
+	return domain.Rank(domain.RankIn{Got: got, Expect: expect}).Rank
 }
 
 // Score collects ranks and times of one variant.
@@ -42,32 +38,9 @@ func (s *Score) Add(rank int, took time.Duration) {
 }
 
 // Result is what a variant scored.
-type Result struct {
-	Hit1, Hit5, MRR float64
-	P95             time.Duration
-}
+type Result = domain.ResultOut
 
 // Result computes the metrics.
 func (s *Score) Result() Result {
-	var r Result
-	if len(s.ranks) == 0 {
-		return r
-	}
-	for _, k := range s.ranks {
-		if k == 1 {
-			r.Hit1++
-		}
-		if k >= 1 && k <= 5 {
-			r.Hit5++
-		}
-		if k > 0 {
-			r.MRR += 1 / float64(k)
-		}
-	}
-	n := float64(len(s.ranks))
-	r.Hit1, r.Hit5, r.MRR = r.Hit1/n, r.Hit5/n, r.MRR/n
-	t := append([]time.Duration(nil), s.times...)
-	sort.Slice(t, func(i, j int) bool { return t[i] < t[j] })
-	r.P95 = t[min(len(t)-1, (len(t)*95)/100)]
-	return r
+	return domain.Result(domain.ResultIn{Ranks: s.ranks, Times: s.times})
 }
