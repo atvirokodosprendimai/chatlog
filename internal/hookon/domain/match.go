@@ -77,8 +77,8 @@ func Match(in MatchIn) MatchOut {
 			// a pop keeps no counter: what it reads is the agent's queue, after the hook's own match
 		case moving(n.Action) && n.Text != "":
 			h.Key = n.Text
-		case n.Action == "attention":
-			// it reads the session's rows, no counter of its own
+		case n.Action == "attention" || n.Action == "kind":
+			// they read the session's rows or the turn, no counter of their own
 		case session:
 			h.Key = "counter/hook/" + n.Counter + "/" + in.Session + "/" + h.Hash
 		case n.Count > 0 || moving(n.Action) || n.Action == "push":

@@ -30,6 +30,13 @@ type Attention struct {
 	Missing   []string
 }
 
+// Kind is what the hook judged of the turn's last answer by its blocks' kinds (internal/stopkind): how many findings
+// (Count) and the reason that carries them, "" when the answer passes.
+type Kind struct {
+	Reason string
+	Count  int
+}
+
 // ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window) and before it (Before,
 // by key, for the notes with before), the turn so far (for a deny), what the hook found for each rag that acts, by the
 // note's name, and the shell's helpers.
@@ -55,6 +62,8 @@ type ActIn struct {
 	Answer         string
 	// Attention is nil when the rows or the notes were not read: an attention note then says nothing.
 	Attention *Attention
+	// Kind is nil when the hook did not judge the answer: a kind note then says nothing and writes no row.
+	Kind *Kind
 	// Fill makes a note's text of its vars; Seen ends a line with its seen count by its marker (nil: no count at all);
 	// SeenHead is a message's marker by the one rule. The shell passes the sibling packages' pure functions.
 	Fill     func(text string, vars map[string]string) string
@@ -203,6 +212,19 @@ func Act(in ActIn) ActOut {
 				action = "block"
 			default:
 				action = "attention-miss" // log: the row is the verdict, the stop passes
+			}
+		case "kind":
+			if in.Kind == nil || in.StopHookActive {
+				continue // not judged, or a Stop hook already blocked this turn: the answer is not judged twice
+			}
+			count = int64(in.Kind.Count)
+			switch {
+			case in.Kind.Reason == "":
+			case h.Note.Mode == "block" && out.Block == "":
+				out.Block = seen(head+" "+in.Kind.Reason, head)
+				action = "block"
+			default:
+				action = "kind-miss" // log: the row is the verdict, the stop passes
 			}
 		case "push":
 			out.Pushes = append(out.Pushes, h)

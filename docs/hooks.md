@@ -581,7 +581,7 @@ the rule asks for before it stops, and the rule is one kv note, not a Stop scrip
   the transcript when it holds a turn, which can lag (send `last_assistant_message`, as Claude Code does, and keep `in`
   off such notes); a stop whose own row was never written (a hook that timed out) leaves its calls in the next turn; a
   check that ALL of several lines exist in one note. The block-kind gate (answer blocks of kind `problem:` and
-  `solution:` whose keys are checked in kv) is a later user of this action.
+  `solution:` whose keys are checked in kv) is its own action: "kind (action), mode log|block" below.
 - `notanswer` is per line: a note acts when NO line matches, so one note over `(need|spec|how)` passes as soon as ANY
   ONE of the three lines is there. A strict need + spec + how check is three notes, one per word. The patterns below
   also take the markdown an answer often wears: `need:`, `- need:`, `* need:`, `**need:**`, `**need**:`.
@@ -751,6 +751,48 @@ outside chatlog.
   "attention", "hook/on/stop/attention/mode": "log"}`.
 - Rollback: an older chatlog names a note with `attention` or `mode` bad, keeps it off, and names it at the next prompt;
   the attention notes themselves are plain kv notes it never reads.
+
+### kind (action), mode log|block
+
+Why: a session writes each block of its answer under a kind (`problem: <key> ...`, `solution: <key> ...`,
+`neutral: ...`) so memory learns from it: a problem is looked up before it is answered, a solution is linked to its
+problem and proven. The kinds are the session's words; the hook only reads them. A problem memory already solved should
+be answered with those solutions, not solved again: the stop then carries them back to the session once.
+
+- `hook/on/stop/<name>/action = kind` (stop only, no text) judges the turn's last answer with the pure T
+  internal/stopkind (its steps: internal/stopkind/stopkind_words.md):
+  - blocks: a line that starts with `problem:`, `solution:` or `neutral:` (any case; after one `- `, `* `, `+ `, `> `,
+    `1. `, `1) ` or a `#`..`######` heading mark, and `**` bold marks) starts a block, which holds the lines up to the
+    next such line; never inside a fenced code block (an unclosed fence, or a line that opens and closes a fence on
+    itself, hides nothing); the lines before the first block are the lead, allowed when each starts with `attention:`,
+    `neglected:` or `sit/`, else the lead is a block with no kind;
+  - a block with no kind: `block N: no kind (problem:, solution: or neutral:)`;
+  - `problem: K` whose key has solutions (solved_by or fixed_by edges, either direction, one hop; `global/` and `@label`
+    cut from K): `block N problem: K has known solutions, answer with them:` and the top 3, each `  - <key>: <head>`,
+    ranked proven first (the head holds a sha, rc=, exit, a count with its word, run N or #N), newest first, then by
+    link count; at most 100 solutions of a key are read;
+  - `problem: K` with none: the turn has a kv_read of K, or a kv_write that set or deleted K, else `block N problem: K
+    was neither kv_read nor kv_written in this turn`;
+  - `solution: K` (K the problem it solves): the turn has a kv_link solved_by (or fixed_by) FROM K, and the block, with
+    its kind and key cut, holds a proof (a sha, rc=, exit, `N passed|failed|ok|green|red|tests|rows|cases|killed` or
+    `N/M` with such a word, run N, #N), else a finding naming what is missing.
+- `mode = log` (the default) lets the stop pass and writes the verdict as the note's HookOn row: `kind` with count 0, or
+  `kind-miss` with count = the findings. `mode = block` refuses the stop with `answer blocks:` and the findings, as
+  `block` does: never when `stop_hook_active` (the next stop passes, so solutions are shown once, and no store is read
+  then), a gate's block wins, one note's reason when several act.
+- The turn's calls are the transcript's turn (the deny path's reader; MCP tools whose names end in `_kv_read`,
+  `_kv_write`, `_kv_link`). The note says nothing (the hook log says why) when the answer is empty, when the turn does
+  not read, when the transcript lags the answer Claude Code sent (compared with whitespace collapsed), or when the
+  problem keys' links cannot be read: never a block on a turn or a memory not read. Heads or link counts that cannot be
+  read leave the solutions without them.
+- A kind note takes no `count`, `window`, `before` or `when`; `mode` is taken by attention and kind only.
+- Example (made-up), the notes as a kv_write set: `{"hook/on/stop/kinds": "on", "hook/on/stop/kinds/action": "kind",
+  "hook/on/stop/kinds/mode": "log"}`; to block: `"hook/on/stop/kinds/mode": "block"`.
+- DEFERRED, on purpose: a kv call through the chatlog CLI in Bash is not read as a call; a key inside a prefix read
+  does not count as read; a used project's key (`K@label`) is compared without its label and its solutions are read in
+  the hook's own project (global notes are found, a used project's are not); a bare `N/M` (`24/7`) is no proof.
+- Rollback: an older chatlog names a note with action `kind` bad, keeps it off, and names it at the next prompt; set the
+  note `off`, or `mode = log`, to stop it refusing stops.
 
 ### Rollback and limits of these pieces
 

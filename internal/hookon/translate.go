@@ -12,6 +12,7 @@ import (
 	"github.com/atvirokodosprendimai/chatlog/internal/hookon/domain"
 	"github.com/atvirokodosprendimai/chatlog/internal/know"
 	"github.com/atvirokodosprendimai/chatlog/internal/shellwords"
+	"github.com/atvirokodosprendimai/chatlog/internal/stopkind"
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
 	"github.com/atvirokodosprendimai/chatlog/internal/system"
 	"github.com/atvirokodosprendimai/chatlog/internal/transcript"
@@ -106,6 +107,19 @@ func attentionOf(lines *attention.LinesOut, answer string) *domain.Attention {
 	}
 	return &domain.Attention{Attention: lines.Attention, Neglected: lines.Neglected, Top: len(lines.Top),
 		Missing: attention.Check(attention.CheckIn{Answer: answer, Lines: *lines}).Missing}
+}
+
+// kindOf is the kind check's verdict as the domain acts on it: nil stays nil (not judged); the reason is kept only when
+// the verdict blocks, so a passing answer is a row with count 0.
+func kindOf(out *stopkind.Out) *domain.Kind {
+	if out == nil {
+		return nil
+	}
+	k := &domain.Kind{Count: out.Count}
+	if out.Block {
+		k.Reason = out.Reason
+	}
+	return k
 }
 
 // fill is system.Fill as the domain calls it.
