@@ -93,6 +93,11 @@ func kindCalls(uses []know.Use) []stopkind.Call {
 	return out
 }
 
+// kindMaxSolutions is how many solutions of one problem key kindSolutions reads: the check ranks them and says the top
+// stopkind.MaxSolutions (3), so it needs more than 3 to rank, but a key with hundreds of links must not make every Stop
+// read hundreds of notes and link counts.
+const kindMaxSolutions = 20
+
 // kindSolutions is the known solutions of each key, by the key: the solved_by (fixed_by) edges out of it (the solution is
 // the object, said O@label when the edge names a project) and into it (the solution is the subject), each solution once,
 // with its note's head (first line), time (unix seconds) and link count (edges out and in). The kind check reads both
@@ -120,7 +125,7 @@ func (d Deps) kindSolutions(ctx context.Context, project string, keys []string) 
 				ts = append(ts, solTarget{name: e.S})
 			}
 		}
-		refs[k] = solRefs(k, where[k], project, ts, 0)
+		refs[k] = solRefs(k, where[k], project, ts, kindMaxSolutions)
 	}
 	var errs []error
 	notes, err := d.solNotes(ctx, refs) // the notes of the scopes that were read come back with the error

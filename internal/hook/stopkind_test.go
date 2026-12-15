@@ -211,3 +211,30 @@ func TestKindCallsTranslatesTheKvTools(t *testing.T) {
 		t.Fatalf("no calls: %+v", got)
 	}
 }
+
+// A problem key with more solutions than the bound has the first kindMaxSolutions read and ranked: a proven one past the
+// bound is not read, so the top 3 are the best of the bound.
+func TestKindReadsAtMostKindMaxSolutions(t *testing.T) {
+	r := newRig(t)
+	r.kindNotes("block")
+	kvs := []string{"known/made-many", "the made-up problem"}
+	var links []store.Link
+	for i := 1; i <= kindMaxSolutions+5; i++ {
+		head := fmt.Sprintf("fix %02d: the first line", i)
+		if i > kindMaxSolutions {
+			head += ", proven in abc1234" // past the bound: it would rank first, but it is not read
+		}
+		key := fmt.Sprintf("rule/sol-%02d", i)
+		kvs = append(kvs, key, head)
+		links = append(links, store.Link{S: "known/made-many", P: "solved_by", O: key})
+	}
+	r.kv(kvs...)
+	if err := r.d.Store.KVLink(own("unknown"), "unknown", links, nil); err != nil {
+		t.Fatal(err)
+	}
+	tp := r.transcript(userLine)
+	got := r.kindStop(tp, "problem: known/made-many it fails again", false)
+	if !strings.Contains(got, "rule/sol-01") || strings.Contains(got, fmt.Sprintf("rule/sol-%02d", kindMaxSolutions+1)) {
+		t.Fatalf("the solutions said are not the first %d ranked: %s", kindMaxSolutions, got)
+	}
+}
