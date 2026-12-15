@@ -82,13 +82,13 @@ func TestTheReminderIsOneProjectsOwn(t *testing.T) {
 func TestASituationWithoutOnKeysIsNeverArmedAndStaysPerMatch(t *testing.T) {
 	r := newRig(t)
 	r.kv("situation/rel", "release | gate first", "situation/rel/words/1", "release")
-	r.start("", "compact")
+	r.startAs(sessA, "compact") // a hex id: the key it would arm is <sit><g>/armed/<A8>, not the legacy one
 	got, err := r.d.Store.KVRead(context.Background(), "unknown", nil, []string{"situation/"}, r.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range got {
-		if strings.HasSuffix(e.Key, "/armed") {
+		if isArmedKey(e.Key) {
 			t.Fatalf("armed a situation with no on/: %s", e.Key)
 		}
 	}
