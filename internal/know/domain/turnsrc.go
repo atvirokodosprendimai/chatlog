@@ -14,6 +14,7 @@ type Row struct {
 	ToolUseID string // a tool row's tool_use_id
 	Input     string // a prompt row's prompt; a tool row's input as stored (JSON text, maybe cut)
 	Blocked   bool   // a Stop row of a stop a hook blocked: the turn goes on, so it ends no turn
+	Injected  bool   // a prompt row whose text the harness put in the person's role (transcript.Injected): not typed by the person
 }
 
 // StopBlockedMark is the output of a Stop row whose stop a hook blocked (Row.Blocked): such a stop ends no turn.
@@ -32,11 +33,12 @@ const (
 // and the transcript's last turn. PreferRows: the rows win over a transcript that holds a turn (a stop note's tools);
 // else the transcript wins and the rows stand in when it holds none (gates, deny notes).
 type TurnFromIn struct {
-	Session    string
-	Rows       []Row
-	RowsRead   bool
-	Transcript TurnOut
-	PreferRows bool
+	Session             string
+	Rows                []Row
+	RowsRead            bool
+	Transcript          TurnOut
+	PreferRows          bool
+	TranscriptPromptRow string // the transcript's prompt as the hook stores a prompt row (redacted, cut): equal to the last typed prompt row when the transcript is at this turn
 }
 
 // TurnFromOut is the turn a verdict judges: Prompt the turn's last prompt and Uses its calls in order; Prompts every
