@@ -73,5 +73,5 @@ func CompactNow(in CompactNowIn) (CompactNowOut, error) {
 	if err := writeWhole(MarkerFile(in.Dir, name), nil); err != nil {
 		return ended(domain.MarkerFailed(name, err.Error())), err
 	}
-	return ended(domain.Queued(name, clearCommands(in.Roles, name))), nil
+	return ended(domain.QueuedWith(in.Roles, name, clearCommands(in.Roles, name))), nil
 }

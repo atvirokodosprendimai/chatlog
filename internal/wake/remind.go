@@ -22,7 +22,7 @@ const MaxReminders = 3
 // (under the situations role). It says in a line what Report.Outline and Answer say in full (read every page, answer with
 // the LOADED line, write the done key).
 func Reminder(roles system.Roles, a know.Arm, dir string) string {
-	return domain.Reminder(domain.ReminderIn{Arm: armOf(roles, a), Dir: dir}).Line
+	return domain.Reminder(domain.ReminderIn{Arm: armOf(roles, a), Dir: dir, Roles: roles}).Line
 }
 
 // Reminders is RemindersFor with the default roles.
@@ -31,7 +31,7 @@ func Reminders(arms []know.Arm, dir string) string { return RemindersFor(system.
 // RemindersFor is the lines for the owed situations, the first MaxReminders, then a count of the rest; "" when nothing is
 // owed.
 func RemindersFor(roles system.Roles, arms []know.Arm, dir string) string {
-	in := domain.RemindersIn{Dir: dir, SituationsPrefix: roles.Prefix("situations"), Max: MaxReminders}
+	in := domain.RemindersIn{Dir: dir, SituationsPrefix: roles.Prefix("situations"), Max: MaxReminders, Roles: roles}
 	for _, a := range arms {
 		in.Arms = append(in.Arms, armOf(roles, a))
 	}

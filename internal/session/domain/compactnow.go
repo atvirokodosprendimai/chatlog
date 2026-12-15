@@ -5,6 +5,7 @@ package domain
 
 import (
 	"fmt"
+	system "github.com/atvirokodosprendimai/chatlog/internal/system/domain"
 	"strings"
 	"time"
 )
@@ -83,7 +84,11 @@ func MarkerFailed(name, err string) Result {
 	return Result{1, fmt.Sprintf("compact-now: the marker of %s is not written: %s", name, err), true}
 }
 
-// Queued is the end when the marker is left: cmds are what hooks.compact clear types instead of /compact.
-func Queued(name string, cmds []string) Result {
-	return Result{0, fmt.Sprintf("compact-now: queued for %s: when this turn ends, /compact (with hooks.compact clear: %s instead)", name, strings.Join(cmds, " and ")), true}
+// Queued is QueuedWith the default texts.
+func Queued(name string, cmds []string) Result { return QueuedWith(system.Roles{}, name, cmds) }
+
+// QueuedWith is the end when the marker is left: the text compact-queued, with the compact command (the text
+// compact-command) and cmds, what hooks.compact clear types instead of it.
+func QueuedWith(r system.Roles, name string, cmds []string) Result {
+	return Result{0, r.Text("compact-queued", map[string]string{"name": name, "compact": r.Text("compact-command", nil), "typed": strings.Join(cmds, " and ")}), true}
 }
