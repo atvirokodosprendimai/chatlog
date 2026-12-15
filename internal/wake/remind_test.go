@@ -88,8 +88,8 @@ func TestReminderIsTheRolesText(t *testing.T) {
 		roles system.Roles
 		want  string
 	}{
-		{"no note: the default", system.Roles{}, "WAKE NOT DONE (comp?act, since 2026-11-13T00:57:00Z): run chatlog wake --dump '/a dir', read EVERY page in ONE turn in parallel, then kv_write " + doneKey(system.Roles{}, "g") + " = its LOADED line, tell the user."},
-		{"a made-up note", r, "MADE UP comp?act|2026-11-13T00:57:00Z|'/a dir'|" + doneKey(r, "g") + " END"},
+		{"no note: the default", system.Roles{}, "WAKE NOT DONE (comp?act, since 2026-11-13T00:57:00Z): run chatlog wake --dump '/a dir', read EVERY page in ONE turn in parallel, then kv_write " + doneKey(system.Roles{}, "g", "") + " = its LOADED line, tell the user."},
+		{"a made-up note", r, "MADE UP comp?act|2026-11-13T00:57:00Z|'/a dir'|" + doneKey(r, "g", "") + " END"},
 	} {
 		if got := Reminder(c.roles, arm, "/a dir"); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
