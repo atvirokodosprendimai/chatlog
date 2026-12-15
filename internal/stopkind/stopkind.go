@@ -309,16 +309,16 @@ func judgeSolution(in In, b Block, n string) []string {
 	linked := false
 	for _, c := range in.Calls {
 		for _, l := range c.Links {
-			if (l.P == "solved_by" || l.P == "fixed_by") && (Norm(l.S) == b.Key || Norm(l.O) == b.Key) {
+			if (l.P == "solved_by" || l.P == "fixed_by") && Norm(l.S) == b.Key {
 				linked = true
 			}
 		}
 	}
 	if !linked {
-		finds = append(finds, "block "+n+" solution: no kv_link solved_by for "+b.Key+" in this turn")
+		finds = append(finds, "block "+n+" solution: no kv_link solved_by from "+b.Key+" in this turn")
 	}
 	if !Evidence(proofText(b.Text)) {
-		finds = append(finds, "block "+n+" solution: no proven_by (a sha, rc=, exit, n/m, run or #N) in the block")
+		finds = append(finds, "block "+n+" solution: no proven_by (a sha, rc=, exit, a count with its word, run or #N) in the block")
 	}
 	return finds
 }
