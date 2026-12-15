@@ -273,11 +273,18 @@ func TestWindowNoteReadsTheGlobalNote(t *testing.T) {
 	if _, err := st.KVWrite(t.Context(), store.GlobalProject, map[string]string{"global/boot/follow/1": "zone/north 0"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Contains(got, "zone/north") {
-		t.Fatalf("follow lines under boot/: %q %v", got, err)
+	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Contains(got.All, "zone/north") || len(got.Own) != 0 {
+		t.Fatalf("follow lines under boot/: the global line is in All and never in Own: %+v %v", got, err)
 	}
-	if got, err := followPrefixes(t.Context(), c, "p", system.Roles{}); err != nil || slices.Contains(got, "zone/north") {
-		t.Fatalf("the default wake prefix holds no such line: %q %v", got, err)
+	// the project's own follow line is in both lists; the own list holds only it
+	if _, err := st.KVWrite(store.WithOwn(t.Context(), "p"), "p", map[string]string{"boot/follow/2": "zone/south 0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", boot); err != nil || !slices.Equal(got.All, []string{"zone/north", "zone/south"}) || !slices.Equal(got.Own, []string{"zone/south"}) {
+		t.Fatalf("follow lines of both layers, and the project's own alone: %+v %v", got, err)
+	}
+	if got, err := followPrefixes(t.Context(), c, "p", system.Roles{}); err != nil || slices.Contains(got.All, "zone/north") || len(got.Own) != 0 {
+		t.Fatalf("the default wake prefix holds no such line: %+v %v", got, err)
 	}
 }
 

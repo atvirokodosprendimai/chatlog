@@ -26,7 +26,7 @@ func translateIn(in TranslateIn) domain.TranslateIn {
 		GlobalProject:   store.GlobalProject,
 		Followed:        func(scope string) bool { return knowpush.Followed(f.Roles, f.Follows, scope) },
 		KnowledgeLine:   func(key string) string { return knowpush.Line(key, "") },
-		OwnNode:         func(scope string) bool { return ownNode(f.Roles, f.Follows, scope) },
+		OwnNode:         func(scope string) bool { return ownNode(f.Roles, f.OwnFollows, scope) },
 	}
 }
 

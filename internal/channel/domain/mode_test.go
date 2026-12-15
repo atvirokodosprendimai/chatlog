@@ -111,3 +111,36 @@ func TestTranslateModes(t *testing.T) {
 		})
 	}
 }
+
+// In ModeScoped the own node alone decides: a line scoped to it is sent although the wake's follow check says no, and a
+// nil OwnNode reads as no node being own (the line is skipped, nothing panics). In ModeAll the follow check still holds.
+func TestTranslateScopedDecidesByTheOwnNodeAlone(t *testing.T) {
+	line := []byte(`{"project":"global","prefix":"knowledge","seq":0,"key":"memo/x","kind":"memo","item":"knowledge: memo/x - head","islands":["north"]}`)
+	north := func(scope string) bool { return scope == "north" }
+	for _, c := range []struct {
+		name string
+		own  func(string) bool
+		mode Mode
+		send bool
+		skip string
+	}{
+		{"scoped: the own node's line is sent though the follow check says no", north, ModeScoped, true, ""},
+		{"scoped: a nil OwnNode: no node is own", nil, ModeScoped, false, "knowledge mode scoped:"},
+		{"all: the follow check still skips a scope the wake does not follow", north, ModeAll, false, "scoped knowledge (north) this session's wake does not follow"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := TranslateIn{Line: line, Filter: Filter{Projects: []string{"0a1b2c3d"}, Knowledge: true, Mode: c.mode},
+				KnowledgePrefix: "knowledge", GlobalPrefix: "global/", GlobalProject: "global",
+				Followed:      func(string) bool { return false },
+				OwnNode:       c.own,
+				KnowledgeLine: func(k string) string { return "told " + k }}
+			out := Translate(in)
+			if out.Send != c.send {
+				t.Fatalf("send %v, want %v (skip %q)", out.Send, c.send, out.Skip)
+			}
+			if !c.send && !strings.HasPrefix(out.Skip, c.skip) {
+				t.Errorf("skip %q, want it to start %q", out.Skip, c.skip)
+			}
+		})
+	}
+}

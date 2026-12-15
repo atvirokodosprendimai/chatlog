@@ -107,7 +107,7 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 			return []string{out.Key}, err
 		}}
 	if in.Channel.Knowledge {
-		run.Follows = func(ctx context.Context) ([]string, error) {
+		run.Follows = func(ctx context.Context) (channel.FollowsOut, error) {
 			return followPrefixes(ctx, in.Client, in.Here.Key, in.Channel.Roles)
 		}
 		run.Window = func(ctx context.Context) (string, error) { return windowNote(ctx, in.Client, in.Channel.Roles) }
@@ -119,17 +119,21 @@ func channelFor(in channelForIn) (*channel.RunIn, error) {
 }
 
 // followPrefixes reads the wake list of this project through the server (the global layer, then the project's own,
-// both under the wake role's prefix) and returns the prefixes of its follow lines, as `chatlog wake` reads them.
-func followPrefixes(ctx context.Context, c *api.Client, project string, roles system.Roles) ([]string, error) {
+// both under the wake role's prefix) and returns the prefixes of its follow lines, as `chatlog wake` reads them: All
+// those of both layers, Own those of the project's own layer alone (the same layering with no global rows), which is
+// where the session's own node comes from.
+func followPrefixes(ctx context.Context, c *api.Client, project string, roles system.Roles) (channel.FollowsOut, error) {
 	global, err := c.KVRead(ctx, api.KVReadRequest{Project: store.GlobalProject, Prefixes: []string{wake.ListPrefixFor(roles)}})
 	if err != nil {
-		return nil, err
+		return channel.FollowsOut{}, err
 	}
 	own, err := c.KVRead(ctx, api.KVReadRequest{Project: project, Prefixes: []string{wake.ProjectListPrefixFor(roles)}})
 	if err != nil {
-		return nil, err
+		return channel.FollowsOut{}, err
 	}
-	return wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project, Roles: roles}).FollowPrefixes(), nil
+	all := wake.Layer(wake.LayerIn{Global: global, Own: own, Project: project, Roles: roles}).FollowPrefixes()
+	mine := wake.Layer(wake.LayerIn{Own: own, Project: project, Roles: roles}).FollowPrefixes()
+	return channel.FollowsOut{All: all, Own: mine}, nil
 }
 
 // windowNote reads the knowledge window note (channel.KnowledgeWindowNote of the roles) through the server: its value,
