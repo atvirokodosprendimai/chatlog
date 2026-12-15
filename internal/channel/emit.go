@@ -40,6 +40,10 @@ type RunIn struct {
 	// Coord, when set, reads the note CoordNotePrefix+<agent> of a project (the id of the session that coordinates the
 	// agent; "" when there is none). An error is the same as no note (the push is sent as before) and is logged once.
 	Coord func(ctx context.Context, project, agent string) (string, error)
+	// Born, when set, reads the SessionStart source of a coordinator session ("" when it recorded none). It is asked
+	// only for an agent push whose coordinator is not this session: a coordinator that began by clear or compact may be
+	// this session's successor, so its pushes are sent. An error is read as a clear (the push is sent) and logged once.
+	Born func(ctx context.Context, session string) (string, error)
 }
 
 // Run sends every wanted line appended to the file after Run started, until ctx ends (its error is returned) or the
@@ -95,6 +99,21 @@ func Run(ctx context.Context, in RunIn) error {
 				return ""
 			}
 			return v
+		}
+	}
+	var born func(session string) string
+	if in.Born != nil {
+		saidBorn := false
+		born = func(session string) string {
+			v, err := in.Born(ctx, session)
+			if err == nil {
+				return v
+			}
+			if !saidBorn {
+				log("channel: how coordinator session " + session + " began is not readable (" + err.Error() + "); its agents' pushes are sent")
+				saidBorn = true
+			}
+			return bornOnError
 		}
 	}
 	for {
@@ -161,7 +180,7 @@ func Run(ctx context.Context, in RunIn) error {
 				log("channel: dropped " + strconv.Itoa(got.Dropped) + " bytes of a line with no newline")
 			}
 			for _, line := range got.Lines {
-				out := Translate(TranslateIn{Line: line, Filter: filter, Coord: coord})
+				out := Translate(TranslateIn{Line: line, Filter: filter, Coord: coord, Born: born})
 				if !out.Send {
 					continue
 				}
