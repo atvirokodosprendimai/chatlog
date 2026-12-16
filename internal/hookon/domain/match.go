@@ -27,6 +27,7 @@ type MatchIn struct {
 	Command      string
 	Words        string
 	Session      string
+	AgentID      string // the subagent that makes the call, "" for the main thread's (prompt and stop events have none)
 	Notes        []Note
 	Free         bool
 }
