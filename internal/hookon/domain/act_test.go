@@ -142,8 +142,8 @@ func orEmpty(f []firedRow) []firedRow {
 func TestHitCountAndActs(t *testing.T) {
 	hit := func(n Note, key, when string) Hit { return Hit{Note: n, Key: key, When: when} }
 	w := Read{Key: "k", Window: 3}
-	counts := map[string]int64{"k": 9, "g": 1}
-	windowed := map[Read]int64{w: 4}
+	counts := map[string]int64{"k": 9, "g": 1, "j": 1}
+	windowed := map[Read]int64{w: 4, {Key: "j", Window: 3}: 4}
 	before := map[string]int64{"k": 7}
 	for _, c := range []struct {
 		name  string
@@ -162,7 +162,7 @@ func TestHitCountAndActs(t *testing.T) {
 		{"a max under the count", hit(Note{Max: 8}, "k", ""), 9, false},
 		{"a max reads the count before the write", hit(Note{Max: 8, Before: true}, "k", ""), 7, true},
 		{"a max reads the window's count", hit(Note{Max: 5, Window: 3}, "k", ""), 4, true},
-		{"a max under the window's count", hit(Note{Max: 3, Window: 3}, "k", ""), 4, false},
+		{"a max under the window's count, the whole total under it", hit(Note{Max: 3, Window: 3}, "j", ""), 4, false},
 		{"a when gate at 0 stops a max too", hit(Note{Max: 9}, "k", "none"), 9, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
