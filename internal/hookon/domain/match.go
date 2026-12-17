@@ -62,7 +62,7 @@ func Match(in MatchIn) MatchOut {
 	session := sessionRX.MatchString(in.Session)
 	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
-		if n.Event != in.Event || !ActorActs(ActorActsIn{Actor: n.Actor, AgentID: in.AgentID}).Acts || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
+		if n.Event != in.Event || !ActorActs(ActorActsIn{Actor: n.Actor, AgentID: in.AgentID}).Acts || !EntryActs(EntryActsIn{Entry: n.Entry, Entrypoint: in.Entrypoint}).Acts || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
 			continue
 		}
 		q := text

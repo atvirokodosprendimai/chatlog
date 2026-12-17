@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Atviro kodo sprendimai
+
+package domain
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestEntryActsTable(t *testing.T) {
+	for _, entry := range []string{"", "any", "cli", "sdk", "bogus"} {
+		for _, ep := range []string{"cli", "sdk-cli", "sdk-ts", "", "odd", "CLI"} {
+			want := map[string]bool{
+				"":      true,
+				"any":   true,
+				"cli":   strings.HasPrefix(ep, "cli"),
+				"sdk":   strings.HasPrefix(ep, "sdk"),
+				"bogus": false,
+			}[entry]
+			if got := EntryActs(EntryActsIn{Entry: entry, Entrypoint: ep}).Acts; got != want {
+				t.Errorf("entry %q entrypoint %q: Acts %v, want %v", entry, ep, got, want)
+			}
+		}
+	}
+	// the promise, spelled out: an unknown entrypoint is acted on by no cli or sdk note
+	for _, entry := range []string{"cli", "sdk"} {
+		for _, ep := range []string{"", "odd", "CLI"} {
+			if EntryActs(EntryActsIn{Entry: entry, Entrypoint: ep}).Acts {
+				t.Errorf("entry %q acted on unknown entrypoint %q", entry, ep)
+			}
+		}
+	}
+}
+
+func TestEntryParseEntry(t *testing.T) {
+	for _, c := range []struct {
+		word string
+		ok   bool
+	}{{"any", true}, {"cli", true}, {"sdk", true}, {"", false}, {"Cli", false}, {"both", false}, {"sdk-cli", false}} {
+		got := ParseEntry(ParseEntryIn{Word: c.word})
+		if got.OK != c.ok || c.ok && got.Entry != c.word || !c.ok && got.Entry != "" {
+			t.Errorf("%q: got %+v, want ok %v", c.word, got, c.ok)
+		}
+	}
+}
+
+func TestEntryParseReadsOnEveryEvent(t *testing.T) {
+	for _, event := range []string{"prompt", "pretool", "posttool", "denied", "stop", "substop"} {
+		for _, entry := range []string{"any", "cli", "sdk"} {
+			base := "hook/on/" + event + "/a"
+			ns := notesOf(t, base, "on", base+"/action", "say x", base+"/entry", entry)
+			if len(ns) != 1 || ns[0].Entry != entry {
+				t.Errorf("%s entry=%s: notes %+v", event, entry, ns)
+			}
+		}
+	}
+}
+
+func TestEntryParseBadWordsKeepTheNoteOff(t *testing.T) {
+	for _, event := range []string{"prompt", "pretool", "stop"} {
+		for _, word := range []string{"", "Cli", "both", "sdk-cli"} {
+			base := "hook/on/" + event + "/a"
+			p := parse(base, "on", base+"/action", "say x", base+"/entry", word)
+			if len(p.Notes) != 0 || !slices.Equal(p.Bad, []string{base + "/entry"}) {
+				t.Errorf("%s entry=%q: notes %v bad %v", event, word, names(p.Notes), p.Bad)
+			}
+		}
+	}
+}
+
+func TestEntryMatchSkipsByEntrypoint(t *testing.T) {
+	notes := notesOf(t, "hook/on/pretool/d", "on", "hook/on/pretool/d/tool", "Bash", "hook/on/pretool/d/action", "deny no", "hook/on/pretool/d/entry", "cli")
+	hit := func(entrypoint string) bool {
+		in := MatchIn{Event: "pretool", Tool: "Bash", Text: "ls", Session: "s1", Entrypoint: entrypoint, Notes: notes}
+		return len(Match(in).Hits) == 1
+	}
+	if hit("sdk-cli") || hit("") {
+		t.Errorf("a cli note acted on sdk-cli or on an unknown entrypoint")
+	}
+	if !hit("cli") {
+		t.Errorf("a cli note did not act on cli")
+	}
+}
+
+func TestEntrySkippedNoteMovesNothing(t *testing.T) {
+	notes := notesOf(t, "hook/on/posttool/i", "on", "hook/on/posttool/i/action", "inc", "hook/on/posttool/i/entry", "cli")
+	in := MatchIn{Event: "posttool", Tool: "Bash", Text: "x", Session: "s1", Entrypoint: "sdk-cli", Notes: notes}
+	out := Match(in)
+	if len(out.Hits) != 0 || len(out.Moves) != 0 || len(out.Keys) != 0 || len(out.Resets) != 0 {
+		t.Errorf("skipped by entry: %+v", out)
+	}
+	in.Entrypoint = "cli"
+	if out := Match(in); len(out.Hits) != 1 || out.Moves[ckey("i", "s1", "x")] != 1 {
+		t.Errorf("cli call: %+v", out)
+	}
+}
