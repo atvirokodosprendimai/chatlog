@@ -379,7 +379,10 @@ Known limits (found in review, accepted):
   every event.
 - PROMISE: an empty or other entrypoint is unknown: `cli` and `sdk` notes do not act on it. A note without `entry`, or
   with `any`, answers byte for byte as before.
-- DEFERRED: no per-value list beyond the two prefixes; a new entrypoint word counts as unknown until it is named.
+- DEFERRED: no per-value list beyond the two prefixes; a new entrypoint word counts as unknown until it is named. Claude
+  Code's other entrypoints (an IDE or desktop session, for example) are unknown to cli and sdk today, so a cli note does
+  not act there: check the session's real CLAUDE_CODE_ENTRYPOINT before relying on a cli gate. A word that merely starts
+  with cli (e.g. client) counts as cli.
 
 ## match command (internal/shellwords/command_words.md)
 

@@ -559,7 +559,10 @@ word) must not refuse a `claude -p` fleet agent, whose first prompt has no go wo
   hook client that does not forward it, a test) is unknown, and a gate never fires on what it cannot name. A note without
   `entry`, or with `any`, acts exactly as before.
 - DEFERRED, on purpose: no per-value list beyond the two prefixes `cli` and `sdk`; a new entrypoint word (for example a
-  future IDE one) counts as unknown until it is named.
+  future IDE one) counts as unknown until it is named. Claude Code's other entrypoints (an IDE or desktop session, for
+  example) are unknown to `cli` and `sdk` today, so a `cli` note does not act there: check the session's real
+  `CLAUDE_CODE_ENTRYPOINT` before relying on a `cli` gate. The prefix is not a word match: a word that merely starts with
+  `cli` (for example `client`) counts as `cli`.
 
 ### First-use help (role `first_tools`)
 
