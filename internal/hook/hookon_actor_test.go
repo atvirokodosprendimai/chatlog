@@ -48,6 +48,33 @@ func TestHookActorMainDenyAtPreToolUse(t *testing.T) {
 	}
 }
 
+func TestHookActorSubDenyAtPreToolUse(t *testing.T) {
+	pre := func(r *rig, id, aid string) string {
+		return r.raw("PreToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":%q,"tool_input":{"command":"ls x"}%s}`, id, agent(aid)))
+	}
+	notes := []string{"hook/on/pretool/d", "on", "hook/on/pretool/d/tool", "Bash", "hook/on/pretool/d/action", "deny no way", "hook/on/pretool/d/actor", "sub", "hook/on/pretool/d/lift", "never"}
+
+	sub := newRig(t)
+	sub.off("ingest")
+	sub.kv(notes...)
+	if got := pre(sub, "t1", "a1"); !strings.Contains(got, `"permissionDecision":"deny"`) || !strings.Contains(got, "no way") {
+		t.Fatalf("a subagent's call is denied by an actor=sub note: %s", got)
+	}
+	if want := []string{"pretool/d | deny key=" + sha16("ls x") + " count=0"}; !slices.Equal(sub.hookOnRows(), want) {
+		t.Fatalf("rows %v, want %v", sub.hookOnRows(), want)
+	}
+
+	main := newRig(t)
+	main.off("ingest")
+	main.kv(notes...)
+	if got := pre(main, "t2", ""); strings.Contains(got, "deny") || strings.Contains(got, "no way") {
+		t.Fatalf("the main session's call is not denied by an actor=sub note: %s", got)
+	}
+	if rows := main.hookOnRows(); len(rows) != 0 {
+		t.Fatalf("a note skipped by actor logged a HookOn row for d: %v", rows)
+	}
+}
+
 func TestHookActorMainIncAtPostToolUse(t *testing.T) {
 	post := func(r *rig, aid string) {
 		r.raw("PostToolUse", fmt.Sprintf(`{"session_id":"s1","tool_name":"Bash","tool_use_id":"u1","tool_input":{"command":"ls x"},"tool_response":{"stdout":"a"}%s}`, agent(aid)))
