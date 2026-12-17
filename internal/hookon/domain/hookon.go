@@ -49,6 +49,10 @@ type Note struct {
 	// Actor says which calls the note acts on: "" or any: every call; main: only the main thread's (no agent id); sub:
 	// only a subagent's.
 	Actor string
+	// Entry says which sessions the note acts in, by the session's CLAUDE_CODE_ENTRYPOINT: "" or any: every session;
+	// cli: only an interactive one (entrypoint cli...); sdk: only claude -p or an SDK run (entrypoint sdk...). An empty or
+	// other entrypoint is unknown: cli and sdk notes do not act on it (entry.go).
+	Entry string
 }
 
 // KV is one kv note as Parse reads it: its key and its value.
@@ -176,7 +180,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "notin", "key", "counter", "count", "max", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor":
+	case "in", "notin", "key", "counter", "count", "max", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor", "entry":
 		return true
 	}
 	return false
@@ -354,6 +358,13 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 			n.Actor = a.Actor
 		} else {
 			bad = append(bad, key("actor")) // any, main or sub: other words are said, not guessed
+		}
+	}
+	if v, ok := p["entry"]; ok {
+		if e := ParseEntry(ParseEntryIn{Word: v}); e.OK {
+			n.Entry = e.Entry
+		} else {
+			bad = append(bad, key("entry")) // any, cli or sdk: other words are said, not guessed
 		}
 	}
 	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Max > 0 || n.Window != 0 || n.Before || n.When != "") {

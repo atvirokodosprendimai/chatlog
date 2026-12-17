@@ -107,7 +107,7 @@ func (d Deps) hookOn(ctx context.Context, in Input, kvs []store.KV, read bool) (
 		return out, errors.Join(errs...)
 	}
 	m := hookon.MatchIn{Event: event, Tool: in.ToolName, Input: in.ToolInput, Prompt: in.Prompt, Session: in.SessionID, AgentID: in.AgentID, Notes: notes,
-		Description: hookon.Description(in.ToolName, in.ToolInput), Roles: d.roles}
+		Description: hookon.Description(in.ToolName, in.ToolInput), Roles: d.roles, Entrypoint: d.Entrypoint}
 	switch in.Event {
 	case "PostToolUse":
 		m.Result = text(in.ToolResponse)

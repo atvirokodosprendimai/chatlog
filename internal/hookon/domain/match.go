@@ -28,6 +28,7 @@ type MatchIn struct {
 	Words        string
 	Session      string
 	AgentID      string // the subagent that makes the call, "" for the main thread's (prompt and stop events have none)
+	Entrypoint   string // the session's CLAUDE_CODE_ENTRYPOINT as the hook read it (client env, or the forwarded field), "" unknown
 	Notes        []Note
 	Free         bool
 }
@@ -61,7 +62,7 @@ func Match(in MatchIn) MatchOut {
 	session := sessionRX.MatchString(in.Session)
 	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
-		if n.Event != in.Event || !ActorActs(ActorActsIn{Actor: n.Actor, AgentID: in.AgentID}).Acts || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
+		if n.Event != in.Event || !ActorActs(ActorActsIn{Actor: n.Actor, AgentID: in.AgentID}).Acts || !EntryActs(EntryActsIn{Entry: n.Entry, Entrypoint: in.Entrypoint}).Acts || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
 			continue
 		}
 		q := text
