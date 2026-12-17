@@ -27,6 +27,7 @@ type MatchIn struct {
 	Command      string
 	Words        string
 	Session      string
+	AgentID      string // the subagent that makes the call, "" for the main thread's (prompt and stop events have none)
 	Notes        []Note
 	Free         bool
 }
@@ -60,7 +61,7 @@ func Match(in MatchIn) MatchOut {
 	session := sessionRX.MatchString(in.Session)
 	reset, keys, windows, before := map[string]bool{}, map[string]bool{}, map[Read]bool{}, map[string]bool{}
 	for _, n := range in.Notes {
-		if n.Event != in.Event || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
+		if n.Event != in.Event || !ActorActs(ActorActsIn{Actor: n.Actor, AgentID: in.AgentID}).Acts || !n.matches(in) || (n.Action == "deny" || n.DenyRag) && in.Free {
 			continue
 		}
 		q := text

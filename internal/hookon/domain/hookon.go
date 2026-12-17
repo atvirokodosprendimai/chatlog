@@ -45,6 +45,9 @@ type Note struct {
 	// Mode is an attention or kind note's at stop: log (the default) records the verdict and lets the stop pass, block
 	// refuses a stop that fails the check (hookon_words.md, "attention" and "kind").
 	Mode string
+	// Actor says which calls the note acts on: "" or any: every call; main: only the main thread's (no agent id); sub:
+	// only a subagent's.
+	Actor string
 }
 
 // KV is one kv note as Parse reads it: its key and its value.
@@ -172,7 +175,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny":
+	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor":
 		return true
 	}
 	return false
@@ -333,6 +336,13 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 			bad = append(bad, key("mode")) // only attention and kind have a verdict to log or to block on
 		} else {
 			n.Mode = v
+		}
+	}
+	if v, ok := p["actor"]; ok {
+		if a := ParseActor(ParseActorIn{Word: v}); a.OK {
+			n.Actor = a.Actor
+		} else {
+			bad = append(bad, key("actor")) // any, main or sub: other words are said, not guessed
 		}
 	}
 	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {

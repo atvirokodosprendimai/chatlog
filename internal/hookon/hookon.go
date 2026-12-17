@@ -105,6 +105,7 @@ type MatchIn struct {
 	ToolsUnknown bool
 	Answer       string
 	Session      string
+	AgentID      string // the subagent that makes the call (the hook input's agent_id), "" for the main thread's
 	Notes        []Note
 	Roles        system.Roles
 }
@@ -123,7 +124,7 @@ func Match(in MatchIn) MatchOut {
 	cmd := know.BashCommand(in.Tool, in.Input)
 	return domain.Match(domain.MatchIn{Event: in.Event, Tool: in.Tool, Text: text, Result: in.Result, Failed: in.Failed,
 		Description: in.Description, Tools: in.Tools, ToolsUnknown: in.ToolsUnknown, Answer: in.Answer, Command: cmd, Words: wordsOf(cmd, in.Notes, in.Event),
-		Session: in.Session, Notes: in.Notes, Free: free})
+		Session: in.Session, AgentID: in.AgentID, Notes: in.Notes, Free: free})
 }
 
 // ActIn is the hits, the counts read after the write (whole by key, Windowed by key and window) and before it (Before,
