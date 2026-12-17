@@ -181,10 +181,10 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `counter`: the name whose counter this note reads and moves; default its own. Two notes of one name under two events
     share one counter, as `posttool/fail` and `pretool/fail` below.
   - `count`: N, 1 or more: the note acts only when the counter for this key is N or more.
-  - `max`: N, 1 to 1000000000, on a reading note (say, deny, rag, block, push: every action `count` is allowed on): the
-    note acts only when its count (the one `count` reads: the window's, the count before the write with `before`, else the
-    whole total) is N or less; with `count` too, both hold. Bad on inc, dec, reset, attention and kind, and below `count`
-    (below, "max").
+  - `max`: N, 1 to 1000000000, on a reading note (say, deny, rag, block, push): the note acts only when its count
+    (the one `count` reads: the window's, the count before the write with `before`, else the whole total) is N or less;
+    with `count` too, both hold. Bad on inc, dec, reset and pop (key `/max`), on attention and kind (key `/action`),
+    and below `count` (below, "max").
   - `window`: DUR, a Go duration from 1s to 720h, on a reading note (say, deny, rag): its count is the number of events
     of its counter's key in the last DUR by the hook's clock, not the whole total (below). Bad on inc, dec and reset.
   - `minscore`: a rag note only: the least score a key is said with, 0 to 1; default 0.70 (below).
@@ -544,13 +544,14 @@ refuse a local subagent's calls. `actor = main` keeps it off them.
 Why: `count` says "N or more", never "N or less", so a reminder meant for the first mention of a word in a session
 could not be written as notes. `max` is the upper bound.
 
-- `max = N`, N a whole number from 1 to 1000000000, on a reading note (every action `count` is allowed on: say, deny,
-  rag, block, push), on any event. The note acts only when its count is N or less; the count is the one `count` reads
+- `max = N`, N a whole number from 1 to 1000000000, on a reading note (say, deny, rag, block, push), on any event. The
+  note acts only when its count is N or less; the count is the one `count` reads
   (the window's, the count before the write with `before`, else the counter's whole total). With `count` too, both hold:
   `count` <= the count <= `max`. No `max` is as before, byte for byte.
 - Bad (the note stays off and its `/max` key is named at the next prompt, as for `count`): a word, 0 or a number over
-  1000000000; a `max` below `count`; a `max` on `inc`, `dec` or `reset` (the count is read after the one write); a `max`
-  on `attention` or `kind` (key `/action`: they read no counter).
+  1000000000; a `max` below `count`; a `max` on `inc`, `dec` or `reset` (the count is read after the one write), or on
+  `pop` (it reads a queue, not a counter, so a bound on its count would say nothing). A `max` on `attention` or `kind`
+  is bad with the key `/action` instead (they read no counter).
 - A note with `max` and no session id has no counter: it passes, as a counted note does.
 - A note held back by `max` is as a note whose count is short: no say, no deny, no `HookOn` row.
 - Example (made-up word WORD): said on the first prompt with WORD in a session only. The `inc` moves first in the
@@ -561,10 +562,9 @@ could not be written as notes. `max` is the upper bound.
   "hook/on/prompt/firstsay/max": "1", "hook/on/prompt/firstsay/action": "say load the WORD examples before the first step"}`.
 - PROMISE: a note with `max` N never acts on an event whose count is over N, and acts exactly as before when `max` is
   absent.
-- DEFERRED, on purpose: no `max` on `pop`, `attention` or `kind`; the count and the say are read in one event but two
-  parallel prompts of one session may both see count 1 (the same two-transaction limit `before` documents); an older
-  binary marks a `/max` note bad (a parameter it does not know), so it stays off, and keeps the `inc` note running:
-  nothing is said.
+- DEFERRED, on purpose: two parallel prompts of one session may both see count 1 (the same two-transaction limit
+  `before` documents); an older binary marks a `/max` note bad (a parameter it does not know), so it stays off, and keeps
+  the `inc` note running: nothing is said.
 
 ### First-use help (role `first_tools`)
 

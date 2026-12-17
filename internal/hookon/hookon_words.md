@@ -22,7 +22,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   - `key`: input (default), tool, none or similar, else bad.
   - `counter`: the name shape `^[a-z0-9-]{1,32}$`, else bad; default the note's own name.
   - `count`: a base-10 integer from 1 to 1000000000, else bad; absent = no threshold (0).
-  - `max`: a base-10 integer from 1 to 1000000000, else bad; absent = no upper bound; below `count` is bad.
+  - `max`: a base-10 integer from 1 to 1000000000, else bad; absent = no upper bound; below `count` is bad; bad on inc, dec, reset and pop (key `/max`) and on attention and kind (key `/action`).
   - `action`: the first word is say, deny, inc, dec, reset or rag. say and deny need a TEXT (the rest, trimmed, not
     empty); rag takes prefixes (below, "rag, similar, minscore, miss").
     inc, dec and reset take at most one more word, a kv KEY. Anything else is bad. A note on with no action is bad
@@ -371,16 +371,16 @@ Known limits (found in review, accepted):
 ## max (docs/hooks.md, "max")
 
 - Parse: `max` is a base-10 integer from 1 to 1000000000, on any event, on a reading note (say, deny, rag, block, push);
-  absent is no bound. A word, 0, a number over 1000000000, a `max` below `count`, and a `max` on inc, dec, reset,
-  attention or kind (key `/action`, as `count`) are bad: the `/max` key is named and the note stays off.
+  absent is no bound. A word, 0, a number over 1000000000, a `max` below `count`, and a `max` on inc, dec, reset or pop
+  are bad with the key `/max`; a `max` on attention or kind is bad with the key `/action` (as `count`): the note stays off.
 - Match: a note with `max` needs its own counter, as a counted note: with no session id it has none and passes.
 - Act: the hit's count is the one `count` reads (CountIn: the window's, the count before the write with `before`, else the
   whole total). With `max` M the hit acts only when count <= M; with `count` too, N <= count <= M. A hit held back is as a
   hit whose count is short: no say, no deny, no row. A note without `max` answers byte for byte as before.
 - PROMISE: a note with `max` N never acts on an event whose count is over N, and acts exactly as before when `max` is
   absent.
-- DEFERRED: no `max` on pop, attention or kind; two parallel prompts of one session may both read count 1 (the
-  two-transaction limit `before` documents); an older binary marks a `/max` note bad and keeps the inc note running:
+- DEFERRED: two parallel prompts of one session may both read count 1 (the two-transaction limit `before` documents);
+  an older binary marks a `/max` note bad and keeps the inc note running:
   nothing is said.
 
 ## match command (internal/shellwords/command_words.md)
