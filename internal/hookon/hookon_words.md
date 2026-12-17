@@ -11,7 +11,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
 - A parameter name not in {tool, in, notin, out, err, key, counter, count, window, action, minscore, miss, before, when,
-  intent, deny, match, lift, actor} is bad and keeps its note off (whether or not the note is on). A parameter the event does
+  intent, deny, match, lift, actor, max} is bad and keeps its note off (whether or not the note is on). A parameter the event does
   not have is the same: `tool` and `match` only on pretool/posttool/denied, `out` only on posttool/denied, `err` only
   on posttool, `key=tool` only on a tool event, `intent`, `deny` and `lift` only on pretool; `minscore` and `miss`
   only on a rag note, `deny` only on a rag note, `lift` only on a deny note.
@@ -22,11 +22,12 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   - `key`: input (default), tool, none or similar, else bad.
   - `counter`: the name shape `^[a-z0-9-]{1,32}$`, else bad; default the note's own name.
   - `count`: a base-10 integer from 1 to 1000000000, else bad; absent = no threshold (0).
+  - `max`: a base-10 integer from 1 to 1000000000, else bad; absent = no upper bound; below `count` is bad; bad on inc, dec, reset and pop (key `/max`) and on attention and kind (key `/action`).
   - `action`: the first word is say, deny, inc, dec, reset or rag. say and deny need a TEXT (the rest, trimmed, not
     empty); rag takes prefixes (below, "rag, similar, minscore, miss").
     inc, dec and reset take at most one more word, a kv KEY. Anything else is bad. A note on with no action is bad
     (the `/action` key is named): it could do nothing.
-  - `count` on inc, dec or reset is bad: the count is read after the one write, so a moving note cannot be conditioned
+  - `count` or `max` on inc, dec or reset is bad: the count is read after the one write, so a moving note cannot be conditioned
     on it without a second read (the contract's order: moves first, then the counts of say and deny).
 - A note with any bad key stays off; the bad keys are returned sorted, each once. The notes on are returned sorted by
   event, then name.
@@ -44,7 +45,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
   `none` the empty text. Its hash: the first 16 hex of sha256 of the key text.
 - The counter key: `counter/hook/<counter>/<session>/<hash>`, only when the session matches `^[A-Za-z0-9-]{1,64}$`;
   else there is none. A moving note with an explicit KEY moves that KEY (session or not).
-- A hit that needs its own counter (a count threshold, or a move without KEY) and has none is dropped: it passes.
+- A hit that needs its own counter (a count threshold, a max, or a move without KEY) and has none is dropped: it passes.
 - Moves: inc adds 1, dec subtracts 1 to the key; deltas on one key add up; a key whose deltas sum to 0 is left out.
   Resets: each reset key once. A key both reset and moved: the reset wins, the move is left out (one write cannot
   hold both; a reset means start again).
@@ -54,7 +55,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 ## Act (hits and counts after the moves in: context, deny, the rows)
 
 - For each hit in name order: count = Counts[key] (0 when absent).
-- A hit with a threshold N acts only when count >= N.
+- A hit with a threshold N acts only when count >= N, and a hit with a max M only when count <= M.
 - say: the TEXT with `{count}` and `{key}` (key text cut to 200 bytes) replaced; the texts are joined with a newline.
 - deny: only while no deny is chosen yet. It passes (does not act) when the turn was not read (HasTurn false: no
   transcript turn and no hook rows of the session, know.TurnFrom's Source none; like the
@@ -366,6 +367,23 @@ Known limits (found in review, accepted):
   that does not.
 - DEFERRED: no value names a particular subagent type or id; a deny's look back over the turn (`lift`) is not filtered by
   actor.
+
+## max (docs/hooks.md, "max")
+
+- Parse: `max` is a base-10 integer from 1 to 1000000000, on any event, on a reading note (say, deny, rag, block, push);
+  absent is no bound. A word, 0, a number over 1000000000, a `max` below `count`, and a `max` on inc, dec, reset or pop
+  are bad with the key `/max`; a `max` on attention or kind is bad with the key `/action` (as `count`): the note stays off.
+- Match: a note with `max` needs its own counter, as a counted note: with no session id it has none and passes.
+- Act: the hit's count is the one `count` reads (CountIn: the window's, the count before the write with `before`, else the
+  whole total). With `max` M the hit acts only when count <= M; with `count` too, N <= count <= M. A hit held back is as a
+  hit whose count is short: no say, no deny, no row. A note without `max` answers byte for byte as before.
+- Without `count`, `max N` includes a count of 0 (a note whose counter is 0 or absent acts); `count 1` with `max N` is the
+  "first N times" form.
+- PROMISE: a note with `max` N never acts on an event whose count is over N, and acts exactly as before when `max` is
+  absent.
+- DEFERRED: two parallel prompts of one session may both read count 1 (the two-transaction limit `before` documents);
+  an older binary marks a `/max` note bad and keeps the inc note running:
+  nothing is said.
 
 ## match command (internal/shellwords/command_words.md)
 

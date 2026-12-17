@@ -23,6 +23,9 @@ func TestAct(t *testing.T) {
 	rag := []string{"hook/on/posttool/r", "on", "hook/on/posttool/r/err", "yes", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/count", "4",
 		"hook/on/posttool/r/action", "rag known/", "hook/on/posttool/r/miss", "you keep failing here ({count} times)"}
 	denyRag := []string{"hook/on/pretool/r", "on", "hook/on/pretool/r/action", "rag known/", "hook/on/pretool/r/deny", "yes"}
+	maxDeny := []string{"hook/on/pretool/mx", "on", "hook/on/pretool/mx/action", "deny no", "hook/on/pretool/mx/max", "1"}
+	maxRag := []string{"hook/on/posttool/mx", "on", "hook/on/posttool/mx/err", "yes", "hook/on/posttool/mx/key", "similar", "hook/on/posttool/mx/max", "1", "hook/on/posttool/mx/action", "rag known/"}
+	maxFound := map[string][]Found{"mx": {{"known/bind", 0.8, ""}}}
 	post := MatchIn{Event: "posttool", Tool: "Bash", Text: "go test ./x", Failed: true, Session: "s1"}
 	pre := MatchIn{Event: "pretool", Tool: "Bash", Text: "go test ./x", Session: "s1"}
 	same := Call{ID: "t1", Tool: "Bash", Text: "go  test ./x"}
@@ -107,6 +110,10 @@ func TestAct(t *testing.T) {
 			"chatlog hook/on/pretool/fail: fail x3: recall first (seen chatlog hook/on/pretool/fail:)", "", []firedRow{{"fail", "deny", 3}}, nil, 0},
 		{"the key text in a say is cut at 200 bytes", []string{"hook/on/prompt/k", "on", "hook/on/prompt/k/action", "say {key}"}, MatchIn{Event: "prompt", Text: strings.Repeat("a", 300), Session: "s1"},
 			ActIn{}, nil, strings.Repeat("a", 200), "", "", []firedRow{{"k", "say", 0}}, nil, 0},
+		{"a deny with max 1 at count 2 is not chosen", maxDeny, pre, turn(same), map[string]int64{"mx": 2}, "", "", "", nil, nil, 0},
+		{"the same deny at count 1 is chosen", maxDeny, pre, turn(same), map[string]int64{"mx": 1}, "", "chatlog hook/on/pretool/mx: no", "", []firedRow{{"mx", "deny", 1}}, nil, 0},
+		{"a rag with max 1 at count 2 says nothing and has no found entry", maxRag, post, ActIn{Found: maxFound}, map[string]int64{"mx": 2}, "", "", "", nil, nil, 0},
+		{"the same rag at count 1 says its keys", maxRag, post, ActIn{Found: maxFound}, map[string]int64{"mx": 1}, "memory x1: known/bind", "", "", []firedRow{{"mx", "rag", 1}}, map[string]int{"mx": 1}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.in.Notes = notesOf(t, c.notes...)
@@ -142,8 +149,8 @@ func orEmpty(f []firedRow) []firedRow {
 func TestHitCountAndActs(t *testing.T) {
 	hit := func(n Note, key, when string) Hit { return Hit{Note: n, Key: key, When: when} }
 	w := Read{Key: "k", Window: 3}
-	counts := map[string]int64{"k": 9, "g": 1}
-	windowed := map[Read]int64{w: 4}
+	counts := map[string]int64{"k": 9, "g": 1, "j": 1}
+	windowed := map[Read]int64{w: 4, {Key: "j", Window: 3}: 4}
 	before := map[string]int64{"k": 7}
 	for _, c := range []struct {
 		name  string
@@ -158,6 +165,12 @@ func TestHitCountAndActs(t *testing.T) {
 		{"no threshold always acts", hit(Note{}, "k", ""), 9, true},
 		{"a when gate at 1 lets it act", hit(Note{}, "k", "g"), 9, true},
 		{"a when gate at 0 stops it", hit(Note{}, "k", "none"), 9, false},
+		{"a max at the count", hit(Note{Max: 9}, "k", ""), 9, true},
+		{"a max under the count", hit(Note{Max: 8}, "k", ""), 9, false},
+		{"a max reads the count before the write", hit(Note{Max: 8, Before: true}, "k", ""), 7, true},
+		{"a max reads the window's count", hit(Note{Max: 5, Window: 3}, "k", ""), 4, true},
+		{"a max under the window's count, the whole total under it", hit(Note{Max: 3, Window: 3}, "j", ""), 4, false},
+		{"a when gate at 0 stops a max too", hit(Note{Max: 9}, "k", "none"), 9, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := c.h.CountIn(counts, windowed, before); got != c.count {
@@ -167,6 +180,50 @@ func TestHitCountAndActs(t *testing.T) {
 				t.Errorf("acts %v, want %v", got, c.acts)
 			}
 		})
+	}
+}
+
+// A hit acts between its threshold and its max, both ends held; no max is no upper bound.
+func TestHitActsBetweenCountAndMax(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		n     Note
+		count int64
+		acts  bool
+	}{
+		{"max alone: at its max", Note{Max: 1}, 1, true},
+		{"max alone: over its max", Note{Max: 1}, 2, false},
+		{"max alone: a count of 0 is under it", Note{Max: 1}, 0, true},
+		{"count 2 max 3: below the count", Note{Count: 2, Max: 3}, 1, false},
+		{"count 2 max 3: at the count", Note{Count: 2, Max: 3}, 2, true},
+		{"count 2 max 3: at the max", Note{Count: 2, Max: 3}, 3, true},
+		{"count 2 max 3: over the max", Note{Count: 2, Max: 3}, 4, false},
+		{"no max: no upper bound", Note{Count: 2}, maxCount, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := Hit{Note: c.n, Key: "k"}
+			if got := h.Acts(map[string]int64{"k": c.count}, nil, nil); got != c.acts {
+				t.Errorf("acts %v at count %d, want %v", got, c.count, c.acts)
+			}
+		})
+	}
+}
+
+// The first-mention pair: an inc note and a say note with count 1 and max 1 on the same counter. Over three events that
+// name the word the say acts on the first only (the inc moves first, so the say reads 1, 2, 3).
+func TestFirstMentionSaysOnTheFirstEventOnly(t *testing.T) {
+	notes := notesOf(t, "hook/on/prompt/firstinc", "on", "hook/on/prompt/firstinc/in", "zebrafoo", "hook/on/prompt/firstinc/key", "none", "hook/on/prompt/firstinc/action", "inc",
+		"hook/on/prompt/firstsay", "on", "hook/on/prompt/firstsay/in", "zebrafoo", "hook/on/prompt/firstsay/key", "none", "hook/on/prompt/firstsay/counter", "firstinc",
+		"hook/on/prompt/firstsay/count", "1", "hook/on/prompt/firstsay/max", "1", "hook/on/prompt/firstsay/action", "say load it")
+	for i, want := range []string{"load it", "", ""} {
+		m := Match(MatchIn{Event: "prompt", Text: "about zebrafoo", Session: "s1", Notes: notes})
+		a := ActIn{Hits: m.Hits, Counts: map[string]int64{}, Prefix: "hook/on/", Global: "global/", Fill: fillText, SeenHead: seenHead}
+		for _, h := range m.Hits {
+			a.Counts[h.Key] = int64(i + 1)
+		}
+		if got := Act(a).Context; got != want {
+			t.Errorf("event %d: said %q, want %q", i+1, got, want)
+		}
 	}
 }
 

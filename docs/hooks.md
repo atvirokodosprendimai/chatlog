@@ -181,6 +181,10 @@ for experiments; the first use is the fail rule below. A note does what a script
   - `counter`: the name whose counter this note reads and moves; default its own. Two notes of one name under two events
     share one counter, as `posttool/fail` and `pretool/fail` below.
   - `count`: N, 1 or more: the note acts only when the counter for this key is N or more.
+  - `max`: N, 1 to 1000000000, on a reading note (say, deny, rag, block, push): the note acts only when its count
+    (the one `count` reads: the window's, the count before the write with `before`, else the whole total) is N or less;
+    with `count` too, both hold. Bad on inc, dec, reset and pop (key `/max`), on attention and kind (key `/action`),
+    and below `count` (below, "max").
   - `window`: DUR, a Go duration from 1s to 720h, on a reading note (say, deny, rag): its count is the number of events
     of its counter's key in the last DUR by the hook's clock, not the whole total (below). Bad on inc, dec and reset.
   - `minscore`: a rag note only: the least score a key is said with, 0 to 1; default 0.70 (below).
@@ -221,7 +225,7 @@ for experiments; the first use is the fail rule below. A note does what a script
   person stopped (`is_interrupt`, Esc) is no failure of its own: no note sees it. An install made before this event was wired lacks
   the event until `chatlog install` runs again (`chatlog doctor` names it); an older binary given the event logs
   `unknown hook event` and answers nothing.
-- Decided in the code: a `count` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
+- Decided in the code: a `count` or `max` on `inc`/`dec`/`reset` makes the note bad (the count is read after the one
   write); a `reset` and a move of the same key in one event: the reset wins; a reset of a counter that is 0 or absent
   writes nothing and logs nothing; a KEY the kv would refuse (6 segments, a space) makes the note bad; a `deny` never hits
   a recall tool or an agent start of the `gate_helper` role (the way out it asks for) and such a call is never the "last
@@ -535,6 +539,35 @@ refuse a local subagent's calls. `actor = main` keeps it off them.
 - DEFERRED, on purpose: no `actor` value names a particular subagent type or id; a deny's look back over the turn
   (`lift`) is not filtered by `actor`.
 
+### max
+
+Why: `count` says "N or more", never "N or less", so a reminder meant for the first mention of a word in a session
+could not be written as notes. `max` is the upper bound.
+
+- `max = N`, N a whole number from 1 to 1000000000, on a reading note (say, deny, rag, block, push), on any event. The
+  note acts only when its count is N or less; the count is the one `count` reads
+  (the window's, the count before the write with `before`, else the counter's whole total). With `count` too, both hold:
+  `count` <= the count <= `max`. No `max` is as before, byte for byte.
+- Without `count`, `max N` includes a count of 0: a note whose counter is 0 or absent acts. `count 1` with `max N` is the
+  "first N times" form.
+- Bad (the note stays off and its `/max` key is named at the next prompt, as for `count`): a word, 0 or a number over
+  1000000000; a `max` below `count`; a `max` on `inc`, `dec` or `reset` (the count is read after the one write), or on
+  `pop` (it reads a queue, not a counter, so a bound on its count would say nothing). A `max` on `attention` or `kind`
+  is bad with the key `/action` instead (they read no counter).
+- A note with `max` and no session id has no counter: it passes, as a counted note does.
+- A note held back by `max` is as a note whose count is short: no say, no deny, no `HookOn` row.
+- Example (made-up word WORD): said on the first prompt with WORD in a session only. The `inc` moves first in the
+  event, so the say reads 1 on the first mention and 2 or more after it:
+  `{"hook/on/prompt/firstinc": "on", "hook/on/prompt/firstinc/in": "\bWORD\b", "hook/on/prompt/firstinc/key": "none",
+  "hook/on/prompt/firstinc/action": "inc", "hook/on/prompt/firstsay": "on", "hook/on/prompt/firstsay/in": "\bWORD\b",
+  "hook/on/prompt/firstsay/key": "none", "hook/on/prompt/firstsay/counter": "firstinc", "hook/on/prompt/firstsay/count": "1",
+  "hook/on/prompt/firstsay/max": "1", "hook/on/prompt/firstsay/action": "say load the WORD examples before the first step"}`.
+- PROMISE: a note with `max` N never acts on an event whose count is over N, and acts exactly as before when `max` is
+  absent.
+- DEFERRED, on purpose: two parallel prompts of one session may both see count 1 (the same two-transaction limit
+  `before` documents); an older binary marks a `/max` note bad (a parameter it does not know), so it stays off, and keeps
+  the `inc` note running: nothing is said.
+
 ### First-use help (role `first_tools`)
 
 Why: an agent uses a tool from what it remembers of tools with the same name. The tool's own help is one command away,
@@ -773,7 +806,7 @@ outside chatlog.
   `attention` with count 0, or `attention-miss` with count = what was missing. `mode = block` refuses the stop once with
   `attention lines missing or wrong: <what>. Expected:` and the two lines, as `block` does (never when
   `stop_hook_active`, a gate's block wins, one note's reason when several act).
-- An attention note takes no `count`, `window`, `before` or `when` (it reads no counter); `mode` is stop's only.
+- An attention note takes no `count`, `max`, `window`, `before` or `when` (it reads no counter); `mode` is stop's only.
 - What the rows hold for it: a failed call's output is stored as `[failed] <error>` (an interrupt is not marked); a Stop
   row's input is the turn's last answer (Claude Code's `last_assistant_message`, else the transcript's), capped and
   redacted as every stored field.
@@ -821,7 +854,7 @@ be answered with those solutions, not solved again: the stop then carries them b
   not read, when the transcript lags the answer Claude Code sent (compared with whitespace collapsed), or when the
   problem keys' links cannot be read: never a block on a turn or a memory not read. Heads or link counts that cannot be
   read leave the solutions without them.
-- A kind note takes no `count`, `window`, `before` or `when`; `mode` is taken by attention and kind only.
+- A kind note takes no `count`, `max`, `window`, `before` or `when`; `mode` is taken by attention and kind only.
 - Example (made-up), the notes as a kv_write set: `{"hook/on/stop/kinds": "on", "hook/on/stop/kinds/action": "kind",
   "hook/on/stop/kinds/mode": "log"}`; to block: `"hook/on/stop/kinds/mode": "block"`.
 - DEFERRED, on purpose: a kv call through the chatlog CLI in Bash is not read as a call; a key inside a prefix read
