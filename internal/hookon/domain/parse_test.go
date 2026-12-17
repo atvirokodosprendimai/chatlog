@@ -81,6 +81,18 @@ func TestParseTurnsOnWhatReadsAndNamesWhatDoesNot(t *testing.T) {
 		{"kind with a when", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/when", "w"}, nil, []string{"hook/on/stop/a/action"}},
 		{"kind with before yes", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/before", "yes"}, nil, []string{"hook/on/stop/a/action"}},
 		{"mode at prompt on a kind", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "kind", "hook/on/prompt/a/mode", "log"}, nil, []string{"hook/on/prompt/a/mode"}},
+		{"max 0", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "0"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max word", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "one"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max over 1000000000", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "1000000001"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max on inc", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "inc", "hook/on/prompt/hi/max", "2"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max on dec", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "dec", "hook/on/prompt/hi/max", "2"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max on reset", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "reset", "hook/on/prompt/hi/max", "2"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max on attention", []string{"hook/on/prompt/a", "on", "hook/on/prompt/a/action", "attention", "hook/on/prompt/a/max", "2"}, nil, []string{"hook/on/prompt/a/action"}},
+		{"max below count", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/count", "3", "hook/on/prompt/hi/max", "2"}, nil, []string{"hook/on/prompt/hi/max"}},
+		{"max equal to count", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/count", "3", "hook/on/prompt/hi/max", "3"}, []string{"prompt/hi"}, nil},
+		{"max 1", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "1"}, []string{"prompt/hi"}, nil},
+		{"max with before yes", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/before", "yes", "hook/on/posttool/hi/max", "1"}, []string{"posttool/hi"}, nil},
+		{"max with a window", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/window", "1h", "hook/on/posttool/hi/max", "2"}, []string{"posttool/hi"}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := parse(c.pairs...)
@@ -136,6 +148,10 @@ func TestParseReadsTheParameters(t *testing.T) {
 			func(n Note) bool { return n.DenyRag }},
 		{"before and when", []string{"hook/on/posttool/a", "on", "hook/on/posttool/a/action", "say x", "hook/on/posttool/a/before", "yes", "hook/on/posttool/a/when", "pending"},
 			func(n Note) bool { return n.Before && n.When == "pending" }},
+		{"max alone", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "1"},
+			func(n Note) bool { return n.Max == 1 && n.Count == 0 }},
+		{"count and max", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/count", "2", "hook/on/prompt/hi/max", "3"},
+			func(n Note) bool { return n.Count == 2 && n.Max == 3 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := parse(c.pairs...)

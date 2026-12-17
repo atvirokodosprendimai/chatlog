@@ -28,6 +28,7 @@ type Note struct {
 	Key           string         // what the counter is kept by: input, tool, none or similar
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
+	Max           int64          // the note acts only when its count is this or less; 0: no upper bound
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
 	Action        string         // say, deny, block, inc, dec, reset, rag, push, pop, attention or kind
 	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix; pop: the plan's prefix, {agent} in it filled at the event
