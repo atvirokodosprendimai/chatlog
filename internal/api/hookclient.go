@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"syscall"
 )
 
@@ -63,12 +64,15 @@ func (c *Client) Hook(ctx context.Context, r HookRequest) (HookAnswer, error) {
 }
 
 // noAnswer says the request failed before any answer could come: the dial failed, or the connection was closed or
-// reset under it.
+// reset under it. net/http reports a connection the server closed before writing a byte as "server closed idle
+// connection" when the transport had marked it idle (its errServerClosedIdle is not exported, so it is matched by text);
+// it is the same case as an EOF here: nothing was answered.
 func noAnswer(err error) bool {
 	var op *net.OpError
 	if errors.As(err, &op) && op.Op == "dial" {
 		return true
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		strings.Contains(err.Error(), "server closed idle connection")
 }
