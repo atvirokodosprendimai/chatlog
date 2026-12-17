@@ -28,6 +28,7 @@ type Note struct {
 	Key           string         // what the counter is kept by: input, tool, none or similar
 	Counter       string         // the counter's name: the note's own unless set
 	Count         int64          // the note acts only when its counter is this or more; 0: no threshold
+	Max           int64          // the note acts only when its count is this or less; 0: no upper bound
 	Window        time.Duration  // a reading note's count is over the last Window by the hook's clock; 0: the whole total
 	Action        string         // say, deny, block, inc, dec, reset, rag, push, pop, attention or kind
 	Text          string         // say and deny: the text; inc, dec, reset: the kv key named, "" for the note's own counter; rag: the miss text, "" none; push: the queue prefix; pop: the plan's prefix, {agent} in it filled at the event
@@ -179,7 +180,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor", "entry":
+	case "in", "notin", "key", "counter", "count", "max", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor", "entry":
 		return true
 	}
 	return false
@@ -247,6 +248,13 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		}
 		n.Count = c
 	}
+	if v, ok := p["max"]; ok {
+		c, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || c < 1 || c > maxCount {
+			bad = append(bad, key("max"))
+		}
+		n.Max = c
+	}
 	if v, ok := p["window"]; ok {
 		w, err := time.ParseDuration(v)
 		if err != nil || w < minWindow || w > maxWindow {
@@ -275,6 +283,9 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
+		}
+		if n.Max > 0 {
+			bad = append(bad, key("max")) // as with count: a move is the write the count is read after
 		}
 		if n.Window != 0 {
 			bad = append(bad, key("window")) // the moves stay plain incs: a window is how a reading note reads them
@@ -356,8 +367,14 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 			bad = append(bad, key("entry")) // any, cli or sdk: other words are said, not guessed
 		}
 	}
-	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
+	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Max > 0 || n.Window != 0 || n.Before || n.When != "") {
 		bad = append(bad, key("action")) // attention and kind read no counter: a threshold or a gate on one would say nothing
+	}
+	if word == "pop" && n.Max > 0 {
+		bad = append(bad, key("max")) // a pop reads a queue, not a counter: a bound on its count would say nothing
+	}
+	if n.Count > 0 && n.Max > 0 && n.Max < n.Count {
+		bad = append(bad, key("max")) // a max below the count never holds: the note could not act
 	}
 	return n, bad
 }

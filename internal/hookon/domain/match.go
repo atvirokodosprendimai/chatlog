@@ -83,7 +83,7 @@ func Match(in MatchIn) MatchOut {
 			// they read the session's rows or the turn, no counter of their own
 		case session:
 			h.Key = "counter/hook/" + n.Counter + "/" + in.Session + "/" + h.Hash
-		case n.Count > 0 || moving(n.Action) || n.Action == "push":
+		case n.Count > 0 || n.Max > 0 || moving(n.Action) || n.Action == "push":
 			continue // it needs its own counter (a push: the session its list is named by) and has none: it passes
 		}
 		if n.When != "" {
