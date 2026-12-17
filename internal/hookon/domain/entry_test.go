@@ -5,30 +5,28 @@ package domain
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
 func TestEntryActsTable(t *testing.T) {
-	for _, entry := range []string{"", "any", "cli", "sdk", "bogus"} {
-		for _, ep := range []string{"cli", "sdk-cli", "sdk-ts", "", "odd", "CLI"} {
-			want := map[string]bool{
-				"":      true,
-				"any":   true,
-				"cli":   strings.HasPrefix(ep, "cli"),
-				"sdk":   strings.HasPrefix(ep, "sdk"),
-				"bogus": false,
-			}[entry]
-			if got := EntryActs(EntryActsIn{Entry: entry, Entrypoint: ep}).Acts; got != want {
-				t.Errorf("entry %q entrypoint %q: Acts %v, want %v", entry, ep, got, want)
-			}
-		}
-	}
-	// the promise, spelled out: an unknown entrypoint is acted on by no cli or sdk note
-	for _, entry := range []string{"cli", "sdk"} {
-		for _, ep := range []string{"", "odd", "CLI"} {
-			if EntryActs(EntryActsIn{Entry: entry, Entrypoint: ep}).Acts {
-				t.Errorf("entry %q acted on unknown entrypoint %q", entry, ep)
+	// every want is a literal: the prefix rule is spelled out per entrypoint, never computed
+	for _, c := range []struct {
+		entrypoint string
+		cli, sdk   bool
+	}{
+		{"cli", true, false},
+		{"cli-ext", true, false},
+		{"xcli", false, false},
+		{"sdk-cli", false, true},
+		{"sdk-ts", false, true},
+		{"sdkx", false, true},
+		{"", false, false},
+		{"odd", false, false},
+		{"CLI", false, false},
+	} {
+		for entry, want := range map[string]bool{"": true, "any": true, "cli": c.cli, "sdk": c.sdk, "bogus": false} {
+			if got := EntryActs(EntryActsIn{Entry: entry, Entrypoint: c.entrypoint}).Acts; got != want {
+				t.Errorf("entry %q entrypoint %q: Acts %v, want %v", entry, c.entrypoint, got, want)
 			}
 		}
 	}
