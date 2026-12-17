@@ -104,13 +104,14 @@ func (h Hit) CountIn(counts map[string]int64, windowed map[Read]int64, before ma
 	return counts[h.Key]
 }
 
-// Acts says whether a hit's count holds: its when gate (if any) is 1 or more after the write, and it has no threshold or
-// its count (CountIn) is at the threshold or over.
+// Acts says whether a hit's count holds: its when gate (if any) is 1 or more after the write, and its count (CountIn,
+// read once) is at the threshold or over (no threshold: any) and at the max or under (no max: any).
 func (h Hit) Acts(counts map[string]int64, windowed map[Read]int64, before map[string]int64) bool {
 	if h.When != "" && counts[h.When] < 1 {
 		return false
 	}
-	return h.Note.Count == 0 || h.CountIn(counts, windowed, before) >= h.Note.Count
+	c := h.CountIn(counts, windowed, before)
+	return (h.Note.Count == 0 || c >= h.Note.Count) && (h.Note.Max == 0 || c <= h.Note.Max)
 }
 
 // Act answers the hits.

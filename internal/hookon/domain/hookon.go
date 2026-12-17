@@ -176,7 +176,7 @@ func takes(event, param string) bool {
 		return event == "posttool" || event == "denied"
 	case "err":
 		return event == "posttool"
-	case "in", "notin", "key", "counter", "count", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor":
+	case "in", "notin", "key", "counter", "count", "max", "window", "action", "minscore", "miss", "before", "when", "intent", "deny", "actor":
 		return true
 	}
 	return false
@@ -244,6 +244,13 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		}
 		n.Count = c
 	}
+	if v, ok := p["max"]; ok {
+		c, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || c < 1 || c > maxCount {
+			bad = append(bad, key("max"))
+		}
+		n.Max = c
+	}
 	if v, ok := p["window"]; ok {
 		w, err := time.ParseDuration(v)
 		if err != nil || w < minWindow || w > maxWindow {
@@ -272,6 +279,9 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 		n.Action, n.Text = word, rest
 		if n.Count > 0 {
 			bad = append(bad, key("count")) // the count is read after the one write: a move cannot wait on it
+		}
+		if n.Max > 0 {
+			bad = append(bad, key("max")) // as with count: a move is the write the count is read after
 		}
 		if n.Window != 0 {
 			bad = append(bad, key("window")) // the moves stay plain incs: a window is how a reading note reads them
@@ -346,8 +356,11 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 			bad = append(bad, key("actor")) // any, main or sub: other words are said, not guessed
 		}
 	}
-	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Window != 0 || n.Before || n.When != "") {
+	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Max > 0 || n.Window != 0 || n.Before || n.When != "") {
 		bad = append(bad, key("action")) // attention and kind read no counter: a threshold or a gate on one would say nothing
+	}
+	if n.Count > 0 && n.Max > 0 && n.Max < n.Count {
+		bad = append(bad, key("max")) // a max below the count never holds: the note could not act
 	}
 	return n, bad
 }
