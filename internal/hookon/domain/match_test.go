@@ -58,6 +58,8 @@ func TestMatch(t *testing.T) {
 			MatchIn{Event: "posttool", Tool: "Bash", Text: "ls", Session: "s1"}, []string{"hi"}, nil, nil, []string{ckey("hi", "s1", "ls"), ckey("pending", "s1", "")}},
 		{"a note with a count and no session passes", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/count", "2"},
 			MatchIn{Event: "posttool", Tool: "Bash", Text: "ls"}, nil, nil, nil, nil},
+		{"a note with a max and no session passes", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/max", "2"},
+			MatchIn{Event: "posttool", Tool: "Bash", Text: "ls"}, nil, nil, nil, nil},
 		{"a stop note's tool is one the turn called", []string{"hook/on/stop/s", "on", "hook/on/stop/s/tool", "Edit", "hook/on/stop/s/action", "say x"},
 			MatchIn{Event: "stop", Text: "go", Tools: []string{"Bash", "Edit"}, Session: "s1"}, []string{"s"}, nil, nil, []string{ckey("s", "s1", "go")}},
 		{"a stop note's tool the turn did not call", []string{"hook/on/stop/s", "on", "hook/on/stop/s/tool", "Edit", "hook/on/stop/s/action", "say x"},
