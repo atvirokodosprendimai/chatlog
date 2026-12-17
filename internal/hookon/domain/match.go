@@ -28,6 +28,7 @@ type MatchIn struct {
 	Words        string
 	Session      string
 	AgentID      string // the subagent that makes the call, "" for the main thread's (prompt and stop events have none)
+	Entrypoint   string // the session's CLAUDE_CODE_ENTRYPOINT as the hook read it (client env, or the forwarded field), "" unknown
 	Notes        []Note
 	Free         bool
 }

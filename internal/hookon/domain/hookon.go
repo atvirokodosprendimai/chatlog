@@ -48,6 +48,10 @@ type Note struct {
 	// Actor says which calls the note acts on: "" or any: every call; main: only the main thread's (no agent id); sub:
 	// only a subagent's.
 	Actor string
+	// Entry says which sessions the note acts in, by the session's CLAUDE_CODE_ENTRYPOINT: "" or any: every session;
+	// cli: only an interactive one (entrypoint cli...); sdk: only claude -p or an SDK run (entrypoint sdk...). An empty or
+	// other entrypoint is unknown: cli and sdk notes do not act on it (entry.go).
+	Entry string
 }
 
 // KV is one kv note as Parse reads it: its key and its value.
