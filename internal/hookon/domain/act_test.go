@@ -205,11 +205,11 @@ func TestHitActsBetweenCountAndMax(t *testing.T) {
 // The first-mention pair: an inc note and a say note with count 1 and max 1 on the same counter. Over three events that
 // name the word the say acts on the first only (the inc moves first, so the say reads 1, 2, 3).
 func TestFirstMentionSaysOnTheFirstEventOnly(t *testing.T) {
-	notes := notesOf(t, "hook/on/prompt/firstinc", "on", "hook/on/prompt/firstinc/in", "sdl", "hook/on/prompt/firstinc/key", "none", "hook/on/prompt/firstinc/action", "inc",
-		"hook/on/prompt/firstsay", "on", "hook/on/prompt/firstsay/in", "sdl", "hook/on/prompt/firstsay/key", "none", "hook/on/prompt/firstsay/counter", "firstinc",
+	notes := notesOf(t, "hook/on/prompt/firstinc", "on", "hook/on/prompt/firstinc/in", "zebrafoo", "hook/on/prompt/firstinc/key", "none", "hook/on/prompt/firstinc/action", "inc",
+		"hook/on/prompt/firstsay", "on", "hook/on/prompt/firstsay/in", "zebrafoo", "hook/on/prompt/firstsay/key", "none", "hook/on/prompt/firstsay/counter", "firstinc",
 		"hook/on/prompt/firstsay/count", "1", "hook/on/prompt/firstsay/max", "1", "hook/on/prompt/firstsay/action", "say load it")
 	for i, want := range []string{"load it", "", ""} {
-		m := Match(MatchIn{Event: "prompt", Text: "about sdl", Session: "s1", Notes: notes})
+		m := Match(MatchIn{Event: "prompt", Text: "about zebrafoo", Session: "s1", Notes: notes})
 		a := ActIn{Hits: m.Hits, Counts: map[string]int64{}, Prefix: "hook/on/", Global: "global/", Fill: fillText, SeenHead: seenHead}
 		for _, h := range m.Hits {
 			a.Counts[h.Key] = int64(i + 1)
