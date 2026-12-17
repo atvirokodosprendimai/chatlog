@@ -93,6 +93,7 @@ func TestParseTurnsOnWhatReadsAndNamesWhatDoesNot(t *testing.T) {
 		{"max 1", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/max", "1"}, []string{"prompt/hi"}, nil},
 		{"max with before yes", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/before", "yes", "hook/on/posttool/hi/max", "1"}, []string{"posttool/hi"}, nil},
 		{"max with a window", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/window", "1h", "hook/on/posttool/hi/max", "2"}, []string{"posttool/hi"}, nil},
+		{"max on pop", []string{"hook/on/stop/p", "on", "hook/on/stop/p/action", "pop task/{agent}", "hook/on/stop/p/max", "2"}, nil, []string{"hook/on/stop/p/max"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := parse(c.pairs...)

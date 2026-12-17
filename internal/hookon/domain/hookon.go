@@ -359,6 +359,9 @@ func read(prefix, event, name string, p map[string]string, syn Syntax) (Note, []
 	if (word == "attention" || word == "kind") && (n.Count > 0 || n.Max > 0 || n.Window != 0 || n.Before || n.When != "") {
 		bad = append(bad, key("action")) // attention and kind read no counter: a threshold or a gate on one would say nothing
 	}
+	if word == "pop" && n.Max > 0 {
+		bad = append(bad, key("max")) // a pop reads a queue, not a counter: a bound on its count would say nothing
+	}
 	if n.Count > 0 && n.Max > 0 && n.Max < n.Count {
 		bad = append(bad, key("max")) // a max below the count never holds: the note could not act
 	}
