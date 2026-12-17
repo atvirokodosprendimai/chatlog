@@ -94,3 +94,27 @@ func TestEntrySkippedNoteMovesNothing(t *testing.T) {
 		t.Errorf("cli call: %+v", out)
 	}
 }
+
+func TestEntryAndActorCombine(t *testing.T) {
+	// one deny note carrying both parameters acts only when the actor and the entry both let the call through
+	for _, c := range []struct {
+		actor, agent, entrypoint string
+		hit                      bool
+	}{
+		{"main", "", "cli", true},
+		{"main", "", "sdk-cli", false},
+		{"main", "a1", "cli", false},
+		{"main", "a1", "sdk-cli", false},
+		{"sub", "", "cli", false},
+		{"sub", "", "sdk-cli", false},
+		{"sub", "a1", "cli", true},
+		{"sub", "a1", "sdk-cli", false},
+	} {
+		notes := notesOf(t, "hook/on/pretool/d", "on", "hook/on/pretool/d/tool", "Bash", "hook/on/pretool/d/action", "deny no",
+			"hook/on/pretool/d/actor", c.actor, "hook/on/pretool/d/entry", "cli")
+		in := MatchIn{Event: "pretool", Tool: "Bash", Text: "ls", Session: "s1", AgentID: c.agent, Entrypoint: c.entrypoint, Notes: notes}
+		if got := len(Match(in).Hits) == 1; got != c.hit {
+			t.Errorf("actor %q agent %q entrypoint %q: hit %v, want %v", c.actor, c.agent, c.entrypoint, got, c.hit)
+		}
+	}
+}
