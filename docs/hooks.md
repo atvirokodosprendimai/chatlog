@@ -170,7 +170,9 @@ for experiments; the first use is the fail rule below. A note does what a script
     the same key lets the call through) or `never` (the deny refuses every call it matches; below, "lift never").
   - `actor`: `any` (default), `main` or `sub`, on every event: `main` = the note acts only on an event whose hook input
     carries no `agent_id` (the main thread's calls, and every prompt and stop event); `sub` = only on one that carries
-    one (a local subagent's call; below, "actor"). Any other value is bad.
+    one (a local subagent's PreToolUse, PostToolUse and PostToolUseFailure call carries it, PostToolUseFailure checked
+    live; PermissionDenied and SubagentStop carry it when Claude Code sends it, not checked here; below, "actor"). Any
+    other value is bad.
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -231,10 +233,9 @@ for experiments; the first use is the fail rule below. A note does what a script
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
   subagent's calls still share the session's counter (its deny reads its own turn), and `actor = main` keeps a note off
-  them; `out` on PostToolUse is matched against the
-  response's text as JSON (`stdout`, `stderr` fields), on PostToolUseFailure against the `error` text; deleting a
-  parameter note (`/count`) counts as a turn-off write though it can make a deny stricter; the extra `hook/on/` read on
-  events with no note is not measured yet.
+  them; `out` on PostToolUse is matched against the response's text as JSON (`stdout`, `stderr` fields), on
+  PostToolUseFailure against the `error` text; deleting a parameter note (`/count`) counts as a turn-off write though it
+  can make a deny stricter; the extra `hook/on/` read on events with no note is not measured yet.
 
 An example configuration (the words are the note author's, not chatlog's): a failure counter as notes:
 
@@ -519,9 +520,10 @@ refuse a local subagent's calls. `actor = main` keeps it off them.
 
 - `actor = any | main | sub`: `any`, or no `actor`, is as before, byte for byte. `main`: the note acts only on an event
   whose hook input carries no `agent_id`: the main thread's calls, and every prompt and stop event. `sub`: only on an
-  event that carries one: a local subagent's PreToolUse, PostToolUse, PostToolUseFailure and PermissionDenied call, and
-  SubagentStop if Claude Code sends `agent_id` there. Any other value is bad: the note stays off and its key is named at
-  the next prompt, as for `match` or `lift`.
+  event that carries one: a local subagent's PreToolUse, PostToolUse and PostToolUseFailure call (PostToolUseFailure
+  checked live), and PermissionDenied and SubagentStop when Claude Code sends `agent_id` there (not checked here). Any
+  other value is bad: the note stays off and its key is named at the next prompt, as for `match` or `lift`.
+- A `substop` note with `actor = main` acts only if SubagentStop arrives without `agent_id`.
 - A note skipped by `actor` is as a note that did not match: no counter move, no say, no deny, no `HookOn` row.
 - A subagent still shares the session's counters: a note without `actor`, or with `sub`, counts its calls into the same
   per-session counter.

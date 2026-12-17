@@ -357,7 +357,9 @@ Known limits (found in review, accepted):
   acts always. `main` acts only when the agent id is empty. `sub` acts only when the agent id is not empty. Match asks it
   beside the event check, so a note it refuses is as a note that did not match: no counter move, no say, no deny, no
   HookOn row. The hook gives it the hook input's `agent_id` as MatchIn.AgentID; a prompt or stop event carries none, so
-  it is the main thread's.
+  it is the main thread's. A subagent's PreToolUse, PostToolUse and PostToolUseFailure calls carry `agent_id`
+  (PostToolUseFailure checked live); PermissionDenied and SubagentStop carry it when Claude Code sends it (not checked
+  here). A `substop` note with `actor main` acts only if SubagentStop arrives without `agent_id`.
 - A note without `actor`, or with `any`, answers byte for byte as before. A subagent's calls still count into the
   session's counter for a note without `actor` or with `sub`.
 - PROMISE: a note with `actor main` never acts on an event that carries an agent id, and acts exactly as before on one
