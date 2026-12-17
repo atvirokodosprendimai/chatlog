@@ -173,6 +173,10 @@ for experiments; the first use is the fail rule below. A note does what a script
     one (a local subagent's PreToolUse, PostToolUse and PostToolUseFailure call carries it, PostToolUseFailure checked
     live; PermissionDenied and SubagentStop carry it when Claude Code sends it, not checked here; below, "actor"). Any
     other value is bad.
+  - `entry`: `any` (default), `cli` or `sdk`, on every event: read from the session's `CLAUDE_CODE_ENTRYPOINT`. `cli` = the
+    note acts only when the entrypoint starts with `cli` (an interactive session); `sdk` = only when it starts with `sdk`
+    (`claude -p`, an SDK run). An empty or other entrypoint is unknown: `cli` and `sdk` notes do not act on it. Any other
+    value is bad (below, "entry"). `entry` and `actor` combine: both must act.
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -534,6 +538,28 @@ refuse a local subagent's calls. `actor = main` keeps it off them.
   that does not.
 - DEFERRED, on purpose: no `actor` value names a particular subagent type or id; a deny's look back over the turn
   (`lift`) is not filtered by `actor`.
+
+### entry
+
+Why: a note meant for the person's own interactive session (for example an intent gate that refuses writes until a go
+word) must not refuse a `claude -p` fleet agent, whose first prompt has no go word. `actor` cannot tell the two apart
+(both are a main thread); the entrypoint can.
+
+- `entry = any | cli | sdk`: `any`, or no `entry`, is as before, byte for byte: the note acts in every session. `cli`: the
+  note acts only when the entrypoint starts with `cli`. `sdk`: only when it starts with `sdk`. Any other value is bad: the
+  note stays off and its key is named at the next prompt, as for `actor` or `lift`.
+- The entrypoint is Claude Code's `CLAUDE_CODE_ENTRYPOINT`: `cli` in an interactive session, `sdk-cli` for `claude -p`,
+  `sdk-*` for SDK runs. It is read on every event (prompt, pretool, posttool, denied, stop, substop): locally from the
+  hook's environment, and on the server path from the `entrypoint` field the client already forwards in `POST /hook`.
+- A note skipped by `entry` is as a note that did not match: no counter move, no say, no deny, no `HookOn` row.
+- `entry` and `actor` combine: a note acts only when both act (for example `entry = cli` and `actor = main`).
+- Decided in the code: the pure T `EntryActs` (internal/hookon/domain), checked in `domain.Match` beside the actor check;
+  `ParseEntry` reads the word; the hook passes the entrypoint as `MatchIn.Entrypoint`.
+- PROMISE: a note with `entry = cli` or `sdk` never acts on an entrypoint it cannot name: an empty or other one (an older
+  hook client that does not forward it, a test) is unknown, and a gate never fires on what it cannot name. A note without
+  `entry`, or with `any`, acts exactly as before.
+- DEFERRED, on purpose: no per-value list beyond the two prefixes `cli` and `sdk`; a new entrypoint word (for example a
+  future IDE one) counts as unknown until it is named.
 
 ### First-use help (role `first_tools`)
 

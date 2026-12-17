@@ -11,7 +11,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
 - A parameter name not in {tool, in, notin, out, err, key, counter, count, window, action, minscore, miss, before, when,
-  intent, deny, match, lift, actor} is bad and keeps its note off (whether or not the note is on). A parameter the event does
+  intent, deny, match, lift, actor, entry} is bad and keeps its note off (whether or not the note is on). A parameter the event does
   not have is the same: `tool` and `match` only on pretool/posttool/denied, `out` only on posttool/denied, `err` only
   on posttool, `key=tool` only on a tool event, `intent`, `deny` and `lift` only on pretool; `minscore` and `miss`
   only on a rag note, `deny` only on a rag note, `lift` only on a deny note.
@@ -366,6 +366,20 @@ Known limits (found in review, accepted):
   that does not.
 - DEFERRED: no value names a particular subagent type or id; a deny's look back over the turn (`lift`) is not filtered by
   actor.
+
+## entry (docs/hooks.md, "entry")
+
+- Parse: `entry` is `any`, `cli` or `sdk`, on any event; absent is `any`. ParseEntry reads exactly those three words; any
+  other value is bad (the `/entry` key is named, the note stays off), as for `actor`.
+- Match: EntryActs, a pure T, takes the note's entry and the event's entrypoint and answers whether the note acts. An empty
+  entry or `any` acts always. `cli` acts only when the entrypoint has the prefix `cli`. `sdk` acts only when it has the
+  prefix `sdk`. Any other entry does not act. Match asks it beside the actor check, so a note it refuses is as a note
+  that did not match: no counter move, no say, no deny, no HookOn row. The hook gives it the session's
+  CLAUDE_CODE_ENTRYPOINT (locally) or the `entrypoint` field of POST /hook (server path) as MatchIn.Entrypoint, on
+  every event.
+- PROMISE: an empty or other entrypoint is unknown: `cli` and `sdk` notes do not act on it. A note without `entry`, or
+  with `any`, answers byte for byte as before.
+- DEFERRED: no per-value list beyond the two prefixes; a new entrypoint word counts as unknown until it is named.
 
 ## match command (internal/shellwords/command_words.md)
 
