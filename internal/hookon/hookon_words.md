@@ -377,6 +377,8 @@ Known limits (found in review, accepted):
 - Act: the hit's count is the one `count` reads (CountIn: the window's, the count before the write with `before`, else the
   whole total). With `max` M the hit acts only when count <= M; with `count` too, N <= count <= M. A hit held back is as a
   hit whose count is short: no say, no deny, no row. A note without `max` answers byte for byte as before.
+- Without `count`, `max N` includes a count of 0 (a note whose counter is 0 or absent acts); `count 1` with `max N` is the
+  "first N times" form.
 - PROMISE: a note with `max` N never acts on an event whose count is over N, and acts exactly as before when `max` is
   absent.
 - DEFERRED: two parallel prompts of one session may both read count 1 (the two-transaction limit `before` documents);

@@ -548,6 +548,8 @@ could not be written as notes. `max` is the upper bound.
   note acts only when its count is N or less; the count is the one `count` reads
   (the window's, the count before the write with `before`, else the counter's whole total). With `count` too, both hold:
   `count` <= the count <= `max`. No `max` is as before, byte for byte.
+- Without `count`, `max N` includes a count of 0: a note whose counter is 0 or absent acts. `count 1` with `max N` is the
+  "first N times" form.
 - Bad (the note stays off and its `/max` key is named at the next prompt, as for `count`): a word, 0 or a number over
   1000000000; a `max` below `count`; a `max` on `inc`, `dec` or `reset` (the count is read after the one write), or on
   `pop` (it reads a queue, not a counter, so a bound on its count would say nothing). A `max` on `attention` or `kind`
