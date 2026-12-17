@@ -94,6 +94,11 @@ func TestParseTurnsOnWhatReadsAndNamesWhatDoesNot(t *testing.T) {
 		{"max with before yes", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/before", "yes", "hook/on/posttool/hi/max", "1"}, []string{"posttool/hi"}, nil},
 		{"max with a window", []string{"hook/on/posttool/hi", "on", "hook/on/posttool/hi/action", "say x", "hook/on/posttool/hi/window", "1h", "hook/on/posttool/hi/max", "2"}, []string{"posttool/hi"}, nil},
 		{"max on pop", []string{"hook/on/stop/p", "on", "hook/on/stop/p/action", "pop task/{agent}", "hook/on/stop/p/max", "2"}, nil, []string{"hook/on/stop/p/max"}},
+		{"max on kind", []string{"hook/on/stop/a", "on", "hook/on/stop/a/action", "kind", "hook/on/stop/a/max", "2"}, nil, []string{"hook/on/stop/a/action"}},
+		{"max on deny", []string{"hook/on/pretool/d", "on", "hook/on/pretool/d/action", "deny no", "hook/on/pretool/d/max", "2"}, []string{"pretool/d"}, nil},
+		{"max on block", []string{"hook/on/stop/b", "on", "hook/on/stop/b/action", "block x", "hook/on/stop/b/max", "2"}, []string{"stop/b"}, nil},
+		{"max on push", []string{"hook/on/posttool/p", "on", "hook/on/posttool/p/action", "push memo/pending", "hook/on/posttool/p/max", "2"}, []string{"posttool/p"}, nil},
+		{"a bad max with a valid count", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/count", "2", "hook/on/prompt/hi/max", "x"}, nil, []string{"hook/on/prompt/hi/max"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := parse(c.pairs...)
@@ -153,6 +158,12 @@ func TestParseReadsTheParameters(t *testing.T) {
 			func(n Note) bool { return n.Max == 1 && n.Count == 0 }},
 		{"count and max", []string{"hook/on/prompt/hi", "on", "hook/on/prompt/hi/action", "say x", "hook/on/prompt/hi/count", "2", "hook/on/prompt/hi/max", "3"},
 			func(n Note) bool { return n.Count == 2 && n.Max == 3 }},
+		{"max on a deny", []string{"hook/on/pretool/d", "on", "hook/on/pretool/d/action", "deny no", "hook/on/pretool/d/max", "2"},
+			func(n Note) bool { return n.Action == "deny" && n.Max == 2 }},
+		{"max on a block", []string{"hook/on/stop/b", "on", "hook/on/stop/b/action", "block x", "hook/on/stop/b/max", "2"},
+			func(n Note) bool { return n.Action == "block" && n.Max == 2 }},
+		{"max on a push", []string{"hook/on/posttool/p", "on", "hook/on/posttool/p/action", "push memo/pending", "hook/on/posttool/p/max", "2"},
+			func(n Note) bool { return n.Action == "push" && n.Max == 2 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := parse(c.pairs...)

@@ -23,6 +23,9 @@ func TestAct(t *testing.T) {
 	rag := []string{"hook/on/posttool/r", "on", "hook/on/posttool/r/err", "yes", "hook/on/posttool/r/key", "similar", "hook/on/posttool/r/count", "4",
 		"hook/on/posttool/r/action", "rag known/", "hook/on/posttool/r/miss", "you keep failing here ({count} times)"}
 	denyRag := []string{"hook/on/pretool/r", "on", "hook/on/pretool/r/action", "rag known/", "hook/on/pretool/r/deny", "yes"}
+	maxDeny := []string{"hook/on/pretool/mx", "on", "hook/on/pretool/mx/action", "deny no", "hook/on/pretool/mx/max", "1"}
+	maxRag := []string{"hook/on/posttool/mx", "on", "hook/on/posttool/mx/err", "yes", "hook/on/posttool/mx/key", "similar", "hook/on/posttool/mx/max", "1", "hook/on/posttool/mx/action", "rag known/"}
+	maxFound := map[string][]Found{"mx": {{"known/bind", 0.8, ""}}}
 	post := MatchIn{Event: "posttool", Tool: "Bash", Text: "go test ./x", Failed: true, Session: "s1"}
 	pre := MatchIn{Event: "pretool", Tool: "Bash", Text: "go test ./x", Session: "s1"}
 	same := Call{ID: "t1", Tool: "Bash", Text: "go  test ./x"}
@@ -107,6 +110,10 @@ func TestAct(t *testing.T) {
 			"chatlog hook/on/pretool/fail: fail x3: recall first (seen chatlog hook/on/pretool/fail:)", "", []firedRow{{"fail", "deny", 3}}, nil, 0},
 		{"the key text in a say is cut at 200 bytes", []string{"hook/on/prompt/k", "on", "hook/on/prompt/k/action", "say {key}"}, MatchIn{Event: "prompt", Text: strings.Repeat("a", 300), Session: "s1"},
 			ActIn{}, nil, strings.Repeat("a", 200), "", "", []firedRow{{"k", "say", 0}}, nil, 0},
+		{"a deny with max 1 at count 2 is not chosen", maxDeny, pre, turn(same), map[string]int64{"mx": 2}, "", "", "", nil, nil, 0},
+		{"the same deny at count 1 is chosen", maxDeny, pre, turn(same), map[string]int64{"mx": 1}, "", "chatlog hook/on/pretool/mx: no", "", []firedRow{{"mx", "deny", 1}}, nil, 0},
+		{"a rag with max 1 at count 2 says nothing and has no found entry", maxRag, post, ActIn{Found: maxFound}, map[string]int64{"mx": 2}, "", "", "", nil, nil, 0},
+		{"the same rag at count 1 says its keys", maxRag, post, ActIn{Found: maxFound}, map[string]int64{"mx": 1}, "memory x1: known/bind", "", "", []firedRow{{"mx", "rag", 1}}, map[string]int{"mx": 1}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.in.Notes = notesOf(t, c.notes...)
