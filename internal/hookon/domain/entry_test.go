@@ -44,7 +44,7 @@ func TestEntryParseEntry(t *testing.T) {
 	}
 }
 
-func TestEntryParseReadsOnEveryEvent(t *testing.T) {
+func TestEntryParsesOnEveryEvent(t *testing.T) {
 	for _, event := range []string{"prompt", "pretool", "posttool", "denied", "stop", "substop"} {
 		for _, entry := range []string{"any", "cli", "sdk"} {
 			base := "hook/on/" + event + "/a"
@@ -115,6 +115,19 @@ func TestEntryAndActorCombine(t *testing.T) {
 		in := MatchIn{Event: "pretool", Tool: "Bash", Text: "ls", Session: "s1", AgentID: c.agent, Entrypoint: c.entrypoint, Notes: notes}
 		if got := len(Match(in).Hits) == 1; got != c.hit {
 			t.Errorf("actor %q agent %q entrypoint %q: hit %v, want %v", c.actor, c.agent, c.entrypoint, got, c.hit)
+		}
+	}
+}
+
+func TestEntryStopNoteActsByEntrypoint(t *testing.T) {
+	notes := notesOf(t, "hook/on/stop/s", "on", "hook/on/stop/s/action", "say x", "hook/on/stop/s/entry", "cli")
+	for _, c := range []struct {
+		entrypoint string
+		hit        bool
+	}{{"cli", true}, {"sdk-cli", false}} {
+		in := MatchIn{Event: "stop", Text: "go", Session: "s1", Entrypoint: c.entrypoint, Notes: notes}
+		if got := len(Match(in).Hits) == 1; got != c.hit {
+			t.Errorf("stop note, entrypoint %q: hit %v, want %v", c.entrypoint, got, c.hit)
 		}
 	}
 }
