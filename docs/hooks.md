@@ -168,6 +168,9 @@ for experiments; the first use is the fail rule below. A note does what a script
     call with no Bash command never matches a `command` note.
   - `lift`: a pretool deny only (not a rag): `recall` (default: a recall or a scout in the turn after the last call of
     the same key lets the call through) or `never` (the deny refuses every call it matches; below, "lift never").
+  - `actor`: `any` (default), `main` or `sub`, on every event: `main` = the note acts only on an event whose hook input
+    carries no `agent_id` (the main thread's calls, and every prompt and stop event); `sub` = only on one that carries
+    one (a local subagent's call; below, "actor"). Any other value is bad.
   - `out`: `posttool` only: a pattern over the result text (a failure's `error` text); default any.
   - `err`: `posttool` only: `yes` (the call failed: PostToolUseFailure), `no` (it did not: PostToolUse), `any` (default).
   - `key`: what the counter is kept by: `input` (default: the text `in` is matched against, whitespace runs made one
@@ -227,7 +230,8 @@ for experiments; the first use is the fail rule below. A note does what a script
 - Known limits (found in review, not fixed): the counter write is not spooled (a lock held past the wait loses that
   event's moves, logged); the counter write and the `HookOn` row are two transactions; a write the store refuses (a
   counter that holds text) drops the event's notes, the call passes; a hook event delivered twice counts twice; a
-  subagent's calls share the session's counter (its deny reads its own turn); `out` on PostToolUse is matched against the
+  subagent's calls still share the session's counter (its deny reads its own turn), and `actor = main` keeps a note off
+  them; `out` on PostToolUse is matched against the
   response's text as JSON (`stdout`, `stderr` fields), on PostToolUseFailure against the `error` text; deleting a
   parameter note (`/count`) counts as a turn-off write though it can make a deny stricter; the extra `hook/on/` read on
   events with no note is not measured yet.
@@ -261,6 +265,13 @@ A denial answered at the next hook (the event itself takes no context):
 ```
 hook/on/denied/ask = on          /action = say the classifier refused this call: ask the user now, do not work round it
 hook/on/denied/why = on          /out = Irreversible   /action = rag rule/ lesson/
+```
+
+A gate for the person's own turn that a local subagent's calls never meet (a made-up note):
+
+```
+hook/on/pretool/ownturn = on     /tool = Bash   /in = \brm\s+-rf\b   /actor = main   /lift = never
+                                 /action = deny rm -rf: ask the person first
 ```
 
 Run on the real binary (a temp data dir, its own server, the hook fed real failures; no embedder, so words
@@ -500,6 +511,27 @@ agents to route around it.
   only turns hook notes off, or is itself a recall, is never refused, so a note cannot lock the session out of undoing it.
 - `count`, `window` and `when` still decide whether the note acts; `lift` only decides whether an acting deny can pass.
 - `lift` on another event, on a note whose action is not deny, or on a rag note (`deny yes` included) is bad.
+
+### actor
+
+Why: a note meant for the person's own turn (for example an intent gate that refuses writes until a go word) must not
+refuse a local subagent's calls. `actor = main` keeps it off them.
+
+- `actor = any | main | sub`: `any`, or no `actor`, is as before, byte for byte. `main`: the note acts only on an event
+  whose hook input carries no `agent_id`: the main thread's calls, and every prompt and stop event. `sub`: only on an
+  event that carries one: a local subagent's PreToolUse, PostToolUse, PostToolUseFailure and PermissionDenied call, and
+  SubagentStop if Claude Code sends `agent_id` there. Any other value is bad: the note stays off and its key is named at
+  the next prompt, as for `match` or `lift`.
+- A note skipped by `actor` is as a note that did not match: no counter move, no say, no deny, no `HookOn` row.
+- A subagent still shares the session's counters: a note without `actor`, or with `sub`, counts its calls into the same
+  per-session counter.
+- Decided in the code: the pure T `ActorActs` (internal/hookon/domain, In{Actor, AgentID} -> Out{Acts}), checked in
+  `domain.Match` beside the event check; `ParseActor` reads the word; the hook passes the hook input's `agent_id` as
+  `MatchIn.AgentID` (internal/hook/hookon.go).
+- PROMISE: a note with `actor = main` never acts on an event that carries an agent id, and acts exactly as before on one
+  that does not.
+- DEFERRED, on purpose: no `actor` value names a particular subagent type or id; a deny's look back over the turn
+  (`lift`) is not filtered by `actor`.
 
 ### First-use help (role `first_tools`)
 

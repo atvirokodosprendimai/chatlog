@@ -11,7 +11,7 @@ The contract is docs/hooks.md, "Hook notes: hook/on/<event>/<name>"; this file s
 - `<name>` must match `^[a-z0-9-]{1,32}$`, else bad.
 - An on note's value, trimmed and lower-cased: `on` turns the note on, `off` off; anything else is bad and the note is off.
 - A parameter name not in {tool, in, notin, out, err, key, counter, count, window, action, minscore, miss, before, when,
-  intent, deny, match, lift} is bad and keeps its note off (whether or not the note is on). A parameter the event does
+  intent, deny, match, lift, actor} is bad and keeps its note off (whether or not the note is on). A parameter the event does
   not have is the same: `tool` and `match` only on pretool/posttool/denied, `out` only on posttool/denied, `err` only
   on posttool, `key=tool` only on a tool event, `intent`, `deny` and `lift` only on pretool; `minscore` and `miss`
   only on a rag note, `deny` only on a rag note, `lift` only on a deny note.
@@ -348,6 +348,22 @@ Known limits (found in review, accepted):
 - Match: a note matches only when `in` is unset or matches the text AND `notin` is unset or does not match it. It is
   the one matcher, so the event, its counter moves and a deny's look back for the last same-key call all agree: a
   skipped call moves nothing, says nothing and writes no row.
+
+## actor (docs/hooks.md, "actor")
+
+- Parse: `actor` is `any`, `main` or `sub`, on any event; absent is `any`. ParseActor reads the word; any other value is
+  bad (the `/actor` key is named, the note stays off), as for `match` or `lift`.
+- Match: ActorActs, a pure T, takes the note's actor and the event's agent id and answers whether the note acts. `any`
+  acts always. `main` acts only when the agent id is empty. `sub` acts only when the agent id is not empty. Match asks it
+  beside the event check, so a note it refuses is as a note that did not match: no counter move, no say, no deny, no
+  HookOn row. The hook gives it the hook input's `agent_id` as MatchIn.AgentID; a prompt or stop event carries none, so
+  it is the main thread's.
+- A note without `actor`, or with `any`, answers byte for byte as before. A subagent's calls still count into the
+  session's counter for a note without `actor` or with `sub`.
+- PROMISE: a note with `actor main` never acts on an event that carries an agent id, and acts exactly as before on one
+  that does not.
+- DEFERRED: no value names a particular subagent type or id; a deny's look back over the turn (`lift`) is not filtered by
+  actor.
 
 ## match command (internal/shellwords/command_words.md)
 
