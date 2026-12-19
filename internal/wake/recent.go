@@ -77,17 +77,28 @@ type recentRead struct {
 	rule    string
 }
 
-// readRecent finds the keys by their heads (no body read) and picks them (domain.PickRecent), then reads those keys
-// whole, keeps the picked ones (a key written between the two reads stays, at its newest change), hangs their edges on
-// them and leaves out the global scope notes the follows do not reach (scopeSkip), counted.
+// readRecent finds the keys by their heads (no body read), leaves out the global scope notes the follows do not reach
+// (scopedHeads: before the pick, so such a note takes no place among the N newest), picks them (domain.PickRecent), then
+// reads those keys whole, keeps the picked ones (a key written between the two reads stays, at its newest change; a
+// project key deleted in between while a global key of its name lives is lost, a rare race), hangs their edges on them
+// and runs the scope filter again on the whole notes. The scope notes counted are those changed in [Since, Now].
 func readRecent(ctx context.Context, in RecentIn) (recentRead, error) {
 	st, project := in.Store, in.Project
-	heads, err := st.KVReadFull(ctx, project, nil, recentPrefixes, time.Time{}, true, false)
+	all, err := st.KVReadFull(ctx, project, nil, recentPrefixes, time.Time{}, true, false)
+	if err != nil {
+		return recentRead{}, err
+	}
+	heads, left, err := scopedHeads(ctx, in, all)
 	if err != nil {
 		return recentRead{}, err
 	}
 	p := domain.PickRecent(domain.PickRecentIn{Heads: headsOf(heads), Now: in.Now, Minutes: in.Minutes, Keys: in.Keys})
 	got := recentRead{since: p.Since, rule: p.Rule}
+	for _, h := range domain.Newest(headsOf(left)) {
+		if !h.Changed.Before(p.Since) && !h.Changed.After(in.Now) {
+			got.skipped++
+		}
+	}
 	if len(p.Kept) == 0 {
 		return got, nil
 	}
@@ -110,8 +121,42 @@ func readRecent(ctx context.Context, in RecentIn) (recentRead, error) {
 			notes[i].Out, notes[i].In = append(notes[i].Out, out[b]...), append(notes[i].In, into[b]...)
 		}
 	}
-	got.notes, got.skipped, _ = scopeSkip(notes, out, in.Follows, in.Roles)
+	kept, skipped, _ := scopeSkip(notes, out, in.Follows, in.Roles)
+	got.notes, got.skipped = kept, got.skipped+skipped
 	return got, nil
+}
+
+// scopedHeads is the heads the scope filter keeps and the ones it leaves out (the global scope notes no follow line
+// reaches), in order; every head is kept while the scope role holds none or no head is global.
+func scopedHeads(ctx context.Context, in RecentIn, heads []store.KV) (kept, left []store.KV, err error) {
+	if in.Roles.Prefix("scope") == "" {
+		return heads, nil, nil
+	}
+	var global []store.KV
+	for _, h := range heads {
+		if h.Project == store.GlobalProject {
+			global = append(global, h)
+		}
+	}
+	if len(global) == 0 {
+		return heads, nil, nil
+	}
+	out, _, err := edgesOf(ctx, in.Store, in.Project, global)
+	if err != nil {
+		return nil, nil, fmt.Errorf("links: %w", err)
+	}
+	keep := make([]bool, len(heads))
+	for _, i := range domain.ScopeSkip(scopeSkipIn(heads, out, in.Follows, in.Roles)).Kept {
+		keep[i] = true
+	}
+	for i, h := range heads {
+		if keep[i] {
+			kept = append(kept, h)
+		} else {
+			left = append(left, h)
+		}
+	}
+	return kept, left, nil
 }
 
 // recentName is a key as kv_read finds it: a global one with global/, so it is not taken for the project's of that name.

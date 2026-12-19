@@ -115,3 +115,27 @@ func TestTheRecentKeysLeaveOutGlobalScopeNotesNotFollowed(t *testing.T) {
 		t.Errorf("followed, loaded: %s", l)
 	}
 }
+
+// A scope note left out takes no place among the N newest keys: when the newest key is an unfollowed scope note and the
+// window is empty, the part still holds N keys, and the scope note is counted as left out.
+func TestTheNewestKeysCountNoScopeNoteLeftOut(t *testing.T) {
+	ctx := context.Background()
+	st := scopeStore(t)
+	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{"global/memo/a": "written again, the newest"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.KVReadFull(ctx, "webshop", nil, recentPrefixes, time.Time{}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last time.Time
+	for _, k := range all {
+		if c := k.Changed(); c.After(last) {
+			last = c
+		}
+	}
+	r := ReadRecent(ctx, RecentIn{Store: st, Project: "webshop", Minutes: 20, Keys: 1, Now: last.Add(time.Hour), Roles: scopeRoles})
+	if r.Err != "" || len(r.Notes) != 1 || r.Notes[0].Key == "global/memo/a" || r.ScopeSkipped != 1 {
+		t.Fatalf("one key, not the scope note, which is counted: %+v", r)
+	}
+}

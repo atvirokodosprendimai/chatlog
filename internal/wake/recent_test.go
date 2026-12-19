@@ -143,6 +143,9 @@ func TestReadRecentKeepsTheNewestKeysPastTheWindow(t *testing.T) {
 	if r.Err != "" || strings.Join(got, " ") != strings.Join(want, " ") || r.Rule != domain.RuleCount || !r.Since.Equal(newest[2].Changed) || r.Keys != 3 {
 		t.Fatalf("the 3 newest keys, since the oldest kept: %v want %v, rule %s since %s (%s)", got, want, r.Rule, r.Since, newest[2].Changed)
 	}
+	if got[0] != "global/rule/g" {
+		t.Fatalf("the global key, written last, is the newest and named with global/: %v", got)
+	}
 	if !strings.Contains(r.recentCall(), "changed_since="+newest[2].Changed.UTC().Format(time.RFC3339)) {
 		t.Fatalf("the call reaches the oldest kept key: %s", r.recentCall())
 	}
