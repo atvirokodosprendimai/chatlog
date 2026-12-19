@@ -120,7 +120,7 @@ func printWakeList(ctx context.Context, cmd *cli.Command, st *store.Store, p, cw
 		return nil
 	}
 	x := wake.ReadExtras(ctx, wake.ExtrasIn{Store: st, Project: p, Wake: wc, Runner: runWakeCommand})
-	rec := wake.ReadRecent(ctx, wake.RecentIn{Store: st, Project: p, Minutes: wc.Recent(), Now: now, Follows: l.FollowPrefixes(), Roles: roles})
+	rec := wake.ReadRecent(ctx, wake.RecentIn{Store: st, Project: p, Minutes: wc.Recent(), Keys: wc.RecentKeyCount(), Now: now, Follows: l.FollowPrefixes(), Roles: roles})
 	din := wake.DumpIn{Report: rep, Recent: rec, Extras: x, MaxBytes: wc.MaxBytes}
 	c := wake.Compose(din)
 	pages, err := wake.DumpWithManifest(dir, c.Text, wake.Manifest{Time: time.Now(), Project: p, Groups: groups, Parts: c.Parts, Loaded: din.Loaded()})

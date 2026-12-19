@@ -244,7 +244,7 @@ func Compose(in DumpIn) Composed {
 		if in.Recent.Err != "" {
 			fmt.Fprintf(&b, "%s(FAILED: %s)\n", recentHeader, oneLine(in.Recent.Err, 200))
 		} else {
-			fmt.Fprintf(&b, "%s(edited in the %d min before %s: %d keys, newest change first)\n", recentHeader, in.Recent.Minutes, in.Recent.Until.UTC().Format(time.RFC3339), recentKept)
+			fmt.Fprintf(&b, "%s(%s: %d keys, newest change first)\n", recentHeader, in.Recent.span(), recentKept)
 			b.WriteString(strings.Join(recent[:recentKept], ""))
 			if recentLeft != "" {
 				fmt.Fprintf(&b, "%sCUT by max_bytes: %s\n", recentHeader, recentLeft)

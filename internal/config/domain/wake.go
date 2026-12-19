@@ -9,9 +9,9 @@ import (
 	"regexp"
 )
 
-// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field but RecentMinutes is off at its zero value: a dump
-// is then what it always was, but for the recent keys. The commands live here and never in the notes: the notes can be
-// written by an agent through MCP, and a command taken from them would run whatever such an agent wrote.
+// Wake tunes `chatlog wake --dump` and `chatlog wake done`. Every field but RecentMinutes and RecentKeys is off at its
+// zero value: a dump is then what it always was, but for the recent keys. The commands live here and never in the notes:
+// the notes can be written by an agent through MCP, and a command taken from them would run whatever such an agent wrote.
 type Wake struct {
 	MaxBytes  int           `json:"max_bytes,omitempty"`  // cap of the whole dump (list, recent keys, runs, chat); the oldest chat goes first; 0: no cap
 	ChatBytes int           `json:"chat_bytes,omitempty"` // the newest exchanges put in the dump, oldest first; 0: no chat part
@@ -19,6 +19,9 @@ type Wake struct {
 	// RecentMinutes puts in the dump every kv key written or deleted in the N minutes before it; missing:
 	// DefaultRecentMinutes, 0: no such part. A pointer, so a missing key and 0 differ.
 	RecentMinutes *int `json:"recent_minutes,omitempty"`
+	// RecentKeys makes that part hold at least the N newest keys, written or deleted, when the window holds fewer;
+	// missing: DefaultRecentKeys, 0: the window alone. A pointer, so a missing key and 0 differ.
+	RecentKeys *int `json:"recent_keys,omitempty"`
 }
 
 // The window of the recent keys a dump carries: its default and its most, in minutes.
@@ -27,12 +30,26 @@ const (
 	MaxRecentMinutes     = 7 * 24 * 60
 )
 
+// The newest keys the recent part holds at least: its default and its most.
+const (
+	DefaultRecentKeys = 200
+	MaxRecentKeys     = 100000
+)
+
 // Recent is the window of the recent keys in force, in minutes; 0: none.
 func (w Wake) Recent() int {
 	if w.RecentMinutes == nil {
 		return DefaultRecentMinutes
 	}
 	return *w.RecentMinutes
+}
+
+// RecentKeyCount is the newest keys the recent part holds at least, in force; 0: the window alone.
+func (w Wake) RecentKeyCount() int {
+	if w.RecentKeys == nil {
+		return DefaultRecentKeys
+	}
+	return *w.RecentKeys
 }
 
 // WakeCommand is one command whose output goes into the dump as "=== RUN <name>". It is not run by a shell: Argv[0] is
@@ -80,6 +97,9 @@ func (w Wake) check() error {
 	}
 	if m := w.Recent(); m < 0 || m > MaxRecentMinutes {
 		return fmt.Errorf("wake.recent_minutes is minutes, 0 (off) to %d", MaxRecentMinutes)
+	}
+	if n := w.RecentKeyCount(); n < 0 || n > MaxRecentKeys {
+		return fmt.Errorf("wake.recent_keys is a count of keys, 0 (the window alone) to %d", MaxRecentKeys)
 	}
 	seen := map[string]bool{}
 	for i, c := range w.Commands {

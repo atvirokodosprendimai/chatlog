@@ -140,14 +140,14 @@ func TestTheWakeSectionIsReadFromWakeJSON(t *testing.T) {
 	}
 	os.WriteFile(p, []byte(`{"wake":{"chat_bytes":9,"commands":[{"name":"a","argv":["x"],"dir":"~/r"}]}}`), 0o600)
 	w, _, err := LoadWakeFrom(p)
-	if err != nil || w.ChatBytes != 9 || len(w.Commands) != 1 || strings.HasPrefix(w.Commands[0].Dir, "~") || w.Recent() != DefaultRecentMinutes {
+	if err != nil || w.ChatBytes != 9 || len(w.Commands) != 1 || strings.HasPrefix(w.Commands[0].Dir, "~") || w.Recent() != DefaultRecentMinutes || w.RecentKeyCount() != DefaultRecentKeys {
 		t.Fatalf("read, ~ expanded, the recent keys on by default: %v %+v", err, w)
 	}
-	os.WriteFile(p, []byte(`{"wake":{"recent_minutes":0}}`), 0o600)
-	if w, _, err := LoadWakeFrom(p); err != nil || w.Recent() != 0 {
-		t.Fatalf("recent_minutes 0 is off, not the default: %v %+v", err, w)
+	os.WriteFile(p, []byte(`{"wake":{"recent_minutes":0,"recent_keys":0}}`), 0o600)
+	if w, _, err := LoadWakeFrom(p); err != nil || w.Recent() != 0 || w.RecentKeyCount() != 0 {
+		t.Fatalf("recent_minutes and recent_keys 0 are off, not the default: %v %+v", err, w)
 	}
-	for _, bad := range []string{`{"wake":{"commands":[{"name":"a"}]}}`, `{"wake":`, `{"wake":{"recent_minutes":-1}}`, `{"wake":{"recent_minutes":10081}}`} {
+	for _, bad := range []string{`{"wake":{"commands":[{"name":"a"}]}}`, `{"wake":`, `{"wake":{"recent_minutes":-1}}`, `{"wake":{"recent_minutes":10081}}`, `{"wake":{"recent_keys":-1}}`, `{"wake":{"recent_keys":100001}}`} {
 		os.WriteFile(p, []byte(bad), 0o600)
 		if _, _, err := LoadWakeFrom(p); err == nil {
 			t.Errorf("%s accepted", bad)

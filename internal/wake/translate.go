@@ -70,3 +70,17 @@ func pick[T any](xs []T, idx []int) []T {
 	}
 	return out
 }
+
+// headOf is a note as the recent pick sees it: named as kv_read finds it (recentName), its project, its last change.
+func headOf(k store.KV) domain.Head {
+	return domain.Head{Key: recentName(k), Project: k.Project, Changed: k.Changed()}
+}
+
+// headsOf is headOf of each note.
+func headsOf(ks []store.KV) []domain.Head {
+	hs := make([]domain.Head, len(ks))
+	for i, k := range ks {
+		hs[i] = headOf(k)
+	}
+	return hs
+}

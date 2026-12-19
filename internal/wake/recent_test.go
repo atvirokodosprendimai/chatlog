@@ -10,30 +10,8 @@ import (
 	"time"
 
 	"github.com/atvirokodosprendimai/chatlog/internal/store"
+	"github.com/atvirokodosprendimai/chatlog/internal/wake/domain"
 )
-
-// The window is [now - N min, now], both ends in: a key changed in it is kept, one changed before or after it is not; a
-// delete counts by its time, not by the write before it. The clock is the argument: no store, no sleep.
-func TestTheRecentWindowKeepsWhatChangedInItAndNothingElse(t *testing.T) {
-	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	since := now.Add(-20 * time.Minute)
-	del := now.Add(-time.Minute)
-	notes := []store.KV{
-		{Key: "now/inside", Time: now.Add(-5 * time.Minute)},
-		{Key: "now/at-start", Time: since},
-		{Key: "now/at-end", Time: now},
-		{Key: "now/before", Time: since.Add(-time.Second)},
-		{Key: "now/after", Time: now.Add(time.Second)},
-		{Key: "task/deleted-now", Time: now.Add(-3 * time.Hour), DeletedAt: &del},
-	}
-	var got []string
-	for _, k := range inWindow(notes, since, now) {
-		got = append(got, k.Key)
-	}
-	if strings.Join(got, " ") != "now/at-end task/deleted-now now/inside now/at-start" {
-		t.Fatalf("kept, newest change first: %v", got)
-	}
-}
 
 // ReadRecent reads the project's and the global notes, the deleted ones too, each with its edges either way; 0 minutes
 // reads nothing. The window's end is the time a key was read back at, so the test needs no clock of its own.
@@ -129,5 +107,50 @@ func TestTheCapCutsTheOldestRecentKeysAndNamesTheCall(t *testing.T) {
 	left := fmt.Sprintf("%d of 50 keys left out (the oldest): kv_read prefixes [\"\", \"global/\"] changed_since=2026-12-03T11:40:00Z with_deleted 1 follow 1 full 1", 50-shown)
 	if shown == 0 || !strings.Contains(c.Text, left) || !strings.Contains(c.Cut, left) || !strings.Contains(in.Loaded(), fmt.Sprintf(" recent=%d;", shown)) {
 		t.Fatalf("says what it left out: %q\n%s", c.Cut, c.Text[len(c.Text)-400:])
+	}
+}
+
+// With Keys the part holds the newest Keys keys even when the window is empty; Since is the oldest kept change, so the
+// cut line's kv_read reaches every kept key; Keys 0 is the window alone; the header names both rules.
+func TestReadRecentKeepsTheNewestKeysPastTheWindow(t *testing.T) {
+	ctx := own("p")
+	st := openStore(t)
+	for _, k := range []string{"now/a", "now/b", "now/c", "now/d"} {
+		if _, err := st.KVWrite(ctx, "p", map[string]string{k: "v"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.KVWrite(ctx, store.GlobalProject, map[string]string{"global/rule/g": "a global rule"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.KVReadFull(ctx, "p", nil, recentPrefixes, time.Time{}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest := domain.Newest(headsOf(all))
+	if len(newest) != 5 {
+		t.Fatalf("five keys seen: %+v", newest)
+	}
+	now := newest[0].Changed.Add(time.Hour) // the 20 min window holds nothing
+	r := ReadRecent(ctx, RecentIn{Store: st, Project: "p", Minutes: 20, Keys: 3, Now: now})
+	var got, want []string
+	for _, n := range r.Notes {
+		got = append(got, n.Key)
+	}
+	for _, h := range newest[:3] {
+		want = append(want, h.Key)
+	}
+	if r.Err != "" || strings.Join(got, " ") != strings.Join(want, " ") || r.Rule != domain.RuleCount || !r.Since.Equal(newest[2].Changed) || r.Keys != 3 {
+		t.Fatalf("the 3 newest keys, since the oldest kept: %v want %v, rule %s since %s (%s)", got, want, r.Rule, r.Since, newest[2].Changed)
+	}
+	if !strings.Contains(r.recentCall(), "changed_since="+newest[2].Changed.UTC().Format(time.RFC3339)) {
+		t.Fatalf("the call reaches the oldest kept key: %s", r.recentCall())
+	}
+	head := fmt.Sprintf("=== KV recent (the 3 newest keys, or every key edited in the 20 min before %s when more: 3 keys, newest change first)\n", now.UTC().Format(time.RFC3339))
+	if c := Compose(DumpIn{Report: Report{Steps: []string{"s"}}, Recent: r}); !strings.Contains(c.Text, head) {
+		t.Fatalf("the header names both rules:\n%s", c.Text)
+	}
+	if w := ReadRecent(ctx, RecentIn{Store: st, Project: "p", Minutes: 20, Now: now}); !w.On || len(w.Notes) != 0 || w.Rule != domain.RuleWindow {
+		t.Fatalf("Keys 0: the window alone, empty: %+v", w)
 	}
 }
