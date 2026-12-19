@@ -137,12 +137,13 @@ new machine needs.
 
 `wake.json` beside `config.json` (never `config.json` itself: an older chatlog refuses a key it does not know there, and
 must keep working on the same files after a rollback) may hold the wake section; absent, a dump is the list and the recent
-keys of the last 20 minutes (below), nothing else. A key wake.json's reader does not know is a warning (stderr of every
+keys (the 200 newest, or every key of the last 20 minutes when that is more; below), nothing else. A key wake.json's
+reader does not know is a warning (stderr of every
 command but `hook`, which stays quiet; `chatlog doctor` prints its config line WARN and exits non-zero), never a refusal,
 so a newer chatlog may add one; a file that does not parse, or a bad command, is refused. Only the first unknown key is named.
 
 ```
-{"wake": {"chat_bytes": 50000, "max_bytes": 380000, "recent_minutes": 20,
+{"wake": {"chat_bytes": 50000, "max_bytes": 380000, "recent_minutes": 20, "recent_keys": 200,
           "commands": [{"name": "state-check", "argv": ["node", "/path/state-check.mjs"], "dir": "~/code/repo", "timeout_seconds": 60}]}}
 ```
 
@@ -150,20 +151,26 @@ so a newer chatlog may add one; a file that does not parse, or a bad command, is
   `dir`, bounded by its time (60 s by default, at most 300) and its output by 256 KiB (cut at a line end, said `CUT`). Its
   output is the part `=== RUN <name> (<n> bytes)`; a failure is the part with `FAILED: <why>`, never a failed dump.
   Commands live only in `wake.json`, the user's own file: never in the notes, which an agent can write through MCP.
-- **recent_minutes** (missing: 20; 0: off; at most 10080): every kv key of the project and of the global notes written or
-  deleted in the N minutes before the dump (the window ends at the dump's time, not at the arm), whatever its prefix, as
-  `=== KV recent (edited in the N min before <UTC time>: K keys, newest change first)` right after the list. Each key is
-  `key: value` and its body, as a KV part prints it, a global one named `global/...`; a deleted one has the last value it
-  had and `  deleted_at: <time>`; then its edges, `  out: <p> <o>` and `  in: <s> <p>`. A key the list already printed
-  whole (a prefix entry without `heads`) is named only: `key (whole above)`. After a /clear the newest state is in the
-  keys written just before it (a handoff, a rule of the last minutes, a delete), and the list reads only its prefixes.
-  The LOADED line gains `recent=K`, after the kv counts.
+- **recent_minutes** (missing: 20; 0: off; at most 10080) and **recent_keys** (missing: 200; 0: the window alone; at most
+  100000): the recent part holds the `recent_keys` newest kv keys of the project and of the global notes, written or
+  deleted, whatever their prefix, or every such key changed in the `recent_minutes` before the dump when the window holds
+  more (the window ends at the dump's time, not at the arm; a change after it is not counted). Its header is
+  `=== KV recent (the N newest keys, or every key edited in the M min before <UTC time> when more: K keys, newest change
+  first)`, or, with `recent_keys` 0, `=== KV recent (edited in the M min before <UTC time>: K keys, newest change first)`,
+  right after the list. A global scope note no follow line reaches takes no place among the N; the LOADED line counts
+  those changed in the part's span as `scope-skipped=`. Each key is `key: value` and its body, as a KV part prints it, a
+  global one named `global/...`; a deleted one has the last value it had and `  deleted_at: <time>`; then its edges,
+  `  out: <p> <o>` and `  in: <s> <p>`. A key the list already printed whole (a prefix entry without `heads`) is named
+  only: `key (whole above)`. After a /clear the newest state is in the keys written just before it (a handoff, a rule of
+  the last minutes, a delete), and the list reads only its prefixes; after a quiet spell the window holds few, so the
+  newest N keys carry the last state. The LOADED line gains `recent=K`, after the kv counts.
 - **chat_bytes**: the newest exchanges of the project's own session, oldest first, as `=== CHAT (...)` with the call that
   pages further back.
 - **max_bytes**: the cap of the whole dump, the list, the recent keys, the runs and the chat together; the pages never pass
   it. What it takes goes in this order: the oldest exchanges, the start of the newest (its end stays), the commands' output
   (the last command's first), the oldest recent keys (whole; the part's last line `=== KV recent CUT by max_bytes: K of N
-  keys left out (the oldest): kv_read ...` names the call that gets every key of the window), the list's end; the dump's
+  keys left out (the oldest): kv_read ...` names the call that gets every key the part reaches back to: its
+  `changed_since` is the window's start, or the oldest kept key's change when older), the list's end; the dump's
   last line, `=== CUT by max_bytes N: ...`, says what went.
 - **The manifest** `.wake-dump.json` beside the pages, written under the dump's lock after them (the old one removed first):
   the time, the project, the wakes owed at the dump, each page's size and sha256, where each part starts, the LOADED line.
