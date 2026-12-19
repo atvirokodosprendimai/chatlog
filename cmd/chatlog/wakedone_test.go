@@ -50,8 +50,8 @@ func TestWakeDumpCarriesTheConfigsPartsAndDoneFinishesIt(t *testing.T) {
 		b, _ := os.ReadFile(p)
 		all.Write(b)
 	}
-	// the list just loaded is a write of the last minutes: its keys are in the recent part, by the default window
-	for _, w := range []string{"=== KV recent (edited in the 20 min before ", "global/wake/prefix/01: ", "=== RUN adr-state (", "governs-what", "=== CHAT ("} {
+	// the list just loaded is a write of the last minutes: its keys are in the recent part, by the default window and count
+	for _, w := range []string{"=== KV recent (the 200 newest keys, or every key edited in the 20 min before ", "global/wake/prefix/01: ", "=== RUN adr-state (", "governs-what", "=== CHAT ("} {
 		if !strings.Contains(all.String(), w) {
 			t.Fatalf("%q missing from the pages:\n%s", w, all.String())
 		}

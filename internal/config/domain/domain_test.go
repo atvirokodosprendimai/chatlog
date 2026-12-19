@@ -103,6 +103,10 @@ func TestCheckWake(t *testing.T) {
 		{"negative chat", CheckWakeIn{Wake: Wake{ChatBytes: -1}}, CheckWakeOut{Err: "wake.max_bytes and wake.chat_bytes are bytes, 0 or more"}},
 		{"recent below 0", CheckWakeIn{Wake: Wake{RecentMinutes: intp(-1)}}, CheckWakeOut{Err: "wake.recent_minutes is minutes, 0 (off) to 10080"}},
 		{"recent above the most", CheckWakeIn{Wake: Wake{RecentMinutes: intp(MaxRecentMinutes + 1)}}, CheckWakeOut{Err: "wake.recent_minutes is minutes, 0 (off) to 10080"}},
+		{"recent keys 0 is the window alone, accepted", CheckWakeIn{Wake: Wake{RecentKeys: intp(0)}}, CheckWakeOut{}},
+		{"recent keys at the most", CheckWakeIn{Wake: Wake{RecentKeys: intp(MaxRecentKeys)}}, CheckWakeOut{}},
+		{"recent keys below 0", CheckWakeIn{Wake: Wake{RecentKeys: intp(-1)}}, CheckWakeOut{Err: "wake.recent_keys is a count of keys, 0 (the window alone) to 100000"}},
+		{"recent keys above the most", CheckWakeIn{Wake: Wake{RecentKeys: intp(MaxRecentKeys + 1)}}, CheckWakeOut{Err: "wake.recent_keys is a count of keys, 0 (the window alone) to 100000"}},
 		{"a name with /", CheckWakeIn{Wake: Wake{Commands: []WakeCommand{cmd("a/b", 0, "x")}}}, CheckWakeOut{Err: `wake.commands[0].name "a/b": 1 to 40 letters, digits, - or _`}},
 		{"no name", CheckWakeIn{Wake: Wake{Commands: []WakeCommand{cmd("", 0, "x")}}}, CheckWakeOut{Err: `wake.commands[0].name "": 1 to 40 letters, digits, - or _`}},
 		{"a name twice", CheckWakeIn{Wake: Wake{Commands: []WakeCommand{cmd("a", 0, "x"), cmd("a", 0, "y")}}}, CheckWakeOut{Err: `wake.commands[1].name "a" is given twice`}},
@@ -120,19 +124,19 @@ func TestCheckWake(t *testing.T) {
 }
 
 func TestWakeInForce(t *testing.T) {
-	type force struct{ Recent, Seconds int }
+	type force struct{ Recent, Keys, Seconds int }
 	for _, c := range []struct {
 		name string
 		w    Wake
 		cmd  WakeCommand
 		want force
 	}{
-		{"defaults", Wake{}, WakeCommand{}, force{DefaultRecentMinutes, DefaultCommandTimeout}},
-		{"recent 0 is off, not the default", Wake{RecentMinutes: intp(0)}, WakeCommand{Timeout: 5}, force{0, 5}},
-		{"a time past the most is cut", Wake{RecentMinutes: intp(30)}, WakeCommand{Timeout: 999}, force{30, MaxCommandTimeout}},
+		{"defaults", Wake{}, WakeCommand{}, force{DefaultRecentMinutes, DefaultRecentKeys, DefaultCommandTimeout}},
+		{"recent 0 is off, not the default", Wake{RecentMinutes: intp(0), RecentKeys: intp(0)}, WakeCommand{Timeout: 5}, force{0, 0, 5}},
+		{"a time past the most is cut", Wake{RecentMinutes: intp(30), RecentKeys: intp(7)}, WakeCommand{Timeout: 999}, force{30, 7, MaxCommandTimeout}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := (force{c.w.Recent(), c.cmd.Seconds()}); got != c.want {
+			if got := (force{c.w.Recent(), c.w.RecentKeyCount(), c.cmd.Seconds()}); got != c.want {
 				t.Fatalf("got %+v want %+v", got, c.want)
 			}
 		})

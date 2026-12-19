@@ -60,6 +60,12 @@ const (
 	MaxRecentMinutes     = domain.MaxRecentMinutes
 )
 
+// The newest keys the recent part holds at least: its default and its most.
+const (
+	DefaultRecentKeys = domain.DefaultRecentKeys
+	MaxRecentKeys     = domain.MaxRecentKeys
+)
+
 // The bounds of a wake command.
 const (
 	DefaultCommandTimeout = domain.DefaultCommandTimeout
@@ -143,7 +149,7 @@ func LoadWakeFrom(p string) (Wake, string, error) {
 	var f WakeFile
 	found, warning, err := readSide(p, &f)
 	if err != nil {
-		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, recent_minutes, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
+		return Wake{}, "", fmt.Errorf("%s does not read (%v); it holds {\"wake\": {max_bytes, chat_bytes, recent_minutes, recent_keys, commands [{name, argv, dir, timeout_seconds}]}}; fix or move the file", p, err)
 	}
 	if !found {
 		return Wake{}, "", nil
